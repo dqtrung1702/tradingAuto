@@ -1,50 +1,135 @@
+from __future__ import annotations
+
 from functools import lru_cache
-from typing import Any, Dict, Optional
+from typing import List, Optional
 
 try:  # pydantic là tuỳ chọn để CLI vẫn chạy nếu thiếu dependency
     from pydantic import Field  # type: ignore
     from pydantic_settings import BaseSettings, SettingsConfigDict  # type: ignore
 
     _HAS_PYDANTIC = True
-except Exception:  # pragma: no cover - optional
+except Exception:  # pragma: no cover - optional dependency
     _HAS_PYDANTIC = False
     Field = None  # type: ignore
     BaseSettings = object  # type: ignore
     SettingsConfigDict = dict  # type: ignore
 
 
+DEFAULT_TIMEFRAMES = ["9min", "20min", "45min", "6h", "1d", "1w", "1M"]
+
+
 if _HAS_PYDANTIC:
     class Settings(BaseSettings):
-        """Cấu hình ở mức ứng dụng."""
+        """Cấu hình lõi cho pipeline thanh khoản/zone."""
 
         model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-        quote_symbol: str = Field(default="XAUUSD", description="Tên symbol trong MT5.")
-        poll_interval_seconds: float = Field(default=5.0)
-        source_name: Optional[str] = Field(default=None, description="Ghi đè tên nguồn dữ liệu upstream.")
+        # Dữ liệu & thu thập
+        symbol: str = Field(default="XAUUSD", description="Symbol chính.")
+        parquet_dir: str = Field(default="data/parquet_ticks", description="Thư mục lưu parquet ticks.")
+        ohlcv_dir: str = Field(default="data/ohlcv", description="Thư mục lưu OHLCV resample.")
+        retention_days: int = Field(default=90, description="Giữ dữ liệu tick bao nhiêu ngày (≈3 tháng).")
+        snapshot_days: int = Field(default=90, description="Cửa sổ ngày tối đa dùng để dựng snapshot.")
+        poll_interval_seconds: float = Field(default=1.0, description="Chu kỳ poll MT5 (giây).")
+        batch_seconds: int = Field(default=5, description="Ghép tick trong X giây trước khi ghi parquet.")
+        source_name: Optional[str] = Field(default="MetaTrader5", description="Tên nguồn upstream.")
 
-        # Tuỳ chọn liên quan MetaTrader5
-        mt5_login: Optional[int] = Field(default=None, description="Tài khoản đăng nhập MT5 (tuỳ chọn).")
-        mt5_password: Optional[str] = Field(default=None, description="Mật khẩu tài khoản MT5 (tuỳ chọn).")
-        mt5_server: Optional[str] = Field(default=None, description="Tên server MT5, ví dụ MetaQuotes-Demo.")
-        mt5_terminal_path: Optional[str] = Field(default=None, description="Đường dẫn tuỳ chỉnh tới terminal64.exe nếu cần.")
+        # Phân tích
+        resample_timeframes: List[str] = Field(default_factory=lambda: list(DEFAULT_TIMEFRAMES))
+        fractal_window: int = Field(default=2, description="Trái/phải fractal window (2 = high/low 5-candle).")
+        zigzag_depth: int = Field(default=12, description="Khoảng cách tối thiểu giữa swing đỉnh/đáy (bars).")
+        zigzag_deviation: float = Field(default=0.0015, description="Biên độ tối thiểu (tỷ lệ giá) cho swing mới.")
+        atr_period: int = Field(default=14, description="ATR dùng buffer zone.")
+        atr_buffer_mult: float = Field(default=0.3, description="Độ dày buffer quanh swing theo ATR.")
+        atr_percentile: float = Field(default=0.3, description="Ngưỡng percentile ATR để nhận biết tích luỹ.")
+        ema_fast: int = Field(default=50, description="EMA nhanh để xác định bias.")
+        ema_slow: int = Field(default=200, description="EMA chậm để xác định bias.")
+        fib_retracements: List[float] = Field(default_factory=lambda: [0.382, 0.5, 0.618, 0.786])
+        fib_extensions: List[float] = Field(default_factory=lambda: [1.272, 1.414, 1.618, 2.0])
+        divergence_lookback: int = Field(default=80, description="Số bar lookback khi kiểm tra phân kỳ.")
+        sweep_buffer_atr: float = Field(default=0.3, description="Buffer ATR khi tạo sweep zone quanh swing.")
+        touch_tolerance_ratio: float = Field(default=0.001, description="Sai số chạm vùng so với giá (0.1%).")
+
+        # Webapp
+        web_host: str = Field(default="0.0.0.0")
+        web_port: int = Field(default=8000)
+        notify_minutes: int = Field(default=45, description="Chu kỳ gửi thông báo Telegram (phút, dùng nếu notify_seconds không set).")
+        notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
+        telegram_bot_token: Optional[str] = Field(default="8283186591:AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram (tùy chọn).")
+        telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo.")
+
+        # Tuỳ chọn MT5
+        mt5_login: Optional[int] = Field(default=None, description="Account login MT5.")
+        mt5_password: Optional[str] = Field(default=None, description="Password MT5.")
+        mt5_server: Optional[str] = Field(default=None, description="Broker server.")
+        mt5_terminal_path: Optional[str] = Field(default=None, description="Đường dẫn terminal64.exe nếu cần.")
 else:
     class Settings:
-        """Fallback đơn giản nếu thiếu pydantic_settings (CLI vẫn chạy)."""
+        """Fallback tối giản nếu thiếu pydantic_settings."""
 
         def __init__(
             self,
-            quote_symbol: str = "XAUUSD",
-            poll_interval_seconds: float = 5.0,
-            source_name: Optional[str] = None,
+            symbol: str = "XAUUSD",
+            parquet_dir: str = "data/parquet_ticks",
+            ohlcv_dir: str = "data/ohlcv",
+            retention_days: int = 90,
+            snapshot_days: int = 90,
+            poll_interval_seconds: float = 1.0,
+            batch_seconds: int = 5,
+            source_name: Optional[str] = "MetaTrader5",
+            resample_timeframes: Optional[List[str]] = None,
+            fractal_window: int = 2,
+            zigzag_depth: int = 12,
+            zigzag_deviation: float = 0.0015,
+            atr_period: int = 14,
+            atr_buffer_mult: float = 0.3,
+            atr_percentile: float = 0.3,
+            ema_fast: int = 50,
+            ema_slow: int = 200,
+            fib_retracements: Optional[List[float]] = None,
+            fib_extensions: Optional[List[float]] = None,
+            divergence_lookback: int = 80,
+            sweep_buffer_atr: float = 0.3,
+            touch_tolerance_ratio: float = 0.001,
+            web_host: str = "0.0.0.0",
+            web_port: int = 8000,
+            notify_minutes: int = 45,
+            notify_seconds: Optional[int] = 5,
+            telegram_bot_token: Optional[str] = None,
+            telegram_chat_id: Optional[str | int] = None,
             mt5_login: Optional[int] = None,
             mt5_password: Optional[str] = None,
             mt5_server: Optional[str] = None,
             mt5_terminal_path: Optional[str] = None,
         ) -> None:
-            self.quote_symbol = quote_symbol
+            self.symbol = symbol
+            self.parquet_dir = parquet_dir
+            self.ohlcv_dir = ohlcv_dir
+            self.retention_days = retention_days
+            self.snapshot_days = snapshot_days
             self.poll_interval_seconds = poll_interval_seconds
+            self.batch_seconds = batch_seconds
             self.source_name = source_name
+            self.resample_timeframes = resample_timeframes or list(DEFAULT_TIMEFRAMES)
+            self.fractal_window = fractal_window
+            self.zigzag_depth = zigzag_depth
+            self.zigzag_deviation = zigzag_deviation
+            self.atr_period = atr_period
+            self.atr_buffer_mult = atr_buffer_mult
+            self.atr_percentile = atr_percentile
+            self.ema_fast = ema_fast
+            self.ema_slow = ema_slow
+            self.fib_retracements = fib_retracements or [0.382, 0.5, 0.618, 0.786]
+            self.fib_extensions = fib_extensions or [1.272, 1.414, 1.618, 2.0]
+            self.divergence_lookback = divergence_lookback
+            self.sweep_buffer_atr = sweep_buffer_atr
+            self.touch_tolerance_ratio = touch_tolerance_ratio
+            self.web_host = web_host
+            self.web_port = web_port
+            self.notify_minutes = notify_minutes
+            self.notify_seconds = notify_seconds
+            self.telegram_bot_token = telegram_bot_token
+            self.telegram_chat_id = telegram_chat_id
             self.mt5_login = mt5_login
             self.mt5_password = mt5_password
             self.mt5_server = mt5_server
@@ -55,83 +140,3 @@ else:
 def get_settings() -> Settings:
     """Trả về instance settings đã cache."""
     return Settings()
-
-
-DEFAULT_DONCHIAN_PARAMS: Dict[str, Any] = {
-    # Phổ quát / CLI
-    "db_url": "postgresql+asyncpg://trader:admin@localhost:5432/mt5",
-    "start": "2025-12-01T00:00:00+00:00",
-    # Chiến lược Donchian/EMA
-    "symbol": "XAUUSD",
-    "timeframe": "1H",
-    "donchian_period": 20,
-    "ema_trend_period": 200,
-    "atr_period": 14,
-    "entry_buffer_points": 0.0,
-    "exit_on_opposite": True,
-    "breakeven_after_rr": None,
-    # Vốn & khối lượng
-    "capital": 100.0,
-    "risk_pct": 0.015,
-    "size_from_risk": True,
-    "contract_size": 100.0,
-    "pip_size": 0.1,
-    "min_volume": 0.01,
-    "volume_step": 0.01,
-    "max_positions": 1,
-    # Quản lý lệnh
-    "sl_atr": 2.0,
-    "tp_atr": 5.0,
-    "trail_trigger_atr": 2.0,
-    "trail_atr_mult": 2.2,
-    "breakeven_atr": 1.5,
-    "partial_close": True,
-    "partial_close_atr": 2.8,
-    # Lọc phiên / biến động
-    "trading_hours": ["00:00-23:59"],
-    "min_atr_multiplier": 0.8,
-    "max_atr_multiplier": 3.0,
-    "max_spread_points": 50,
-    "allowed_deviation_points": 30,
-    "slippage_points": 0.0,
-    "spread_samples": 10,
-    "spread_sample_delay_ms": 100,
-    # Risk control
-    "max_daily_loss": 0.06,
-    "cooldown_minutes": 60,
-    "max_loss_streak": 3,
-    "session_cooldown_minutes": 0,
-    # Hạ tầng / vận hành
-    "order_retry_times": 5,
-    "order_retry_delay_ms": 500,
-    "magic_number": 20251230,
-    "poll": 1.0,
-    "ensure_history_hours": 240,
-    "history_batch": 2000,
-    "history_max_days": 30,
-    # Logging
-    "log_level": "DEBUG",
-    "log_file": "logs/app.log",
-    "log_to_console": False,
-    "ignore_gaps": True,
-    "closed_sessions": ["23:00-02:00"],
-    "dry_run": False,
-    "live": False,
-}
-
-
-def pick(key: str, *candidates: Any, defaults: Dict[str, Any] = DEFAULT_DONCHIAN_PARAMS) -> Any:
-    """Chọn giá trị đầu tiên khác None, nếu không có thì lấy default theo key."""
-    for val in candidates:
-        if val is not None:
-            return val
-    return defaults.get(key)
-
-
-def apply_defaults(overrides: Dict[str, Any], defaults: Dict[str, Any] = DEFAULT_DONCHIAN_PARAMS) -> Dict[str, Any]:
-    """Trộn overrides lên default map, bỏ qua các giá trị None."""
-    merged = dict(defaults)
-    for key, val in overrides.items():
-        if val is not None:
-            merged[key] = val
-    return merged

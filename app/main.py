@@ -1,0 +1,1293 @@
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, Response
+from fastapi.encoders import jsonable_encoder
+
+from .analyzer import snapshot_from_store, liquidity_pools
+from .config import get_settings
+from .ingestion import bootstrap_data_and_ingest
+from .notifier import periodic_notify
+
+logger = logging.getLogger(__name__)
+
+
+def _setup_logging() -> None:
+    if logging.getLogger().handlers:
+        return
+    log_file = "logs/app.log"
+    try:
+        import os
+
+        os.makedirs(os.path.dirname(log_file), exist_ok=True)
+    except Exception:
+        pass
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[
+            logging.FileHandler(log_file, encoding="utf-8"),
+            logging.StreamHandler(),
+        ],
+    )
+
+
+_setup_logging()
+
+FAVICON_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
+  <defs>
+    <linearGradient id='g' x1='0%' y1='0%' x2='100%' y2='100%'>
+      <stop offset='0%' stop-color='#121b2e'/>
+      <stop offset='100%' stop-color='#2bd9a7'/>
+    </linearGradient>
+  </defs>
+  <rect width='64' height='64' rx='12' fill='url(#g)'/>
+  <path d='M18 42 L18 22 L28 22 L32 30 L36 22 L46 22 L46 42 L38 42 L38 30 L32 40 L26 30 L26 42 Z'
+        fill='#e8ecf7'/>
+</svg>"""
+
+app = FastAPI(title="Radar", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _to_dict(obj: Any) -> Any:
+    try:
+        return obj.model_dump()  # type: ignore[attr-defined]
+    except Exception:
+        return jsonable_encoder(obj)
+
+
+@app.get("/api/snapshot")
+async def api_snapshot() -> Any:
+    settings = get_settings()
+    import time
+
+    t0 = time.perf_counter()
+    try:
+        snap = snapshot_from_store(settings)
+    except Exception as exc:  # pragma: no cover - runtime guard
+        logger.exception("Snapshot error: %s", exc)
+        raise HTTPException(status_code=500, detail="Lỗi xử lý snapshot, xem log server.")
+    if snap is None:
+        raise HTTPException(status_code=404, detail="Không có dữ liệu tick")
+    elapsed = time.perf_counter() - t0
+    logger.info("api_snapshot success | elapsed=%.3fs", elapsed)
+    return _to_dict(snap)
+
+
+@app.get("/favicon.ico")
+async def favicon() -> Response:
+    return Response(content=FAVICON_SVG, media_type="image/svg+xml")
+
+
+@app.get("/api/liquidity-pools")
+async def api_liquidity_pools(tf: str = "45min") -> Any:
+    settings = get_settings()
+    try:
+        res = liquidity_pools(settings, timeframe=tf)
+    except Exception as exc:  # pragma: no cover
+        logger.exception("Pools error: %s", exc)
+        raise HTTPException(status_code=500, detail="Lỗi xử lý liquidity pools.")
+    return _to_dict(res)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index() -> HTMLResponse:
+    return HTMLResponse(content=HTML_PAGE)
+
+
+@app.on_event("startup")
+async def _startup_notify() -> None:
+    settings = get_settings()
+    if settings.telegram_bot_token and settings.telegram_chat_id:
+        import asyncio
+
+        asyncio.create_task(periodic_notify(settings))
+    # Tự động backfill nếu thiếu và chạy ingest-live
+    try:
+        asyncio.create_task(bootstrap_data_and_ingest(settings))
+    except Exception as exc:  # pragma: no cover
+        logger.warning("Không thể khởi động ingest/backfill tự động: %s", exc)
+
+
+HTML_PAGE = r"""<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Radar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #050a18;
+      --panel: #0c1429;
+      --muted: #8292b4;
+      --text: #e8ecf7;
+      --accent: #7ce7ac;
+      --accent-2: #ffb86c;
+      --danger: #ff7e67;
+      --border: #1d2742;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 18px;
+      background: radial-gradient(circle at 20% 20%, rgba(124,231,172,0.06), transparent 35%),
+                  radial-gradient(circle at 80% 10%, rgba(255,184,108,0.08), transparent 28%),
+                  var(--bg);
+      font-family: 'Space Grotesk', 'DM Sans', system-ui;
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .title { font-size: 20px; letter-spacing: 0.6px; font-weight: 700; }
+    .pill {
+      padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.04); color: var(--text);
+    }
+    .grid {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      align-items: stretch;
+      width: 100%;
+    }
+    .card {
+      background: linear-gradient(145deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 15px 45px rgba(0,0,0,0.35);
+      height: auto;
+      align-self: start;
+      width: 100%;
+    }
+    .card.chart { grid-area: chart; }
+    .card.zones { grid-area: side; }
+    .card.notes { grid-area: notes; }
+    .card.hint { grid-area: hint; }
+    .card.plan { grid-area: plan; }
+    .card.poolchart { grid-area: poolchart; }
+    .toolbar { display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap; }
+    .tf-switch button {
+      background: rgba(255,255,255,0.04);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .tf-switch button.active {
+      background: linear-gradient(120deg, rgba(124,231,172,0.2), rgba(124,231,172,0.05));
+      border-color: rgba(124,231,172,0.6);
+      color: #dffff1;
+    }
+    #chart { height: 1280px; }
+    .section-title { margin: 4px 0 10px 0; font-size: 14px; color: var(--muted); letter-spacing: 0.5px; }
+    ol, ul { margin: 0; padding-left: 16px; }
+    li { margin-bottom: 6px; color: var(--text); }
+    .zone-buy { color: var(--accent); }
+    .zone-sell { color: var(--danger); }
+    .badge-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .stat { display:flex; align-items:center; gap:6px; font-size:12px; color: var(--muted); }
+    .stat strong { color: var(--text); }
+    .list-panel { max-height: 220px; overflow-y: auto; padding-right:6px; }
+    #fibList { display:flex; flex-direction:column; gap:10px; margin-top:6px; }
+    #fibList li, #weeklyFibList li { padding:8px 10px; border-radius:10px; background: rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.04); }
+    .alert {
+      background: rgba(255,184,108,0.08);
+      border: 1px solid rgba(255,184,108,0.5);
+      color: #ffd9a0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-weight: 600;
+      margin-top: 8px;
+    }
+    .table {
+      width: 100%;
+      border-collapse: collapse;
+      color: var(--text);
+      font-size: 12px;
+    }
+    .table th, .table td {
+      padding: 6px 8px;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+      text-align: left;
+      white-space: nowrap;
+    }
+    .muted { color: var(--muted); }
+    @media (max-width: 1100px) {
+      #chart { height: 400px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">Radar Vùng Thanh Khoản / Vùng giá / Fibonacci / Quét / Phân kỳ</div>
+    <div class="badge-row">
+      <span class="pill" id="biasBadge">Xu hướng ưu tiên: -</span>
+      <span class="pill" id="trendBadge">H4/H1: -</span>
+      <span class="pill" id="priceBadge">Giá hiện tại: -</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card chart" style="position:relative;">
+      <div class="toolbar">
+        <div style="font-weight:700; color: var(--muted);">Khung thời gian</div>
+        <div class="tf-switch" id="tfSwitch"></div>
+        <div style="display:flex; align-items:center; gap:6px; margin-left:auto; flex-wrap:wrap;">
+          <label for="candleLimit" style="color: var(--muted); font-size:12px;">Số nến hiển thị:</label>
+          <input id="candleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:90px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
+          <button id="applyLimit" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid var(--border); background:rgba(124,231,172,0.18); color:var(--text); font-weight:600; cursor:pointer;">Áp dụng</button>
+        </div>
+      </div>
+      <div id="chart"></div>
+      <div id="errorBox" style="margin-top:10px; color:#ff7e67; font-weight:600; display:none;"></div>
+    </div>
+    <div class="card zones">
+      <div class="section-title" style="margin-bottom:6px;">Vùng giá (từ thấp lên cao)</div>
+      <div class="list-panel" style="margin-bottom:8px;">
+        <ol id="zoneList"></ol>
+      </div>
+      <div class="section-title" style="margin-top:4px; margin-bottom:6px;">Mức Fibonacci</div>
+      <div style="margin-bottom:8px; padding-right:0;">
+        <ul id="fibList" style="list-style:none; padding-left:0;"></ul>
+      </div>
+      <div class="section-title" style="margin-top:4px; margin-bottom:6px;">Mức Fibonacci tuần</div>
+      <div style="margin-bottom:8px; padding-right:0;">
+        <ul id="weeklyFibList" style="list-style:none; padding-left:0;"></ul>
+      </div>
+      <div class="section-title" style="margin-top:4px; margin-bottom:6px;">Ngưỡng cứng gần giá</div>
+      <div style="margin-bottom:8px; padding-right:0;">
+        <ul id="strongLevelList" style="list-style:none; padding-left:0;"></ul>
+      </div>
+      <div id="sweepNote" class="alert" style="display:none; margin-top:4px;"></div>
+    </div>
+    <div class="card notes">
+      <div class="section-title">Ghi chú & phân kỳ</div>
+      <div style="padding-right:0;">
+        <ul id="annoList" style="list-style:none; padding-left:0;"></ul>
+      </div>
+    </div>
+    <div class="card hint">
+      <div class="section-title">Gợi ý quan sát phản ứng giá tại vùng</div>
+      <div style="padding-right:0;">
+        <ul style="list-style:none; padding-left:0; color: var(--text); line-height:1.5;" id="reactionList"></ul>
+      </div>
+    </div>
+    <div class="card plan">
+      <div class="section-title">Alert theo zone map tuần</div>
+      <div style="padding-right:0;">
+        <ul id="planAlertList" style="list-style:none; padding-left:0;"></ul>
+        <div class="section-title" style="margin-top:8px;">Key map tuần</div>
+        <ul id="planKeyList" style="list-style:none; padding-left:0;"></ul>
+      </div>
+    </div>
+    <div class="card poolchart">
+      <div class="section-title" style="margin-bottom:8px;">Biểu đồ 2</div>
+      <div class="toolbar" style="margin-bottom:8px; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div id="poolChartTfSwitch" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <label for="poolCandleLimit" style="color: var(--muted); font-size:12px;">Số nến hiển thị:</label>
+          <input id="poolCandleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:90px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
+          <button id="applyPoolLimit" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid var(--border); background:rgba(124,231,172,0.18); color:var(--text); font-weight:600; cursor:pointer;">Áp dụng</button>
+        </div>
+      </div>
+      <div id="poolChart" style="height:760px;"></div>
+      <div id="poolTrendLegend" class="muted" style="margin-top:8px; font-size:12px; display:flex; gap:10px; flex-wrap:wrap;"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <div class="section-title" style="margin-bottom:8px;">Dashboard Pool thanh khoản & dòng tiền</div>
+    <div class="toolbar" id="poolTfSwitch" style="margin-bottom:8px;"></div>
+    <div class="muted" id="poolState" style="margin-bottom:8px;"></div>
+    <div style="overflow-x:auto;">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Loại</th><th>Range</th><th>Bias</th><th>Khoảng cách</th><th>%ATR</th><th>Hit</th><th>Trạng thái</th>
+          </tr>
+        </thead>
+        <tbody id="poolBody"></tbody>
+      </table>
+    </div>
+    <div class="muted" id="poolError" style="color:#ff7e67; margin-top:6px;"></div>
+  </div>
+
+  <script>
+    const palette = { buy:'#7ce7ac', sell:'#ff7e67', neutral:'#4da3ff' };
+    let chart, candleSeries;
+    let priceLines = [];
+    let fibLines = [];
+    let markers = [];
+    let strongLines = [];
+    let poolLines = [];
+    let snapshot = null;
+    let activeTf = null;
+    const DEFAULT_CANDLE_LIMIT = 100;
+    let candleLimit = DEFAULT_CANDLE_LIMIT; // null = dùng toàn bộ số nến sẵn có của TF
+    const MAX_CANDLE_LIMIT = 1000000;
+    let userRangeMain = null;
+    let userAdjustedMain = false;
+    let suppressRangeEventMain = false;
+    const showFib = true; // luôn hiển thị Fib
+    const showOB = true;  // luôn hiển thị Order Block
+    let poolTf = null;
+    let lastCandleTime = 0;
+    let poolChart, poolCandle;
+    let poolTrendSeries = {};
+    let latestPools = [];
+    let userRangePool = null;
+    let userAdjustedPool = false;
+    let suppressRangeEventPool = false;
+    function syncCandleInputs(val) {
+      const ids = ['candleLimit', 'poolCandleLimit'];
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = val === null ? '' : String(val);
+      });
+    }
+
+    function enableWheelOnlyOnPriceScale(chartInstance, el) {
+      // Không chặn wheel để trang vẫn cuộn; zoom chỉ bật khi kéo trục giá (axisPressedMouseMove)
+      if (!chartInstance || !el) return;
+      el.addEventListener('wheel', () => {}, { passive: true });
+    }
+
+    function initChart() {
+      const chartEl = document.getElementById('chart');
+      chart = LightweightCharts.createChart(chartEl, {
+        layout:{ background:{ color:'transparent' }, textColor:'#dfe7ff', fontFamily:'Space Grotesk' },
+        grid:{ vertLines:{ color:'rgba(255,255,255,0.04)' }, horzLines:{ color:'rgba(255,255,255,0.04)' } },
+        rightPriceScale:{ borderColor:'rgba(255,255,255,0.08)', scaleMargins:{ top:0.2, bottom:0.15 } },
+        timeScale:{ borderColor:'rgba(255,255,255,0.08)', timeVisible:true, secondsVisible:false, barSpacing: 14, rightOffset: 8 },
+        crosshair:{ mode: LightweightCharts.CrosshairMode.Normal },
+        // Lăn chuột chỉ zoom trục giá (đã được filter ở listener), giữ chuột kéo để pan theo trục thời gian
+        handleScroll: { mouseWheel: false, pressedMouseMove: true },
+        // Tắt zoom bằng cuộn; cho phép kéo trục giá/time để co giãn
+        handleScale: { mouseWheel: false, pinch: false, axisPressedMouseMove: { price: true, time: true } },
+      });
+      candleSeries = chart.addCandlestickSeries({
+        upColor: palette.buy, downColor: palette.sell,
+        borderUpColor: palette.buy, borderDownColor: palette.sell,
+        wickUpColor: palette.buy, wickDownColor: palette.sell,
+      });
+      chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (suppressRangeEventMain) return;
+        userRangeMain = range;
+        userAdjustedMain = true;
+      });
+      enableWheelOnlyOnPriceScale(chart, chartEl);
+    }
+
+    function setCandles(candles) {
+      if (!candles || !candles.length) return;
+      const effLimit = Number.isFinite(candleLimit)
+        ? Math.max(10, Math.min(candles.length, candleLimit))
+        : candles.length;
+      const data = candles.slice(-effLimit).map(c => ({
+        time: Math.floor(new Date(c.datetime).getTime()/1000),
+        open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close)
+      }));
+      suppressRangeEventMain = true;
+      candleSeries.setData(data);
+      suppressRangeEventMain = false;
+      lastCandleTime = data.length ? data[data.length - 1].time : 0;
+      chart.timeScale().applyOptions({ barSpacing: 14, rightOffset: 8 });
+      if (userAdjustedMain && userRangeMain) {
+        chart.timeScale().setVisibleLogicalRange(userRangeMain);
+      } else {
+        chart.timeScale().fitContent();
+      }
+    }
+
+    function clearPriceLines() {
+      priceLines.forEach(l => candleSeries.removePriceLine(l));
+      priceLines = [];
+    }
+    function clearFibLines() {
+      fibLines.forEach(l => candleSeries.removePriceLine(l));
+      fibLines = [];
+    }
+    function clearStrongLines() {
+      strongLines.forEach(l => candleSeries.removePriceLine(l));
+      strongLines = [];
+    }
+    function clearPoolLines() {
+      poolLines.forEach(l => poolCandle && poolCandle.removePriceLine(l));
+      poolLines = [];
+    }
+    function clearPoolTrendlines() {
+      if (!poolChart) return;
+      Object.values(poolTrendSeries || {}).forEach(series => {
+        try {
+          poolChart.removeSeries(series);
+        } catch (e) {
+          console.warn('Không thể gỡ trendline:', e);
+        }
+      });
+      poolTrendSeries = {};
+    }
+
+    function computeTrendline(candles, opts = {}) {
+      if (!Array.isArray(candles) || candles.length < 2) return null;
+      const selector = typeof opts.valueSelector === 'function'
+        ? opts.valueSelector
+        : (c) => Number(c.close);
+      const points = candles
+        .map(c => ({
+          t: Math.floor(new Date(c.datetime).getTime() / 1000),
+          y: selector(c),
+        }))
+        .filter(p => Number.isFinite(p.t) && Number.isFinite(p.y));
+      if (points.length < 2) return null;
+      const n = points.length;
+      const meanX = points.reduce((s, p) => s + p.t, 0) / n;
+      const meanY = points.reduce((s, p) => s + p.y, 0) / n;
+      let denom = 0;
+      let num = 0;
+      points.forEach(p => {
+        const dx = p.t - meanX;
+        num += dx * (p.y - meanY);
+        denom += dx * dx;
+      });
+      if (denom === 0) return null;
+      const slope = num / denom;
+      const intercept = meanY - slope * meanX;
+      const startX = points[0].t;
+      const endX = points[points.length - 1].t;
+      const startVal = intercept + slope * startX;
+      const endVal = intercept + slope * endX;
+      const line = [
+        { time: startX, value: startVal },
+        { time: endX, value: endVal },
+      ];
+      return {
+        line,
+        anchors: [
+          { time: startX, value: startVal },
+          { time: endX, value: endVal },
+        ],
+      };
+    }
+
+    function computeConservativeTrendline(candles, side) {
+      // side: 'high' -> đường kháng cự; 'low' -> đường hỗ trợ
+      const base = computeTrendline(candles, {
+        valueSelector: side === 'high' ? (c) => Number(c.high) : (c) => Number(c.low),
+      });
+      if (!base || !base.line || base.line.length < 2) return base;
+      const points = (candles || []).map(c => ({
+        x: Math.floor(new Date(c.datetime).getTime() / 1000),
+        y: side === 'high' ? Number(c.high) : Number(c.low),
+      }));
+      if (points.length < 2) return base;
+      const x1 = base.line[0].time;
+      const x2 = base.line[base.line.length - 1].time;
+      const y1 = base.line[0].value;
+      const y2 = base.line[base.line.length - 1].value;
+      const slope = (y2 - y1) / Math.max(x2 - x1, 1e-9);
+      const intercept = y1 - slope * x1;
+      if (side === 'high') {
+        const maxResidual = Math.max(...points.map(p => p.y - (slope * p.x + intercept)), 0);
+        if (maxResidual > 0) {
+          base.line = base.line.map(pt => ({ ...pt, value: pt.value + maxResidual }));
+          base.anchors = base.anchors.map(pt => ({ ...pt, value: pt.value + maxResidual }));
+        }
+      } else if (side === 'low') {
+        const minResidual = Math.min(...points.map(p => p.y - (slope * p.x + intercept)), 0);
+        if (minResidual < 0) {
+          base.line = base.line.map(pt => ({ ...pt, value: pt.value + minResidual }));
+          base.anchors = base.anchors.map(pt => ({ ...pt, value: pt.value + minResidual }));
+        }
+      }
+      return base;
+    }
+
+    function renderPoolTrendLegend(items, selectedTf) {
+      const el = document.getElementById('poolTrendLegend');
+      if (!el) return;
+      el.innerHTML = '';
+      el.style.color = 'var(--muted)';
+      if (!items || !items.length) {
+        const tfTxt = selectedTf ? ` (${selectedTf})` : '';
+        el.textContent = `Trendline${tfTxt}: chưa đủ dữ liệu hoặc khung không hỗ trợ.`;
+        return;
+      }
+      const title = document.createElement('span');
+      title.textContent = `Trendline theo TF${selectedTf ? ` ${selectedTf}` : ''}:`;
+      el.appendChild(title);
+      items.forEach(({ label, color }) => {
+        const span = document.createElement('span');
+        span.style.display = 'inline-flex';
+        span.style.alignItems = 'center';
+        span.style.gap = '6px';
+        span.style.fontSize = '12px';
+        span.style.color = 'var(--muted)';
+        const swatch = document.createElement('span');
+        swatch.style.width = '12px';
+        swatch.style.height = '3px';
+        swatch.style.borderRadius = '6px';
+        swatch.style.background = color;
+        const txt = document.createElement('span');
+        txt.textContent = label.toUpperCase();
+        span.appendChild(swatch);
+        span.appendChild(txt);
+        el.appendChild(span);
+      });
+    }
+
+    function renderPoolTrendlines(selectedTf, candlesOverride) {
+      renderPoolTrendLegend([], selectedTf);
+      clearPoolTrendlines();
+      const tfSel = selectedTf || poolTf;
+      if (!poolChart || !snapshot || !snapshot.timeframes || !tfSel) return;
+      const trendMap = {
+        '1w': { color: '#22d3ee', aliases: ['1w', 'W'] },
+        '1d': { color: '#f97316', aliases: ['1d', '1day', '1D', 'D'] },
+        '4h': { color: '#38bdf8', aliases: ['4h'] },
+        '1h': { color: '#84cc16', aliases: ['1h'] },
+        '45min': { color: '#c084fc', aliases: ['45min'] },
+        '20min': { color: '#eab308', aliases: ['20min'] },
+        '9min': { color: '#14b8a6', aliases: ['9min'] },
+      };
+      const keys = Object.keys(snapshot.timeframes || {});
+      const legendItems = [];
+      const addLineSeries = (key, color, res, labelTxt, markerLabel) => {
+        if (!res || !res.line) return;
+        const series = poolChart.addLineSeries({
+          color,
+          lineWidth: 3,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          crosshairMarkerVisible: false,
+          lineStyle: LightweightCharts.LineStyle.Solid,
+        });
+        series.setData(res.line);
+        const startAnchor = res.anchors && res.anchors[0];
+        const endAnchor = res.anchors && res.anchors[res.anchors.length - 1];
+        const markerData = [];
+        if (startAnchor) {
+          markerData.push({
+            time: startAnchor.time,
+            position: 'belowBar',
+            color,
+            shape: 'circle',
+            text: `${markerLabel} START`,
+          });
+        }
+        if (endAnchor) {
+          markerData.push({
+            time: endAnchor.time,
+            position: 'aboveBar',
+            color,
+            shape: 'circle',
+            text: `${markerLabel} END`,
+          });
+        }
+        if (markerData.length) {
+          series.setMarkers(markerData);
+        }
+        poolTrendSeries[key] = series;
+        legendItems.push({ label: labelTxt, color });
+      };
+      const entry = Object.entries(trendMap).find(([, info]) => (info.aliases || []).includes(tfSel));
+      if (!entry) {
+        renderPoolTrendLegend([], tfSel);
+        return;
+      }
+      const [label, info] = entry;
+      const dataKey = (info.aliases || []).find(a => keys.includes(a));
+      if (!dataKey) {
+        renderPoolTrendLegend([], tfSel);
+        return;
+      }
+      const allCandles = Array.isArray(candlesOverride) ? candlesOverride : snapshot.timeframes[dataKey];
+      if (!Array.isArray(allCandles) || !allCandles.length) {
+        renderPoolTrendLegend([], tfSel);
+        return;
+      }
+      const effLimit = Number.isFinite(candleLimit)
+        ? Math.max(10, Math.min(allCandles.length, candleLimit))
+        : allCandles.length;
+      const candlesTf = allCandles.slice(-effLimit);
+      addLineSeries(label, info.color, computeTrendline(candlesTf), label, label.toUpperCase());
+      // Conservative TL: dùng high (downtrend) và low (uptrend)
+      addLineSeries(
+        `${label}-ctl-high`,
+        '#fb7185',
+        computeConservativeTrendline(candlesTf, 'high'),
+        `${label} CTL High`,
+        `${label.toUpperCase()} CTL-H`
+      );
+      addLineSeries(
+        `${label}-ctl-low`,
+        '#22c55e',
+        computeConservativeTrendline(candlesTf, 'low'),
+        `${label} CTL Low`,
+        `${label.toUpperCase()} CTL-L`
+      );
+      renderPoolTrendLegend(legendItems, tfSel);
+    }
+
+    function tfToSeconds(tf) {
+      const map = {
+        '9min': 540,
+        '20min': 1200,
+        '45min': 2700,
+        '1h': 3600,
+        '4h': 14400,
+        '6h': 21600,
+        '1d': 86400,
+        '1day': 86400,
+        '1D': 86400,
+        'D': 86400,
+        '1w': 604800,
+        'W': 604800,
+        '1M': 2592000,
+        '1month': 2592000,
+      };
+      return map[tf] || 3600;
+    }
+
+    function renderMarkers(reversals, breakouts, tf) {
+      if (!candleSeries) return;
+      let mapped = [];
+      // không offset để marker bám đúng nến
+      let belowOffset = 0;
+      let aboveOffset = 0;
+      if (Array.isArray(reversals)) {
+        mapped = mapped.concat(
+          reversals.slice(0, 2).map(r => ({
+            time: Math.floor(new Date(r.time).getTime()/1000),
+            position: r.direction === 'buy' ? 'belowBar' : 'aboveBar',
+            color: r.direction === 'buy' ? palette.buy : palette.sell,
+            shape: r.direction === 'buy' ? 'arrowUp' : 'arrowDown',
+            text: `Đảo chiều ${r.direction === 'buy' ? 'tăng' : 'giảm'}: ${r.pattern}`,
+            offsetY: 0,
+          }))
+        );
+      }
+      if (Array.isArray(breakouts)) {
+        const tfSec = tfToSeconds(tf || activeTf || '45min');
+        const cutoff = lastCandleTime ? lastCandleTime - tfSec : null;
+        mapped = mapped.concat(
+          breakouts
+            .map(b => {
+              const t = Math.floor(new Date(b.time).getTime()/1000);
+              return { ...b, _ts: t };
+            })
+            .filter(b => cutoff === null || b._ts >= cutoff)
+            .slice(0, 2)
+            .map(b => ({
+              time: b._ts,
+              position: b.direction === 'up' ? 'belowBar' : 'aboveBar',
+              color: '#ffd166',
+              shape: 'circle',
+              text: `Break ${b.direction === 'up' ? 'lên' : 'xuống'} (OB ${b.zone_bias === 'sell' ? 'bán' : b.zone_bias === 'buy' ? 'mua' : ''}${b.zone_label ? ': ' + b.zone_label : ''})`,
+              offsetY: 0,
+            }))
+        );
+      }
+      markers = mapped;
+      candleSeries.setMarkers(markers);
+    }
+
+    function renderZones(zones) {
+      clearPriceLines();
+      if (!zones) return;
+      const sorted = [...zones].sort((a,b) => a.lower - b.lower);
+      const listEl = document.getElementById('zoneList');
+      listEl.innerHTML = '';
+      const kindColor = {
+        accumulation: '#7ce7ac',
+        distribution: '#ffb86c',
+        sweep: '#ffd166',
+        pivot: '#4da3ff',
+        fib: '#80ffdb',
+        orderblock: '#9c6ff7',
+        impulse: '#ff6b6b',
+      };
+      sorted.forEach(z => {
+        // Toggle ẩn/hiện Fib và Orderblock
+        if (!showFib && z.kind === 'fib') return;
+        if (!showOB && z.kind === 'orderblock') return;
+        const color = kindColor[z.kind] || palette[z.bias] || palette.neutral;
+        priceLines.push(candleSeries.createPriceLine({
+          price: z.lower, color, lineStyle: LightweightCharts.LineStyle.Dotted, lineWidth:1, title: `${z.label||z.kind} - đáy`
+        }));
+        priceLines.push(candleSeries.createPriceLine({
+          price: z.upper, color, lineStyle: LightweightCharts.LineStyle.Solid, lineWidth:2, title: `${z.label||z.kind} - đỉnh`
+        }));
+        const li = document.createElement('li');
+        li.className = z.bias === 'buy' ? 'zone-buy' : z.bias === 'sell' ? 'zone-sell' : '';
+        const biasText = z.bias === 'buy' ? 'mua' : z.bias === 'sell' ? 'bán' : 'trung lập';
+        li.textContent = `${z.lower.toFixed(2)}–${z.upper.toFixed(2)} ${z.label || z.kind} [${z.kind}] (${biasText})`;
+        listEl.appendChild(li);
+      });
+    }
+
+    function renderFibs(fibs, weeklyFibs) {
+      clearFibLines();
+      clearStrongLines();
+      const ul = document.getElementById('fibList');
+      const ulWeek = document.getElementById('weeklyFibList');
+      if (ul) ul.innerHTML = '';
+      if (ulWeek) ulWeek.innerHTML = '';
+      if (!fibs && !weeklyFibs) return;
+      const describe = (kind, price) => {
+        if (kind === 'Hồi quy') return `Nếu đang MUA: chờ hồi về ${price} để gom; nếu đang BÁN: chờ hồi lên ${price} để bán.`;
+        return `Mục tiêu chốt lời/mở rộng sóng quanh ${price}.`;
+      };
+      const addLines = (list, color, targetUl, width=1, withLine=true) => {
+        if (!list || !targetUl) return;
+        list.forEach(f => {
+          if (withLine) {
+            fibLines.push(candleSeries.createPriceLine({
+              price: f.price, color, lineStyle: LightweightCharts.LineStyle.Dashed, lineWidth:width
+            }));
+          }
+          const li = document.createElement('li');
+          const ptxt = Number(f.price).toFixed(2);
+          const reason = f.reason || describe(f.kind, ptxt);
+          li.textContent = `${f.label}: ${ptxt} (${f.kind}) – ${reason}`;
+          targetUl.appendChild(li);
+        });
+      };
+      addLines(fibs || [], 'rgba(77,163,255,0.7)', ul); // xanh thường
+      // Weekly: chỉ hiện trong danh sách, không vẽ line trên chart để tránh rối
+      addLines(weeklyFibs || [], 'rgba(255,184,108,0.9)', ulWeek, 1, false);
+    }
+
+    function renderStrongLevels(strongLevels) {
+      clearStrongLines();
+      const listEl = document.getElementById('strongLevelList');
+      if (listEl) listEl.innerHTML = '';
+      if (!Array.isArray(strongLevels)) return;
+      strongLevels.forEach(s => {
+        const isSupport = s.direction === 'support';
+        const color = isSupport ? '#22c55e' : '#ff2d55';
+        strongLines.push(candleSeries.createPriceLine({
+          price: Number(s.price),
+          color,
+          lineWidth: 3,
+          lineStyle: LightweightCharts.LineStyle.Dashed,
+          title: `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${(Number(s.price)||0).toFixed(2)}`
+        }));
+        if (listEl) {
+          const li = document.createElement('li');
+          li.style.color = color;
+          li.style.padding = '6px 8px';
+          li.style.border = `1px solid ${color}`;
+          li.style.borderRadius = '8px';
+          li.style.background = isSupport ? 'rgba(34,197,94,0.12)' : 'rgba(255,45,85,0.12)';
+          li.textContent = `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${(Number(s.price)||0).toFixed(2)} (${s.label||s.kind||''})`;
+          listEl.appendChild(li);
+        }
+      });
+    }
+
+    function renderAnnotations(annos) {
+      const ul = document.getElementById('annoList');
+      ul.innerHTML = '';
+      if (!annos) return;
+      annos.forEach(txt => {
+        const li = document.createElement('li');
+        li.textContent = txt;
+        ul.appendChild(li);
+      });
+    }
+
+    function renderReactions(flags) {
+      const ul = document.getElementById('reactionList');
+      if (!ul) return;
+      ul.innerHTML = '';
+      const f = flags || {};
+      // Ưu tiên hiển thị vùng theo plan tuần (key map) gần giá nhất
+      let biasTxt = null;
+      if (snapshot && Array.isArray(snapshot.plan_keys) && snapshot.plan_keys.length && snapshot.last_price) {
+        const price = Number(snapshot.last_price);
+        const nearest = [...snapshot.plan_keys]
+          .map(k => ({ ...k, dist: Math.abs(price - Number(k.level ?? k.price ?? 0)) }))
+          .sort((a,b)=>a.dist-b.dist)[0];
+        if (nearest) {
+          const li = document.createElement('li');
+          biasTxt = nearest.kind === 'buy' ? 'mua' : nearest.kind === 'sell' ? 'bán' : 'trung lập';
+          li.textContent = `Quan sát plan tuần: ${Number(nearest.level ?? nearest.price).toFixed(2)} (${nearest.note || ''} | bias ${biasTxt})`;
+          li.style.color = '#7ce7ac';
+          ul.appendChild(li);
+        }
+      } else if (snapshot && snapshot.reaction_zone) {
+        const rz = snapshot.reaction_zone;
+        const li = document.createElement('li');
+        biasTxt = rz.bias === 'buy' ? 'mua' : rz.bias === 'sell' ? 'bán' : 'trung lập';
+        const scoreParts = [];
+        if (rz.score_total !== undefined && rz.score_total !== null) scoreParts.push(`Điểm: ${Number(rz.score_total).toFixed(1)}`);
+        if (rz.score_buy !== undefined && rz.score_buy !== null && rz.bias === 'buy') scoreParts.push(`(mua ${Number(rz.score_buy).toFixed(1)})`);
+        if (rz.score_sell !== undefined && rz.score_sell !== null && rz.bias === 'sell') scoreParts.push(`(bán ${Number(rz.score_sell).toFixed(1)})`);
+        if (rz.readiness_pct !== undefined && rz.readiness_pct !== null) {
+          scoreParts.push(`Ready: ${Number(rz.readiness_pct).toFixed(1)}%${rz.entry_ready ? ' ✅' : ''}`);
+        }
+        const scoreTxt = scoreParts.length ? ' • ' + scoreParts.join(' ') : '';
+        li.textContent = `Quan sát vùng: ${Number(rz.lower).toFixed(2)}–${Number(rz.upper).toFixed(2)} (${rz.label || rz.bias} | bias ${biasTxt})${scoreTxt}`;
+        li.style.color = '#7ce7ac';
+        ul.appendChild(li);
+      }
+      const items = [
+        { key:'wick_touch', label:'Nến râu dài: giá thử phá vùng nhưng bị từ chối (pinbar/hammer/shooting star)' },
+        { key:'structure_flip', label:'Đổi cấu trúc khung nhỏ sau khi chạm vùng' },
+        { key:'sweep_reject', label:'Quét xuyên nhưng đóng trong vùng' },
+        { key:'range_contraction', label:'Đà suy yếu / biên độ co lại trong vùng' },
+        { key:'compression', label:'Độ nén thấp, dễ nhảy mạnh (VAR)' },
+        { key:'volume_fade', label:'Volume hạ nhiệt sau spike' },
+        { key:'structure_break', label:'Phá đáy/đỉnh vi mô nhịp trước' },
+        { key:'volume_spike', label:'Spike khối lượng/tick rồi lùi lại' },
+        { key:'volume_reject', label:'Quét VAH/VAL rồi đóng trong value area' },
+        { key:'trend_align', label:'Bias vùng trùng hướng EMA' },
+        { key:'trend_counter', label:'Bias vùng ngược EMA' },
+        { key:'failed_break', label:'Đóng cửa vượt vùng 1–2 nến (phản ứng thất bại)' },
+        { key:'reversal_signal', label:'Nến đảo chiều/engulfing gần mép vùng' },
+        { key:'bos_volume', label:'Break cấu trúc khung nhỏ kèm volume cao' },
+        { key:'time_in_zone', label:'Giá nằm trong vùng lâu (>=4/10 bar)' },
+        { key:'confluence', label:'Trùng Fib/Order Block' },
+      ];
+      // Retest: hiển thị trạng thái riêng
+      const liRetest = document.createElement('li');
+      if (f.retest_success) {
+        liRetest.textContent = '✅ Retest mép vùng thành công';
+      } else if (f.retest_fail) {
+        liRetest.textContent = '✅ Retest mép vùng thất bại';
+      } else {
+        liRetest.textContent = '❌ Chưa có retest mép vùng';
+      }
+      ul.appendChild(liRetest);
+      items.forEach(it => {
+        const li = document.createElement('li');
+        const ok = !!f[it.key];
+        const biasHint = biasTxt ? ` (nghiêng ${biasTxt})` : '';
+        li.textContent = `${ok ? '✅' : '❌'} ${it.label}${biasHint}`;
+        ul.appendChild(li);
+      });
+    }
+
+    function renderPlanAlerts(alerts) {
+      const ul = document.getElementById('planAlertList');
+      if (!ul) return;
+      ul.innerHTML = '';
+      if (!alerts || !alerts.length) {
+        const li = document.createElement('li');
+        li.textContent = 'Không có cảnh báo theo plan.';
+        li.style.color = '#8292b4';
+        ul.appendChild(li);
+        return;
+      }
+      alerts.slice(0, 12).forEach(txt => {
+        const li = document.createElement('li');
+        li.textContent = txt;
+        ul.appendChild(li);
+      });
+    }
+
+    function renderPlanKeys(keys) {
+      const ul = document.getElementById('planKeyList');
+      if (!ul) return;
+      ul.innerHTML = '';
+      if (!keys || !keys.length) {
+        const li = document.createElement('li');
+        li.textContent = 'Chưa có key map tuần.';
+        li.style.color = '#8292b4';
+        ul.appendChild(li);
+        return;
+      }
+      keys.forEach(k => {
+        const li = document.createElement('li');
+        const kind = k.kind === 'buy' ? 'BUY' : k.kind === 'sell' ? 'SELL' : 'PLAN';
+        li.textContent = `[${kind}] ${k.level ?? k.price ?? '-'}: ${k.note || ''}`;
+        ul.appendChild(li);
+      });
+    }
+
+    function updateBadges(snap) {
+      document.getElementById('biasBadge').textContent = `Xu hướng ưu tiên: ${snap.bias}`;
+      document.getElementById('trendBadge').textContent = `H4/H1: ${snap.trend_h4} / ${snap.trend_h1}`;
+      const price = snap.last_price ? Number(snap.last_price).toFixed(2) : '-';
+      document.getElementById('priceBadge').textContent = `Giá hiện tại: ${price}`;
+      const sweepEl = document.getElementById('sweepNote');
+      if (snap.sweep_note && snap.sweep_note.note) {
+        sweepEl.style.display = 'block';
+        sweepEl.textContent = snap.sweep_note.note;
+      } else {
+        sweepEl.style.display = 'none';
+      }
+    }
+
+    function buildTfSwitch(timeframes) {
+      const tfSwitch = document.getElementById('tfSwitch');
+      tfSwitch.innerHTML = '';
+      const order = ['9min','20min','45min','1h','4h','6h','1d','1day','1D','D','1w','W','1M'];
+      const tfIdx = (tf) => {
+        const i = order.indexOf(tf);
+        return i >= 0 ? i : order.length;
+      };
+      const tfs = Object.keys(timeframes || {}).sort((a,b) => tfIdx(a) - tfIdx(b));
+      if (tfs.length === 0) {
+        tfSwitch.innerHTML = '<span style="color:#ff7e67;font-weight:600;">Không có dữ liệu timeframes</span>';
+        candleSeries.setData([]);
+        candleSeries.setMarkers([]);
+        return;
+      }
+      const selectedTf = (activeTf && tfs.includes(activeTf))
+        ? activeTf
+        : (timeframes['9min'] ? '9min' : tfs[0]);
+      const candleInput = document.getElementById('candleLimit');
+      tfs.forEach(tf => {
+        const btn = document.createElement('button');
+        btn.textContent = tf;
+        btn.dataset.tf = tf;
+        btn.onclick = () => {
+          activeTf = tf;
+          document.querySelectorAll('#tfSwitch button').forEach(b => b.classList.toggle('active', b.dataset.tf === tf));
+          const total = (timeframes[tf] || []).length;
+          if (!Number.isFinite(candleLimit) || candleLimit > total) {
+            candleLimit = total;
+            syncCandleInputs(candleLimit);
+          }
+          setCandles(timeframes[tf]);
+          const zones = snapshot?.zones_by_tf?.[tf] || snapshot?.zones;
+          const fibs = snapshot?.fib_levels_by_tf?.[tf] || snapshot?.fib_levels;
+          const strong = snapshot?.strong_levels_by_tf?.[tf] || snapshot?.strong_levels;
+          renderZones(zones);
+          renderFibs(fibs, snapshot?.weekly_fib_levels);
+          renderStrongLevels(strong);
+          const ann = snapshot?.annotations_by_tf?.[tf] || snapshot?.annotations;
+          renderAnnotations(ann);
+          renderReactions(snapshot?.reaction_flags);
+          const revs = snapshot?.last_reversals_by_tf?.[tf] || snapshot?.last_reversals || [];
+          const br = snapshot?.breakouts_by_tf?.[tf] || snapshot?.breakouts || [];
+          renderMarkers(revs, br, tf);
+        };
+        tfSwitch.appendChild(btn);
+      });
+      activeTf = selectedTf;
+      const btnDefault = [...tfSwitch.querySelectorAll('button')].find(b => b.dataset.tf === selectedTf);
+      if (btnDefault) btnDefault.classList.add('active');
+      const totalDefault = (timeframes[selectedTf] || []).length;
+      if (!Number.isFinite(candleLimit) || candleLimit > totalDefault) {
+        candleLimit = totalDefault;
+        syncCandleInputs(candleLimit);
+      }
+      setCandles(timeframes[selectedTf]);
+      const zonesInit = snapshot?.zones_by_tf?.[selectedTf] || snapshot?.zones;
+      const fibsInit = snapshot?.fib_levels_by_tf?.[selectedTf] || snapshot?.fib_levels;
+      const strongInit = snapshot?.strong_levels_by_tf?.[selectedTf] || snapshot?.strong_levels;
+      renderZones(zonesInit);
+      renderFibs(fibsInit, snapshot?.weekly_fib_levels);
+      renderStrongLevels(strongInit);
+      const annInit = snapshot?.annotations_by_tf?.[selectedTf] || snapshot?.annotations;
+      renderAnnotations(annInit);
+        renderReactions(snapshot?.reaction_flags);
+        renderPlanAlerts(snapshot?.plan_alerts_all || snapshot?.plan_alerts);
+        renderPlanKeys(snapshot?.plan_keys);
+        const revsInit = snapshot?.last_reversals_by_tf?.[selectedTf] || snapshot?.last_reversals || [];
+        const brInit = snapshot?.breakouts_by_tf?.[selectedTf] || snapshot?.breakouts || [];
+        renderMarkers(revsInit, brInit, selectedTf);
+      // giữ nguyên số nến đã chọn
+      syncCandleInputs(candleLimit);
+    }
+
+    function setupCandleLimitInput() {
+      const inputs = [
+        { id: 'candleLimit' },
+        { id: 'poolCandleLimit' },
+      ].map(({ id }) => ({ id, el: document.getElementById(id) }))
+       .filter(x => x.el);
+      const buttons = [
+        { id: 'applyLimit', inputId: 'candleLimit' },
+        { id: 'applyPoolLimit', inputId: 'poolCandleLimit' },
+      ].map(({ id, inputId }) => ({ el: document.getElementById(id), inputId }))
+       .filter(x => x.el);
+
+      function apply(fromInput) {
+        const val = parseInt(fromInput.value, 10);
+        if (Number.isFinite(val) && val >= 10 && val <= MAX_CANDLE_LIMIT) {
+          candleLimit = val;
+        } else if (fromInput.value.trim() === '') {
+          candleLimit = null; // all
+        } else {
+          return;
+        }
+        syncCandleInputs(candleLimit);
+        if (snapshot && snapshot.timeframes) {
+          const tfList = Object.keys(snapshot.timeframes);
+          const tf = activeTf && snapshot.timeframes[activeTf] ? activeTf : tfList[0];
+          if (tf) {
+            activeTf = tf;
+            setCandles(snapshot.timeframes[tf]);
+            renderMarkers(snapshot.last_reversals, snapshot.breakouts);
+          }
+        }
+        if (snapshot && poolChart) {
+          renderPoolChart(poolTf || activeTf || '9min', latestPools);
+        }
+      }
+
+      inputs.forEach(({ el }) => {
+        el.addEventListener('change', () => apply(el));
+        el.addEventListener('keyup', (e) => {
+          if (e.key === 'Enter') apply(el);
+        });
+      });
+      buttons.forEach(({ el, inputId }) => {
+        el.addEventListener('click', () => {
+          const targetInput = inputs.find(inp => inp.id === inputId)?.el || inputs[0]?.el;
+          if (targetInput) apply(targetInput);
+        });
+      });
+
+      // sync initial values
+      syncCandleInputs(candleLimit);
+    }
+
+    async function loadSnapshot() {
+      try {
+        const res = await fetch('/api/snapshot');
+        if (!res.ok) {
+          const txt = await res.text();
+          throw new Error(txt || `Lỗi tải dữ liệu (${res.status})`);
+        }
+        const snap = await res.json();
+        snapshot = snap;
+        if (!chart) initChart();
+        buildTfSwitch(snap.timeframes);
+        const currentTf = activeTf || Object.keys(snap.timeframes || {})[0];
+        const zones = snap.zones_by_tf?.[currentTf] || snap.zones;
+        const fibs = snap.fib_levels_by_tf?.[currentTf] || snap.fib_levels;
+        const strong = snap.strong_levels_by_tf?.[currentTf] || snap.strong_levels;
+        const ann = snap.annotations_by_tf?.[currentTf] || snap.annotations;
+        renderZones(zones);
+        renderFibs(fibs, snap.weekly_fib_levels);
+        renderStrongLevels(strong);
+        renderAnnotations(ann);
+        renderReactions(snap.reaction_flags);
+        updateBadges(snap);
+        const revs = snap.last_reversals_by_tf?.[currentTf] || snap.last_reversals || [];
+        renderMarkers(revs, snap.breakouts, currentTf);
+        const errBox = document.getElementById('errorBox');
+        errBox.style.display = 'none';
+        errBox.textContent = '';
+      } catch (e) {
+        console.error('Không tải được snapshot', e);
+        const errBox = document.getElementById('errorBox');
+        errBox.style.display = 'block';
+        errBox.textContent = 'Không tải được snapshot: ' + (e?.message || e);
+        if (candleSeries) {
+          candleSeries.setData([]);
+          candleSeries.setMarkers([]);
+        }
+      }
+    }
+
+    loadSnapshot();
+    setupCandleLimitInput();
+    setInterval(loadSnapshot, 20000);
+
+    async function loadPools(tf) {
+      const err = document.getElementById('poolError');
+      const body = document.getElementById('poolBody');
+      const stateEl = document.getElementById('poolState');
+      if (err) { err.textContent = ''; }
+      if (body) { body.innerHTML = ''; }
+      try {
+        const res = await fetch(`/api/liquidity-pools?tf=${encodeURIComponent(tf||poolTf)}`);
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        poolTf = data.timeframe || tf || poolTf;
+        renderPoolTfSwitch(data.available_timeframes || []);
+        const pools = data.pools || [];
+        latestPools = pools;
+        const state = data.state || {};
+        if (body) {
+          pools.slice(0, 20).forEach(p => {
+            const tr = document.createElement('tr');
+            const kindMap = {
+              swing: 'Swing',
+              accumulation: 'Tích luỹ',
+              distribution: 'Phân phối',
+              sweep: 'Quét',
+              orderblock: 'Order Block',
+              impulse: 'Xung lực',
+              fib: 'Fibonacci',
+            };
+            const kindLabel = kindMap[p.kind] || p.kind;
+            tr.innerHTML = `
+              <td>${p.kind} (${kindLabel})</td>
+              <td>${Number(p.lower).toFixed(2)}–${Number(p.upper).toFixed(2)}</td>
+              <td>${p.bias}</td>
+              <td>${Number(p.distance_abs||0).toFixed(2)}</td>
+              <td>${p.distance_atr ? (p.distance_atr*100).toFixed(1)+'%' : '-'}</td>
+              <td>${p.hit_count||0}</td>
+              <td>${p.in_range ? '<span style="color:#7ce7ac;">Trong vùng</span>' : ''}</td>
+            `;
+            body.appendChild(tr);
+          });
+        }
+        if (stateEl) {
+          const atrTxt = state.atr_current ? `ATR: ${Number(state.atr_current).toFixed(2)}` : 'ATR: -';
+          const tickTxt = state.tick_vs_avg ? `Tick vs avg: ${state.tick_vs_avg.toFixed(2)}x` : 'Tick: -';
+          stateEl.textContent = `[${poolTf}] ${atrTxt} • ${tickTxt}`;
+        }
+        renderPoolChart(poolTf, pools);
+      } catch (e) {
+        if (err) err.textContent = 'Không tải được pools: ' + (e?.message || e);
+      }
+    }
+
+    function renderPoolTfSwitch(tfs) {
+      const targets = ['poolTfSwitch', 'poolChartTfSwitch']
+        .map(id => document.getElementById(id))
+        .filter(Boolean);
+      if (!targets.length) return;
+      const order = ['9min','20min','45min','1h','4h','6h','1d','1day','1D','D','1w','W','1M'];
+      const tfIdx = (tf) => {
+        const i = order.indexOf(tf);
+        return i >= 0 ? i : order.length;
+      };
+      const list = (tfs && tfs.length ? [...tfs] : ['45min','1h','4h','1d']).sort((a,b)=>tfIdx(a)-tfIdx(b));
+      targets.forEach(wrap => {
+        wrap.innerHTML = '';
+        list.forEach(tf => {
+          const btn = document.createElement('button');
+          btn.textContent = tf;
+          btn.className = 'pill';
+          btn.style.cursor = 'pointer';
+          btn.onclick = () => {
+            poolTf = tf;
+            renderPoolTfSwitch(list);
+            loadPools(tf);
+          };
+          if (tf === poolTf) btn.style.background = 'rgba(124,231,172,0.2)';
+          wrap.appendChild(btn);
+        });
+      });
+    }
+
+    renderPoolTfSwitch();
+    loadPools(poolTf || activeTf || '9min');
+    // Tự động refresh pool/liquidity chart định kỳ để tránh đứng hình
+    setInterval(() => {
+      loadPools(poolTf || activeTf || '9min');
+    }, 20000);
+
+    function initPoolChart() {
+      const el = document.getElementById('poolChart');
+      if (!el || poolChart) return;
+      poolChart = LightweightCharts.createChart(el, {
+        layout:{ background:{ color:'transparent' }, textColor:'#dfe7ff', fontFamily:'Space Grotesk' },
+        grid:{ vertLines:{ color:'rgba(255,255,255,0.04)' }, horzLines:{ color:'rgba(255,255,255,0.04)' } },
+        rightPriceScale:{ borderColor:'rgba(255,255,255,0.08)', scaleMargins:{ top:0.1, bottom:0.1 } },
+        timeScale:{ borderColor:'rgba(255,255,255,0.08)', timeVisible:true, secondsVisible:false },
+        handleScroll: { mouseWheel: false, pressedMouseMove: true },
+        // Tắt zoom bằng cuộn; cho phép kéo trục giá/time để co giãn
+        handleScale: { mouseWheel: false, pinch: false, axisPressedMouseMove: { price: true, time: true } },
+      });
+      poolCandle = poolChart.addCandlestickSeries({
+        upColor: '#7ce7ac', downColor: '#ff7e67',
+        borderUpColor: '#7ce7ac', borderDownColor: '#ff7e67',
+        wickUpColor: '#7ce7ac', wickDownColor: '#ff7e67',
+      });
+      poolChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (suppressRangeEventPool) return;
+        userRangePool = range;
+        userAdjustedPool = true;
+      });
+      enableWheelOnlyOnPriceScale(poolChart, el);
+    }
+
+    function renderPoolChart(tf, pools) {
+      if (!snapshot || !snapshot.timeframes) {
+        clearPoolTrendlines();
+        renderPoolTrendLegend([], tf);
+        return;
+      }
+      const candles = snapshot.timeframes[tf];
+      if (!candles || !candles.length) {
+        clearPoolTrendlines();
+        renderPoolTrendLegend([], tf);
+        return;
+      }
+      initPoolChart();
+      const effPoolLimit = Number.isFinite(candleLimit)
+        ? Math.max(10, Math.min(candles.length, candleLimit))
+        : candles.length;
+      const dataSlice = candles.slice(-effPoolLimit);
+      const data = dataSlice.map(c => ({
+        time: Math.floor(new Date(c.datetime).getTime()/1000),
+        open: Number(c.open), high: Number(c.high), low: Number(c.low), close: Number(c.close)
+      }));
+      suppressRangeEventPool = true;
+      poolCandle.setData(data);
+      suppressRangeEventPool = false;
+      if (userAdjustedPool && userRangePool) {
+        poolChart.timeScale().setVisibleLogicalRange(userRangePool);
+      }
+      renderPoolTrendlines(tf, dataSlice);
+      clearPoolLines();
+      if (Array.isArray(pools)) {
+        pools.slice(0, 30).forEach(p => {
+          const color = p.bias === 'buy' ? '#22c55e' : p.bias === 'sell' ? '#ff2d55' : '#4da3ff';
+          poolLines.push(poolCandle.createPriceLine({
+            price: Number(p.lower),
+            color,
+            lineStyle: LightweightCharts.LineStyle.Dotted,
+            lineWidth: 1,
+            title: `${p.label} - đáy`,
+          }));
+          poolLines.push(poolCandle.createPriceLine({
+            price: Number(p.upper),
+            color,
+            lineStyle: LightweightCharts.LineStyle.Solid,
+            lineWidth: 2,
+            title: `${p.label} - đỉnh`,
+          }));
+        });
+      }
+      // Vẽ key map plan tuần trên biểu đồ pool để dễ quan sát mốc giá
+      if (Array.isArray(snapshot.plan_keys)) {
+        snapshot.plan_keys.slice(0, 24).forEach(k => {
+          const color = k.kind === 'buy' ? '#16a34a' : k.kind === 'sell' ? '#dc2626' : '#4da3ff';
+          const title = `[PLAN ${k.kind ? k.kind.toUpperCase() : ''}] ${k.level ?? k.price ?? ''}`;
+          poolLines.push(poolCandle.createPriceLine({
+            price: Number(k.level ?? k.price),
+            color,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            lineWidth: 1,
+            title,
+          }));
+        });
+      }
+    }
+
+  </script>
+</body>
+</html>
+"""

@@ -1,113 +1,76 @@
-# tradingAuto CLI
+# Liquidity Radar
 
-Bộ công cụ dòng lệnh để làm việc với dữ liệu MT5, chạy chiến lược breakout MA và backtest nhanh. Không còn API/Dashboard – mọi thứ chạy qua CLI.
+Thu thập tick (min/max mỗi giây), resample đa khung, dựng swing Fractal/ZigZag + ATR buffer để tạo vùng thanh khoản/kháng cự-hỗ trợ, kết hợp Fibonacci & phân kỳ, và hiển thị trên webapp candlestick.
+
+## Tính năng chính
+- **Ingest tick → parquet**: lấy dữ liệu từ MT5, giữ min/max mỗi giây, tự động dọn file quá **90 ngày (≈ 3 tháng)**.
+- **Resample sẵn**: 9m / 45m / 6h / 1d (kèm 1h/4h nội bộ) với ATR, EMA 50/200, RSI, MACD.
+- **Swing & zones**:
+  - Fractal (2-2) + ZigZag (depth 12, deviation 0.15%) để tìm swing high/low.
+  - Buffer ATR cho liquidity/supply-demand; hợp nhất vùng chồng lấn.
+  - Nhận diện **tích luỹ** (ATR percentile thấp + tick_count cao), **cây quét** quanh swing gần nhất (±0.3 ATR), pivot N phiên.
+  - **Fibonacci** retracement (38.2/50/61.8/78.6) và extension (127/141/161/200) chuyển thành vùng giá.
+  - **Phân kỳ** RSI giữa các swing high/low, ưu tiên nếu sát mức Fib quan trọng.
+  - **Bias xu hướng**: EMA50/200 + cấu trúc HH/HL vs LH/LL trên 4H & 1H.
+- **Sinh chú thích**: liệt kê vùng từ dưới lên với bias/trend/khuyến nghị chờ chạm/phá, thêm cảnh báo “cây quét” gần nhất.
+- **Webapp**: Lightweight Charts hiển thị nến, overlay vùng/Fib, danh sách zone & chú thích realtime.
 
 ## Cài đặt nhanh
 ```bash
 cd tradingAuto
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1 | .venv\Scripts\activate.bat | source .venv/Scripts/activate
+python -m venv .venv
+source .venv/bin/activate  # hoặc .venv\Scripts\activate trên Windows
 pip install -r requirements.txt
 ```
 
-Chạy lệnh bằng:
-```bash
-python -m app.cli <command> [tùy chọn]
-```
+## Lệnh CLI
+Chạy với `python -m app.cli <command> [options]`.
 
-## Các lệnh chính
-### fetch-history
-Tải tick lịch sử từ MT5 và ghi vào DB (đã chống duplicate bằng `symbol+time_msc`).
-```bash
-python -m app.cli fetch-history \
-  --symbol XAUUSD \
-  --start 2025-01-01 \
-  --end 2025-02-01 \
-  --db-url postgresql+asyncpg://user:pass@localhost:5432/mt5 \
-  --batch 2000 \
-  --max-days 1
-```
+- **Ingest realtime** (min/max mỗi giây, dọn retention tự động):
+  ```bash
+  python -m app.cli ingest-live --symbol XAUUSD
+  ```
+  > Cần MetaTrader5 cài trên máy, terminal đang chạy và thư viện `MetaTrader5`.
 
-### list-symbols
-Liệt kê symbol đang khả dụng trong terminal MT5:
-```bash
-python -m app.cli list-symbols
-```
+- **Backfill lịch sử**:
+  ```bash
+  python -m app.cli backfill --symbol XAUUSD --start 2025-09-01 --end 2025-12-01 --chunk 5
+  ```
 
-### backtest-ma (Breakout backtest)
-Backtest chiến lược breakout (range detection, ATR filter, EMA trend, giờ giao dịch...).
-```bash
-python -m app.cli backtest-ma \
-  --db-url postgresql+asyncpg://user:pass@localhost:5432/mt5 \
-  --symbol XAUUSD \
-  --start 2025-11-05 --end 2025-11-08 \
-  --fast 21 --slow 89 --timeframe 1min \
-  --ma-type ema --trend 200 --spread-atr-max 0.2 \
-  --reverse-exit --market-state-window 20 \
-  --risk-pct 1.0 --capital 10000 --volume 0.01 \
-  --sl-atr 2.0 --tp-atr 3.0 \
-  --momentum-window 14 --momentum-threshold 0.1 \
-  --range-lookback 40 --range-min-atr 0.9 --range-min-points 0.6 \
-  --breakout-buffer-atr 0.6 --breakout-confirmation-bars 2 \
-  --atr-baseline-window 14 --atr-multiplier-min 0.8 --atr-multiplier-max 3.5 \
-  --size-from-risk
-```
-- Lưu toàn bộ lệnh vào bảng `backtest_trades` trong DB cùng `run_id`.
-- Có thể kết hợp thêm `--sl-pips/--tp-pips/--pip-size` hoặc `--momentum-type pct`.
+- **Phân tích offline & in zones**:
+  ```bash
+  python -m app.cli analyze --symbol XAUUSD
+  ```
 
-### run-live-ma (Breakout live)
-Chạy chiến lược breakout realtime (paper mặc định, thêm `--live` để gửi lệnh MT5 thật).
-```bash
-python -m app.cli run-live-ma \
-  --db-url postgresql+asyncpg://user:pass@localhost:5432/mt5 \
-  --symbol XAUUSD \
-  --fast 21 --slow 89 --timeframe 1min \
-  --ma-type ema --trend 200 \
-  --spread-atr-max 0.2 --reverse-exit --market-state-window 20 \
-  --volume 0.10 --capital 10000 --risk-pct 1.0 \
-  --contract-size 100 --size-from-risk \
-  --sl-atr 2.0 --tp-atr 3.0 \
-  --momentum-window 14 --momentum-threshold 0.1 \
-  --range-lookback 40 --range-min-atr 0.9 --range-min-points 0.6 \
-  --breakout-buffer-atr 0.6 --breakout-confirmation-bars 2 \
-  --atr-baseline-window 14 --atr-multiplier-min 0.8 --atr-multiplier-max 3.5 \
-  --ensure-history-hours 24 --history-batch 2000 --history-max-days 5 \
-  --ingest-live-db --poll 1.0 [--live]
-```
-- `--size-from-risk` tính volume dựa trên capital/risk_pct/contract_size/stop-distance.
-- `--range-*`, `--breakout-*`, `--atr-*` tinh chỉnh breakout detection & ATR filter.
-- `--trading-hours` giới hạn phiên giao dịch; nếu bỏ trống bot chạy 24/5.
+- **Webapp**:
+  ```bash
+  python -m app.cli serve --reload  # default host 0.0.0.0:8000
+  # Mở trình duyệt: http://localhost:8000
+  ```
 
-### resample_ticks_to_bars
-Chuyển tick sang bảng OHLC (`bars_5m`) phục vụ tối ưu breakout nhanh hơn.
-```bash
-python resample_ticks_to_bars.py \
-  --db-url postgresql://user:pass@localhost:5432/mt5 \
-  --tick-table ticks \
-  --bars-table bars_5m \
-  --symbol XAUUSD \
-  --start 2025-11-01T00:00:00 --end 2025-11-19T00:00:00
-```
+## Cách tính zone & annotation
+- **Liquidity/supply-demand**: swing high/low → buffer = ATR * `atr_buffer_mult` (mặc định 0.3). High → bias SELL, Low → bias BUY.
+- **Accumulation**: ATR dưới `atr_percentile` (mặc định 30%) + tick_count >= median → gom range, tạo zone “Range tích luỹ”.
+- **Sweep**: swing cao/thấp gần nhất ± `sweep_buffer_atr` (mặc định 0.3 ATR) để phát hiện “cây quét”.
+- **Pivot merge**: pivot gần nhất (Fractal/ZigZag) hợp nhất nếu chồng lấn trong sai số `touch_tolerance_ratio` (0.1% giá).
+- **Fibonacci**: lấy leg gần nhất (Low→High hoặc High→Low) để dựng retracement/extension, overlay làm zone mỏng.
+- **Divergence**: kiểm tra 2 swing high/low cuối với RSI; nếu phân kỳ và sát mức Fib sẽ ghi chú.
+- **Bias**: EMA50/200 và cấu trúc HH/HL vs LH/LL trên H4/H1. H4 ưu tiên, H1 là tie-breaker.
 
-Mỗi lệnh hỗ trợ `-h` để xem đầy đủ tham số: `python -m app.cli <command> -h`.
+## Cấu trúc code
+- `app/config.py`: thông số ingest/analysis/web, retention_days, ATR buffers, Fib list.
+- `app/ingestion.py`: MT5 feed, downsample per-second, purge cũ.
+- `app/indicators.py`: resample ticks, EMA/ATR/RSI/MACD, fractal & zigzag.
+- `app/liquidity.py`: tạo swings, zones, Fib, sweep, chú thích, build snapshot.
+- `app/analyzer.py`: load parquet window + trả snapshot.
+- `app/main.py`: FastAPI API `/api/snapshot` + trang web chart.
+- `app/parquet_store.py`: đọc/ghi parquet và dọn file cũ.
 
-## Biến môi trường MetaTrader5
-| Tên | Mặc định | Diễn giải |
-| --- | --- | --- |
-| `QUOTE_SYMBOL` | `XAUUSD` | Mã symbol chính xác trong MT5. |
-| `SOURCE_NAME` | `MetaTrader5` | Ghi đè tên nguồn dữ liệu. |
-| `MT5_LOGIN` | `None` | Login ID để initialize terminal (tuỳ chọn). |
-| `MT5_PASSWORD` | `None` | Password tương ứng. |
-| `MT5_SERVER` | `None` | Server name của broker. |
-| `MT5_TERMINAL_PATH` | `None` | Đường dẫn tuỳ chỉnh tới `terminal64.exe`. |
+## Gợi ý vận hành
+- Ingest/backfill xong hãy chạy `analyze` để kiểm tra zones trước khi mở webapp.
+- Nếu muốn giữ dữ liệu lâu hơn, chỉnh `retention_days` trong `.env` hoặc `app/config.py`.
+- Webapp tự refresh snapshot mỗi 20s; chọn timeframe ngay trên giao diện (9m/45m/6h/1d).
 
-> Thư viện `MetaTrader5` yêu cầu chạy trên cùng máy với terminal MT5 và hiện chỉ hỗ trợ Windows.
-
-## Dọn file tạm
-Các lệnh tải lịch sử có thể sinh file CSV như `ticks_*last24h*.csv`. Xoá nhanh:
-```bash
-rm -f ticks_*last24h*.csv
-find . -maxdepth 1 -type f -name 'backtest_*.csv' -delete
-```
-
-Luôn kiểm tra `git status` trước khi commit để tránh file rác.
+## Yêu cầu môi trường
+- Python 3.10+
+- MetaTrader5 (chỉ khi cần ingest/backfill trực tiếp). Parquet được lưu tại `data/parquet_ticks/<SYMBOL>/YYYYMMDD.parquet`.

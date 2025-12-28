@@ -1,1 +1,1 @@
-"""CLI utilities for breakout/backtest tooling."""
+"""Liquidity zone toolkit: tick ingest, resample, zone analytics, webapp."""

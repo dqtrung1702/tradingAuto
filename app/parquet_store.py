@@ -1,0 +1,285 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, Iterable, List, Optional
+
+import pandas as pd
+
+
+def _mid_price(tick: Dict[str, Any]) -> float:
+    bid = tick.get("bid")
+    ask = tick.get("ask")
+    if bid is not None and ask is not None:
+        try:
+            return (float(bid) + float(ask)) / 2.0
+        except Exception:
+            return 0.0
+    last = tick.get("last")
+    try:
+        return float(last) if last is not None else 0.0
+    except Exception:
+        return 0.0
+
+
+def downsample_per_second_extremes(ticks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Giữ tick min/max theo mid-price mỗi giây; chuẩn hoá time_msc về giây."""
+    if not ticks:
+        return []
+    ticks_sorted = sorted(ticks, key=lambda t: t.get("time_msc", 0))
+    per_second: dict[int, List[Dict[str, Any]]] = {}
+    for tick in ticks_sorted:
+        sec = int(tick.get("time_msc", 0)) // 1000
+        per_second.setdefault(sec, []).append(tick)
+
+    result: List[Dict[str, Any]] = []
+    for sec in sorted(per_second.keys()):
+        bucket = per_second[sec]
+        low_tick = min(bucket, key=lambda t: (_mid_price(t), t.get("time_msc", 0)))
+        high_tick = max(bucket, key=lambda t: (_mid_price(t), -t.get("time_msc", 0)))
+        low_snap = dict(low_tick)
+        high_snap = dict(high_tick)
+        low_snap["time_msc"] = sec * 1000
+        if low_tick is high_tick:
+            result.append(low_snap)
+            continue
+        high_snap["time_msc"] = sec * 1000 + 1  # tránh trùng khoá trong ngày
+        result.extend([low_snap, high_snap])
+    return result
+
+
+class ParquetTickStore:
+    """Đọc/ghi ticks vào thư mục parquet theo ngày/symbol, hỗ trợ dọn retention."""
+
+    def __init__(self, base_dir: str) -> None:
+        self.base_dir = base_dir
+        os.makedirs(self.base_dir, exist_ok=True)
+
+    def list_symbols(self) -> List[str]:
+        if not os.path.isdir(self.base_dir):
+            return []
+        symbols: List[str] = []
+        for name in os.listdir(self.base_dir):
+            path = os.path.join(self.base_dir, name)
+            if os.path.isdir(path):
+                symbols.append(name)
+        return sorted(symbols)
+
+    def _symbol_dir(self, symbol: str) -> str:
+        path = os.path.join(self.base_dir, symbol.upper())
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def _file_path(self, symbol: str, day: date) -> str:
+        return os.path.join(self._symbol_dir(symbol), f"{day.strftime('%Y%m%d')}.parquet")
+
+    def append_ticks_sync(self, rows: List[Dict[str, Any]]) -> int:
+        """Ghi thêm ticks (dedup theo time_msc trong từng ngày)."""
+        if not rows:
+            return 0
+        df = pd.DataFrame(rows)
+        if df.empty or "time_msc" not in df.columns:
+            return 0
+        df["time_msc"] = df["time_msc"].astype("int64")
+        df["symbol"] = df["symbol"].astype(str).str.upper()
+        df["day"] = pd.to_datetime(df["time_msc"], unit="ms", utc=True).dt.date
+
+        written = 0
+        for (symbol, day), chunk in df.groupby(["symbol", "day"], as_index=False):
+            path = self._file_path(symbol, day)
+            chunk = chunk.drop(columns=["day"], errors="ignore")
+            if os.path.exists(path):
+                try:
+                    existing = pd.read_parquet(path)
+                except Exception:
+                    corrupt_path = path + f".corrupt.{int(datetime.now(timezone.utc).timestamp())}"
+                    try:
+                        os.replace(path, corrupt_path)
+                    except Exception:
+                        try:
+                            os.rename(path, corrupt_path)
+                        except Exception:
+                            pass
+                    existing = None
+
+                frames = [f for f in (existing, chunk) if f is not None and not f.empty]
+                frames = [f.dropna(axis=1, how="all") for f in frames]
+                if frames:
+                    merged = frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
+                else:
+                    merged = chunk.dropna(axis=1, how="all")
+                merged = merged.drop_duplicates(subset=["time_msc"], keep="last")
+            else:
+                merged = chunk
+            merged = merged.sort_values("time_msc")
+            tmp_path = path + f".tmp.{os.getpid()}"
+            merged.to_parquet(tmp_path, index=False)
+            try:
+                os.replace(tmp_path, path)
+            except Exception:
+                try:
+                    os.rename(tmp_path, path)
+                except Exception:
+                    pass
+            written += len(chunk)
+        return written
+
+    async def append_ticks(self, rows: List[Dict[str, Any]]) -> int:
+        return await asyncio.to_thread(self.append_ticks_sync, rows)
+
+    def _list_candidate_files(self, symbol: str, start_date: date) -> List[str]:
+        sym_dir = self._symbol_dir(symbol)
+        files: List[str] = []
+        if not os.path.isdir(sym_dir):
+            return files
+        for fname in os.listdir(sym_dir):
+            if not fname.endswith(".parquet"):
+                continue
+            try:
+                file_date = datetime.strptime(fname.replace(".parquet", ""), "%Y%m%d").date()
+            except ValueError:
+                continue
+            if file_date >= start_date:
+                files.append(os.path.join(sym_dir, fname))
+        return sorted(files)
+
+    def load_recent_sync(self, symbol: str, hours: int = 120) -> pd.DataFrame:
+        """Đọc ticks gần nhất trong khoảng giờ yêu cầu."""
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+        start_date = cutoff.date() - timedelta(days=1)
+        files = self._list_candidate_files(symbol, start_date=start_date)
+        if not files:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        frames = []
+        for path in files:
+            try:
+                frames.append(pd.read_parquet(path))
+            except Exception:
+                continue
+        frames = [f for f in frames if f is not None and not f.empty]
+        frames = [f.dropna(axis=1, how="all") for f in frames]
+        if not frames:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
+        if df.empty or "time_msc" not in df.columns:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        df["symbol"] = df["symbol"].astype(str).str.upper()
+        df = df[df["symbol"] == symbol.upper()]
+        df = df.drop_duplicates(subset=["time_msc"], keep="last")
+        df = df[df["time_msc"] >= int(cutoff.timestamp() * 1000)]
+        df = df.sort_values("time_msc")
+        df["datetime"] = pd.to_datetime(df["time_msc"], unit="ms", utc=True)
+        return df
+
+    async def load_recent_ticks(self, symbol: str, hours: int = 120) -> pd.DataFrame:
+        return await asyncio.to_thread(self.load_recent_sync, symbol, hours)
+
+    def load_range_sync(self, symbol: str, start: datetime, end: datetime) -> pd.DataFrame:
+        """Đọc ticks trong khoảng thời gian [start, end]."""
+        sym_dir = self._symbol_dir(symbol)
+        if not os.path.isdir(sym_dir):
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        start_date = start.date() - timedelta(days=1)
+        end_date = end.date() + timedelta(days=1)
+        files: List[str] = []
+        for fname in os.listdir(sym_dir):
+            if not fname.endswith(".parquet"):
+                continue
+            try:
+                file_date = datetime.strptime(fname.replace(".parquet", ""), "%Y%m%d").date()
+            except ValueError:
+                continue
+            if start_date <= file_date <= end_date:
+                files.append(os.path.join(sym_dir, fname))
+        if not files:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        frames = []
+        for path in sorted(files):
+            try:
+                frames.append(pd.read_parquet(path))
+            except Exception:
+                continue
+        frames = [f for f in frames if f is not None and not f.empty]
+        frames = [f.dropna(axis=1, how="all") for f in frames]
+        if not frames:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
+        if df.empty:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        df["symbol"] = df["symbol"].astype(str).str.upper()
+        df = df[df["symbol"] == symbol.upper()]
+        df["datetime"] = pd.to_datetime(df["time_msc"], unit="ms", utc=True, errors="coerce")
+        df = df.dropna(subset=["datetime"])
+        mask = (df["datetime"] >= start.astimezone(timezone.utc)) & (df["datetime"] <= end.astimezone(timezone.utc))
+        df = df[mask]
+        df = df.sort_values("time_msc")
+        return df
+
+    async def load_range(self, symbol: str, start: datetime, end: datetime) -> pd.DataFrame:
+        return await asyncio.to_thread(self.load_range_sync, symbol, start, end)
+
+    def latest_time_msc_sync(self, symbol: str) -> Optional[int]:
+        sym_dir = self._symbol_dir(symbol)
+        if not os.path.isdir(sym_dir):
+            return None
+        files = sorted(self._list_candidate_files(symbol, start_date=date.min))
+        if not files:
+            return None
+        last_file = files[-1]
+        try:
+            df = pd.read_parquet(last_file, columns=["time_msc"])
+            if df.empty:
+                return None
+            return int(df["time_msc"].max())
+        except Exception:
+            return None
+
+    async def latest_time_msc(self, symbol: str) -> Optional[int]:
+        return await asyncio.to_thread(self.latest_time_msc_sync, symbol)
+
+    def earliest_time_msc_sync(self, symbol: str) -> Optional[int]:
+        sym_dir = self._symbol_dir(symbol)
+        if not os.path.isdir(sym_dir):
+            return None
+        files = sorted(self._list_candidate_files(symbol, start_date=date.min))
+        if not files:
+            return None
+        first_file = files[0]
+        try:
+            df = pd.read_parquet(first_file, columns=["time_msc"])
+            if df.empty:
+                return None
+            return int(df["time_msc"].min())
+        except Exception:
+            return None
+
+    async def earliest_time_msc(self, symbol: str) -> Optional[int]:
+        return await asyncio.to_thread(self.earliest_time_msc_sync, symbol)
+
+    def purge_older_than(self, days: int, symbol: Optional[str] = None) -> int:
+        """Xoá file parquet cũ hơn số ngày yêu cầu. Trả về số file đã xoá."""
+        cutoff = date.today() - timedelta(days=days)
+        targets = [symbol.upper()] if symbol else self.list_symbols()
+        removed = 0
+        for sym in targets:
+            sym_dir = os.path.join(self.base_dir, sym)
+            if not os.path.isdir(sym_dir):
+                continue
+            for fname in os.listdir(sym_dir):
+                if not fname.endswith(".parquet"):
+                    continue
+                try:
+                    file_date = datetime.strptime(fname.replace(".parquet", ""), "%Y%m%d").date()
+                except ValueError:
+                    continue
+                if file_date < cutoff:
+                    try:
+                        os.remove(os.path.join(sym_dir, fname))
+                        removed += 1
+                    except FileNotFoundError:
+                        continue
+        return removed
+
+    async def purge_older_than_async(self, days: int, symbol: Optional[str] = None) -> int:
+        return await asyncio.to_thread(self.purge_older_than, days, symbol)

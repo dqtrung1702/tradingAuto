@@ -1,190 +1,127 @@
-"""Technical indicators calculation module.
+from __future__ import annotations
 
-This module provides functions for calculating various technical indicators
-using tick data from the database.
-"""
-from typing import List, Optional
+from typing import List, Optional, Tuple
+
 import numpy as np
 import pandas as pd
-from sqlalchemy import select, and_
-from datetime import datetime, timezone
-
-from .storage import Storage, ticks_table
 
 
-async def get_tick_data(storage: Storage,
-                       symbol: str,
-                       start_time: datetime,
-                       end_time: datetime) -> pd.DataFrame:
-    """Get tick data from database and convert to DataFrame."""
-    query = select(ticks_table).where(
-        and_(
-            ticks_table.c.symbol == symbol,
-            ticks_table.c.time_msc >= int(start_time.timestamp() * 1000),
-            ticks_table.c.time_msc <= int(end_time.timestamp() * 1000)
-        )
-    ).order_by(ticks_table.c.time_msc)
-
-    await storage.ensure_initialized()
-    async with storage.engine.connect() as conn:
-        result = await conn.execute(query)
-        rows = result.fetchall()
-
-    # Convert to DataFrame
-    df = pd.DataFrame(rows, columns=ticks_table.columns.keys())
+def resample_ticks(df: pd.DataFrame, timeframe: str = "1min") -> pd.DataFrame:
+    """Resample tick data thành OHLCV."""
     if df.empty:
-        return df
-    df['datetime'] = pd.to_datetime(df['datetime'], utc=True, errors='coerce')
-    df = df.dropna(subset=['datetime'])
-    return df
-
-
-def resample_ticks(df: pd.DataFrame, timeframe: str = '1min') -> pd.DataFrame:
-    """Resample tick data to OHLCV format.
-    
-    Args:
-        df: Tick data DataFrame with datetime and bid/ask columns
-        timeframe: Pandas resample rule (e.g. '1min', '5min', '1H')
-    
-    Returns:
-        DataFrame with OHLCV data
-    """
-    if df.empty:
-        return pd.DataFrame(columns=['datetime', 'open', 'high', 'low', 'close', 'bid', 'ask'])
-    timeframe = timeframe.lower()  # pandas cảnh báo 'H' viết hoa sẽ bị loại bỏ
-    # Use mid price for OHLC
-    df['price'] = (df['bid'] + df['ask']) / 2
-    df_resampled = df.set_index('datetime').resample(timeframe).agg({
-        'price': ['first', 'max', 'min', 'last'],
-        'bid': 'last',
-        'ask': 'last',
-    })
-
-    # Flatten column names
-    df_resampled.columns = ['open', 'high', 'low', 'close', 'bid', 'ask']
-    return df_resampled.reset_index()
-
-
-def moving_average(data: pd.Series, window: int, ma_type: str = 'sma') -> pd.Series:
-    """Calculate moving average.
-    
-    Args:
-        data: Price series to calculate MA
-        window: MA period
-        ma_type: Type of MA - 'sma' or 'ema'
-    
-    Returns:
-        Series with MA values
-    """
-    if ma_type == 'sma':
-        return data.rolling(window=window, min_periods=1).mean()
-    elif ma_type == 'ema':
-        return data.ewm(span=window, adjust=False).mean()
-    else:
-        raise ValueError(f"Unknown MA type: {ma_type}")
-
-
-def atr(df: pd.DataFrame, window: int = 14) -> pd.Series:
-    """Calculate Average True Range.
-    
-    Args:
-        df: DataFrame with high, low, close columns
-        window: ATR period
-        
-    Returns:
-        Series with ATR values
-    """
-    tr1 = df['high'] - df['low']
-    tr2 = abs(df['high'] - df['close'].shift())
-    tr3 = abs(df['low'] - df['close'].shift())
-    
-    tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-    return tr.rolling(window=window).mean()
-
-
-async def get_ma_series(
-    storage: Storage,
-    symbol: str,
-    start_time: datetime,
-    end_time: datetime,
-    timeframe: str = '1min',
-    window: int = 20,
-    ma_type: str = 'sma',
-    atr_window: Optional[int] = None,
-    ignore_gaps: bool = False,
-    closed_sessions: Optional[List[str]] = None,
-) -> pd.DataFrame:
-    """Get moving average series for a symbol.
-    
-    Args:
-        storage: Database connection
-        symbol: Trading symbol
-        start_time: Start time for data
-        end_time: End time for data
-        timeframe: Chart timeframe
-        window: MA period
-        ma_type: Type of MA
-        
-    Returns:
-        DataFrame with datetime, price and MA columns
-    """
-    # Get tick data
-    df_ticks = await get_tick_data(storage, symbol, start_time, end_time)
-    
-    # Resample to candles
-    df = resample_ticks(df_ticks, timeframe)
-    if ignore_gaps and not df.empty:
-        tf = timeframe.lower()
-        full_index = pd.date_range(start=df['datetime'].min(), end=df['datetime'].max(), freq=tf)
-        df = (
-            df.set_index('datetime')
-            .reindex(full_index)
-            .ffill()
-            .reset_index()
-            .rename(columns={'index': 'datetime'})
-        )
-    df = _filter_closed_sessions(df, closed_sessions or [])
-    # Calculate indicators
-    df['ma'] = moving_average(df['close'], window, ma_type)
-    atr_period = atr_window or window
-    df['atr'] = atr(df[['high', 'low', 'close']], atr_period)
-    
-    return df[['datetime', 'open', 'high', 'low', 'close', 'ma', 'atr']]
-
-
-def _filter_closed_sessions(df: pd.DataFrame, closed_sessions: List[str]) -> pd.DataFrame:
-    if df.empty:
-        return df
+        return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "tick_count", "volume"])
     df = df.copy()
-    df['datetime'] = pd.to_datetime(df['datetime'], utc=True, errors='coerce')
-    df = df.dropna(subset=['datetime'])
-    df = df[df['datetime'].dt.weekday < 5]
-    if not closed_sessions:
-        return df
-    minutes = df['datetime'].dt.hour * 60 + df['datetime'].dt.minute
-    closed_mask = pd.Series(False, index=df.index)
-    for session in closed_sessions:
-        try:
-            start_str, end_str = session.split('-', 1)
-            start_min = _to_minutes(start_str.strip())
-            end_min = _to_minutes(end_str.strip())
-        except ValueError:
-            continue
-        if start_min is None or end_min is None:
-            continue
-        if end_min < start_min:
-            mask = (minutes >= start_min) | (minutes <= end_min)
-        else:
-            mask = (minutes >= start_min) & (minutes <= end_min)
-        closed_mask |= mask
-    return df[~closed_mask]
+    if "datetime" not in df.columns:
+        df["datetime"] = pd.to_datetime(df["time_msc"], unit="ms", utc=True, errors="coerce")
+    df = df.dropna(subset=["datetime"])
+    df["price"] = (df.get("bid") + df.get("ask")) / 2
+    tf_raw = (timeframe or "1min").strip()
+    tf_lower = tf_raw.lower()
+    if tf_raw.endswith("M") or tf_lower in ("1month", "1mo", "1mon", "month", "monthly"):
+        tf = "1M"
+    elif tf_lower in ("1w", "w", "1week"):
+        tf = "1W"  # dùng 'W' thay vì 'w' để tránh cảnh báo deprecated
+    elif tf_lower in ("1day", "1d"):
+        tf = "1D"
+    else:
+        tf = tf_lower
+    agg = {
+        "price": ["first", "max", "min", "last"],
+        "volume": "sum",
+        "volume_real": "sum",
+        "time_msc": "count",
+    }
+    resampled = df.set_index("datetime").resample(tf).agg(agg)
+    resampled.columns = ["open", "high", "low", "close", "volume", "volume_real", "tick_count"]
+    resampled = resampled.dropna(subset=["close"])
+    return resampled.reset_index()
 
 
-def _to_minutes(val: str) -> Optional[int]:
-    try:
-        parts = val.split(":")
-        h = int(parts[0])
-        m = int(parts[1]) if len(parts) > 1 else 0
-        return h * 60 + m
-    except Exception:
-        return None
+def ema(series: pd.Series, period: int) -> pd.Series:
+    return series.ewm(span=period, adjust=False).mean()
+
+
+def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    high = df["high"]
+    low = df["low"]
+    close = df["close"]
+    tr1 = high - low
+    tr2 = (high - close.shift()).abs()
+    tr3 = (low - close.shift()).abs()
+    tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+    return tr.rolling(window=period, min_periods=1).mean()
+
+
+def rsi(series: pd.Series, period: int = 14) -> pd.Series:
+    delta = series.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.rolling(window=period, min_periods=period).mean()
+    avg_loss = loss.rolling(window=period, min_periods=period).mean()
+    rs = avg_gain / (avg_loss.replace(0, np.nan))
+    rsi_val = 100 - (100 / (1 + rs))
+    return rsi_val.fillna(50.0)
+
+
+def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> Tuple[pd.Series, pd.Series, pd.Series]:
+    fast_ema = ema(series, fast)
+    slow_ema = ema(series, slow)
+    macd_line = fast_ema - slow_ema
+    signal_line = ema(macd_line, signal)
+    hist = macd_line - signal_line
+    return macd_line, signal_line, hist
+
+
+def fractals(df: pd.DataFrame, window: int = 2) -> pd.DataFrame:
+    """Đánh dấu fractal high/low (mặc định 2-2 = 5 cây)."""
+    if df.empty:
+        return pd.DataFrame(columns=["fractal_high", "fractal_low"])
+    highs = df["high"]
+    lows = df["low"]
+    size = window * 2 + 1
+    high_cond = highs.rolling(size, center=True).apply(lambda x: x[window] == x.max(), raw=True)
+    low_cond = lows.rolling(size, center=True).apply(lambda x: x[window] == x.min(), raw=True)
+    res = pd.DataFrame(
+        {
+            "fractal_high": high_cond.fillna(0).astype(bool),
+            "fractal_low": low_cond.fillna(0).astype(bool),
+        },
+        index=df.index,
+    )
+    return res
+
+
+def zigzag(df: pd.DataFrame, *, depth: int = 12, deviation: float = 0.0015) -> List[Tuple[int, float, str]]:
+    """ZigZag đơn giản dựa trên biến động tối thiểu và khoảng cách bar."""
+    if df.empty or len(df) < depth + 2:
+        return []
+    closes = df["close"].reset_index(drop=True)
+    swings: List[Tuple[int, float, str]] = []
+    last_pivot_idx = 0
+    last_pivot_price = closes.iloc[0]
+    last_side: Optional[str] = None
+
+    for i in range(1, len(closes)):
+        price = closes.iloc[i]
+        change = (price - last_pivot_price) / max(abs(last_pivot_price), 1e-9)
+        side = "high" if change > 0 else "low" if change < 0 else last_side
+        if side is None:
+            continue
+        if abs(change) < deviation:
+            continue
+        if last_side and side == last_side and i - last_pivot_idx < depth:
+            # chưa đủ sâu để đổi pivot
+            continue
+        swings.append((i, float(price), side))
+        last_pivot_idx = i
+        last_pivot_price = price
+        last_side = side
+    return swings
+
+
+def rolling_percentile(series: pd.Series, pct: float) -> float:
+    """Tính percentile (0-1) an toàn với series rỗng."""
+    if series.empty:
+        return 0.0
+    pct = max(min(pct, 1.0), 0.0)
+    return float(np.nanpercentile(series.dropna(), pct * 100))
