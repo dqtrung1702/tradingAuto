@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import logging
 import logging
 from typing import Optional
@@ -15,6 +16,19 @@ from .config import Settings, get_settings
 
 logging.basicConfig(level=logging.WARNING, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
+
+
+def validate_local_host(host: str) -> None:
+    if host.lower() == "localhost":
+        return
+
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError as exc:
+        raise ValueError("Web server host must be localhost or a loopback IP address.") from exc
+
+    if not address.is_loopback:
+        raise ValueError("Web server host must be localhost or a loopback IP address.")
 
 
 def cmd_analyze(args, settings: Settings) -> None:
@@ -35,6 +49,7 @@ def cmd_analyze(args, settings: Settings) -> None:
 def cmd_serve(args, settings: Settings) -> None:
     host = args.host or settings.web_host
     port = args.port or settings.web_port
+    validate_local_host(host)
     uvicorn.run(
         "app.main:app",
         host=host,

@@ -51,11 +51,11 @@ if _HAS_PYDANTIC:
         touch_tolerance_ratio: float = Field(default=0.001, description="Sai số chạm vùng so với giá (0.1%).")
 
         # Webapp
-        web_host: str = Field(default="0.0.0.0")
+        web_host: str = Field(default="127.0.0.1")
         web_port: int = Field(default=8000)
         notify_minutes: int = Field(default=45, description="Chu kỳ gửi thông báo Telegram (phút, dùng nếu notify_seconds không set).")
         notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
-        telegram_bot_token: Optional[str] = Field(default="8283186591:AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram (tùy chọn).")
+        telegram_bot_token: Optional[str] = Field(default=None, description="Token bot Telegram (tùy chọn).")
         telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo.")
 
         # Tuỳ chọn MT5
@@ -91,7 +91,7 @@ else:
             divergence_lookback: int = 80,
             sweep_buffer_atr: float = 0.3,
             touch_tolerance_ratio: float = 0.001,
-            web_host: str = "0.0.0.0",
+            web_host: str = "127.0.0.1",
             web_port: int = 8000,
             notify_minutes: int = 45,
             notify_seconds: Optional[int] = 5,
