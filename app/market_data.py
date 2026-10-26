@@ -186,19 +186,24 @@ class MT5MarketDataService:
 
             reconnect_delay = 0.25
             new_rows: dict[str, list[dict[str, Any]]] = {}
-            for symbol, ticks in batches:
-                for tick in sorted(ticks, key=lambda item: int(item["time_msc"])):
-                    if not self._is_new_tick(symbol, tick):
-                        continue
-                    quote = self._quote_from_tick(symbol, tick)
-                    self._observe_quote(quote)
-                    result = on_tick(quote)
-                    if inspect.isawaitable(result):
-                        await result
-                    self._remember_tick(symbol, tick)
-                    row = dict(tick)
-                    row["symbol"] = symbol
-                    new_rows.setdefault(symbol, []).append(row)
+            ordered_ticks = [
+                (symbol, tick)
+                for symbol, ticks in batches
+                for tick in ticks
+            ]
+            ordered_ticks.sort(key=lambda item: int(item[1]["time_msc"]))
+            for symbol, tick in ordered_ticks:
+                if not self._is_new_tick(symbol, tick):
+                    continue
+                quote = self._quote_from_tick(symbol, tick)
+                self._observe_quote(quote)
+                result = on_tick(quote)
+                if inspect.isawaitable(result):
+                    await result
+                self._remember_tick(symbol, tick)
+                row = dict(tick)
+                row["symbol"] = symbol
+                new_rows.setdefault(symbol, []).append(row)
 
             if new_rows:
                 if self._tick_store is None:

@@ -144,7 +144,7 @@ class PaperStore:
             ).fetchall()
         return [_trade_from_row(row) for row in rows]
 
-    def open_position(self, position: PaperPosition) -> None:
+    def open_position(self, position: PaperPosition, cursor: str | None = None) -> None:
         if not position.position_id or not position.symbol:
             raise PaperTradingError("Position must include an ID and symbol.")
         with self._connection() as connection:
@@ -169,6 +169,14 @@ class PaperStore:
                     f"INSERT INTO open_positions ({_POSITION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     _position_values(position),
                 )
+                if cursor is not None:
+                    connection.execute(
+                        """
+                        INSERT INTO tick_cursors (symbol, cursor) VALUES (?, ?)
+                        ON CONFLICT(symbol) DO UPDATE SET cursor = excluded.cursor
+                        """,
+                        (position.symbol, cursor),
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()

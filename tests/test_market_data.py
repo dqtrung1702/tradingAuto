@@ -273,6 +273,57 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(written_symbols, {"EURUSD", "XAUUSD"})
 
+    async def test_live_ticks_are_processed_in_global_timestamp_order(self) -> None:
+        now_msc = int(time.time() * 1000)
+        ticks_by_symbol = {
+            "XAUUSD": [
+                {
+                    "time_msc": now_msc + 1_000,
+                    "bid": 2000.0,
+                    "ask": 2000.5,
+                    "last": 2000.0,
+                    "volume": 1.0,
+                    "volume_real": 1.0,
+                    "flags": 4,
+                }
+            ],
+            "EURUSD": [
+                {
+                    "time_msc": now_msc + 2_000,
+                    "bid": 1.1,
+                    "ask": 1.1002,
+                    "last": 1.1,
+                    "volume": 1.0,
+                    "volume_real": 1.0,
+                    "flags": 4,
+                }
+            ],
+        }
+        self.service.set_watchlist({"EURUSD"})
+        received = []
+        received_all = asyncio.Event()
+
+        def on_tick(quote) -> None:
+            received.append(quote)
+            if len(received) == 2:
+                received_all.set()
+
+        with (
+            patch.object(
+                self.feed,
+                "fetch_since",
+                side_effect=lambda symbol, _since_msc, *, lookback_seconds: ticks_by_symbol[symbol],
+            ),
+            patch("app.market_data.ParquetTickStore"),
+        ):
+            await self.service.start()
+            run_task = asyncio.create_task(self.service.run(on_tick))
+            await asyncio.wait_for(received_all.wait(), timeout=1)
+            await self.service.stop()
+            await run_task
+
+        self.assertEqual([quote.symbol for quote in received], ["XAUUSD", "EURUSD"])
+
     async def test_live_batch_limit_is_reported_as_incomplete(self) -> None:
         self.fake_mt5.ticks = [make_tick(int(time.time() * 1000))] * 20_000
 

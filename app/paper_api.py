@@ -1,0 +1,758 @@
+from __future__ import annotations
+
+import heapq
+import json
+import logging
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
+
+from .market_data import HistoryUnavailableError, MarketDataError, MT5MarketDataService
+from .paper_store import PaperStore
+from .paper_trading import (
+    PAPER_LEVERAGE,
+    SUPPORTED_TRADE_CALC_MODES,
+    PaperAccountSummary,
+    PaperPosition,
+    PaperTrade,
+    PaperTradingError,
+    Quote,
+    Side,
+    SymbolSpec,
+    entry_price,
+    protective_exit,
+    required_margin,
+    unrealized_pnl,
+    validate_open_order,
+)
+
+logger = logging.getLogger(__name__)
+MAX_QUOTE_AGE_SECONDS = 5.0
+USD_CURRENCY = "USD"
+
+
+@dataclass(frozen=True)
+class OrderPreview:
+    symbol: str
+    side: Side
+    volume: Decimal
+    entry_price: Decimal
+    margin_required: Decimal
+    margin_available: Decimal
+
+
+class TradingUnavailableError(RuntimeError):
+    pass
+
+
+class PositionNotFoundError(PaperTradingError):
+    pass
+
+
+class PositionAlreadyClosedError(PaperTradingError):
+    pass
+
+
+class OpenPositionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    side: Literal["buy", "sell"]
+    volume: Decimal
+    stop_loss: Decimal
+    take_profit: Decimal
+
+
+class WatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+
+
+class PaperTradingService:
+    def __init__(self, store: PaperStore, market_data: MT5MarketDataService) -> None:
+        self.store = store
+        self.market_data = market_data
+        self.selected_symbol = (market_data.settings.symbol or "XAUUSD").strip().upper()
+        self.recovery_complete = False
+        self.recovery_error: str | None = None
+        self._specs: dict[str, SymbolSpec] = {}
+        self._quotes: dict[str, Quote] = {}
+        self._lock = threading.RLock()
+
+    async def recover(self) -> None:
+        self.store.initialize()
+        positions = self.store.get_open_positions()
+        try:
+            self._refresh_specs()
+        except Exception as exc:
+            self.recovery_error = str(exc) if positions else None
+            self.recovery_complete = not positions
+            if positions:
+                logger.warning("Không lấy được metadata MT5 khi phục hồi: %s", exc)
+            return
+
+        self._update_watchlist(positions)
+        if not positions:
+            self.recovery_complete = True
+            self.recovery_error = None
+            return
+
+        self.recovery_complete = False
+        self.recovery_error = None
+        try:
+            replay_symbols = {position.symbol for position in positions}
+            for position in positions:
+                spec = self._get_supported_spec(position.symbol)
+                replay_symbols.update(self._conversion_symbols_for_spec(spec))
+            self.market_data.set_watchlist(replay_symbols | {self.selected_symbol})
+
+            end_msc = int(time.time() * 1000)
+            earliest_opened = min(position.opened_at_msc for position in positions)
+            iterators: dict[str, Any] = {}
+            heap: list[tuple[int, int, str, Quote]] = []
+            sequence = 0
+            for symbol in sorted(replay_symbols):
+                cursor = self.store.get_tick_cursor(symbol)
+                start_msc = self._cursor_time_msc(cursor) if cursor else earliest_opened
+                start_msc = max(start_msc, earliest_opened)
+                if start_msc > end_msc:
+                    continue
+                iterator = self.market_data.replay_ticks(
+                    symbol,
+                    start_msc,
+                    cursor,
+                    end_msc,
+                )
+                iterators[symbol] = iterator
+                try:
+                    quote = await anext(iterator)
+                except StopAsyncIteration:
+                    continue
+                heapq.heappush(heap, (quote.time_msc, sequence, symbol, quote))
+                sequence += 1
+
+            while heap:
+                _, _, symbol, quote = heapq.heappop(heap)
+                self.process_tick(quote)
+                iterator = iterators[symbol]
+                try:
+                    next_quote = await anext(iterator)
+                except StopAsyncIteration:
+                    continue
+                heapq.heappush(heap, (next_quote.time_msc, sequence, symbol, next_quote))
+                sequence += 1
+        except (HistoryUnavailableError, PaperTradingError, TradingUnavailableError) as exc:
+            self.recovery_error = str(exc)
+            self.recovery_complete = False
+            logger.warning("Phục hồi paper trading chưa hoàn tất: %s", exc)
+            return
+
+        self.recovery_complete = True
+        self.recovery_error = None
+        self._update_watchlist()
+
+    def select_symbol(self, symbol: str) -> None:
+        normalized = symbol.strip().upper()
+        if not normalized:
+            raise PaperTradingError("Symbol không được để trống.")
+        if not self._specs:
+            self._refresh_specs()
+        self._get_supported_spec(normalized)
+        self.selected_symbol = normalized
+        self._update_watchlist()
+
+    def preview_order(
+        self,
+        symbol: str,
+        side: Side,
+        volume: Decimal,
+        stop_loss: Decimal,
+        take_profit: Decimal,
+    ) -> OrderPreview:
+        self._require_ready_to_trade()
+        normalized = symbol.strip().upper()
+        spec = self._get_supported_spec(normalized)
+        quote = self._fresh_quote(normalized)
+        margin_to_usd = self._currency_to_usd(
+            spec.currency_margin,
+            quote.time_msc,
+            live=True,
+        )
+        account = self.store.get_account()
+        summary = self.account_summary()
+        validate_open_order(
+            side,
+            volume,
+            stop_loss,
+            take_profit,
+            quote,
+            spec,
+            summary.margin_available,
+            margin_to_usd,
+        )
+        executable_price = entry_price(side, quote)
+        margin = required_margin(
+            spec,
+            executable_price,
+            volume,
+            account.leverage,
+            margin_to_usd,
+        )
+        return OrderPreview(
+            symbol=normalized,
+            side=side,
+            volume=volume,
+            entry_price=executable_price,
+            margin_required=margin,
+            margin_available=summary.margin_available,
+        )
+
+    def open_position(
+        self,
+        symbol: str,
+        side: Side,
+        volume: Decimal,
+        stop_loss: Decimal,
+        take_profit: Decimal,
+    ) -> PaperPosition:
+        with self._lock:
+            preview = self.preview_order(symbol, side, volume, stop_loss, take_profit)
+            quote = self._fresh_quote(preview.symbol)
+            position = PaperPosition(
+                position_id=str(uuid4()),
+                symbol=preview.symbol,
+                side=side,
+                volume=volume,
+                entry_price=preview.entry_price,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                opened_at_msc=quote.time_msc,
+                margin_used=preview.margin_required,
+            )
+            self.store.open_position(position, cursor=quote.cursor)
+            self._update_watchlist()
+            return position
+
+    def close_position(self, position_id: str) -> PaperTrade:
+        with self._lock:
+            position = next(
+                (
+                    candidate
+                    for candidate in self.store.get_open_positions()
+                    if candidate.position_id == position_id
+                ),
+                None,
+            )
+            if position is None:
+                if any(
+                    trade.position.position_id == position_id
+                    for trade in self.store.get_history(limit=10_000)
+                ):
+                    raise PositionAlreadyClosedError("Position has already been closed.")
+                raise PositionNotFoundError("Open position was not found.")
+
+            quote = self._fresh_quote(position.symbol)
+            spec = self._get_supported_spec(position.symbol)
+            profit_to_usd = self._currency_to_usd(
+                spec.currency_profit,
+                quote.time_msc,
+                live=True,
+            )
+            realized = unrealized_pnl(position, quote, spec, profit_to_usd)
+            close_price = quote.bid if position.side == "buy" else quote.ask
+            trade = PaperTrade(
+                position=position,
+                exit_price=close_price,
+                closed_at_msc=quote.time_msc,
+                reason="manual",
+                realized_pnl=realized,
+            )
+            self.store.close_position(position_id, trade)
+            self.store.set_tick_cursor(position.symbol, quote.cursor)
+            self._update_watchlist()
+            return trade
+
+    def process_tick(self, quote: Quote) -> None:
+        with self._lock:
+            self._quotes[quote.symbol] = quote
+            try:
+                for position in self.store.get_open_positions():
+                    if position.symbol != quote.symbol:
+                        continue
+                    exit_result = protective_exit(position, quote)
+                    if exit_result is None:
+                        continue
+                    exit_price, reason = exit_result
+                    spec = self._get_supported_spec(position.symbol)
+                    profit_to_usd = self._currency_to_usd(
+                        spec.currency_profit,
+                        quote.time_msc,
+                        live=False,
+                    )
+                    pnl = unrealized_pnl(position, quote, spec, profit_to_usd)
+                    trade = PaperTrade(
+                        position=position,
+                        exit_price=exit_price,
+                        closed_at_msc=quote.time_msc,
+                        reason=reason,
+                        realized_pnl=pnl,
+                    )
+                    self.store.close_position(position.position_id, trade)
+                self.store.set_tick_cursor(quote.symbol, quote.cursor)
+            except (PaperTradingError, TradingUnavailableError) as exc:
+                self.recovery_complete = False
+                self.recovery_error = str(exc)
+                raise
+            self._update_watchlist()
+
+    def account_summary(self) -> PaperAccountSummary:
+        account = self.store.get_account()
+        positions = self.store.get_open_positions()
+        unrealized = Decimal("0")
+        margin_used = Decimal("0")
+        for position in positions:
+            quote = self._quote_for_account(position.symbol)
+            spec = self._get_supported_spec(position.symbol)
+            profit_to_usd = self._currency_to_usd(
+                spec.currency_profit,
+                quote.time_msc,
+                live=True,
+            )
+            unrealized += unrealized_pnl(position, quote, spec, profit_to_usd)
+            margin_used += position.margin_used
+        equity = account.balance + unrealized
+        return PaperAccountSummary(
+            balance=account.balance,
+            equity=equity,
+            margin_used=margin_used,
+            margin_available=equity - margin_used,
+            leverage=account.leverage,
+        )
+
+    def open_positions(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for position in self.store.get_open_positions():
+            pnl: Decimal | None = None
+            quote_error: str | None = None
+            try:
+                quote = self._quote_for_account(position.symbol)
+                spec = self._get_supported_spec(position.symbol)
+                profit_to_usd = self._currency_to_usd(
+                    spec.currency_profit,
+                    quote.time_msc,
+                    live=True,
+                )
+                pnl = unrealized_pnl(position, quote, spec, profit_to_usd)
+            except (PaperTradingError, TradingUnavailableError) as exc:
+                quote_error = str(exc)
+            rows.append(
+                {
+                    **_position_data(position),
+                    "unrealized_pnl": _decimal_text(pnl) if pnl is not None else None,
+                    "quote_error": quote_error,
+                }
+            )
+        return rows
+
+    def status(self) -> dict[str, Any]:
+        quote_age = self.market_data.get_quote_age_seconds(self.selected_symbol)
+        quote = self.market_data.get_latest_quote(self.selected_symbol)
+        if quote is not None:
+            quote_age = self.market_data.get_quote_age_seconds(self.selected_symbol)
+        symbol_error = None
+        try:
+            self._get_supported_spec(self.selected_symbol)
+        except (MarketDataError, PaperTradingError) as exc:
+            symbol_error = str(exc)
+        connection_error = getattr(self.market_data, "connection_error", None)
+        recovery_error = self.recovery_error or connection_error
+        can_open = (
+            self.market_data.connected
+            and self.recovery_complete
+            and recovery_error is None
+            and symbol_error is None
+            and quote is not None
+            and quote_age is not None
+            and quote_age <= MAX_QUOTE_AGE_SECONDS
+        )
+        return {
+            "connected": bool(self.market_data.connected),
+            "recovery_complete": self.recovery_complete,
+            "recovery_error": recovery_error,
+            "selected_symbol": self.selected_symbol,
+            "quote_age_seconds": quote_age,
+            "can_open": can_open,
+            "symbol_error": symbol_error,
+        }
+
+    def symbol_status(self) -> list[dict[str, Any]]:
+        return [
+            {
+                **_symbol_data(spec),
+                "supported": self._symbol_error(spec) is None,
+                "reason": self._symbol_error(spec),
+                "selected": spec.symbol == self.selected_symbol,
+                "quote_age_seconds": self.market_data.get_quote_age_seconds(spec.symbol),
+            }
+            for spec in self._refresh_specs()
+        ]
+
+    def history(self, limit: int = 100) -> list[dict[str, Any]]:
+        return [_trade_data(trade) for trade in self.store.get_history(limit)]
+
+    def mark_runtime_error(self, message: str) -> None:
+        self.recovery_error = message
+        self.recovery_complete = False
+
+    def _require_ready_to_trade(self) -> None:
+        if not self.market_data.connected:
+            raise TradingUnavailableError("MT5 chưa kết nối.")
+        if not self.recovery_complete or self.recovery_error:
+            raise TradingUnavailableError(
+                self.recovery_error or "Đang phục hồi dữ liệu lịch sử MT5."
+            )
+
+    def _fresh_quote(self, symbol: str) -> Quote:
+        if not self.market_data.connected:
+            raise TradingUnavailableError("MT5 chưa kết nối.")
+        quote = self.market_data.get_latest_quote(symbol)
+        if quote is None:
+            raise TradingUnavailableError(f"Chưa có báo giá mới cho {symbol}.")
+        age = self.market_data.get_quote_age_seconds(symbol)
+        if age is None or age > MAX_QUOTE_AGE_SECONDS:
+            raise TradingUnavailableError(f"Báo giá {symbol} đã cũ; không thể giao dịch.")
+        self._quotes[symbol] = quote
+        return quote
+
+    def _quote_for_account(self, symbol: str) -> Quote:
+        quote = self.market_data.get_latest_quote(symbol)
+        if quote is None:
+            quote = self._quotes.get(symbol)
+        if quote is None:
+            raise TradingUnavailableError(f"Chưa có báo giá cho vị thế {symbol}.")
+        return quote
+
+    def _currency_to_usd(self, currency: str, as_of_msc: int, *, live: bool) -> Decimal:
+        normalized = currency.upper()
+        if normalized == USD_CURRENCY:
+            return Decimal("1")
+
+        adjacency: dict[str, list[tuple[str, SymbolSpec, bool]]] = {}
+        for spec in self._specs.values():
+            base = spec.currency_base.upper()
+            profit = spec.currency_profit.upper()
+            if not base or not profit:
+                continue
+            adjacency.setdefault(base, []).append((profit, spec, True))
+            adjacency.setdefault(profit, []).append((base, spec, False))
+
+        queue = deque([(normalized, Decimal("1"))])
+        visited = {normalized}
+        while queue:
+            current, rate = queue.popleft()
+            for next_currency, spec, base_to_profit in adjacency.get(current, []):
+                if next_currency in visited:
+                    continue
+                quote = self._conversion_quote(spec.symbol, as_of_msc, live=live)
+                if quote is None:
+                    continue
+                edge_rate = quote.bid if base_to_profit else Decimal("1") / quote.ask
+                converted_rate = rate * edge_rate
+                if next_currency == USD_CURRENCY:
+                    return converted_rate
+                visited.add(next_currency)
+                queue.append((next_currency, converted_rate))
+        raise TradingUnavailableError(
+            f"Không có báo giá quy đổi {normalized} sang USD đủ mới."
+        )
+
+    def _conversion_quote(
+        self,
+        symbol: str,
+        as_of_msc: int,
+        *,
+        live: bool,
+    ) -> Quote | None:
+        quote = self._quotes.get(symbol)
+        if live:
+            latest = self.market_data.get_latest_quote(symbol)
+            if latest is not None:
+                quote = latest
+                self._quotes[symbol] = latest
+        if quote is None or quote.time_msc > as_of_msc:
+            return None
+        if live:
+            age = self.market_data.get_quote_age_seconds(symbol)
+            if age is None or age > MAX_QUOTE_AGE_SECONDS:
+                return None
+        elif as_of_msc - quote.time_msc > int(MAX_QUOTE_AGE_SECONDS * 1000):
+            return None
+        if quote.bid <= 0 or quote.ask <= 0:
+            return None
+        return quote
+
+    def _refresh_specs(self) -> list[SymbolSpec]:
+        specs = self.market_data.get_symbols()
+        self._specs = {spec.symbol.upper(): spec for spec in specs}
+        return specs
+
+    def _get_supported_spec(self, symbol: str) -> SymbolSpec:
+        spec = self._specs.get(symbol.upper())
+        if spec is None:
+            self._refresh_specs()
+            spec = self._specs.get(symbol.upper())
+        if spec is None:
+            raise PaperTradingError(f"MT5 không hỗ trợ symbol {symbol}.")
+        reason = self._symbol_error(spec)
+        if reason is not None:
+            raise PaperTradingError(reason)
+        return spec
+
+    def _symbol_error(self, spec: SymbolSpec) -> str | None:
+        if spec.trade_calc_mode not in SUPPORTED_TRADE_CALC_MODES:
+            return f"Chế độ tính MT5 {spec.trade_calc_mode} chưa được hỗ trợ."
+        if not spec.currency_base or not spec.currency_profit or not spec.currency_margin:
+            return "Metadata tiền tệ của symbol chưa đầy đủ."
+        if spec.currency_margin not in {spec.currency_base, spec.currency_profit}:
+            return f"Đồng tiền ký quỹ {spec.currency_margin} chưa được hỗ trợ."
+        for currency in (spec.currency_profit, spec.currency_margin):
+            try:
+                self._conversion_symbols(currency)
+            except PaperTradingError as exc:
+                return str(exc)
+        return None
+
+    def _conversion_symbols_for_spec(self, spec: SymbolSpec) -> set[str]:
+        symbols: set[str] = set()
+        for currency in (spec.currency_profit, spec.currency_margin):
+            symbols.update(self._conversion_symbols(currency))
+        return symbols
+
+    def _conversion_symbols(self, currency: str) -> set[str]:
+        start = currency.upper()
+        if start == USD_CURRENCY:
+            return set()
+        adjacency: dict[str, list[tuple[str, str]]] = {}
+        for spec in self._specs.values():
+            base = spec.currency_base.upper()
+            profit = spec.currency_profit.upper()
+            if not base or not profit:
+                continue
+            adjacency.setdefault(base, []).append((profit, spec.symbol))
+            adjacency.setdefault(profit, []).append((base, spec.symbol))
+
+        queue = deque([(start, set())])
+        visited = {start}
+        while queue:
+            current, path = queue.popleft()
+            for next_currency, symbol in adjacency.get(current, []):
+                if next_currency in visited:
+                    continue
+                next_path = path | {symbol}
+                if next_currency == USD_CURRENCY:
+                    return next_path
+                visited.add(next_currency)
+                queue.append((next_currency, next_path))
+        raise PaperTradingError(f"Không có cặp symbol để quy đổi {start} sang USD.")
+
+    def _update_watchlist(self, positions: list[PaperPosition] | None = None) -> None:
+        open_positions = positions if positions is not None else self.store.get_open_positions()
+        symbols = {
+            (self.market_data.settings.symbol or "XAUUSD").strip().upper(),
+            self.selected_symbol,
+        }
+        symbols.update(position.symbol.upper() for position in open_positions)
+        for symbol in tuple(symbols):
+            spec = self._specs.get(symbol)
+            if spec is None:
+                continue
+            try:
+                symbols.update(self._conversion_symbols_for_spec(spec))
+            except PaperTradingError:
+                continue
+        self.market_data.set_watchlist(symbols)
+
+    @staticmethod
+    def _cursor_time_msc(cursor: str) -> int:
+        try:
+            value = json.loads(cursor)["time_msc"]
+            return int(value)
+        except (KeyError, TypeError, ValueError):
+            raise PaperTradingError("Tick cursor lưu trong DB không hợp lệ.")
+
+
+router = APIRouter(prefix="/api/paper")
+
+
+def _service(request: Request) -> PaperTradingService:
+    service = getattr(request.app.state, "paper_service", None)
+    if not isinstance(service, PaperTradingService):
+        raise HTTPException(status_code=503, detail="Paper trading service chưa sẵn sàng.")
+    return service
+
+
+def _http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, (TradingUnavailableError, MarketDataError)):
+        return HTTPException(status_code=503, detail=str(exc))
+    if isinstance(exc, PositionAlreadyClosedError):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, PositionNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, PaperTradingError):
+        return HTTPException(status_code=400, detail=str(exc))
+    logger.exception("Paper trading request failed: %s", exc)
+    return HTTPException(status_code=500, detail="Lỗi xử lý paper trading.")
+
+
+@router.get("/status")
+def get_status(request: Request) -> dict[str, Any]:
+    return _service(request).status()
+
+
+@router.get("/symbols")
+def get_symbols(request: Request) -> list[dict[str, Any]]:
+    try:
+        return _service(request).symbol_status()
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/watch")
+def watch_symbol(payload: WatchRequest, request: Request) -> dict[str, str]:
+    try:
+        service = _service(request)
+        service.select_symbol(payload.symbol)
+        return {"selected_symbol": service.selected_symbol}
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/preview")
+def preview_position(payload: OpenPositionRequest, request: Request) -> dict[str, Any]:
+    try:
+        preview = _service(request).preview_order(
+            payload.symbol,
+            payload.side,
+            payload.volume,
+            payload.stop_loss,
+            payload.take_profit,
+        )
+        return {
+            "symbol": preview.symbol,
+            "side": preview.side,
+            "volume": _decimal_text(preview.volume),
+            "entry_price": _decimal_text(preview.entry_price),
+            "margin_required": _decimal_text(preview.margin_required),
+            "margin_available": _decimal_text(preview.margin_available),
+        }
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/positions", status_code=201)
+def create_position(payload: OpenPositionRequest, request: Request) -> dict[str, Any]:
+    try:
+        position = _service(request).open_position(
+            payload.symbol,
+            payload.side,
+            payload.volume,
+            payload.stop_loss,
+            payload.take_profit,
+        )
+        return _position_data(position)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/positions/{position_id}/close")
+def close_position(position_id: str, request: Request) -> dict[str, Any]:
+    try:
+        return _trade_data(_service(request).close_position(position_id))
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/account")
+def get_account(request: Request) -> dict[str, str]:
+    try:
+        return _account_data(_service(request).account_summary())
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/positions")
+def get_positions(request: Request) -> list[dict[str, Any]]:
+    try:
+        return _service(request).open_positions()
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get("/history")
+def get_history(request: Request, limit: int = 100) -> list[dict[str, Any]]:
+    try:
+        return _service(request).history(limit)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+def _decimal_text(value: Decimal) -> str:
+    return format(value, "f")
+
+
+def _position_data(position: PaperPosition) -> dict[str, Any]:
+    return {
+        "position_id": position.position_id,
+        "symbol": position.symbol,
+        "side": position.side,
+        "volume": _decimal_text(position.volume),
+        "entry_price": _decimal_text(position.entry_price),
+        "stop_loss": _decimal_text(position.stop_loss),
+        "take_profit": _decimal_text(position.take_profit),
+        "opened_at_msc": position.opened_at_msc,
+        "margin_used": _decimal_text(position.margin_used),
+    }
+
+
+def _trade_data(trade: PaperTrade) -> dict[str, Any]:
+    return {
+        **_position_data(trade.position),
+        "exit_price": _decimal_text(trade.exit_price),
+        "closed_at_msc": trade.closed_at_msc,
+        "reason": trade.reason,
+        "realized_pnl": _decimal_text(trade.realized_pnl),
+    }
+
+
+def _account_data(summary: PaperAccountSummary) -> dict[str, str]:
+    return {
+        "balance": _decimal_text(summary.balance),
+        "equity": _decimal_text(summary.equity),
+        "margin_used": _decimal_text(summary.margin_used),
+        "margin_available": _decimal_text(summary.margin_available),
+        "leverage": _decimal_text(summary.leverage),
+    }
+
+
+def _symbol_data(spec: SymbolSpec) -> dict[str, Any]:
+    return {
+        "symbol": spec.symbol,
+        "digits": spec.digits,
+        "tick_size": _decimal_text(spec.tick_size),
+        "volume_min": _decimal_text(spec.volume_min),
+        "volume_max": _decimal_text(spec.volume_max),
+        "volume_step": _decimal_text(spec.volume_step),
+        "contract_size": _decimal_text(spec.contract_size),
+        "currency_base": spec.currency_base,
+        "currency_profit": spec.currency_profit,
+        "currency_margin": spec.currency_margin,
+        "trade_calc_mode": spec.trade_calc_mode,
+    }

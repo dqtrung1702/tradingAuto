@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
-from typing import Any
+from pathlib import Path
+from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from fastapi.encoders import jsonable_encoder
 
 from .analyzer import snapshot_from_store, liquidity_pools
 from .config import get_settings
-from .ingestion import bootstrap_data_and_ingest
+from .market_data import MT5MarketDataService
 from .notifier import periodic_notify
+from .paper_api import PaperTradingService, router as paper_router
+from .paper_store import PaperStore
 
 logger = logging.getLogger(__name__)
 
@@ -51,14 +55,60 @@ FAVICON_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
         fill='#e8ecf7'/>
 </svg>"""
 
-app = FastAPI(title="Radar", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    store = PaperStore(Path(settings.paper_db_path))
+    market_data = MT5MarketDataService(settings)
+    paper_service = PaperTradingService(store, market_data)
+    application.state.paper_store = store
+    application.state.market_data = market_data
+    application.state.paper_service = paper_service
+
+    runtime_task: asyncio.Task[None] | None = None
+    notifier_task: asyncio.Task[None] | None = None
+    try:
+        await market_data.start()
+        await paper_service.recover()
+        runtime_task = asyncio.create_task(
+            market_data.run(paper_service.process_tick),
+            name="paper-market-data",
+        )
+
+        def report_runtime_failure(task: asyncio.Task[None]) -> None:
+            if task.cancelled():
+                return
+            error = task.exception()
+            if error is not None:
+                logger.error(
+                    "Paper market-data task stopped unexpectedly: %s",
+                    error,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+                paper_service.mark_runtime_error(str(error))
+
+        runtime_task.add_done_callback(report_runtime_failure)
+        if settings.telegram_bot_token and settings.telegram_chat_id:
+            notifier_task = asyncio.create_task(
+                periodic_notify(settings),
+                name="telegram-notifier",
+            )
+        yield
+    except Exception:
+        logger.exception("FastAPI startup or runtime failed.")
+        raise
+    finally:
+        tasks = [task for task in (runtime_task, notifier_task) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await market_data.stop()
+
+
+app = FastAPI(title="Radar", version="1.0.0", lifespan=lifespan)
+app.include_router(paper_router)
 
 
 def _to_dict(obj: Any) -> Any:
@@ -105,20 +155,6 @@ async def api_liquidity_pools(tf: str = "45min") -> Any:
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
     return HTMLResponse(content=HTML_PAGE)
-
-
-@app.on_event("startup")
-async def _startup_notify() -> None:
-    settings = get_settings()
-    if settings.telegram_bot_token and settings.telegram_chat_id:
-        import asyncio
-
-        asyncio.create_task(periodic_notify(settings))
-    # Tự động backfill nếu thiếu và chạy ingest-live
-    try:
-        asyncio.create_task(bootstrap_data_and_ingest(settings))
-    except Exception as exc:  # pragma: no cover
-        logger.warning("Không thể khởi động ingest/backfill tự động: %s", exc)
 
 
 HTML_PAGE = r"""<!doctype html>
@@ -233,8 +269,33 @@ HTML_PAGE = r"""<!doctype html>
       white-space: nowrap;
     }
     .muted { color: var(--muted); }
+    .paper-card { margin-bottom:16px; }
+    .paper-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .paper-form { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+    .paper-field { display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:12px; }
+    .paper-field input, .paper-field select {
+      width:100%; padding:8px; border-radius:8px; border:1px solid var(--border);
+      background:var(--panel); color:var(--text);
+    }
+    .paper-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    .paper-button {
+      padding:8px 12px; border-radius:8px; border:1px solid var(--border);
+      background:rgba(255,255,255,0.06); color:var(--text); font-weight:700; cursor:pointer;
+    }
+    .paper-button.primary { background:rgba(124,231,172,0.2); border-color:rgba(124,231,172,0.6); }
+    .paper-button.danger { color:var(--danger); }
+    .paper-button:disabled { opacity:0.45; cursor:not-allowed; }
+    .paper-stats { display:flex; gap:12px; flex-wrap:wrap; margin:10px 0; }
+    .paper-error { color:var(--danger); white-space:pre-wrap; margin:8px 0; }
+    .paper-table-wrap { overflow-x:auto; }
+    .paper-table { width:100%; border-collapse:collapse; font-size:12px; }
+    .paper-table th, .paper-table td { padding:7px; border-bottom:1px solid rgba(255,255,255,0.06); text-align:left; white-space:nowrap; }
     @media (max-width: 1100px) {
       #chart { height: 400px; }
+    }
+    @media (max-width: 650px) {
+      body { padding:10px; }
+      .paper-table { font-size:11px; }
     }
   </style>
 </head>
@@ -247,6 +308,56 @@ HTML_PAGE = r"""<!doctype html>
       <span class="pill" id="priceBadge">Giá hiện tại: -</span>
     </div>
   </header>
+
+  <section class="card paper-card" aria-labelledby="paperTitle">
+    <div class="paper-toolbar">
+      <div class="section-title" id="paperTitle" style="margin-right:auto;">Paper Trading · MT5 chỉ cung cấp giá; lệnh được mô phỏng cục bộ</div>
+      <span class="pill" id="paperConnection">MT5: đang kiểm tra</span>
+      <span class="pill" id="paperQuoteAge">Báo giá: -</span>
+    </div>
+    <div class="muted" id="paperStatusMessage" aria-live="polite"></div>
+    <div class="paper-error" id="paperError" role="alert"></div>
+    <div class="paper-form">
+      <label class="paper-field">Symbol
+        <select id="paperSymbol" aria-label="Symbol giao dịch"></select>
+      </label>
+      <label class="paper-field">Chiều lệnh
+        <select id="paperSide">
+          <option value="buy">Mua (Buy)</option>
+          <option value="sell">Bán (Sell)</option>
+        </select>
+      </label>
+      <label class="paper-field">Khối lượng (lot)
+        <input id="paperVolume" type="number" min="0.01" step="0.01" value="0.01">
+      </label>
+      <label class="paper-field">Stop Loss
+        <input id="paperStopLoss" type="number" min="0" step="any" placeholder="Bắt buộc">
+      </label>
+      <label class="paper-field">Take Profit
+        <input id="paperTakeProfit" type="number" min="0" step="any" placeholder="Bắt buộc">
+      </label>
+    </div>
+    <div class="paper-actions" style="margin-top:10px;">
+      <button class="paper-button" id="paperPreview" type="button">Kiểm tra lệnh</button>
+      <button class="paper-button primary" id="paperOpen" type="button" disabled>Xác nhận mở paper trade</button>
+      <span class="muted" id="paperPreviewResult" aria-live="polite"></span>
+    </div>
+    <div class="paper-stats" id="paperAccount"></div>
+    <div class="section-title">Vị thế paper đang mở</div>
+    <div class="paper-table-wrap">
+      <table class="paper-table">
+        <thead><tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>SL</th><th>TP</th><th>P&amp;L chưa chốt</th><th></th></tr></thead>
+        <tbody id="paperPositions"></tbody>
+      </table>
+    </div>
+    <div class="section-title" style="margin-top:12px;">Lịch sử giao dịch</div>
+    <div class="paper-table-wrap">
+      <table class="paper-table">
+        <thead><tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>Giá thoát</th><th>Lý do</th><th>P&amp;L đã chốt</th></tr></thead>
+        <tbody id="paperHistory"></tbody>
+      </table>
+    </div>
+  </section>
 
   <div class="grid">
     <div class="card chart" style="position:relative;">
@@ -1286,6 +1397,240 @@ HTML_PAGE = r"""<!doctype html>
         });
       }
     }
+
+    let paperStatus = null;
+    let paperPreviewRequest = null;
+    let paperLoading = false;
+
+    async function paperRequest(url, options = {}) {
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        let detail = '';
+        const body = await response.text();
+        try {
+          detail = JSON.parse(body).detail || '';
+        } catch (_) {
+          detail = body;
+        }
+        throw new Error(detail || `Yêu cầu thất bại (${response.status})`);
+      }
+      return response.json();
+    }
+
+    function paperPayload() {
+      return {
+        symbol: document.getElementById('paperSymbol').value,
+        side: document.getElementById('paperSide').value,
+        volume: document.getElementById('paperVolume').value,
+        stop_loss: document.getElementById('paperStopLoss').value,
+        take_profit: document.getElementById('paperTakeProfit').value,
+      };
+    }
+
+    function clearPaperPreview() {
+      paperPreviewRequest = null;
+      document.getElementById('paperOpen').disabled = true;
+      document.getElementById('paperPreviewResult').textContent = '';
+    }
+
+    function appendPaperCell(row, value) {
+      const cell = document.createElement('td');
+      cell.textContent = value === null || value === undefined ? '-' : String(value);
+      row.appendChild(cell);
+      return cell;
+    }
+
+    function renderPaperSymbols(symbols, selectedSymbol) {
+      const select = document.getElementById('paperSymbol');
+      select.replaceChildren();
+      symbols.forEach(item => {
+        const option = document.createElement('option');
+        option.value = item.symbol;
+        option.disabled = !item.supported;
+        option.textContent = item.supported
+          ? item.symbol
+          : `${item.symbol} — chưa hỗ trợ: ${item.reason || 'metadata không hợp lệ'}`;
+        if (!item.supported) option.title = item.reason || '';
+        select.appendChild(option);
+      });
+      if (symbols.some(item => item.symbol === selectedSymbol)) {
+        select.value = selectedSymbol;
+      }
+    }
+
+    function renderPaperAccount(account) {
+      const target = document.getElementById('paperAccount');
+      target.replaceChildren();
+      [
+        ['Số dư', account.balance],
+        ['Equity', account.equity],
+        ['Margin đã dùng', account.margin_used],
+        ['Margin khả dụng', account.margin_available],
+        ['Đòn bẩy ảo', `1:${account.leverage}`],
+      ].forEach(([label, value]) => {
+        const stat = document.createElement('span');
+        stat.className = 'stat';
+        const strong = document.createElement('strong');
+        strong.textContent = `${label}: ${value}`;
+        stat.appendChild(strong);
+        target.appendChild(stat);
+      });
+    }
+
+    function renderPaperPositions(positions) {
+      const body = document.getElementById('paperPositions');
+      body.replaceChildren();
+      positions.forEach(position => {
+        const row = document.createElement('tr');
+        appendPaperCell(row, position.symbol);
+        appendPaperCell(row, position.side);
+        appendPaperCell(row, position.volume);
+        appendPaperCell(row, position.entry_price);
+        appendPaperCell(row, position.stop_loss);
+        appendPaperCell(row, position.take_profit);
+        appendPaperCell(row, position.unrealized_pnl ?? position.quote_error ?? '-');
+        const action = document.createElement('td');
+        const closeButton = document.createElement('button');
+        closeButton.type = 'button';
+        closeButton.className = 'paper-button danger';
+        closeButton.textContent = 'Đóng';
+        closeButton.addEventListener('click', async () => {
+          closeButton.disabled = true;
+          try {
+            await paperRequest(`/api/paper/positions/${encodeURIComponent(position.position_id)}/close`, {
+              method: 'POST',
+            });
+            document.getElementById('paperError').textContent = '';
+            await loadPaper();
+          } catch (error) {
+            document.getElementById('paperError').textContent = `Không đóng được vị thế: ${error.message}`;
+            closeButton.disabled = false;
+          }
+        });
+        action.appendChild(closeButton);
+        row.appendChild(action);
+        body.appendChild(row);
+      });
+    }
+
+    function renderPaperHistory(trades) {
+      const body = document.getElementById('paperHistory');
+      body.replaceChildren();
+      const reasons = { manual: 'Đóng thủ công', stop_loss: 'Stop Loss', take_profit: 'Take Profit' };
+      trades.forEach(trade => {
+        const row = document.createElement('tr');
+        appendPaperCell(row, trade.symbol);
+        appendPaperCell(row, trade.side);
+        appendPaperCell(row, trade.volume);
+        appendPaperCell(row, trade.entry_price);
+        appendPaperCell(row, trade.exit_price);
+        appendPaperCell(row, reasons[trade.reason] || trade.reason);
+        appendPaperCell(row, trade.realized_pnl);
+        body.appendChild(row);
+      });
+    }
+
+    async function loadPaper() {
+      if (paperLoading) return;
+      paperLoading = true;
+      try {
+        const status = await paperRequest('/api/paper/status');
+        paperStatus = status;
+        const connection = document.getElementById('paperConnection');
+        connection.textContent = status.connected ? 'MT5: đã kết nối' : 'MT5: mất kết nối';
+        const age = status.quote_age_seconds;
+        document.getElementById('paperQuoteAge').textContent =
+          age === null || age === undefined ? 'Báo giá: chưa có' : `Báo giá: ${Number(age).toFixed(1)} giây`;
+        document.getElementById('paperStatusMessage').textContent =
+          status.recovery_error || status.symbol_error ||
+          (status.recovery_complete ? 'Paper trading sẵn sàng khi báo giá còn mới.' : 'Đang phục hồi lịch sử MT5.');
+        document.getElementById('paperPreview').disabled = !status.can_open;
+        if (!status.can_open) clearPaperPreview();
+
+        const errors = [];
+        try {
+          const symbols = await paperRequest('/api/paper/symbols');
+          renderPaperSymbols(symbols, status.selected_symbol);
+        } catch (error) {
+          errors.push(`Không tải được danh sách symbol: ${error.message}`);
+        }
+
+        const [accountResult, positionsResult, historyResult] = await Promise.allSettled([
+          paperRequest('/api/paper/account'),
+          paperRequest('/api/paper/positions'),
+          paperRequest('/api/paper/history'),
+        ]);
+        if (accountResult.status === 'fulfilled') renderPaperAccount(accountResult.value);
+        if (positionsResult.status === 'fulfilled') renderPaperPositions(positionsResult.value);
+        if (historyResult.status === 'fulfilled') renderPaperHistory(historyResult.value);
+        [accountResult, positionsResult, historyResult].forEach(result => {
+          if (result.status === 'rejected') errors.push(result.reason.message);
+        });
+        document.getElementById('paperError').textContent = errors.join(' · ');
+      } catch (error) {
+        document.getElementById('paperError').textContent = `Lỗi paper trading: ${error.message}`;
+      } finally {
+        paperLoading = false;
+      }
+    }
+
+    document.getElementById('paperSymbol').addEventListener('change', async event => {
+      clearPaperPreview();
+      try {
+        const result = await paperRequest('/api/paper/watch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: event.target.value }),
+        });
+        paperStatus.selected_symbol = result.selected_symbol;
+        await loadPaper();
+      } catch (error) {
+        document.getElementById('paperError').textContent = `Không chọn được symbol: ${error.message}`;
+      }
+    });
+
+    ['paperSide', 'paperVolume', 'paperStopLoss', 'paperTakeProfit'].forEach(id => {
+      document.getElementById(id).addEventListener('input', clearPaperPreview);
+      document.getElementById(id).addEventListener('change', clearPaperPreview);
+    });
+
+    document.getElementById('paperPreview').addEventListener('click', async () => {
+      clearPaperPreview();
+      try {
+        const payload = paperPayload();
+        const preview = await paperRequest('/api/paper/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        paperPreviewRequest = payload;
+        document.getElementById('paperPreviewResult').textContent =
+          `Giá vào ${preview.entry_price} · Margin ước tính ${preview.margin_required} USD`;
+        document.getElementById('paperOpen').disabled = !paperStatus?.can_open;
+        document.getElementById('paperError').textContent = '';
+      } catch (error) {
+        document.getElementById('paperError').textContent = `Lệnh không hợp lệ: ${error.message}`;
+      }
+    });
+
+    document.getElementById('paperOpen').addEventListener('click', async () => {
+      if (!paperPreviewRequest || !paperStatus?.can_open) return;
+      document.getElementById('paperOpen').disabled = true;
+      try {
+        await paperRequest('/api/paper/positions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(paperPreviewRequest),
+        });
+        clearPaperPreview();
+        await loadPaper();
+      } catch (error) {
+        document.getElementById('paperError').textContent = `Không mở được paper trade: ${error.message}`;
+      }
+    });
+
+    loadPaper();
+    setInterval(loadPaper, 2000);
 
   </script>
 </body>

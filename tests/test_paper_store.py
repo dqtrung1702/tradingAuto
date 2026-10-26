@@ -106,6 +106,25 @@ class PaperStoreTests(unittest.TestCase):
         self.assertEqual(self.store.get_open_positions(), [position])
         self.assertEqual(self.store.get_history(), [])
 
+    def test_open_position_and_tick_cursor_are_atomic(self) -> None:
+        cursor = '{"time_msc":10,"bid":"2000.00","ask":"2000.50","flags":4}'
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_tick_cursor
+                BEFORE INSERT ON tick_cursors
+                BEGIN
+                    SELECT RAISE(ABORT, 'forced write failure');
+                END
+                """
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.open_position(make_position(), cursor=cursor)
+
+        self.assertEqual(self.store.get_open_positions(), [])
+        self.assertIsNone(self.store.get_tick_cursor("XAUUSD"))
+
     def test_close_already_closed_position_fails(self) -> None:
         position = make_position()
         trade = make_trade(position)
