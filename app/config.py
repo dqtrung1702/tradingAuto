@@ -57,6 +57,7 @@ if _HAS_PYDANTIC:
         notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
         telegram_bot_token: Optional[str] = Field(default=None, description="Token bot Telegram (tùy chọn).")
         telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo.")
+        paper_db_path: str = Field(default="data/paper_trading.sqlite3", description="Đường dẫn SQLite cho giao dịch giả lập.")
 
         # Tuỳ chọn MT5
         mt5_login: Optional[int] = Field(default=None, description="Account login MT5.")
@@ -97,6 +98,7 @@ else:
             notify_seconds: Optional[int] = 5,
             telegram_bot_token: Optional[str] = None,
             telegram_chat_id: Optional[str | int] = None,
+            paper_db_path: str = "data/paper_trading.sqlite3",
             mt5_login: Optional[int] = None,
             mt5_password: Optional[str] = None,
             mt5_server: Optional[str] = None,
@@ -130,6 +132,7 @@ else:
             self.notify_seconds = notify_seconds
             self.telegram_bot_token = telegram_bot_token
             self.telegram_chat_id = telegram_chat_id
+            self.paper_db_path = paper_db_path
             self.mt5_login = mt5_login
             self.mt5_password = mt5_password
             self.mt5_server = mt5_server
