@@ -20,15 +20,26 @@ logger = logging.getLogger(__name__)
 
 def _parse_mt5_tick(raw_tick: Any) -> Dict[str, Any]:
     fields = ["time", "bid", "ask", "last", "volume", "time_msc", "flags", "volume_real"]
-    values = dict(zip(fields, raw_tick))
-    time_msc = int(values.get("time_msc") or values.get("time", 0) * 1000)
+    if isinstance(raw_tick, dict):
+        values = raw_tick
+    elif hasattr(raw_tick, "_asdict"):
+        values = raw_tick._asdict()
+    else:
+        values = dict(zip(fields, raw_tick))
+    time_value = values.get("time", 0)
+    time_msc_value = values.get("time_msc")
+    time_msc = int(time_msc_value if time_msc_value is not None else time_value * 1000)
+    last_value = values.get("last")
+    volume_value = values.get("volume", 0)
+    volume_real_value = values.get("volume_real")
     return {
         "time_msc": time_msc,
-        "bid": float(values.get("bid") or 0.0),
-        "ask": float(values.get("ask") or 0.0),
-        "last": float(values["last"]) if values.get("last") else None,
-        "volume": float(values.get("volume") or 0.0),
-        "volume_real": float(values.get("volume_real") or values.get("volume") or 0.0),
+        "bid": float(values["bid"]) if values.get("bid") is not None else None,
+        "ask": float(values["ask"]) if values.get("ask") is not None else None,
+        "last": float(last_value) if last_value else None,
+        "volume": float(volume_value or 0.0),
+        "volume_real": float(volume_real_value if volume_real_value is not None else volume_value or 0.0),
+        "flags": int(values.get("flags") or 0),
     }
 
 
@@ -41,16 +52,21 @@ class IngestStats:
 
 
 class MT5Feed:
-    """Đơn giản hoá luồng lấy tick từ MT5 và đảm bảo đã chọn symbol."""
+    """Đơn giản hoá luồng lấy dữ liệu thị trường và quản lý phiên MT5."""
 
     def __init__(self, settings: Settings) -> None:
-        if mt5 is None:  # pragma: no cover - optional dependency
-            raise RuntimeError("MetaTrader5 library chưa được cài đặt hoặc không khả dụng trên hệ điều hành này.")
         self.settings = settings
+        self.mt5 = mt5
         self._initialized = False
-        self._symbol_selected = False
+        self._selected_symbols: set[str] = set()
+
+    def _require_mt5(self) -> Any:
+        if self.mt5 is None:  # pragma: no cover - optional dependency
+            raise RuntimeError("MetaTrader5 library chưa được cài đặt hoặc không khả dụng trên hệ điều hành này.")
+        return self.mt5
 
     def ensure_ready(self, symbol: str) -> None:
+        api = self._require_mt5()
         if not self._initialized:
             kwargs = {}
             if self.settings.mt5_login:
@@ -61,46 +77,86 @@ class MT5Feed:
                 kwargs["server"] = self.settings.mt5_server
             if self.settings.mt5_terminal_path:
                 kwargs["path"] = self.settings.mt5_terminal_path
-            if not mt5.initialize(**kwargs):
-                code, message = mt5.last_error()
+            if not api.initialize(**kwargs):
+                code, message = api.last_error()
                 raise RuntimeError(f"MT5 initialize thất bại: {code} {message}")
             self._initialized = True
             logger.info("Kết nối MT5 thành công.")
-        if not self._symbol_selected:
-            if not mt5.symbol_select(symbol, True):
-                code, message = mt5.last_error()
+        normalized_symbol = symbol.strip().upper()
+        if normalized_symbol not in self._selected_symbols:
+            if not api.symbol_select(normalized_symbol, True):
+                code, message = api.last_error()
                 raise RuntimeError(f"Không thể chọn symbol {symbol}: {code} {message}")
-            self._symbol_selected = True
+            self._selected_symbols.add(normalized_symbol)
 
     def fetch_since(self, symbol: str, since_msc: Optional[int], *, lookback_seconds: int) -> List[Dict[str, Any]]:
         """Lấy ticks mới từ MT5 kể từ mốc time_msc (millis)."""
         self.ensure_ready(symbol)
+        api = self._require_mt5()
         now = datetime.now(timezone.utc)
         if since_msc is None:
             start_ts = now - timedelta(seconds=lookback_seconds)
         else:
             start_ts = datetime.fromtimestamp(max((since_msc / 1000) - lookback_seconds, 0), tz=timezone.utc)
 
-        raw = mt5.copy_ticks_from(symbol, start_ts.timestamp(), 20000, mt5.COPY_TICKS_ALL)
+        batch_limit = 20_000
+        raw = api.copy_ticks_from(symbol, start_ts.timestamp(), batch_limit, api.COPY_TICKS_ALL)
         if raw is None:
-            code, message = mt5.last_error()
+            code, message = api.last_error()
             raise RuntimeError(f"Không lấy được ticks từ MT5: {code} {message}")
-        parsed: List[Dict[str, Any]] = []
-        for tick in raw:
-            try:
-                parsed.append(_parse_mt5_tick(tick))
-            except Exception:
-                continue
-        return parsed
+        if len(raw) == batch_limit:
+            raise RuntimeError(
+                f"Batch ticks {symbol} chạm giới hạn {batch_limit}; "
+                "không thể xác nhận đã nhận đủ lịch sử."
+            )
+        return [_parse_mt5_tick(tick) for tick in raw]
+
+    def fetch_range(self, symbol: str, start_msc: int, end_msc: int) -> List[Dict[str, Any]]:
+        """Lấy toàn bộ ticks trong khoảng millisecond; None từ MT5 là lỗi lịch sử."""
+        if start_msc < 0 or end_msc < start_msc:
+            raise ValueError("Khoảng thời gian MT5 không hợp lệ.")
+        self.ensure_ready(symbol)
+        api = self._require_mt5()
+        raw = api.copy_ticks_range(
+            symbol,
+            start_msc // 1000,
+            end_msc // 1000 + 1,
+            api.COPY_TICKS_ALL,
+        )
+        if raw is None:
+            code, message = api.last_error()
+            raise RuntimeError(f"Không lấy được lịch sử ticks MT5: {code} {message}")
+        return [_parse_mt5_tick(tick) for tick in raw]
+
+    def list_symbols(self) -> List[Any]:
+        self.ensure_ready(self.settings.symbol)
+        api = self._require_mt5()
+        symbols = api.symbols_get()
+        if symbols is None:
+            code, message = api.last_error()
+            raise RuntimeError(f"Không lấy được danh sách symbol MT5: {code} {message}")
+        return list(symbols)
+
+    def symbol_info(self, symbol: str) -> Any:
+        self.ensure_ready(symbol)
+        info = self._require_mt5().symbol_info(symbol)
+        if info is None:
+            raise RuntimeError(f"MT5 không có metadata cho symbol {symbol}.")
+        return info
+
+    def latest_tick(self, symbol: str) -> Optional[Dict[str, Any]]:
+        self.ensure_ready(symbol)
+        raw = self._require_mt5().symbol_info_tick(symbol)
+        return _parse_mt5_tick(raw) if raw is not None else None
 
     def close(self) -> None:
         if not self._initialized:
             return
         try:
-            mt5.shutdown()
+            self._require_mt5().shutdown()
         finally:
             self._initialized = False
-            self._symbol_selected = False
+            self._selected_symbols.clear()
 
 
 async def ingest_live_ticks(settings: Settings, symbol: Optional[str] = None) -> None:
