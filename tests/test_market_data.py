@@ -109,6 +109,23 @@ class FakeMT5:
         self.shutdown_calls += 1
 
 
+class StrictSymbolMT5(FakeMT5):
+    def __init__(self, ticks=None):
+        super().__init__(ticks)
+        self.symbol_select_calls = []
+        self.latest_tick_symbols = []
+
+    def symbol_select(self, symbol, enabled):
+        self.symbol_select_calls.append((symbol, enabled))
+        if enabled and symbol not in self._specs:
+            return False
+        return super().symbol_select(symbol, enabled)
+
+    def symbol_info_tick(self, symbol):
+        self.latest_tick_symbols.append(symbol)
+        return super().symbol_info_tick(symbol)
+
+
 class MarketDataTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.assertIsNotNone(market_data, "market data service module must exist")
@@ -128,12 +145,12 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fake_mt5.initialize_calls, 1)
         self.assertEqual(self.fake_mt5.shutdown_calls, 1)
 
-    async def test_watchlist_includes_default_selected_and_open_positions(self) -> None:
+    async def test_set_watchlist_keeps_only_requested_symbols(self) -> None:
         self.service.set_watchlist({"EURUSD", "USDJPY", "AUDUSD"})
 
         self.assertEqual(
             self.service.watchlist,
-            {"XAUUSD", "EURUSD", "USDJPY", "AUDUSD"},
+            {"EURUSD", "USDJPY", "AUDUSD"},
         )
 
     async def test_symbols_and_latest_quote_use_feed_only(self) -> None:
@@ -146,6 +163,70 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([spec.symbol for spec in symbols], ["EURUSD", "USDJPY", "XAUUSD"])
         self.assertEqual(quote.bid, Decimal("2000.0"))
         self.assertEqual(quote.ask, Decimal("2000.5"))
+
+    async def test_list_symbols_does_not_require_configured_symbol(self) -> None:
+        self.settings.symbol = "NOT-A-BROKER-SYMBOL"
+        strict_mt5 = StrictSymbolMT5()
+        self.feed.mt5 = strict_mt5
+
+        symbols = self.feed.list_symbols()
+
+        self.assertCountEqual(
+            [symbol.name for symbol in symbols],
+            strict_mt5._specs,
+        )
+        self.assertEqual(strict_mt5.initialize_calls, 1)
+        self.assertEqual(strict_mt5.symbol_select_calls, [])
+
+    async def test_ensure_ready_uses_canonical_mt5_symbol_name(self) -> None:
+        canonical = SimpleNamespace(
+            name="XauUsd.pro",
+            digits=2,
+            trade_tick_size=0.01,
+            volume_min=0.01,
+            volume_max=100.0,
+            volume_step=0.01,
+            trade_contract_size=100.0,
+            currency_base="XAU",
+            currency_profit="USD",
+            currency_margin="USD",
+            trade_calc_mode=2,
+        )
+        self.settings.symbol = "xauusd.pro"
+        strict_mt5 = StrictSymbolMT5()
+        strict_mt5._specs = {"XauUsd.pro": canonical}
+        self.feed.mt5 = strict_mt5
+
+        self.feed.ensure_ready("XAUUSD.PRO")
+
+        self.assertEqual(strict_mt5.symbol_select_calls, [("XauUsd.pro", True)])
+
+    async def test_market_data_preserves_canonical_symbol_name(self) -> None:
+        canonical = SimpleNamespace(
+            name="XauUsd.pro",
+            digits=2,
+            trade_tick_size=0.01,
+            volume_min=0.01,
+            volume_max=100.0,
+            volume_step=0.01,
+            trade_contract_size=100.0,
+            currency_base="XAU",
+            currency_profit="USD",
+            currency_margin="USD",
+            trade_calc_mode=2,
+        )
+        self.settings.symbol = "xauusd.pro"
+        strict_mt5 = StrictSymbolMT5([make_tick(int(time.time() * 1000))])
+        strict_mt5._specs = {"XauUsd.pro": canonical}
+        self.feed.mt5 = strict_mt5
+        await self.service.start()
+
+        symbols = self.service.get_symbols()
+        quote = self.service.get_latest_quote("XAUUSD.PRO")
+
+        self.assertEqual([spec.symbol for spec in symbols], ["XauUsd.pro"])
+        self.assertEqual(quote.symbol, "XauUsd.pro")
+        self.assertEqual(strict_mt5.latest_tick_symbols, ["XauUsd.pro"])
 
     async def test_quote_age_does_not_refresh_for_repeated_tick(self) -> None:
         self.fake_mt5.ticks.append(make_tick(1_000_000))

@@ -80,7 +80,7 @@ class PaperTradingService:
     def __init__(self, store: PaperStore, market_data: MT5MarketDataService) -> None:
         self.store = store
         self.market_data = market_data
-        self.selected_symbol = (market_data.settings.symbol or "XAUUSD").strip().upper()
+        self.selected_symbol = (market_data.settings.symbol or "").strip()
         self.recovery_complete = False
         self.recovery_error: str | None = None
         self._specs: dict[str, SymbolSpec] = {}
@@ -91,13 +91,26 @@ class PaperTradingService:
         self.store.initialize()
         positions = self.store.get_open_positions()
         try:
-            self._refresh_specs()
+            specs = self._refresh_specs()
         except Exception as exc:
             self.recovery_error = str(exc) if positions else None
             self.recovery_complete = not positions
             if positions:
                 logger.warning("Không lấy được metadata MT5 khi phục hồi: %s", exc)
             return
+
+        selected = self._specs.get(self.selected_symbol.casefold())
+        if selected is None or self._symbol_error(selected) is not None:
+            selected = next(
+                (spec for spec in specs if self._symbol_error(spec) is None),
+                None,
+            )
+        if selected is None:
+            self.recovery_complete = False
+            self.recovery_error = "Không có symbol MT5 nào được hỗ trợ để giao dịch."
+            self._update_watchlist(positions)
+            return
+        self.selected_symbol = selected.symbol
 
         self._update_watchlist(positions)
         if not positions:
@@ -160,13 +173,13 @@ class PaperTradingService:
         self._update_watchlist()
 
     def select_symbol(self, symbol: str) -> None:
-        normalized = symbol.strip().upper()
-        if not normalized:
+        requested = symbol.strip()
+        if not requested:
             raise PaperTradingError("Symbol không được để trống.")
         if not self._specs:
             self._refresh_specs()
-        self._get_supported_spec(normalized)
-        self.selected_symbol = normalized
+        spec = self._get_supported_spec(requested)
+        self.selected_symbol = spec.symbol
         self._update_watchlist()
 
     def preview_order(
@@ -178,9 +191,14 @@ class PaperTradingService:
         take_profit: Decimal,
     ) -> OrderPreview:
         self._require_ready_to_trade()
-        normalized = symbol.strip().upper()
-        spec = self._get_supported_spec(normalized)
-        quote = self._fresh_quote(normalized)
+        requested = symbol.strip()
+        if requested.casefold() != self.selected_symbol.casefold():
+            raise PaperTradingError(
+                f"Yêu cầu giao dịch phải khớp symbol đang được chọn "
+                f"({self.selected_symbol})."
+            )
+        spec = self._get_supported_spec(requested)
+        quote = self._fresh_quote(spec.symbol)
         margin_to_usd = self._currency_to_usd(
             spec.currency_margin,
             quote.time_msc,
@@ -207,7 +225,7 @@ class PaperTradingService:
             margin_to_usd,
         )
         return OrderPreview(
-            symbol=normalized,
+            symbol=spec.symbol,
             side=side,
             volume=volume,
             entry_price=executable_price,
@@ -285,7 +303,7 @@ class PaperTradingService:
             self._quotes[quote.symbol] = quote
             try:
                 for position in self.store.get_open_positions():
-                    if position.symbol != quote.symbol:
+                    if position.symbol.casefold() != quote.symbol.casefold():
                         continue
                     exit_result = protective_exit(position, quote)
                     if exit_result is None:
@@ -399,7 +417,7 @@ class PaperTradingService:
                 **_symbol_data(spec),
                 "supported": self._symbol_error(spec) is None,
                 "reason": self._symbol_error(spec),
-                "selected": spec.symbol == self.selected_symbol,
+                "selected": spec.symbol.casefold() == self.selected_symbol.casefold(),
                 "quote_age_seconds": self.market_data.get_quote_age_seconds(spec.symbol),
             }
             for spec in self._refresh_specs()
@@ -501,14 +519,14 @@ class PaperTradingService:
 
     def _refresh_specs(self) -> list[SymbolSpec]:
         specs = self.market_data.get_symbols()
-        self._specs = {spec.symbol.upper(): spec for spec in specs}
+        self._specs = {spec.symbol.casefold(): spec for spec in specs}
         return specs
 
     def _get_supported_spec(self, symbol: str) -> SymbolSpec:
-        spec = self._specs.get(symbol.upper())
+        spec = self._specs.get(symbol.casefold())
         if spec is None:
             self._refresh_specs()
-            spec = self._specs.get(symbol.upper())
+            spec = self._specs.get(symbol.casefold())
         if spec is None:
             raise PaperTradingError(f"MT5 không hỗ trợ symbol {symbol}.")
         reason = self._symbol_error(spec)
@@ -565,13 +583,19 @@ class PaperTradingService:
 
     def _update_watchlist(self, positions: list[PaperPosition] | None = None) -> None:
         open_positions = positions if positions is not None else self.store.get_open_positions()
-        symbols = {
-            (self.market_data.settings.symbol or "XAUUSD").strip().upper(),
-            self.selected_symbol,
-        }
-        symbols.update(position.symbol.upper() for position in open_positions)
+        symbols = {self.selected_symbol}
+        configured_symbol = (self.market_data.settings.symbol or "").strip().casefold()
+        default_spec = self._specs.get(configured_symbol) if configured_symbol else None
+        if default_spec is not None:
+            symbols.add(default_spec.symbol)
+        symbols.update(
+            self._specs[position.symbol.casefold()].symbol
+            if position.symbol.casefold() in self._specs
+            else position.symbol
+            for position in open_positions
+        )
         for symbol in tuple(symbols):
-            spec = self._specs.get(symbol)
+            spec = self._specs.get(symbol.casefold())
             if spec is None:
                 continue
             try:

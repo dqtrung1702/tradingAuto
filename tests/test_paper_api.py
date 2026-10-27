@@ -227,7 +227,118 @@ class PaperApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn("USDJPY", self.market_data.watchlist)
-        self.assertIn("XAUUSD", self.market_data.watchlist)
+        self.assertIn(self.settings.symbol, self.market_data.watchlist)
+
+    def test_recover_selects_first_supported_symbol_when_configured_symbol_is_missing(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            symbol="MISSING",
+            paper_db_path=str(Path(self.temp_dir.name) / "missing-symbol.sqlite3"),
+        )
+        market = MT5MarketDataService(settings, feed=ingestion.MT5Feed(settings))
+        asyncio.run(market.start())
+        service = paper_api.PaperTradingService(self.store, market)
+
+        asyncio.run(service.recover())
+
+        self.assertTrue(market.connected)
+        self.assertEqual(service.selected_symbol, "EURUSD")
+        self.assertTrue(service.status()["can_open"])
+
+    def test_empty_configured_symbol_starts_unselected_then_uses_first_supported(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            symbol="",
+            paper_db_path=str(Path(self.temp_dir.name) / "empty-symbol.sqlite3"),
+        )
+        market = MT5MarketDataService(settings, feed=ingestion.MT5Feed(settings))
+        asyncio.run(market.start())
+        service = paper_api.PaperTradingService(self.store, market)
+
+        self.assertEqual(service.selected_symbol, "")
+
+        asyncio.run(service.recover())
+
+        self.assertEqual(service.selected_symbol, "EURUSD")
+        self.assertTrue(service.status()["can_open"])
+
+    def test_select_symbol_stores_broker_canonical_name(self) -> None:
+        self.mt5.specs["XauUsd.pro"] = SimpleNamespace(
+            name="XauUsd.pro",
+            digits=2,
+            trade_tick_size=0.01,
+            volume_min=0.01,
+            volume_max=100.0,
+            volume_step=0.01,
+            trade_contract_size=100.0,
+            currency_base="XAU",
+            currency_profit="USD",
+            currency_margin="USD",
+            trade_calc_mode=2,
+        )
+
+        self.service.select_symbol("xauusd.PRO")
+
+        self.assertEqual(self.service.selected_symbol, "XauUsd.pro")
+
+    def test_symbols_api_returns_mt5_listing_error(self) -> None:
+        with patch.object(
+            self.market_data,
+            "get_symbols",
+            side_effect=market_data.MarketDataError("terminal unavailable"),
+        ):
+            response = self.client.get("/api/paper/symbols")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("terminal unavailable", response.json()["detail"])
+
+    def test_no_supported_symbols_blocks_new_orders(self) -> None:
+        for info in self.mt5.specs.values():
+            info.trade_calc_mode = -1
+        asyncio.run(self.service.recover())
+
+        status = self.client.get("/api/paper/status")
+        response = self.client.post("/api/paper/positions", json=self.order_payload())
+
+        self.assertFalse(status.json()["can_open"])
+        self.assertFalse(status.json()["recovery_complete"])
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Không có symbol MT5 nào được hỗ trợ", response.json()["detail"])
+        self.assertEqual(self.store.get_open_positions(), [])
+
+    def test_preview_rejects_symbol_different_from_selection(self) -> None:
+        self.service.select_symbol("EURUSD")
+
+        response = self.client.post("/api/paper/preview", json=self.order_payload())
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("symbol đang được chọn", response.json()["detail"])
+
+    def test_open_rejects_symbol_different_from_selection(self) -> None:
+        self.service.select_symbol("EURUSD")
+
+        response = self.client.post("/api/paper/positions", json=self.order_payload())
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("symbol đang được chọn", response.json()["detail"])
+        self.assertEqual(self.store.get_open_positions(), [])
+
+    def test_selection_keeps_open_position_symbols_watched(self) -> None:
+        self.service.select_symbol("USDJPY")
+        payload = {
+            "symbol": "USDJPY",
+            "side": "buy",
+            "volume": "0.10",
+            "stop_loss": "149.00",
+            "take_profit": "151.00",
+        }
+        response = self.client.post("/api/paper/positions", json=payload)
+        self.assertEqual(response.status_code, 201, response.text)
+
+        self.service.select_symbol("EURUSD")
+
+        self.assertIn("USDJPY", self.market_data.watchlist)
+        self.assertIn("EURUSD", self.market_data.watchlist)
 
     def test_preview_validates_without_opening_position(self) -> None:
         response = self.client.post("/api/paper/preview", json=self.order_payload())
@@ -362,6 +473,52 @@ class PaperApiTests(unittest.TestCase):
         self.assertIsNotNone(status["recovery_error"])
         self.assertEqual(response.status_code, 503)
         self.assertEqual(len(self.store.get_open_positions()), 1)
+
+    def test_snapshot_uses_selected_symbol(self) -> None:
+        self.service.select_symbol("EURUSD")
+        with (
+            patch.object(main.app.state, "paper_service", self.service, create=True),
+            patch.object(main, "get_settings", return_value=self.settings),
+            patch.object(main, "snapshot_from_store", return_value={"symbol": "EURUSD"}) as analyzer,
+        ):
+            result = asyncio.run(main.api_snapshot())
+
+        self.assertEqual(result, {"symbol": "EURUSD"})
+        analyzer.assert_called_once_with(self.settings, symbol="EURUSD")
+
+    def test_liquidity_pools_use_selected_symbol(self) -> None:
+        self.service.select_symbol("EURUSD")
+        with (
+            patch.object(main.app.state, "paper_service", self.service, create=True),
+            patch.object(main, "get_settings", return_value=self.settings),
+            patch.object(main, "liquidity_pools", return_value={"pools": []}) as analyzer,
+        ):
+            result = asyncio.run(main.api_liquidity_pools(tf="15min"))
+
+        self.assertEqual(result, {"pools": []})
+        analyzer.assert_called_once_with(
+            self.settings,
+            symbol="EURUSD",
+            timeframe="15min",
+        )
+
+    def test_snapshot_does_not_fall_back_when_selected_symbol_has_no_data(self) -> None:
+        self.service.select_symbol("EURUSD")
+        with (
+            patch.object(main.app.state, "paper_service", self.service, create=True),
+            patch.object(main, "get_settings", return_value=self.settings),
+            patch.object(
+                main,
+                "snapshot_from_store",
+                side_effect=lambda _settings, *, symbol: None if symbol == "EURUSD" else {"symbol": "XAUUSDm"},
+            ) as analyzer,
+        ):
+            with self.assertRaises(main.HTTPException) as raised:
+                asyncio.run(main.api_snapshot())
+
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertIn("EURUSD", raised.exception.detail)
+        analyzer.assert_called_once_with(self.settings, symbol="EURUSD")
 
 
 if __name__ == "__main__":

@@ -53,6 +53,8 @@ Chạy với `python -m app.cli <command> [options]`.
 1. Trên Windows, cài MetaTrader 5, đăng nhập tài khoản demo trong terminal và mở các symbol muốn giao dịch trong Market Watch.
 2. Nếu cần chọn terminal hoặc đăng nhập qua cấu hình ứng dụng, khai báo `MT5_TERMINAL_PATH`, `MT5_LOGIN`, `MT5_PASSWORD` và `MT5_SERVER` trong file `.env`. Không commit thông tin đăng nhập; chỉ nên dùng tài khoản demo.
 3. Chạy webapp và mở `http://127.0.0.1:8000`. Giao diện Paper Trading mặc định chọn `XAUUSD`; bạn có thể chọn symbol khác được hỗ trợ, đặt Buy/Sell, khối lượng, Stop Loss và Take Profit rồi xem preview trước khi mở vị thế.
+4. Danh sách symbol được tải từ MT5 và hiển thị bằng đúng tên broker, bao gồm chữ hoa/thường và hậu tố. Nếu symbol cấu hình không có hoặc không được hỗ trợ, ứng dụng tự chọn symbol được hỗ trợ đầu tiên; nếu MT5 không trả danh sách hoặc không có symbol hỗ trợ, trạng thái sẽ báo lỗi và khóa lệnh mới.
+5. Một lựa chọn symbol trong giao diện điều khiển đồng thời lệnh paper mới, biểu đồ snapshot và liquidity pools. Khi đổi symbol, ứng dụng tải lại chart/phân tích cho lựa chọn mới; nếu chưa có dữ liệu lịch sử của symbol đó thì hiển thị dữ liệu trống/lỗi tương ứng, không thay bằng dữ liệu của symbol khác. Các vị thế đang mở vẫn được theo dõi sau khi đổi symbol.
 
 Số dư ảo khởi tạo là 500 USD, leverage mô phỏng 1:200; vị thế và lịch sử được lưu cục bộ trong `data/paper_trading.sqlite3`. Giá vào/đóng dùng đúng phía Bid/Ask; Stop Loss và Take Profit chỉ được xử lý khi ứng dụng nhận được tick MT5. Mở hoặc đóng vị thế bị từ chối nếu báo giá cũ hơn 5 giây. Khi khởi động lại, nếu không thể xác nhận đầy đủ lịch sử tick cho vị thế đang mở, ứng dụng sẽ báo lỗi phục hồi và khóa lệnh mở mới.
 

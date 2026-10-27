@@ -107,8 +107,18 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await market_data.stop()
 
 
-app = FastAPI(title="Radar", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="RadarTrading", version="1.0.0", lifespan=lifespan)
 app.include_router(paper_router)
+
+
+def _selected_symbol() -> str:
+    service = getattr(app.state, "paper_service", None)
+    if not isinstance(service, PaperTradingService) or not service.selected_symbol.strip():
+        raise HTTPException(
+            status_code=503,
+            detail="Paper trading chưa xác định được symbol đang chọn.",
+        )
+    return service.selected_symbol
 
 
 def _to_dict(obj: Any) -> Any:
@@ -121,16 +131,20 @@ def _to_dict(obj: Any) -> Any:
 @app.get("/api/snapshot")
 async def api_snapshot() -> Any:
     settings = get_settings()
+    symbol = _selected_symbol()
     import time
 
     t0 = time.perf_counter()
     try:
-        snap = snapshot_from_store(settings)
+        snap = snapshot_from_store(settings, symbol=symbol)
     except Exception as exc:  # pragma: no cover - runtime guard
         logger.exception("Snapshot error: %s", exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý snapshot, xem log server.")
     if snap is None:
-        raise HTTPException(status_code=404, detail="Không có dữ liệu tick")
+        raise HTTPException(
+            status_code=404,
+            detail=f"Không có dữ liệu tick cho symbol {symbol}.",
+        )
     elapsed = time.perf_counter() - t0
     logger.info("api_snapshot success | elapsed=%.3fs", elapsed)
     return _to_dict(snap)
@@ -144,8 +158,9 @@ async def favicon() -> Response:
 @app.get("/api/liquidity-pools")
 async def api_liquidity_pools(tf: str = "45min") -> Any:
     settings = get_settings()
+    symbol = _selected_symbol()
     try:
-        res = liquidity_pools(settings, timeframe=tf)
+        res = liquidity_pools(settings, symbol=symbol, timeframe=tf)
     except Exception as exc:  # pragma: no cover
         logger.exception("Pools error: %s", exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý liquidity pools.")
@@ -162,7 +177,7 @@ HTML_PAGE = r"""<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Radar</title>
+  <title>RadarTrading</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -301,7 +316,7 @@ HTML_PAGE = r"""<!doctype html>
 </head>
 <body>
   <header>
-    <div class="title">Radar Vùng Thanh Khoản / Vùng giá / Fibonacci / Quét / Phân kỳ</div>
+    <div class="title">RadarTrading • Vùng giá / Fibonacci / Quét / Phân kỳ</div>
     <div class="badge-row">
       <span class="pill" id="biasBadge">Xu hướng ưu tiên: -</span>
       <span class="pill" id="trendBadge">H4/H1: -</span>
@@ -1208,19 +1223,40 @@ HTML_PAGE = r"""<!doctype html>
         errBox.textContent = '';
       } catch (e) {
         console.error('Không tải được snapshot', e);
+        clearAnalysisView();
         const errBox = document.getElementById('errorBox');
         errBox.style.display = 'block';
         errBox.textContent = 'Không tải được snapshot: ' + (e?.message || e);
-        if (candleSeries) {
-          candleSeries.setData([]);
-          candleSeries.setMarkers([]);
-        }
       }
     }
 
-    loadSnapshot();
     setupCandleLimitInput();
-    setInterval(loadSnapshot, 20000);
+    setInterval(() => {
+      if (sharedSymbolReady) loadSnapshot();
+    }, 20000);
+
+    function clearAnalysisView() {
+      snapshot = null;
+      latestPools = [];
+      if (candleSeries) {
+        candleSeries.setData([]);
+        candleSeries.setMarkers([]);
+      }
+      if (poolCandle) poolCandle.setData([]);
+      clearPriceLines();
+      clearFibLines();
+      clearStrongLines();
+      clearPoolLines();
+      clearPoolTrendlines();
+      renderZones([]);
+      renderFibs([], []);
+      renderStrongLevels([]);
+      renderAnnotations([]);
+      renderReactions({});
+      renderPlanAlerts([]);
+      renderPlanKeys([]);
+      renderMarkers([], [], activeTf);
+    }
 
     async function loadPools(tf) {
       const err = document.getElementById('poolError');
@@ -1269,6 +1305,10 @@ HTML_PAGE = r"""<!doctype html>
         }
         renderPoolChart(poolTf, pools);
       } catch (e) {
+        latestPools = [];
+        clearPoolLines();
+        clearPoolTrendlines();
+        if (poolCandle) poolCandle.setData([]);
         if (err) err.textContent = 'Không tải được pools: ' + (e?.message || e);
       }
     }
@@ -1303,10 +1343,9 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     renderPoolTfSwitch();
-    loadPools(poolTf || activeTf || '9min');
     // Tự động refresh pool/liquidity chart định kỳ để tránh đứng hình
     setInterval(() => {
-      loadPools(poolTf || activeTf || '9min');
+      if (sharedSymbolReady) loadPools(poolTf || activeTf || '9min');
     }, 20000);
 
     function initPoolChart() {
@@ -1399,6 +1438,8 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     let paperStatus = null;
+    let sharedSymbolReady = false;
+    let paperSymbolsReady = false;
     let paperPreviewRequest = null;
     let paperLoading = false;
 
@@ -1531,7 +1572,7 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     async function loadPaper() {
-      if (paperLoading) return;
+      if (paperLoading) return Boolean(paperStatus && paperSymbolsReady);
       paperLoading = true;
       try {
         const status = await paperRequest('/api/paper/status');
@@ -1551,7 +1592,11 @@ HTML_PAGE = r"""<!doctype html>
         try {
           const symbols = await paperRequest('/api/paper/symbols');
           renderPaperSymbols(symbols, status.selected_symbol);
+          paperSymbolsReady = symbols.some(
+            item => item.symbol === status.selected_symbol && item.supported
+          );
         } catch (error) {
+          paperSymbolsReady = false;
           errors.push(`Không tải được danh sách symbol: ${error.message}`);
         }
 
@@ -1567,8 +1612,11 @@ HTML_PAGE = r"""<!doctype html>
           if (result.status === 'rejected') errors.push(result.reason.message);
         });
         document.getElementById('paperError').textContent = errors.join(' · ');
+        return Boolean(paperStatus && paperSymbolsReady);
       } catch (error) {
+        paperSymbolsReady = false;
         document.getElementById('paperError').textContent = `Lỗi paper trading: ${error.message}`;
+        return false;
       } finally {
         paperLoading = false;
       }
@@ -1583,7 +1631,14 @@ HTML_PAGE = r"""<!doctype html>
           body: JSON.stringify({ symbol: event.target.value }),
         });
         paperStatus.selected_symbol = result.selected_symbol;
-        await loadPaper();
+        event.target.value = result.selected_symbol;
+        sharedSymbolReady = false;
+        clearAnalysisView();
+        const statusReady = await loadPaper();
+        if (!statusReady) return;
+        sharedSymbolReady = true;
+        await loadSnapshot();
+        await loadPools(poolTf || activeTf || '9min');
       } catch (error) {
         document.getElementById('paperError').textContent = `Không chọn được symbol: ${error.message}`;
       }
@@ -1629,8 +1684,19 @@ HTML_PAGE = r"""<!doctype html>
       }
     });
 
-    loadPaper();
-    setInterval(loadPaper, 2000);
+    async function initializeDashboard() {
+      const statusReady = await loadPaper();
+      if (!statusReady) return;
+      sharedSymbolReady = true;
+      await loadSnapshot();
+      await loadPools(poolTf || activeTf || '9min');
+    }
+
+    initializeDashboard();
+    setInterval(() => {
+      if (sharedSymbolReady) loadPaper();
+      else initializeDashboard();
+    }, 2000);
 
   </script>
 </body>

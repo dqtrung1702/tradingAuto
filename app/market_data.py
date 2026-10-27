@@ -61,7 +61,7 @@ class MT5MarketDataService:
     def __init__(self, settings: Settings, feed: MT5Feed | None = None) -> None:
         self.settings = settings
         self.feed = feed or MT5Feed(settings)
-        self._watchlist = {(settings.symbol or "XAUUSD").strip().upper()}
+        self._watchlist = {(settings.symbol or "XAUUSDm").strip()}
         self._latest_quotes: dict[str, Quote] = {}
         self._quote_age: dict[str, tuple[float, float]] = {}
         self._last_seen_msc: dict[str, int] = {}
@@ -76,19 +76,18 @@ class MT5MarketDataService:
         return set(self._watchlist)
 
     def set_watchlist(self, symbols: set[str]) -> None:
-        default_symbol = (self.settings.symbol or "XAUUSD").strip().upper()
         self._watchlist = {
-            symbol.strip().upper()
+            symbol.strip()
             for symbol in symbols
             if isinstance(symbol, str) and symbol.strip()
         }
-        self._watchlist.add(default_symbol)
 
     async def start(self) -> None:
         self._stop_event.clear()
-        default_symbol = (self.settings.symbol or "XAUUSD").strip().upper()
         try:
-            self.feed.ensure_ready(default_symbol)
+            symbols = self.feed.list_symbols()
+            if not symbols:
+                raise MarketDataError("MT5 không trả về danh sách symbol.")
         except Exception as exc:
             self.connected = False
             self.connection_error = str(exc)
@@ -119,7 +118,7 @@ class MT5MarketDataService:
             calc_mode = _value(raw, "trade_calc_mode")
             symbols.append(
                 SymbolSpec(
-                    symbol=name.strip().upper(),
+                    symbol=name.strip(),
                     digits=int(_value(raw, "digits", 0) or 0),
                     tick_size=_decimal(_value(raw, "trade_tick_size")),
                     volume_min=_decimal(_value(raw, "volume_min")),
@@ -135,20 +134,21 @@ class MT5MarketDataService:
         return sorted(symbols, key=lambda spec: spec.symbol)
 
     def get_latest_quote(self, symbol: str) -> Quote | None:
-        normalized_symbol = symbol.strip().upper()
+        quote_key = symbol.strip().casefold()
         try:
-            tick = self.feed.latest_tick(normalized_symbol)
+            canonical_symbol = self.feed.resolve_symbol(symbol)
+            tick = self.feed.latest_tick(canonical_symbol)
         except Exception as exc:
             self._set_connection_error(exc)
-            return self._latest_quotes.get(normalized_symbol)
+            return self._latest_quotes.get(quote_key)
         if tick is None:
-            return self._latest_quotes.get(normalized_symbol)
-        quote = self._quote_from_tick(normalized_symbol, tick)
+            return self._latest_quotes.get(canonical_symbol.casefold())
+        quote = self._quote_from_tick(canonical_symbol, tick)
         self._observe_quote(quote)
         return quote
 
     def get_quote_age_seconds(self, symbol: str) -> float | None:
-        observed = self._quote_age.get(symbol.strip().upper())
+        observed = self._quote_age.get(symbol.strip().casefold())
         if observed is None:
             return None
         initial_age, received_monotonic = observed
@@ -159,21 +159,21 @@ class MT5MarketDataService:
         while not self._stop_event.is_set():
             try:
                 if not self.connected:
-                    self.feed.ensure_ready((self.settings.symbol or "XAUUSD").upper())
+                    symbols = self.feed.list_symbols()
+                    if not symbols:
+                        raise MarketDataError("MT5 không trả về danh sách symbol.")
                     self.connected = True
                     self.connection_error = None
 
-                batches = [
-                    (
-                        symbol,
-                        self.feed.fetch_since(
-                            symbol,
-                            self._last_seen_msc.get(symbol),
-                            lookback_seconds=max(1, self.settings.batch_seconds),
-                        ),
+                batches = []
+                for symbol in sorted(self._watchlist):
+                    canonical_symbol = self.feed.resolve_symbol(symbol)
+                    ticks = self.feed.fetch_since(
+                        canonical_symbol,
+                        self._last_seen_msc.get(canonical_symbol),
+                        lookback_seconds=max(1, self.settings.batch_seconds),
                     )
-                    for symbol in sorted(self._watchlist)
-                ]
+                    batches.append((canonical_symbol, ticks))
             except Exception as exc:
                 self._set_connection_error(exc)
                 try:
@@ -221,9 +221,15 @@ class MT5MarketDataService:
         after_cursor: str | None,
         end_msc: int,
     ) -> AsyncIterator[Quote]:
-        normalized_symbol = symbol.strip().upper()
         if start_msc < 0 or end_msc < start_msc:
             raise ValueError("Khoảng replay tick không hợp lệ.")
+        try:
+            normalized_symbol = self.feed.resolve_symbol(symbol)
+        except Exception as exc:
+            self._set_connection_error(exc)
+            raise HistoryUnavailableError(
+                f"Không xác định được symbol MT5 {symbol}: {exc}"
+            ) from exc
         seen: OrderedDict[str, int] = OrderedDict()
         page: list[Quote] = []
         window_start = start_msc
@@ -297,7 +303,7 @@ class MT5MarketDataService:
         )
 
     def _observe_quote(self, quote: Quote) -> None:
-        symbol = quote.symbol.upper()
+        symbol = quote.symbol.casefold()
         current = self._latest_quotes.get(symbol)
         self._latest_quotes[symbol] = quote
         if current is None or current.cursor != quote.cursor:
