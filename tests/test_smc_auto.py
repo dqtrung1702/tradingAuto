@@ -1,20 +1,23 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from app.config import Settings
+from app.indicators import resample_ticks as actual_resample_ticks
 from app.models import LiquidityPool
 from app.paper_store import PaperAutoState, PaperStore
 from app.paper_trading import PaperPosition, PaperTrade, Quote
+from app.market_data import HistoryUnavailableError
 from app.smc_strategy import SMCZone
 from app.smc_auto import SMCAutoEngine
 
@@ -442,6 +445,198 @@ class SetupStateMachineTests(SMCAutoTestCase):
 
 
 class RecoveryGateTests(SMCAutoTestCase):
+    def _warmup_fixture(self):
+        class MemoryTickStore:
+            def __init__(self) -> None:
+                self.rows: list[dict[str, object]] = []
+
+            def load_recent_sync(self, _symbol: str, hours: int) -> pd.DataFrame:
+                return pd.DataFrame(self.rows)
+
+            def append_ticks_sync(self, rows: list[dict[str, object]]) -> int:
+                self.rows.extend(rows)
+                return len(rows)
+
+        now = pd.Timestamp.now(tz="UTC").floor("5min") - pd.Timedelta(hours=1)
+        stamps = pd.date_range(end=now, periods=5 * 24 * 12, freq="5min")
+        ticks = [
+            {
+                "time_msc": int(timestamp.timestamp() * 1000),
+                "symbol": SYMBOL,
+                "bid": 100.0,
+                "ask": 100.1,
+                "last": 100.0,
+                "volume": 1.0,
+                "volume_real": 1.0,
+                "flags": 4,
+            }
+            for timestamp in stamps
+        ]
+        return MemoryTickStore(), ticks
+
+    def _run_scheduled_warmup(self, symbol: str = SYMBOL) -> None:
+        async def run() -> None:
+            self.engine._history_ready = False
+            schedule = getattr(self.engine, "schedule_history_warmup", None)
+            self.assertTrue(callable(schedule), "history warm-up scheduler is missing")
+            schedule(symbol)
+            await self.engine._history_tasks[symbol.casefold()]
+
+        asyncio.run(run())
+
+    def test_background_warmup_persists_ticks_and_validates_closed_bars(self) -> None:
+        tick_store, ticks = self._warmup_fixture()
+        self.market.fetch_history_range = AsyncMock(return_value=ticks)
+
+        with (
+            patch("app.smc_auto.ParquetTickStore", return_value=tick_store),
+            patch("app.smc_auto.resample_ticks", side_effect=actual_resample_ticks),
+        ):
+            self._run_scheduled_warmup()
+
+        status = self.engine.status()
+        self.assertEqual(status.history_state, "ready")
+        self.assertTrue(self.engine._history_ready)
+        self.assertGreater(len(tick_store.rows), 1_000)
+        self.assertEqual(self.market.fetch_history_range.await_count, 1)
+
+    def test_background_warmup_retries_three_times_after_first_failure(self) -> None:
+        tick_store, ticks = self._warmup_fixture()
+        fetch = AsyncMock(
+            side_effect=[
+                HistoryUnavailableError("temporary MT5 failure"),
+                HistoryUnavailableError("temporary MT5 failure"),
+                HistoryUnavailableError("temporary MT5 failure"),
+                ticks,
+            ]
+        )
+        self.market.fetch_history_range = fetch
+
+        with (
+            patch("app.smc_auto.ParquetTickStore", return_value=tick_store),
+            patch("app.smc_auto.resample_ticks", side_effect=actual_resample_ticks),
+        ):
+            self._run_scheduled_warmup()
+
+        self.assertEqual(fetch.await_count, 4)
+        self.assertEqual(self.engine.status().history_state, "ready")
+        self.assertEqual(self.engine.status().history_attempt, 4)
+
+    def test_background_warmup_retries_an_empty_history_response(self) -> None:
+        self.settings.snapshot_days = 5
+        tick_store, ticks = self._warmup_fixture()
+        fetch = AsyncMock(side_effect=[[], ticks])
+        self.market.fetch_history_range = fetch
+
+        with (
+            patch("app.smc_auto.ParquetTickStore", return_value=tick_store),
+            patch("app.smc_auto.resample_ticks", side_effect=actual_resample_ticks),
+        ):
+            self._run_scheduled_warmup()
+
+        self.assertEqual(fetch.await_count, 2)
+        self.assertEqual(self.engine.status().history_state, "ready")
+
+    def test_background_warmup_stays_blocked_after_four_failed_attempts(self) -> None:
+        self.settings.snapshot_days = 5
+        self.market.fetch_history_range = AsyncMock(
+            side_effect=HistoryUnavailableError("MT5 terminal unavailable")
+        )
+        tick_store, _ticks = self._warmup_fixture()
+
+        with (
+            patch("app.smc_auto.ParquetTickStore", return_value=tick_store),
+            patch("app.smc_auto.resample_ticks", side_effect=actual_resample_ticks),
+        ):
+            self._run_scheduled_warmup()
+
+        self.assertEqual(self.market.fetch_history_range.await_count, 4)
+        status = self.engine.set_enabled(True)
+        self.assertEqual(status.mode, "blocked")
+        self.assertEqual(status.history_state, "unavailable")
+        self.assertIn("MT5 terminal unavailable", status.history_error or "")
+
+    def test_background_warmup_expands_history_only_to_snapshot_limit(self) -> None:
+        self.settings.snapshot_days = 1
+        self.market.fetch_history_range = AsyncMock(return_value=[])
+        tick_store, _ticks = self._warmup_fixture()
+
+        with patch("app.smc_auto.ParquetTickStore", return_value=tick_store):
+            self._run_scheduled_warmup()
+
+        self.assertEqual(self.market.fetch_history_range.await_count, 4)
+        status = self.engine.status()
+        self.assertEqual(status.history_state, "unavailable")
+        self.assertIn("snapshot", status.history_progress or "")
+        self.assertFalse(self.engine._history_ready)
+
+    def test_old_symbol_warmup_cannot_mark_new_symbol_ready(self) -> None:
+        tick_store, ticks = self._warmup_fixture()
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def fetch(symbol: str, _start_msc: int, _end_msc: int):
+            started.set()
+            await release.wait()
+            return ticks if symbol == SYMBOL else []
+
+        self.market.fetch_history_range = AsyncMock(side_effect=fetch)
+
+        async def run_switch() -> None:
+            self.engine._history_ready = False
+            schedule = getattr(self.engine, "schedule_history_warmup", None)
+            self.assertTrue(callable(schedule), "history warm-up scheduler is missing")
+            schedule(SYMBOL)
+            old_task = self.engine._history_tasks[SYMBOL.casefold()]
+            await started.wait()
+            self.executor.selected_symbol = "EURUSD"
+            self.engine.on_symbol_changed("EURUSD")
+            release.set()
+            await old_task
+
+        with (
+            patch("app.smc_auto.ParquetTickStore", return_value=tick_store),
+            patch("app.smc_auto.resample_ticks", side_effect=actual_resample_ticks),
+        ):
+            asyncio.run(run_switch())
+
+        self.assertEqual(self.engine.status().symbol, "EURUSD")
+        self.assertNotEqual(self.engine.status().history_state, "ready")
+        self.assertFalse(self.engine._history_ready)
+
+    def test_repeated_warmup_requests_reuse_the_same_symbol_task(self) -> None:
+        self.settings.snapshot_days = 5
+        started = asyncio.Event()
+        release = asyncio.Event()
+        self.market.fetch_history_range = AsyncMock()
+
+        async def fetch(*_args):
+            started.set()
+            await release.wait()
+            return []
+
+        self.market.fetch_history_range.side_effect = fetch
+        tick_store, _ticks = self._warmup_fixture()
+
+        async def run_duplicate_requests() -> None:
+            self.engine._history_ready = False
+            schedule = getattr(self.engine, "schedule_history_warmup", None)
+            self.assertTrue(callable(schedule), "history warm-up scheduler is missing")
+            schedule(SYMBOL)
+            first_task = self.engine._history_tasks[SYMBOL.casefold()]
+            await started.wait()
+            schedule(SYMBOL)
+            self.assertIs(self.engine._history_tasks[SYMBOL.casefold()], first_task)
+            release.set()
+            await first_task
+
+        with (
+            patch("app.smc_auto.ParquetTickStore", return_value=tick_store),
+            patch("app.smc_auto.resample_ticks", side_effect=actual_resample_ticks),
+        ):
+            asyncio.run(run_duplicate_requests())
+        self.assertEqual(self.market.fetch_history_range.await_count, 4)
+
     def test_history_failure_stays_blocked_after_fresh_quote(self) -> None:
         restarted = SMCAutoEngine(
             self.store, self.market, self.settings, self.executor

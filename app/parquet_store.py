@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -52,9 +53,17 @@ def downsample_per_second_extremes(ticks: List[Dict[str, Any]]) -> List[Dict[str
 class ParquetTickStore:
     """Đọc/ghi ticks vào thư mục parquet theo ngày/symbol, hỗ trợ dọn retention."""
 
+    _append_locks_guard = threading.Lock()
+    _append_locks: dict[str, threading.Lock] = {}
+
     def __init__(self, base_dir: str) -> None:
         self.base_dir = base_dir
         os.makedirs(self.base_dir, exist_ok=True)
+        lock_key = os.path.normcase(os.path.abspath(self.base_dir))
+        with self._append_locks_guard:
+            self._append_lock = self._append_locks.setdefault(
+                lock_key, threading.Lock()
+            )
 
     def list_symbols(self) -> List[str]:
         if not os.path.isdir(self.base_dir):
@@ -76,6 +85,10 @@ class ParquetTickStore:
 
     def append_ticks_sync(self, rows: List[Dict[str, Any]]) -> int:
         """Ghi thêm ticks (dedup theo time_msc trong từng ngày)."""
+        with self._append_lock:
+            return self._append_ticks_locked(rows)
+
+    def _append_ticks_locked(self, rows: List[Dict[str, Any]]) -> int:
         if not rows:
             return 0
         df = pd.DataFrame(rows)

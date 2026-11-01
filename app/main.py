@@ -86,6 +86,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await paper_service.recover()
         auto_engine = SMCAutoEngine(store, market_data, settings, paper_service)
         auto_engine.initialize()
+        auto_engine.schedule_history_warmup(paper_service.selected_symbol)
         application.state.smc_auto_engine = auto_engine
 
         def process_tick(quote: Any) -> None:
@@ -120,6 +121,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         raise
     finally:
         tasks = [task for task in (runtime_task, notifier_task) if task is not None]
+        auto_engine = getattr(application.state, "smc_auto_engine", None)
+        if auto_engine is not None:
+            tasks.extend(auto_engine._history_tasks.values())
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -368,6 +372,10 @@ HTML_PAGE = r"""<!doctype html>
         <span class="stat"><strong>Day P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
         <span class="stat"><strong>Daily loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
         <span class="stat"><strong>Entry-block reason:</strong> <span id="auto-entry_block_reason">-</span></span>
+        <span class="stat"><strong>History:</strong> <span id="auto-history_state">-</span></span>
+        <span class="stat"><strong>Backfill attempt:</strong> <span id="auto-history_attempt">-</span></span>
+        <span class="stat"><strong>History progress:</strong> <span id="auto-history_progress">-</span></span>
+        <span class="stat"><strong>History error:</strong> <span id="auto-history_error">-</span></span>
       </div>
       <div class="paper-error" id="autoStatusError" role="alert"></div>
       <div class="paper-error" id="autoError" role="alert"></div>
@@ -1620,10 +1628,24 @@ HTML_PAGE = r"""<!doctype html>
         ['day_pnl', status.day_pnl],
         ['daily_loss_limit', status.daily_loss_limit],
         ['entry_block_reason', status.entry_block_reason],
+        ['history_state', status.history_state],
+        ['history_attempt', status.history_attempt],
+        ['history_progress', status.history_progress],
+        ['history_error', status.history_error],
       ].forEach(([field, value]) => {
         document.getElementById(`auto-${field}`).textContent =
           value === null || value === undefined || value === '' ? '-' : String(value);
       });
+      const historyLabels = {
+        checking: 'Đang kiểm tra',
+        backfilling: 'Đang backfill',
+        ready: 'Đã đủ dữ liệu',
+        unavailable: 'Chưa đủ dữ liệu',
+      };
+      document.getElementById('auto-history_state').textContent =
+        historyLabels[status.history_state] || String(status.history_state || '-');
+      document.getElementById('auto-history_attempt').textContent =
+        `${status.history_attempt ?? 0}/4`;
       document.getElementById('autoEnable').disabled = status.mode === 'blocked';
       document.getElementById('autoPause').disabled =
         status.mode === 'off' || status.mode === 'paused';

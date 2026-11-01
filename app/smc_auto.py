@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -12,11 +13,11 @@ import pandas as pd
 from .config import Settings
 from .indicators import atr, resample_ticks
 from .liquidity import build_pools_for_frame
-from .market_data import MT5MarketDataService
+from .market_data import HistoryUnavailableError, MT5MarketDataService
 from .models import LiquidityPool, Zone
 from .paper_store import PaperAutoState, PaperStore
 from .paper_trading import PaperPosition, Quote, Side, entry_price
-from .parquet_store import ParquetTickStore
+from .parquet_store import ParquetTickStore, downsample_per_second_extremes
 from .smc_risk import daily_loss_reached
 from .smc_strategy import (
     Bias,
@@ -49,6 +50,18 @@ class AutoTradingStatus:
     day_pnl: Decimal | None
     daily_loss_limit: Decimal | None
     entry_block_reason: str | None
+    history_state: Literal["checking", "backfilling", "ready", "unavailable"]
+    history_attempt: int
+    history_progress: str | None
+    history_error: str | None
+
+
+@dataclass(frozen=True)
+class _HistoryWarmupStatus:
+    state: Literal["checking", "backfilling", "ready", "unavailable"]
+    attempt: int = 0
+    progress: str | None = None
+    error: str | None = None
 
 
 class AutoPaperExecutor(Protocol):
@@ -98,6 +111,9 @@ class SMCAutoEngine:
         self._initialized = False
         self._history_ready = False
         self._history_error: str | None = None
+        self._history_status: dict[str, _HistoryWarmupStatus] = {}
+        self._history_tasks: dict[str, asyncio.Task[None]] = {}
+        self._history_loop: asyncio.AbstractEventLoop | None = None
         self._last_quote: Quote | None = None
         self._baseline_date: str | None = None
         self._baseline_equity: Decimal | None = None
@@ -116,9 +132,20 @@ class SMCAutoEngine:
             self._load_symbol_history(self.executor.selected_symbol)
             self._warm_up_closed_frames(now_msc)
             self._verify_warmup_history()
+            self._set_history_status(
+                self.executor.selected_symbol,
+                "ready",
+                progress="Local closed-bar history is ready.",
+            )
         except Exception as exc:
             self._history_ready = False
             self._history_error = f"Tick history unavailable: {exc}"
+            self._set_history_status(
+                self.executor.selected_symbol,
+                "checking",
+                progress="Checking saved tick history.",
+                error=self._history_error,
+            )
 
         self._initialized = True
         if self._enabled:
@@ -175,9 +202,20 @@ class SMCAutoEngine:
                 int(datetime.now(timezone.utc).timestamp() * 1000)
             )
             self._verify_warmup_history()
+            self._set_history_status(
+                symbol,
+                "ready",
+                progress="Local closed-bar history is ready.",
+            )
         except Exception as exc:
             self._history_ready = False
             self._history_error = f"Tick history unavailable: {exc}"
+            self._set_history_status(
+                symbol,
+                "checking",
+                progress="Checking saved tick history.",
+                error=self._history_error,
+            )
         self._persist_state()
 
     def set_enabled(self, enabled: bool) -> AutoTradingStatus:
@@ -234,6 +272,7 @@ class SMCAutoEngine:
             mode = "blocked"
         else:
             mode = "running"
+        history_status = self._current_history_status()
         return AutoTradingStatus(
             mode=mode,
             symbol=self.executor.selected_symbol,
@@ -242,6 +281,264 @@ class SMCAutoEngine:
             day_pnl=day_pnl,
             daily_loss_limit=loss_limit,
             entry_block_reason=reason,
+            history_state=history_status.state,
+            history_attempt=history_status.attempt,
+            history_progress=history_status.progress,
+            history_error=history_status.error,
+        )
+
+    def schedule_history_warmup(self, symbol: str) -> None:
+        key = symbol.casefold()
+        state = self._history_status.get(key)
+        if self._history_ready and key == self.executor.selected_symbol.casefold():
+            return
+        existing = self._history_tasks.get(key)
+        if existing is not None and not existing.done():
+            return
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = self._history_loop
+            if loop is None or loop.is_closed() or not loop.is_running():
+                self._set_history_status(
+                    symbol,
+                    "unavailable",
+                    progress="History warm-up could not be scheduled.",
+                    error="No active application event loop is available.",
+                )
+                if key == self.executor.selected_symbol.casefold():
+                    self._history_ready = False
+                    self._history_error = "No active application event loop is available."
+                return
+            loop.call_soon_threadsafe(self._start_history_warmup, symbol, loop)
+            return
+
+        self._history_loop = loop
+        if state is None or state.state != "ready":
+            self._set_history_status(
+                symbol,
+                "checking",
+                attempt=0,
+                progress="Checking saved tick history.",
+            )
+        self._start_history_warmup(symbol, loop)
+
+    def _start_history_warmup(
+        self, symbol: str, loop: asyncio.AbstractEventLoop
+    ) -> None:
+        key = symbol.casefold()
+        existing = self._history_tasks.get(key)
+        if existing is not None and not existing.done():
+            return
+        task = loop.create_task(self._warmup_history(symbol))
+        self._history_tasks[key] = task
+
+    async def _warmup_history(self, symbol: str) -> None:
+        key = symbol.casefold()
+        if key == self.executor.selected_symbol.casefold():
+            self._history_ready = False
+        try:
+            ticks = await self._read_symbol_history(symbol)
+            if not self._is_current_warmup_symbol(key):
+                return
+            self._install_symbol_history(ticks)
+            now_msc = int(datetime.now(timezone.utc).timestamp() * 1000)
+            self._warm_up_closed_frames(now_msc)
+            try:
+                self._verify_warmup_history()
+            except RuntimeError as exc:
+                deficits = str(exc)
+            else:
+                self._finish_history_warmup(
+                    symbol,
+                    "ready",
+                    progress="Saved tick history contains all required closed bars.",
+                )
+                return
+
+            max_days = max(1, int(self.settings.snapshot_days))
+            lookback_days = min(5, max_days)
+            attempt = self._history_status.get(
+                key, _HistoryWarmupStatus("checking")
+            ).attempt
+            last_error = deficits
+            tick_store = ParquetTickStore(self.settings.parquet_dir)
+            while True:
+                if self._is_current_warmup_symbol(key):
+                    self._set_history_status(
+                        symbol,
+                        "backfilling",
+                        attempt=attempt,
+                        progress=(
+                            f"Fetching up to {lookback_days} days of tick history; "
+                            f"{deficits}."
+                        ),
+                        error=last_error,
+                    )
+
+                end_msc = int(datetime.now(timezone.utc).timestamp() * 1000)
+                start_msc = end_msc - lookback_days * 24 * 60 * 60 * 1000
+                ticks: list[dict[str, object]] | None = None
+                for retry in range(4):
+                    attempt += 1
+                    if self._is_current_warmup_symbol(key):
+                        self._set_history_status(
+                            symbol,
+                            "backfilling",
+                            attempt=attempt,
+                            progress=(
+                                f"Backfill attempt {retry + 1}/4 for "
+                                f"{lookback_days}-day history."
+                            ),
+                            error=last_error,
+                        )
+                    try:
+                        fetch = getattr(self.market_data, "fetch_history_range")
+                        ticks = await fetch(symbol, start_msc, end_msc)
+                        if not ticks:
+                            raise HistoryUnavailableError(
+                                f"MT5 returned no ticks for {symbol} in the requested range."
+                            )
+                        break
+                    except Exception as exc:
+                        last_error = str(exc)
+                        if retry < 3:
+                            await asyncio.sleep(min(0.25 * (2**retry), 2.0))
+
+                if ticks is None:
+                    self._finish_history_warmup(
+                        symbol,
+                        "unavailable",
+                        progress="MT5 history fetch failed after four attempts.",
+                        error=last_error,
+                        attempt=attempt,
+                    )
+                    return
+
+                rows = [
+                    {**tick, "symbol": symbol}
+                    for tick in ticks
+                    if start_msc <= int(tick["time_msc"]) <= end_msc
+                ]
+                if rows:
+                    compacted = downsample_per_second_extremes(rows)
+                    await asyncio.to_thread(tick_store.append_ticks_sync, compacted)
+
+                if not self._is_current_warmup_symbol(key):
+                    return
+                updated_ticks = await self._read_symbol_history(symbol)
+                if not self._is_current_warmup_symbol(key):
+                    return
+                self._install_symbol_history(updated_ticks)
+                self._warm_up_closed_frames(end_msc)
+                try:
+                    self._verify_warmup_history()
+                except RuntimeError as exc:
+                    deficits = str(exc)
+                else:
+                    self._finish_history_warmup(
+                        symbol,
+                        "ready",
+                        progress="Tick backfill completed; required closed bars are ready.",
+                        attempt=attempt,
+                    )
+                    return
+
+                if lookback_days >= max_days:
+                    self._finish_history_warmup(
+                        symbol,
+                        "unavailable",
+                        progress=(
+                            f"History remains incomplete at the configured "
+                            f"{max_days}-day snapshot limit."
+                        ),
+                        error=(
+                            f"{deficits} (snapshot history limit: {max_days} days)"
+                        ),
+                        attempt=attempt,
+                    )
+                    return
+                lookback_days = min(lookback_days + 5, max_days)
+        except Exception as exc:
+            self._finish_history_warmup(
+                symbol,
+                "unavailable",
+                progress="History warm-up failed.",
+                error=str(exc),
+                attempt=self._history_status.get(
+                    key, _HistoryWarmupStatus("checking")
+                ).attempt,
+            )
+
+    async def _read_symbol_history(self, symbol: str) -> pd.DataFrame:
+        tick_store = ParquetTickStore(self.settings.parquet_dir)
+        return await asyncio.to_thread(
+            tick_store.load_recent_sync,
+            symbol,
+            hours=max(24, int(self.settings.snapshot_days * 24)),
+        )
+
+    def _install_symbol_history(self, ticks: pd.DataFrame) -> None:
+        self._ticks = pd.DataFrame()
+        self._frames = {}
+        self._last_resample_time_msc = None
+        self._last_closed_at.clear()
+        if ticks is not None and not ticks.empty:
+            self._ticks = ticks.copy()
+            self._refresh_frames()
+            self._last_resample_time_msc = int(self._ticks["time_msc"].max())
+
+    def _is_current_warmup_symbol(self, key: str) -> bool:
+        return key == self.executor.selected_symbol.casefold()
+
+    def _finish_history_warmup(
+        self,
+        symbol: str,
+        state: Literal["ready", "unavailable"],
+        *,
+        progress: str,
+        error: str | None = None,
+        attempt: int | None = None,
+    ) -> None:
+        self._set_history_status(
+            symbol,
+            state,
+            progress=progress,
+            error=error,
+            attempt=attempt,
+        )
+        if not self._is_current_warmup_symbol(symbol.casefold()):
+            return
+        self._history_ready = state == "ready"
+        self._history_error = None if state == "ready" else f"Tick history unavailable: {error}"
+
+    def _set_history_status(
+        self,
+        symbol: str,
+        state: Literal["checking", "backfilling", "ready", "unavailable"],
+        *,
+        attempt: int | None = None,
+        progress: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        key = symbol.casefold()
+        previous = self._history_status.get(key, _HistoryWarmupStatus(state))
+        self._history_status[key] = _HistoryWarmupStatus(
+            state=state,
+            attempt=previous.attempt if attempt is None else attempt,
+            progress=progress,
+            error=error,
+        )
+
+    def _current_history_status(self) -> _HistoryWarmupStatus:
+        state = self._history_status.get(self.executor.selected_symbol.casefold())
+        if state is not None:
+            return state
+        return _HistoryWarmupStatus(
+            state="ready" if self._history_ready else "checking",
+            progress="Checking saved tick history.",
+            error=self._history_error,
         )
 
     def _append_tick(self, quote: Quote) -> None:

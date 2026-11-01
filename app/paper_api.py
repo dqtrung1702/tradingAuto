@@ -834,6 +834,7 @@ def watch_symbol(payload: WatchRequest, request: Request) -> dict[str, str]:
         engine = getattr(request.app.state, "smc_auto_engine", None)
         if engine is not None:
             engine.on_symbol_changed(service.selected_symbol)
+            engine.schedule_history_warmup(service.selected_symbol)
         return {"selected_symbol": service.selected_symbol}
     except Exception as exc:
         raise _http_error(exc) from exc

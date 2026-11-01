@@ -206,6 +206,11 @@ class PaperApiTests(unittest.TestCase):
         with (
             patch.object(main, "get_settings", return_value=self.settings),
             patch.object(ingestion, "mt5", fake_mt5),
+            patch.object(
+                SMCAutoEngine,
+                "schedule_history_warmup",
+                autospec=True,
+            ) as schedule_warmup,
             TestClient(main.app) as app_client,
         ):
             response = app_client.get("/api/paper/status")
@@ -221,6 +226,10 @@ class PaperApiTests(unittest.TestCase):
         self.assertIn('id="paperConnection"', page.text)
         self.assertEqual(fake_mt5.initialize_calls, 1)
         self.assertEqual(fake_mt5.shutdown_calls, 1)
+        schedule_warmup.assert_called_once_with(
+            app_client.app.state.smc_auto_engine,
+            self.settings.symbol,
+        )
 
     def test_paper_page_contains_auto_controls_and_status_region(self) -> None:
         page = asyncio.run(main.index())
@@ -237,6 +246,10 @@ class PaperApiTests(unittest.TestCase):
             "day_pnl",
             "daily_loss_limit",
             "entry_block_reason",
+            "history_state",
+            "history_attempt",
+            "history_progress",
+            "history_error",
         ):
             self.assertIn(f'id="auto-{field}"', markup)
             self.assertIn(f"status.{field}", markup)
@@ -265,6 +278,17 @@ class PaperApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["selected_symbol"], "EURUSD")
         self.assertIn("EURUSD", self.market_data.watchlist)
+
+    def test_watch_schedules_history_warmup_without_waiting(self) -> None:
+        engine = Mock()
+        self.app.state.smc_auto_engine = engine
+
+        response = self.client.post("/api/paper/watch", json={"symbol": "EURUSD"})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["selected_symbol"], "EURUSD")
+        engine.on_symbol_changed.assert_called_once_with("EURUSD")
+        engine.schedule_history_warmup.assert_called_once_with("EURUSD")
 
     def test_watch_subscribes_currency_conversion_symbol(self) -> None:
         response = self.client.post("/api/paper/watch", json={"symbol": "USDJPY"})
@@ -581,6 +605,10 @@ class PaperApiTests(unittest.TestCase):
         self.assertIn("setup_stage", status)
         self.assertIn("day_pnl", status)
         self.assertIn("daily_loss_limit", status)
+        self.assertIn(status["history_state"], ("checking", "backfilling", "ready", "unavailable"))
+        self.assertIn("history_attempt", status)
+        self.assertIn("history_progress", status)
+        self.assertIn("history_error", status)
 
     def test_auto_control_enable_pause_resume_and_disable(self) -> None:
         engine = SMCAutoEngine(
@@ -757,8 +785,10 @@ class PaperApiTests(unittest.TestCase):
 
     def test_selecting_symbol_notifies_auto_engine_only_after_success(self) -> None:
         on_symbol_changed = Mock()
+        schedule_history_warmup = Mock()
         self.app.state.smc_auto_engine = SimpleNamespace(
-            on_symbol_changed=on_symbol_changed
+            on_symbol_changed=on_symbol_changed,
+            schedule_history_warmup=schedule_history_warmup,
         )
 
         selected = self.client.post("/api/paper/watch", json={"symbol": "EURUSD"})
@@ -767,6 +797,7 @@ class PaperApiTests(unittest.TestCase):
         self.assertEqual(selected.status_code, 200)
         self.assertEqual(invalid.status_code, 400)
         on_symbol_changed.assert_called_once_with("EURUSD")
+        schedule_history_warmup.assert_called_once_with("EURUSD")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from collections import namedtuple
 from decimal import Decimal
 from types import SimpleNamespace
 import time
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -46,7 +47,7 @@ class FakeMT5:
         self.shutdown_calls = 0
         self.selected_symbols = set()
         self.copy_from_calls = 0
-        self.second_fetch = asyncio.Event()
+        self.second_fetch = threading.Event()
         self._specs = {
             name: SimpleNamespace(
                 name=name,
@@ -295,7 +296,10 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
         await self.service.start()
         received = []
         run_task = asyncio.create_task(self.service.run(received.append))
-        await asyncio.wait_for(self.fake_mt5.second_fetch.wait(), timeout=1)
+        await asyncio.wait_for(
+            asyncio.to_thread(self.fake_mt5.second_fetch.wait, 1),
+            timeout=1,
+        )
         await self.service.stop()
         await run_task
 
@@ -437,6 +441,84 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
                     "XAUUSDm", 1_000_000, None, 1_000_100,
                 )
             ]
+
+    async def test_history_range_fetch_returns_sorted_ticks_from_existing_feed(self) -> None:
+        self.fake_mt5.ticks = [
+            make_tick(2_000_000),
+            make_tick(1_000_000),
+        ]
+        self.feed.ensure_ready("XAUUSDm")
+        fetch_history_range = getattr(self.service, "fetch_history_range", None)
+        self.assertTrue(callable(fetch_history_range), "history range fetch interface is missing")
+
+        with patch(
+            "app.market_data.MT5Feed",
+            side_effect=AssertionError("history fetch must reuse the service feed"),
+        ):
+            ticks = await fetch_history_range("XAUUSDm", 1_000_000, 2_000_000)
+
+        self.assertIs(self.service.feed, self.feed)
+        self.assertEqual(
+            [(tick["time_msc"], tick["symbol"]) for tick in ticks],
+            [(1_000_000, "XAUUSDm"), (2_000_000, "XAUUSDm")],
+        )
+
+    async def test_history_range_fetch_translates_mt5_history_failures(self) -> None:
+        self.feed.ensure_ready("XAUUSDm")
+        fetch_history_range = getattr(self.service, "fetch_history_range", None)
+        self.assertTrue(callable(fetch_history_range), "history range fetch interface is missing")
+        with patch.object(self.fake_mt5, "copy_ticks_range", return_value=None):
+            with self.assertRaises(market_data.HistoryUnavailableError):
+                await fetch_history_range("XAUUSDm", 1_000_000, 2_000_000)
+
+    async def test_history_range_fetch_serializes_shared_feed_calls(self) -> None:
+        await self.service.start()
+        self.feed.ensure_ready("XAUUSDm")
+        active_calls = 0
+        max_active_calls = 0
+        state_lock = threading.Lock()
+        original_from = self.fake_mt5.copy_ticks_from
+        original_range = self.fake_mt5.copy_ticks_range
+
+        def track_call(operation):
+            def tracked(*args, **kwargs):
+                nonlocal active_calls, max_active_calls
+                with state_lock:
+                    active_calls += 1
+                    max_active_calls = max(max_active_calls, active_calls)
+                try:
+                    time.sleep(0.02)
+                    return operation(*args, **kwargs)
+                finally:
+                    with state_lock:
+                        active_calls -= 1
+            return tracked
+
+        with (
+            patch.object(
+                self.fake_mt5,
+                "copy_ticks_from",
+                side_effect=track_call(original_from),
+            ),
+            patch.object(
+                self.fake_mt5,
+                "copy_ticks_range",
+                side_effect=track_call(original_range),
+            ),
+        ):
+            fetch_history_range = getattr(self.service, "fetch_history_range", None)
+            self.assertTrue(callable(fetch_history_range), "history range fetch interface is missing")
+            await asyncio.gather(
+                fetch_history_range("XAUUSDm", 1_000_000, 2_000_000),
+                asyncio.to_thread(
+                    self.feed.fetch_since,
+                    "XAUUSDm",
+                    None,
+                    lookback_seconds=1,
+                ),
+            )
+
+        self.assertEqual(max_active_calls, 1)
 
     async def test_disconnect_marks_feed_unavailable_and_reconnects(self) -> None:
         self.fake_mt5.initialize_failures = 1

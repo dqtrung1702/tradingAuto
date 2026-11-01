@@ -154,6 +154,35 @@ class MT5MarketDataService:
         initial_age, received_monotonic = observed
         return max(0.0, initial_age + time.monotonic() - received_monotonic)
 
+    async def fetch_history_range(
+        self, symbol: str, start_msc: int, end_msc: int
+    ) -> list[dict[str, Any]]:
+        if start_msc < 0 or end_msc < start_msc:
+            raise ValueError("Khoảng lịch sử MT5 không hợp lệ.")
+        try:
+            canonical_symbol = await asyncio.to_thread(
+                self.feed.resolve_symbol, symbol
+            )
+            ticks = await asyncio.to_thread(
+                self.feed.fetch_range,
+                canonical_symbol,
+                start_msc,
+                end_msc,
+            )
+            return sorted(
+                [
+                    {**tick, "symbol": canonical_symbol}
+                    for tick in ticks
+                    if start_msc <= int(tick["time_msc"]) <= end_msc
+                ],
+                key=lambda tick: int(tick["time_msc"]),
+            )
+        except Exception as exc:
+            self._set_connection_error(exc)
+            raise HistoryUnavailableError(
+                f"Lịch sử tick {symbol} không khả dụng: {exc}"
+            ) from exc
+
     async def run(self, on_tick: Callable[[Quote], Any]) -> None:
         reconnect_delay = 0.25
         while not self._stop_event.is_set():
@@ -167,8 +196,11 @@ class MT5MarketDataService:
 
                 batches = []
                 for symbol in sorted(self._watchlist):
-                    canonical_symbol = self.feed.resolve_symbol(symbol)
-                    ticks = self.feed.fetch_since(
+                    canonical_symbol = await asyncio.to_thread(
+                        self.feed.resolve_symbol, symbol
+                    )
+                    ticks = await asyncio.to_thread(
+                        self.feed.fetch_since,
                         canonical_symbol,
                         self._last_seen_msc.get(canonical_symbol),
                         lookback_seconds=max(1, self.settings.batch_seconds),
