@@ -56,12 +56,12 @@ class FakeMT5:
                 volume_max=100.0,
                 volume_step=0.01,
                 trade_contract_size=100.0,
-                currency_base="XAU" if name == "XAUUSD" else "EUR",
+                currency_base="XAU" if name == "XAUUSDm" else "EUR",
                 currency_profit="USD",
                 currency_margin="USD",
                 trade_calc_mode=2,
             )
-            for name in ("XAUUSD", "EURUSD", "USDJPY")
+            for name in ("XAUUSDm", "EURUSD", "USDJPY")
         }
 
     def initialize(self, **kwargs):
@@ -158,9 +158,12 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
         await self.service.start()
 
         symbols = self.service.get_symbols()
-        quote = self.service.get_latest_quote("XAUUSD")
+        quote = self.service.get_latest_quote("XAUUSDm")
 
-        self.assertEqual([spec.symbol for spec in symbols], ["EURUSD", "USDJPY", "XAUUSD"])
+        self.assertEqual(
+            {spec.symbol for spec in symbols},
+            {"EURUSD", "USDJPY", "XAUUSDm"},
+        )
         self.assertEqual(quote.bid, Decimal("2000.0"))
         self.assertEqual(quote.ask, Decimal("2000.5"))
 
@@ -235,10 +238,10 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
             patch("app.market_data.time.time", return_value=1002.0),
             patch("app.market_data.time.monotonic", side_effect=[50.0, 51.0, 52.0]),
         ):
-            self.service.get_latest_quote("XAUUSD")
-            first_age = self.service.get_quote_age_seconds("XAUUSD")
-            self.service.get_latest_quote("XAUUSD")
-            second_age = self.service.get_quote_age_seconds("XAUUSD")
+            self.service.get_latest_quote("XAUUSDm")
+            first_age = self.service.get_quote_age_seconds("XAUUSDm")
+            self.service.get_latest_quote("XAUUSDm")
+            second_age = self.service.get_quote_age_seconds("XAUUSDm")
 
         self.assertEqual(first_age, 3.0)
         self.assertEqual(second_age, 4.0)
@@ -256,7 +259,7 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
             quotes = [
                 quote
                 async for quote in self.service.replay_ticks(
-                    "XAUUSD", 1_000_000, None, 1_000_002,
+                    "XAUUSDm", 1_000_000, None, 1_000_002,
                 )
             ]
 
@@ -274,7 +277,7 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
         quotes = [
             quote
             async for quote in self.service.replay_ticks(
-                "XAUUSD", 1_000_000, None, 1_000_000,
+                "XAUUSDm", 1_000_000, None, 1_000_000,
             )
         ]
 
@@ -300,6 +303,7 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_parquet_extremes_are_aggregated_per_symbol(self) -> None:
         now_msc = int(time.time() * 1000)
+        default_symbol = self.settings.symbol
         ticks_by_symbol = {
             "EURUSD": [
                 {
@@ -312,7 +316,7 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
                     "flags": 4,
                 }
             ],
-            "XAUUSD": [
+            default_symbol: [
                 {
                     "time_msc": now_msc,
                     "bid": 2000.0,
@@ -324,7 +328,7 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         }
-        self.service.set_watchlist({"EURUSD"})
+        self.service.set_watchlist({"EURUSD", default_symbol})
         received = 0
         received_all = asyncio.Event()
 
@@ -352,12 +356,13 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
             call.args[0][0]["symbol"]
             for call in store_class.return_value.append_ticks_sync.call_args_list
         }
-        self.assertEqual(written_symbols, {"EURUSD", "XAUUSD"})
+        self.assertEqual(written_symbols, {"EURUSD", default_symbol})
 
     async def test_live_ticks_are_processed_in_global_timestamp_order(self) -> None:
         now_msc = int(time.time() * 1000)
+        default_symbol = self.settings.symbol
         ticks_by_symbol = {
-            "XAUUSD": [
+            default_symbol: [
                 {
                     "time_msc": now_msc + 1_000,
                     "bid": 2000.0,
@@ -380,7 +385,7 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         }
-        self.service.set_watchlist({"EURUSD"})
+        self.service.set_watchlist({"EURUSD", default_symbol})
         received = []
         received_all = asyncio.Event()
 
@@ -403,13 +408,13 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
             await self.service.stop()
             await run_task
 
-        self.assertEqual([quote.symbol for quote in received], ["XAUUSD", "EURUSD"])
+        self.assertEqual([quote.symbol for quote in received], [default_symbol, "EURUSD"])
 
     async def test_live_batch_limit_is_reported_as_incomplete(self) -> None:
         self.fake_mt5.ticks = [make_tick(int(time.time() * 1000))] * 20_000
 
         with self.assertRaisesRegex(RuntimeError, "không thể xác nhận"):
-            self.feed.fetch_since("XAUUSD", None, lookback_seconds=1)
+            self.feed.fetch_since(self.settings.symbol, None, lookback_seconds=1)
 
     async def test_history_gap_reports_incomplete_recovery(self) -> None:
         class MissingHistoryMT5(FakeMT5):
@@ -429,7 +434,7 @@ class MarketDataTests(unittest.IsolatedAsyncioTestCase):
             _ = [
                 quote
                 async for quote in self.service.replay_ticks(
-                    "XAUUSD", 1_000_000, None, 1_000_100,
+                    "XAUUSDm", 1_000_000, None, 1_000_100,
                 )
             ]
 

@@ -17,8 +17,22 @@ from .market_data import MT5MarketDataService
 from .notifier import periodic_notify
 from .paper_api import PaperTradingService, router as paper_router
 from .paper_store import PaperStore
+from .smc_auto import SMCAutoEngine
 
 logger = logging.getLogger(__name__)
+
+
+def _process_market_tick(
+    paper_service: PaperTradingService,
+    auto_engine: SMCAutoEngine,
+    quote: Any,
+) -> None:
+    paper_service.process_tick(quote)
+    try:
+        auto_engine.process_tick(quote)
+    except Exception as exc:
+        auto_engine._entry_block_reason = f"Auto engine error: {exc}"
+        logger.exception("SMC auto tick processing failed: %s", exc)
 
 
 def _setup_logging() -> None:
@@ -70,8 +84,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         await market_data.start()
         await paper_service.recover()
+        auto_engine = SMCAutoEngine(store, market_data, settings, paper_service)
+        auto_engine.initialize()
+        application.state.smc_auto_engine = auto_engine
+
+        def process_tick(quote: Any) -> None:
+            _process_market_tick(paper_service, auto_engine, quote)
+
         runtime_task = asyncio.create_task(
-            market_data.run(paper_service.process_tick),
+            market_data.run(process_tick),
             name="paper-market-data",
         )
 
@@ -293,6 +314,7 @@ HTML_PAGE = r"""<!doctype html>
       background:var(--panel); color:var(--text);
     }
     .paper-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    .paper-auto { margin:10px 0 14px; padding:10px; border:1px solid var(--border); border-radius:10px; }
     .paper-button {
       padding:8px 12px; border-radius:8px; border:1px solid var(--border);
       background:rgba(255,255,255,0.06); color:var(--text); font-weight:700; cursor:pointer;
@@ -332,6 +354,24 @@ HTML_PAGE = r"""<!doctype html>
     </div>
     <div class="muted" id="paperStatusMessage" aria-live="polite"></div>
     <div class="paper-error" id="paperError" role="alert"></div>
+    <div class="paper-auto">
+      <div class="paper-actions">
+        <div class="section-title" style="margin-right:auto;">SMC auto paper</div>
+        <button class="paper-button primary" id="autoEnable" type="button" disabled>Enable auto</button>
+        <button class="paper-button" id="autoPause" type="button" disabled>Pause auto</button>
+      </div>
+      <div class="paper-stats" id="autoStatus" role="status" aria-live="polite">
+        <span class="stat"><strong>Mode:</strong> <span id="auto-mode">-</span></span>
+        <span class="stat"><strong>Symbol:</strong> <span id="auto-symbol">-</span></span>
+        <span class="stat"><strong>H4 bias:</strong> <span id="auto-bias">-</span></span>
+        <span class="stat"><strong>Setup stage:</strong> <span id="auto-setup_stage">-</span></span>
+        <span class="stat"><strong>Day P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
+        <span class="stat"><strong>Daily loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
+        <span class="stat"><strong>Entry-block reason:</strong> <span id="auto-entry_block_reason">-</span></span>
+      </div>
+      <div class="paper-error" id="autoStatusError" role="alert"></div>
+      <div class="paper-error" id="autoError" role="alert"></div>
+    </div>
     <div class="paper-form">
       <label class="paper-field">Symbol
         <select id="paperSymbol" aria-label="Symbol giao dịch"></select>
@@ -1571,6 +1611,43 @@ HTML_PAGE = r"""<!doctype html>
       });
     }
 
+    function renderAutoStatus(status) {
+      [
+        ['mode', status.mode],
+        ['symbol', status.symbol],
+        ['bias', status.bias],
+        ['setup_stage', status.setup_stage],
+        ['day_pnl', status.day_pnl],
+        ['daily_loss_limit', status.daily_loss_limit],
+        ['entry_block_reason', status.entry_block_reason],
+      ].forEach(([field, value]) => {
+        document.getElementById(`auto-${field}`).textContent =
+          value === null || value === undefined || value === '' ? '-' : String(value);
+      });
+      document.getElementById('autoEnable').disabled = status.mode === 'blocked';
+      document.getElementById('autoPause').disabled =
+        status.mode === 'off' || status.mode === 'paused';
+    }
+
+    async function controlAuto(action) {
+      const enableButton = document.getElementById('autoEnable');
+      const pauseButton = document.getElementById('autoPause');
+      const error = document.getElementById('autoError');
+      enableButton.disabled = true;
+      pauseButton.disabled = true;
+      error.textContent = '';
+      try {
+        const status = await paperRequest('/api/paper/auto/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action }),
+        });
+        renderAutoStatus(status);
+      } catch (requestError) {
+        error.textContent = `Không thể cập nhật auto: ${requestError.message}`;
+      }
+    }
+
     async function loadPaper() {
       if (paperLoading) return Boolean(paperStatus && paperSymbolsReady);
       paperLoading = true;
@@ -1600,14 +1677,23 @@ HTML_PAGE = r"""<!doctype html>
           errors.push(`Không tải được danh sách symbol: ${error.message}`);
         }
 
-        const [accountResult, positionsResult, historyResult] = await Promise.allSettled([
-          paperRequest('/api/paper/account'),
-          paperRequest('/api/paper/positions'),
-          paperRequest('/api/paper/history'),
-        ]);
+        const [accountResult, positionsResult, historyResult, autoStatusResult] =
+          await Promise.allSettled([
+            paperRequest('/api/paper/account'),
+            paperRequest('/api/paper/positions'),
+            paperRequest('/api/paper/history'),
+            paperRequest('/api/paper/auto/status'),
+          ]);
         if (accountResult.status === 'fulfilled') renderPaperAccount(accountResult.value);
         if (positionsResult.status === 'fulfilled') renderPaperPositions(positionsResult.value);
         if (historyResult.status === 'fulfilled') renderPaperHistory(historyResult.value);
+        if (autoStatusResult.status === 'fulfilled') {
+          renderAutoStatus(autoStatusResult.value);
+          document.getElementById('autoStatusError').textContent = '';
+        } else {
+          document.getElementById('autoStatusError').textContent =
+            `Không tải được trạng thái auto: ${autoStatusResult.reason.message}`;
+        }
         [accountResult, positionsResult, historyResult].forEach(result => {
           if (result.status === 'rejected') errors.push(result.reason.message);
         });
@@ -1643,6 +1729,15 @@ HTML_PAGE = r"""<!doctype html>
         document.getElementById('paperError').textContent = `Không chọn được symbol: ${error.message}`;
       }
     });
+
+    document.getElementById('autoEnable').addEventListener(
+      'click',
+      () => controlAuto('enable')
+    );
+    document.getElementById('autoPause').addEventListener(
+      'click',
+      () => controlAuto('pause')
+    );
 
     ['paperSide', 'paperVolume', 'paperStopLoss', 'paperTakeProfit'].forEach(id => {
       document.getElementById(id).addEventListener('input', clearPaperPreview);

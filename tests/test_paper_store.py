@@ -6,6 +6,7 @@ from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 import sqlite3
+import threading
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -31,7 +32,7 @@ def settings_without_environment() -> Settings:
 def make_position(position_id: str = "position-1") -> paper_store.PaperPosition:
     return paper_store.PaperPosition(
         position_id=position_id,
-        symbol="XAUUSD",
+        symbol="XAUUSDm",
         side="buy",
         volume=D("0.10"),
         entry_price=D("2000.50"),
@@ -123,7 +124,7 @@ class PaperStoreTests(unittest.TestCase):
             self.store.open_position(make_position(), cursor=cursor)
 
         self.assertEqual(self.store.get_open_positions(), [])
-        self.assertIsNone(self.store.get_tick_cursor("XAUUSD"))
+        self.assertIsNone(self.store.get_tick_cursor("XAUUSDm"))
 
     def test_close_already_closed_position_fails(self) -> None:
         position = make_position()
@@ -151,12 +152,145 @@ class PaperStoreTests(unittest.TestCase):
 
     def test_tick_cursor_persists(self) -> None:
         cursor = '{"time_msc":10,"bid":"2000.00","ask":"2000.50","flags":4}'
-        self.store.set_tick_cursor("XAUUSD", cursor)
+        self.store.set_tick_cursor("XAUUSDm", cursor)
 
         reopened = paper_store.PaperStore(self.db_path)
         reopened.initialize()
 
-        self.assertEqual(reopened.get_tick_cursor("XAUUSD"), cursor)
+        self.assertEqual(reopened.get_tick_cursor("XAUUSDm"), cursor)
+
+    def test_auto_state_defaults_off(self) -> None:
+        state = self.store.get_auto_state()
+
+        self.assertEqual(
+            state,
+            paper_store.PaperAutoState(
+                enabled=False,
+                setup_json=None,
+                baseline_date=None,
+                baseline_equity=None,
+            ),
+        )
+
+    def test_auto_state_and_daily_baseline_survive_reopen(self) -> None:
+        first_position = make_position("closed-position")
+        self.store.open_position(first_position)
+        self.store.close_position(first_position.position_id, make_trade(first_position, "12.50"))
+        open_position = make_position("open-position")
+        self.store.open_position(open_position)
+        cursor = '{"time_msc":10,"bid":"2000.00","ask":"2000.50","flags":4}'
+        self.store.set_tick_cursor("XAUUSDm", cursor)
+        state = paper_store.PaperAutoState(
+            enabled=True,
+            setup_json='{"side":"buy","status":"waiting"}',
+            baseline_date="2026-10-28",
+            baseline_equity=D("512.50"),
+        )
+        self.store.save_auto_state(state)
+
+        reopened = paper_store.PaperStore(self.db_path)
+        reopened.initialize()
+
+        self.assertEqual(reopened.get_auto_state(), state)
+        self.assertEqual(reopened.get_account(), self.store.get_account())
+        self.assertEqual(reopened.get_open_positions(), [open_position])
+        self.assertEqual(reopened.get_history(), [make_trade(first_position, "12.50")])
+        self.assertEqual(reopened.get_tick_cursor("XAUUSDm"), cursor)
+
+    def test_auto_state_enabled_requires_daily_baseline(self) -> None:
+        incomplete_states = (
+            paper_store.PaperAutoState(True, '{"side":"buy"}', None, None),
+            paper_store.PaperAutoState(True, '{"side":"buy"}', "2026-10-28", None),
+            paper_store.PaperAutoState(True, '{"side":"buy"}', None, D("500")),
+            paper_store.PaperAutoState(True, '{"side":"buy"}', "", D("500")),
+        )
+
+        for state in incomplete_states:
+            with self.subTest(state=state):
+                with self.assertRaisesRegex(
+                    paper_store.PaperTradingError,
+                    "Enabled auto trading requires a daily baseline",
+                ):
+                    self.store.save_auto_state(state)
+
+                reopened = paper_store.PaperStore(self.db_path)
+                reopened.initialize()
+                self.assertFalse(reopened.get_auto_state().enabled)
+
+    def test_auto_state_enabled_rejects_whitespace_baseline_date(self) -> None:
+        state = paper_store.PaperAutoState(
+            True,
+            '{"side":"buy"}',
+            " \t\n ",
+            D("500"),
+        )
+
+        with self.assertRaisesRegex(
+            paper_store.PaperTradingError,
+            "Enabled auto trading requires a daily baseline",
+        ):
+            self.store.save_auto_state(state)
+
+        self.assertFalse(self.store.get_auto_state().enabled)
+
+    def test_closed_history_since_timestamp_is_ordered_and_bounded(self) -> None:
+        for position_id, closed_at in (
+            ("trade-1", 10),
+            ("trade-2", 30),
+            ("trade-3", 20),
+        ):
+            position = replace(make_position(position_id), opened_at_msc=closed_at - 1)
+            self.store.open_position(position)
+            self.store.close_position(
+                position_id,
+                replace(make_trade(position), closed_at_msc=closed_at),
+            )
+
+        trades = self.store.get_history_closed_since(20)
+
+        self.assertEqual(
+            [trade.position.position_id for trade in trades],
+            ["trade-3", "trade-2"],
+        )
+
+    def test_positions_active_at_timestamp_includes_open_and_closed_positions(self) -> None:
+        closed_position = replace(make_position("closed-position"), opened_at_msc=10)
+        self.store.open_position(closed_position)
+        self.store.close_position(
+            closed_position.position_id,
+            replace(make_trade(closed_position), closed_at_msc=30),
+        )
+        current_position = replace(make_position("open-position"), opened_at_msc=15)
+        self.store.open_position(current_position)
+
+        positions = self.store.get_positions_active_at(20)
+
+        self.assertEqual(positions, [closed_position, current_position])
+
+    def test_concurrent_open_position_attempts_allow_only_one(self) -> None:
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+
+        def open_position(position_id: str) -> None:
+            barrier.wait()
+            try:
+                self.store.open_position(make_position(position_id))
+            except paper_store.PaperTradingError:
+                outcomes.append("rejected")
+            else:
+                outcomes.append("opened")
+
+        threads = [
+            threading.Thread(target=open_position, args=(f"position-{index}",))
+            for index in range(2)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertCountEqual(outcomes, ["opened", "rejected"])
+        self.assertEqual(len(self.store.get_open_positions()), 1)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ tục hoạt động.
 2. **Nguồn giá.** Dùng tick thô Bid/Ask từ MT5. Không dùng dữ liệu parquet đã
    gộp theo giây để quyết định giá khớp lệnh hoặc sự kiện SL/TP.
 3. **Thao tác giao dịch.** Hỗ trợ lệnh thị trường Mua/Bán, đóng vị thế thủ công
-   và chọn mã giao dịch (symbol) từ MT5. Mặc định chọn XAUUSD và duy trì theo
+   và chọn mã giao dịch (symbol) từ MT5. Mặc định chọn XAUUSDm và duy trì theo
    dõi mã đang chọn để có báo giá mới khi đặt lệnh. Không bao gồm lệnh chờ hoặc
    tự động chạy chiến lược.
 4. **Thông tin lệnh.** Khi mở vị thế, bắt buộc nhập khối lượng (lot), mức Cắt

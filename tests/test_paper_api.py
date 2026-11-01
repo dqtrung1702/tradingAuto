@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -16,8 +16,10 @@ from fastapi.testclient import TestClient
 from app import ingestion, main, market_data, paper_api
 from app.config import Settings
 from app.market_data import MT5MarketDataService
-from app.paper_store import PaperStore
+from app.paper_store import PaperAutoState, PaperStore
 from app.paper_trading import PaperPosition, Quote
+from app.smc_auto import SMCAutoEngine
+from app.paper_api import TradingUnavailableError
 
 
 RawTick = namedtuple(
@@ -45,15 +47,15 @@ class FakeMT5:
                 volume_max=100.0,
                 volume_step=0.01,
                 trade_contract_size=100.0,
-                currency_base={"XAUUSD": "XAU", "EURUSD": "EUR", "USDJPY": "USD"}[symbol],
-                currency_profit={"XAUUSD": "USD", "EURUSD": "USD", "USDJPY": "JPY"}[symbol],
+                currency_base={"XAUUSDm": "XAU", "EURUSD": "EUR", "USDJPY": "USD"}[symbol],
+                currency_profit={"XAUUSDm": "USD", "EURUSD": "USD", "USDJPY": "JPY"}[symbol],
                 currency_margin="USD",
                 trade_calc_mode=2,
             )
-            for symbol in ("XAUUSD", "EURUSD", "USDJPY")
+            for symbol in ("XAUUSDm", "EURUSD", "USDJPY")
         }
         self.ticks: dict[str, list[RawTick]] = {}
-        self.set_quote("XAUUSD", 2000.0, 2000.5)
+        self.set_quote("XAUUSDm", 2000.0, 2000.5)
         self.set_quote("EURUSD", 1.1, 1.1002)
         self.set_quote("USDJPY", 150.0, 150.01)
 
@@ -151,6 +153,7 @@ class PaperApiTests(unittest.TestCase):
         self.service = paper_api.PaperTradingService(self.store, self.market_data)
         asyncio.run(self.service.recover())
         test_app = FastAPI()
+        self.app = test_app
         test_app.state.paper_service = self.service
         test_app.include_router(paper_api.router)
         self.client = TestClient(test_app)
@@ -158,7 +161,7 @@ class PaperApiTests(unittest.TestCase):
 
     def order_payload(self) -> dict[str, str]:
         return {
-            "symbol": "XAUUSD",
+            "symbol": "XAUUSDm",
             "side": "buy",
             "volume": "0.10",
             "stop_loss": "1990.00",
@@ -206,14 +209,55 @@ class PaperApiTests(unittest.TestCase):
             TestClient(main.app) as app_client,
         ):
             response = app_client.get("/api/paper/status")
+            auto_response = app_client.get("/api/paper/auto/status")
             page = app_client.get("/")
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()["connected"])
+        self.assertEqual(auto_response.status_code, 200, auto_response.text)
+        self.assertEqual(auto_response.json()["mode"], "off")
+        self.assertTrue(hasattr(app_client.app.state, "smc_auto_engine"))
         self.assertEqual(page.status_code, 200)
         self.assertIn('id="paperConnection"', page.text)
         self.assertEqual(fake_mt5.initialize_calls, 1)
         self.assertEqual(fake_mt5.shutdown_calls, 1)
+
+    def test_paper_page_contains_auto_controls_and_status_region(self) -> None:
+        page = asyncio.run(main.index())
+        markup = page.body.decode()
+
+        self.assertIn(">Enable auto</button>", markup)
+        self.assertIn(">Pause auto</button>", markup)
+        self.assertIn('id="autoStatus" role="status" aria-live="polite"', markup)
+        for field in (
+            "mode",
+            "symbol",
+            "bias",
+            "setup_stage",
+            "day_pnl",
+            "daily_loss_limit",
+            "entry_block_reason",
+        ):
+            self.assertIn(f'id="auto-{field}"', markup)
+            self.assertIn(f"status.{field}", markup)
+        self.assertIn("'/api/paper/auto/status'", markup)
+        self.assertIn("'/api/paper/auto/control'", markup)
+
+    def test_auto_ui_control_endpoint_response_contains_saved_mode(self) -> None:
+        engine = SMCAutoEngine(
+            self.store, self.market_data, self.settings, self.service
+        )
+        engine.initialize()
+        self.app.state.smc_auto_engine = engine
+
+        response = self.client.post(
+            "/api/paper/auto/control", json={"action": "enable"}
+        )
+        status = self.client.get("/api/paper/auto/status")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(response.json()["mode"], ("running", "blocked"))
+        self.assertEqual(status.json()["mode"], response.json()["mode"])
 
     def test_watch_subscribes_selected_symbol(self) -> None:
         response = self.client.post("/api/paper/watch", json={"symbol": "EURUSD"})
@@ -362,10 +406,10 @@ class PaperApiTests(unittest.TestCase):
     def test_open_returns_virtual_position_without_mt5_order(self) -> None:
         opened = self.open_position()
 
-        self.assertEqual(opened["symbol"], "XAUUSD")
+        self.assertEqual(opened["symbol"], "XAUUSDm")
         self.assertEqual(opened["entry_price"], "2000.5")
         self.assertEqual(len(self.store.get_open_positions()), 1)
-        self.assertIsNotNone(self.store.get_tick_cursor("XAUUSD"))
+        self.assertIsNotNone(self.store.get_tick_cursor("XAUUSDm"))
         self.assertEqual(self.mt5.forbidden_calls, {
             "account_info": 0,
             "positions_get": 0,
@@ -374,7 +418,7 @@ class PaperApiTests(unittest.TestCase):
 
     def test_manual_close_uses_current_close_side_quote(self) -> None:
         opened = self.open_position()
-        self.mt5.set_quote("XAUUSD", 2010.0, 2010.5)
+        self.mt5.set_quote("XAUUSDm", 2010.0, 2010.5)
 
         response = self.client.post(
             f"/api/paper/positions/{opened['position_id']}/close"
@@ -413,7 +457,7 @@ class PaperApiTests(unittest.TestCase):
     def test_live_tick_triggers_local_stop_exit(self) -> None:
         opened = self.open_position()
         quote = Quote(
-            symbol="XAUUSD",
+            symbol="XAUUSDm",
             time_msc=int(time.time() * 1000) + 1,
             bid=Decimal("1989.00"),
             ask=Decimal("1989.50"),
@@ -453,13 +497,13 @@ class PaperApiTests(unittest.TestCase):
     def test_missing_recovery_history_blocks_new_opens(self) -> None:
         position = PaperPosition(
             position_id="existing-position",
-            symbol="XAUUSD",
+            symbol="XAUUSDm",
             side="buy",
             volume=Decimal("0.10"),
             entry_price=Decimal("2000.5"),
             stop_loss=Decimal("1990.0"),
             take_profit=Decimal("2020.0"),
-            opened_at_msc=int(self.mt5.ticks["XAUUSD"][0].time_msc) - 1_000,
+            opened_at_msc=int(self.mt5.ticks["XAUUSDm"][0].time_msc) - 1_000,
             margin_used=Decimal("100.025"),
         )
         self.store.open_position(position)
@@ -519,6 +563,210 @@ class PaperApiTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 404)
         self.assertIn("EURUSD", raised.exception.detail)
         analyzer.assert_called_once_with(self.settings, symbol="EURUSD")
+
+    def test_auto_status_reports_off_and_block_reason(self) -> None:
+        engine = SMCAutoEngine(
+            self.store, self.market_data, self.settings, self.service
+        )
+        engine.initialize()
+        self.app.state.smc_auto_engine = engine
+
+        response = self.client.get("/api/paper/auto/status")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        status = response.json()
+        self.assertEqual(status["mode"], "off")
+        self.assertEqual(status["symbol"], self.service.selected_symbol)
+        self.assertIn("entry_block_reason", status)
+        self.assertIn("setup_stage", status)
+        self.assertIn("day_pnl", status)
+        self.assertIn("daily_loss_limit", status)
+
+    def test_auto_control_enable_pause_resume_and_disable(self) -> None:
+        engine = SMCAutoEngine(
+            self.store, self.market_data, self.settings, self.service
+        )
+        engine.initialize()
+        self.app.state.smc_auto_engine = engine
+
+        enabled = self.client.post(
+            "/api/paper/auto/control", json={"action": "enable"}
+        )
+        paused = self.client.post(
+            "/api/paper/auto/control", json={"action": "pause"}
+        )
+        resumed = self.client.post(
+            "/api/paper/auto/control", json={"action": "resume"}
+        )
+        disabled = self.client.post(
+            "/api/paper/auto/control", json={"action": "disable"}
+        )
+
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        self.assertIn(enabled.json()["mode"], ("running", "blocked"))
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertEqual(paused.json()["mode"], "paused")
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertIn(resumed.json()["mode"], ("running", "blocked"))
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertEqual(disabled.json()["mode"], "off")
+        self.assertFalse(self.store.get_auto_state().enabled)
+
+    def test_auto_control_returns_validation_or_runtime_errors(self) -> None:
+        engine = SMCAutoEngine(
+            self.store, self.market_data, self.settings, self.service
+        )
+        engine.initialize()
+        self.app.state.smc_auto_engine = engine
+
+        invalid = self.client.post(
+            "/api/paper/auto/control", json={"action": "launch"}
+        )
+        with patch.object(engine, "set_enabled", side_effect=RuntimeError("boom")):
+            runtime = self.client.post(
+                "/api/paper/auto/control", json={"action": "enable"}
+            )
+
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(runtime.status_code, 500)
+        self.assertIn("boom", runtime.json()["detail"])
+
+    def test_auto_executor_sizes_position_at_two_percent_risk(self) -> None:
+        position = self.service.open_position_with_risk(
+            "XAUUSDm",
+            "buy",
+            Decimal("1999.00"),
+            Decimal("2020.00"),
+        )
+
+        self.assertEqual(position.volume, Decimal("0.06"))
+        risk = (position.entry_price - position.stop_loss) * Decimal("100") * position.volume
+        self.assertLessEqual(risk, Decimal("10"))
+        self.assertEqual(self.store.get_open_positions(), [position])
+
+    def test_auto_executor_reuses_symbol_freshness_and_margin_validation(self) -> None:
+        with patch.object(self.market_data, "get_quote_age_seconds", return_value=6.0):
+            with self.assertRaises(TradingUnavailableError):
+                self.service.open_position_with_risk(
+                    "XAUUSDm",
+                    "buy",
+                    Decimal("1999.00"),
+                    Decimal("2020.00"),
+                )
+        self.assertEqual(self.store.get_open_positions(), [])
+
+        with patch.object(self.service, "current_equity", return_value=Decimal("1000000")):
+            with self.assertRaisesRegex(Exception, "margin"):
+                self.service.open_position_with_risk(
+                    "XAUUSDm",
+                    "buy",
+                    Decimal("1999.00"),
+                    Decimal("2020.00"),
+                )
+        self.assertEqual(self.store.get_open_positions(), [])
+
+    def test_daily_loss_blocks_manual_preview_and_open(self) -> None:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date().isoformat()
+        self.store.save_auto_state(
+            PaperAutoState(False, None, today, Decimal("500"))
+        )
+        with patch.object(self.service, "current_equity", return_value=Decimal("490")):
+            preview = self.client.post("/api/paper/preview", json=self.order_payload())
+            opened = self.client.post("/api/paper/positions", json=self.order_payload())
+
+        self.assertEqual(preview.status_code, 400)
+        self.assertIn("Daily loss limit", preview.json()["detail"])
+        self.assertEqual(opened.status_code, 400)
+        self.assertIn("Daily loss limit", opened.json()["detail"])
+        self.assertEqual(self.store.get_open_positions(), [])
+
+    def test_unverified_daily_baseline_blocks_new_entries(self) -> None:
+        with patch.object(
+            self.service,
+            "equity_at",
+            side_effect=TradingUnavailableError("history unavailable"),
+        ):
+            preview = self.client.post("/api/paper/preview", json=self.order_payload())
+            opened = self.client.post("/api/paper/positions", json=self.order_payload())
+
+        self.assertEqual(preview.status_code, 503)
+        self.assertIn("history unavailable", preview.json()["detail"])
+        self.assertEqual(opened.status_code, 503)
+        self.assertIn("history unavailable", opened.json()["detail"])
+        self.assertEqual(self.store.get_open_positions(), [])
+
+    def test_lifespan_feeds_ticks_to_paper_exits_before_auto_entry(self) -> None:
+        calls: list[str] = []
+        engine = SimpleNamespace(process_tick=lambda _quote: calls.append("auto"))
+        service = SimpleNamespace(process_tick=lambda _quote: calls.append("paper"))
+        quote = Quote(
+            symbol="XAUUSDm",
+            time_msc=1,
+            bid=Decimal("2000"),
+            ask=Decimal("2000.5"),
+            cursor='{"time_msc":1}',
+        )
+
+        main._process_market_tick(service, engine, quote)
+
+        self.assertEqual(calls, ["paper", "auto"])
+
+    def test_auto_mode_restores_but_waits_for_recovery(self) -> None:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date().isoformat()
+        self.store.save_auto_state(
+            PaperAutoState(True, None, today, Decimal("500"))
+        )
+        engine = SMCAutoEngine(
+            self.store, self.market_data, self.settings, self.service
+        )
+        engine.initialize()
+
+        self.assertTrue(engine._enabled)
+        self.assertEqual(engine.status().mode, "blocked")
+        self.assertIsNotNone(engine.status().entry_block_reason)
+
+    def test_equity_at_reports_history_read_failures_as_trading_errors(self) -> None:
+        opened_at = int(time.time() * 1000) - 1_000
+        self.store.open_position(
+            PaperPosition(
+                position_id="historical-position",
+                symbol="XAUUSDm",
+                side="buy",
+                volume=Decimal("0.10"),
+                entry_price=Decimal("2000.5"),
+                stop_loss=Decimal("1990"),
+                take_profit=Decimal("2020"),
+                opened_at_msc=opened_at,
+                margin_used=Decimal("100.025"),
+            )
+        )
+
+        with patch.object(
+            paper_api.ParquetTickStore,
+            "load_range_sync",
+            side_effect=OSError("parquet unavailable"),
+        ):
+            with self.assertRaises(TradingUnavailableError):
+                self.service.equity_at(int(time.time() * 1000))
+
+    def test_selecting_symbol_notifies_auto_engine_only_after_success(self) -> None:
+        on_symbol_changed = Mock()
+        self.app.state.smc_auto_engine = SimpleNamespace(
+            on_symbol_changed=on_symbol_changed
+        )
+
+        selected = self.client.post("/api/paper/watch", json={"symbol": "EURUSD"})
+        invalid = self.client.post("/api/paper/watch", json={"symbol": "MISSING"})
+
+        self.assertEqual(selected.status_code, 200)
+        self.assertEqual(invalid.status_code, 400)
+        on_symbol_changed.assert_called_once_with("EURUSD")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from _thread import LockType
 import os
+import tempfile
+import threading
 from datetime import datetime
 from typing import Optional
 
@@ -10,9 +13,18 @@ import pandas as pd
 class ParquetOHLCVStore:
     """Lưu trữ OHLCV đã resample để tránh phải resample toàn bộ ticks mỗi lần."""
 
+    _write_locks: dict[str, LockType] = {}
+    _write_locks_guard = threading.Lock()
+
     def __init__(self, base_dir: str) -> None:
         self.base_dir = base_dir
         os.makedirs(self.base_dir, exist_ok=True)
+
+    @classmethod
+    def _write_lock_for(cls, path: str) -> LockType:
+        key = os.path.normcase(os.path.abspath(path))
+        with cls._write_locks_guard:
+            return cls._write_locks.setdefault(key, threading.Lock())
 
     def _tf_dir(self, timeframe: str, symbol: str) -> str:
         path = os.path.join(self.base_dir, timeframe, symbol.upper())
@@ -26,9 +38,21 @@ class ParquetOHLCVStore:
         if df is None or df.empty:
             return
         path = self._file_path(timeframe, symbol)
-        tmp = path + ".tmp"
-        df.to_parquet(tmp, index=False)
-        os.replace(tmp, path)
+        with self._write_lock_for(path):
+            fd, tmp = tempfile.mkstemp(
+                prefix="data.parquet.",
+                suffix=".tmp",
+                dir=os.path.dirname(path),
+            )
+            os.close(fd)
+            try:
+                df.to_parquet(tmp, index=False)
+                os.replace(tmp, path)
+            finally:
+                try:
+                    os.unlink(tmp)
+                except FileNotFoundError:
+                    pass
 
     def load_frame(self, timeframe: str, symbol: str) -> pd.DataFrame:
         path = self._file_path(timeframe, symbol)

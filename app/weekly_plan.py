@@ -2,35 +2,57 @@ from __future__ import annotations
 
 from typing import List, Tuple, Optional, Dict
 
+# ===========================================================================
+# WEEKLY PLAN XAUUSD: 26/10/2026 - 31/10/2026
 # Cập nhật file này mỗi tuần theo plan mới.
+#
+# Bối cảnh (tính đến 27-28/10/2026):
+# - Vàng giảm mạnh tuần trước (19-23/10): thủng MA100/200 H1 vùng 4153 (19/10),
+#   thủng đáy đầu tháng 4065.94 (22/10), quét xuống đáy 3974 (23/10) rồi bật.
+# - 27/10: hồi lên test MA100 H1 ~4043 (barometer ngắn hạn).
+# - Bias: SELL-ON-RALLY khi còn dưới 4043-4065 / 4096-4117; chỉ đổi sang buy
+#   khi giữ được 4000 + lấy lại 4065.94 (đáy cũ bị phá).
+# - Macro: Fed họp 27-28/10 (quyết định ~01:00 sáng 29/10 giờ VN), lợi suất
+#   10Y quanh/trên 5%, căng thẳng Mỹ-Iran. Né vào lệnh sát giờ tin.
+#
+# LƯU Ý: các vùng dưới đây dựng từ level kỹ thuật công khai (swing, MA H1/D1,
+# số tròn). Hãy đối chiếu/chỉnh lại theo key map & liquidity map của bạn.
+# ===========================================================================
+
 # Vùng gốc đọc từ key map (trên xuống)
 BASE_SELL_ZONES: List[Tuple[float, float, str]] = [
     (
-        4745,4762,
-        "SIÊU THANH KHOẢN 4762-4745: phá lên -> 4900/5000; bị chặn có thể chỉnh 4710→4664→4625→4610→4553→4485",
+        4220, 4235,
+        "KHÁNG CỰ LỚN 4235-4220: vùng bị bán chặn nhiều lần từ đầu tháng 10 + MA100 D1 ~4232; "
+        "bị chặn thì quay về 4150/4100; phá và giữ được thì map 4300",
     ),
     (
-        4647,4654,
-        "Thanh khoản BÁN 4647-4654: lực bán khóa dưới 4654 (có wick 4666); phá được thì map 4673 rồi 4710",
+        4096, 4117,
+        "Thanh khoản BÁN 4117-4096: MA200 H1 ~4096 + vùng hỗ trợ 4100-4117 cũ đã bị phá (đảo vai trò); "
+        "từ chối ở đây ưu tiên short về 4065/4043; phá được thì lên 4153",
     ),
     (
-        4575,4586,
-        "Thanh khoản BÁN 4586-4575: phản ứng mạnh khi rút râu 4586; đụng bật xuống hoặc phá qua chạy tiếp",
+        4060, 4066,
+        "Thanh khoản BÁN 4066-4060: đáy đầu tháng 4065.94 bị thủng -> thành kháng cự; "
+        "hồi lên bị từ chối rồi thì về 4043/4023; reclaim và giữ được mới tính đảo bias",
     ),
 ]
 
 BASE_BUY_ZONES: List[Tuple[float, float, str]] = [
     (
-        4513,4516,
-        "Vùng chú ý 4516-4513: giữ được ưu tiên buy; quét 4497 dễ nhúng 4470-4475 rồi bật (limit BUY 4515, SL ghi 4612 có thể nhầm)",
+        3974, 4000,
+        "Pivot 4000: vùng chú ý 4000-3974 (đáy 3974 ngày 23/10, bật từ 3986); "
+        "quét 3974 rồi đóng lại trên 4000 ưu tiên buy hồi; cần trigger rõ vì xu hướng vẫn giảm",
     ),
     (
-        4432,4443,
-        "Thanh khoản MUA 4443-4432: support lớn, quét không thấp hơn vùng này thì giữ buy; limit BUY 4440 SL 4437",
+        3942, 3960,
+        "Hỗ trợ lớn 3960-3942: swing low tháng 6-7 (đáy tháng 7 ~3960); "
+        "quét không thấp hơn 3942 thì giữ buy; thủng và giữ dưới -> mở đường về sâu hơn",
     ),
     (
-        4358,4367,
-        "Thanh khoản MUA sâu 4367-4358: swing lên 4400/4500/4700 nếu giữ 4333; quét không sâu hơn 4331; thủng dễ về 4307/4274 (limit BUY 4366 SL 4362, 4333 SL 4330)",
+        3885, 3900,
+        "Buy sâu 3900-3885 (mốc tâm lý 3900, KHÔNG có nguồn kỹ thuật cụ thể, tự cân nhắc): "
+        "chỉ canh nếu 3942 thủng; cần sweep + đóng lại mới vào",
     ),
 ]
 
@@ -39,29 +61,15 @@ BASE_AVOID_ZONES: List[Tuple[float, float, str]] = []
 # Key levels plan tuần, chia theo nhóm: buy/sell/avoid
 PLAN_KEYS: Dict[str, List[Tuple[float, str]]] = {
     "sell": [
-        (5000, "TP mở rộng nếu phá SIÊU THANH KHOẢN 4762-4745"),
-        (4900, "TP mở rộng nếu phá SIÊU THANH KHOẢN 4762-4745"),
-        (4710, "Mốc chỉnh nếu 4762-4745 giữ; cũng là mục tiêu sau khi phá 4647-4654"),
-        (4673, "Sau khi vượt 4647-4654 thường kiểm tra 4673 trước khi lên 4710"),
-        (4664, "Limit SELL 4664 SL 4667, TP 10-15-20-40-80"),
-        (4646, "Limit SELL 4646 SL 4649, TP 10-15-20-40-80"),
-        (4625, "Nhịp chỉnh tiếp nếu 4762-4745 giữ; canh phản ứng/TP short"),
-        (4610, "Limit SELL 4610 SL 4613, TP 10-15-20-40-80"),
-        (4557, "Limit SELL 4557 SL 4560, TP 10-15-20-40-80"),
-        (4553, "Limit SELL 4553 SL 4557, TP 10-15-20-40-80"),
-        (4537, "Limit SELL 4537 SL 4542, TP 10-15-20-40-80"),
-        (4485, "Target sâu nếu SIÊU THANH KHOẢN bị chặn"),
+        (4300, "TP mở rộng/mục tiêu nếu phá và giữ KHÁNG CỰ LỚN 4235-4220"),
+        (4200, "Kháng cự tâm lý 4200 (bị từ chối nhiều lần đầu tháng); hồi lên đây thiên về short nếu chưa phá"),
+        (4153, "Vùng MA100/200 H1 bị thủng 19/10; hồi về đây bị từ chối là canh short"),
+        (4043, "MA100 H1 (barometer): hồi lên rồi đóng lại dưới = failed break -> short về 4000/3974; Limit SELL 4043 SL 4048"),
+        (4023, "Kháng cự nhỏ 4023 (swing 4018.79-4023.48); buy hồi mà không vượt được thì chuyển sang bán"),
     ],
     "buy": [
-        (4585, "Limit BUY 4585 SL 4582 (chỉ khi có trigger vì sát vùng bán)"),
-        (4570, "Limit BUY 4570 SL 4567, sát vùng bán 4586-4575 cần tín hiệu rõ"),
-        (4497, "Nếu thủng 4513: target đầu tiên; có thể nhúng tiếp 4470-4475 rồi bật"),
-        (4473, "Vùng 4470-4475: chờ sweep + trigger buy sau khi mất 4513/4497"),
-        (4416, "Limit BUY 4416 SL 4413, TP 10-15-20-40-80"),
-        (4333, "Limit BUY 4333 SL 4330; giữ được 4333 bật mạnh (deep buy)"),
-        (4331, "Mức quét tối đa deep buy; mất 4331 dễ về 4307/4274"),
-        (4307, "Kịch bản thủng sâu 4367-4358/4331: canh sweep 4307"),
-        (4274, "Kịch bản thủng sâu hơn nữa sau 4331/4307"),
+        (4019, "Giữ trên 4018.79 mới xây nền hồi; thủng lại thì quay về 4000/3974"),
+        (3850, "Kịch bản thủng sâu 3942-3960/3900: canh sweep 3850 (mốc tâm lý, tự xác nhận)"),
     ],
     "avoid": [],
 }

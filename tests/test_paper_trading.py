@@ -14,7 +14,7 @@ D = Decimal
 def make_spec():
     assert paper_trading is not None
     return paper_trading.SymbolSpec(
-        symbol="XAUUSD",
+        symbol="XAUUSDm",
         digits=2,
         tick_size=D("0.01"),
         volume_min=D("0.01"),
@@ -30,7 +30,7 @@ def make_spec():
 
 def make_quote(bid="2000.00", ask="2000.50", time_msc=1, cursor="tick-1"):
     assert paper_trading is not None
-    return paper_trading.Quote("XAUUSD", time_msc, D(bid), D(ask), cursor)
+    return paper_trading.Quote("XAUUSDm", time_msc, D(bid), D(ask), cursor)
 
 
 class PaperTradingRuleTests(unittest.TestCase):
@@ -45,11 +45,11 @@ class PaperTradingRuleTests(unittest.TestCase):
 
     def test_pnl_uses_executable_close_side(self) -> None:
         buy = paper_trading.PaperPosition(
-            "buy-1", "XAUUSD", "buy", D("0.10"), D("2000.50"), D("1999.00"),
+            "buy-1", "XAUUSDm", "buy", D("0.10"), D("2000.50"), D("1999.00"),
             D("2002.00"), 1, D("100.025"),
         )
         sell = paper_trading.PaperPosition(
-            "sell-1", "XAUUSD", "sell", D("0.10"), D("2000.00"), D("2001.00"),
+            "sell-1", "XAUUSDm", "sell", D("0.10"), D("2000.00"), D("2001.00"),
             D("1998.00"), 1, D("100"),
         )
         quote = make_quote(bid="2001.00", ask="2001.50", time_msc=2, cursor="tick-2")
@@ -130,7 +130,7 @@ class PaperTradingRuleTests(unittest.TestCase):
 
     def test_gap_exit_uses_first_observed_quote(self) -> None:
         position = paper_trading.PaperPosition(
-            "buy-1", "XAUUSD", "buy", D("0.10"), D("2000.50"), D("1999.00"),
+            "buy-1", "XAUUSDm", "buy", D("0.10"), D("2000.50"), D("1999.00"),
             D("2002.00"), 1, D("100.025"),
         )
         gap_quote = make_quote(bid="1998.00", ask="1998.20", time_msc=2, cursor="tick-2")
@@ -141,7 +141,7 @@ class PaperTradingRuleTests(unittest.TestCase):
 
     def test_sell_gap_exit_uses_first_observed_quote(self) -> None:
         position = paper_trading.PaperPosition(
-            "sell-1", "XAUUSD", "sell", D("0.10"), D("2000.00"), D("2001.00"),
+            "sell-1", "XAUUSDm", "sell", D("0.10"), D("2000.00"), D("2001.00"),
             D("1998.00"), 1, D("100"),
         )
         gap_quote = make_quote(bid="2001.50", ask="2002.00", time_msc=2, cursor="tick-2")

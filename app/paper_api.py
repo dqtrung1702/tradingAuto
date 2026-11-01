@@ -7,15 +7,17 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from .market_data import HistoryUnavailableError, MarketDataError, MT5MarketDataService
-from .paper_store import PaperStore
+from .paper_store import PaperAutoState, PaperStore
 from .paper_trading import (
     PAPER_LEVERAGE,
     SUPPORTED_TRADE_CALC_MODES,
@@ -32,10 +34,14 @@ from .paper_trading import (
     unrealized_pnl,
     validate_open_order,
 )
+from .parquet_store import ParquetTickStore
+from .smc_risk import daily_loss_reached, size_volume_for_risk
 
 logger = logging.getLogger(__name__)
 MAX_QUOTE_AGE_SECONDS = 5.0
 USD_CURRENCY = "USD"
+DAILY_LOSS_FRACTION = Decimal("0.02")
+HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 @dataclass(frozen=True)
@@ -76,16 +82,26 @@ class WatchRequest(BaseModel):
     symbol: str
 
 
+class AutoControlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["enable", "pause", "resume", "disable"]
+
+
 class PaperTradingService:
     def __init__(self, store: PaperStore, market_data: MT5MarketDataService) -> None:
         self.store = store
         self.market_data = market_data
-        self.selected_symbol = (market_data.settings.symbol or "").strip()
+        self._selected_symbol = (market_data.settings.symbol or "").strip()
         self.recovery_complete = False
         self.recovery_error: str | None = None
         self._specs: dict[str, SymbolSpec] = {}
         self._quotes: dict[str, Quote] = {}
         self._lock = threading.RLock()
+
+    @property
+    def selected_symbol(self) -> str:
+        return self._selected_symbol
 
     async def recover(self) -> None:
         self.store.initialize()
@@ -110,7 +126,7 @@ class PaperTradingService:
             self.recovery_error = "Không có symbol MT5 nào được hỗ trợ để giao dịch."
             self._update_watchlist(positions)
             return
-        self.selected_symbol = selected.symbol
+        self._selected_symbol = selected.symbol
 
         self._update_watchlist(positions)
         if not positions:
@@ -179,8 +195,161 @@ class PaperTradingService:
         if not self._specs:
             self._refresh_specs()
         spec = self._get_supported_spec(requested)
-        self.selected_symbol = spec.symbol
+        self._selected_symbol = spec.symbol
         self._update_watchlist()
+
+    def current_equity(self) -> Decimal:
+        account = self.store.get_account()
+        unrealized = Decimal("0")
+        for position in self.store.get_open_positions():
+            spec = self._get_supported_spec(position.symbol)
+            quote = self._fresh_quote(position.symbol)
+            profit_to_usd = self._currency_to_usd(
+                spec.currency_profit,
+                quote.time_msc,
+                live=True,
+            )
+            unrealized += unrealized_pnl(position, quote, spec, profit_to_usd)
+        return account.balance + unrealized
+
+    def equity_at(self, timestamp_msc: int) -> Decimal:
+        if isinstance(timestamp_msc, bool) or not isinstance(timestamp_msc, int) or timestamp_msc < 0:
+            raise TradingUnavailableError("Historical equity timestamp is invalid.")
+
+        try:
+            self._refresh_specs()
+            historical_balance = self.store.get_account().balance
+            historical_balance -= sum(
+                (
+                    trade.realized_pnl
+                    for trade in self.store.get_history_closed_since(timestamp_msc + 1)
+                ),
+                Decimal("0"),
+            )
+            floating = Decimal("0")
+            for position in self.store.get_positions_active_at(timestamp_msc):
+                spec = self._get_supported_spec(position.symbol)
+                quote = self._historical_quote(spec.symbol, timestamp_msc)
+                for conversion_symbol in self._conversion_symbols_for_spec(spec):
+                    self._historical_quote(conversion_symbol, timestamp_msc)
+                profit_to_usd = self._currency_to_usd(
+                    spec.currency_profit,
+                    timestamp_msc,
+                    live=False,
+                )
+                floating += unrealized_pnl(position, quote, spec, profit_to_usd)
+            return historical_balance + floating
+        except (PaperTradingError, TradingUnavailableError, MarketDataError):
+            raise
+        except Exception as exc:
+            raise TradingUnavailableError(
+                f"Historical equity reconstruction failed: {exc}"
+            ) from exc
+
+    def open_position_with_risk(
+        self,
+        symbol: str,
+        side: Side,
+        stop_loss: Decimal,
+        take_profit: Decimal,
+    ) -> PaperPosition:
+        requested = symbol.strip()
+        if requested.casefold() != self.selected_symbol.casefold():
+            raise PaperTradingError(
+                f"Yêu cầu giao dịch phải khớp symbol đang được chọn "
+                f"({self.selected_symbol})."
+            )
+        spec = self._get_supported_spec(requested)
+        quote = self._fresh_quote(spec.symbol)
+        self._require_daily_loss_allowed(quote.time_msc)
+        profit_to_usd = self._currency_to_usd(
+            spec.currency_profit,
+            quote.time_msc,
+            live=True,
+        )
+        volume = size_volume_for_risk(
+            side,
+            entry_price(side, quote),
+            stop_loss,
+            self.current_equity(),
+            DAILY_LOSS_FRACTION,
+            spec,
+            profit_to_usd,
+        )
+        return self.open_position(
+            spec.symbol,
+            side,
+            volume,
+            stop_loss,
+            take_profit,
+        )
+
+    def _historical_quote(self, symbol: str, timestamp_msc: int) -> Quote:
+        timestamp = datetime.fromtimestamp(timestamp_msc / 1000, timezone.utc)
+        store = ParquetTickStore(self.market_data.settings.parquet_dir)
+        frame = store.load_range_sync(
+            symbol,
+            timestamp - timedelta(days=7),
+            timestamp,
+        )
+        if frame.empty:
+            raise TradingUnavailableError(
+                f"Historical quote for {symbol} is unavailable at the daily baseline."
+            )
+        frame = frame.loc[frame["time_msc"] <= timestamp_msc]
+        if frame.empty:
+            raise TradingUnavailableError(
+                f"Historical quote for {symbol} is unavailable at the daily baseline."
+            )
+        row = frame.iloc[-1]
+        quote_time = int(row["time_msc"])
+        if timestamp_msc - quote_time > int(MAX_QUOTE_AGE_SECONDS * 1000):
+            raise TradingUnavailableError(
+                f"Historical quote for {symbol} is too old to verify daily equity."
+            )
+        quote = Quote(
+            symbol=symbol,
+            time_msc=quote_time,
+            bid=Decimal(str(row["bid"])),
+            ask=Decimal(str(row["ask"])),
+            cursor=json.dumps(
+                {
+                    "time_msc": quote_time,
+                    "bid": str(row["bid"]),
+                    "ask": str(row["ask"]),
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        )
+        self._quotes[symbol] = quote
+        return quote
+
+    def _require_daily_loss_allowed(self, reference_msc: int) -> None:
+        local_date = datetime.fromtimestamp(
+            reference_msc / 1000,
+            timezone.utc,
+        ).astimezone(HCM).date()
+        baseline_date = local_date.isoformat()
+        state = self.store.get_auto_state()
+        baseline = state.baseline_equity
+        if state.baseline_date != baseline_date or baseline is None:
+            midnight = datetime.combine(local_date, datetime.min.time(), tzinfo=HCM)
+            boundary_msc = int(midnight.timestamp() * 1000)
+            baseline = self.equity_at(boundary_msc)
+            if not isinstance(baseline, Decimal) or not baseline.is_finite() or baseline <= 0:
+                raise TradingUnavailableError("Daily baseline equity is invalid.")
+            self.store.save_auto_state(
+                PaperAutoState(
+                    enabled=state.enabled,
+                    setup_json=state.setup_json,
+                    baseline_date=baseline_date,
+                    baseline_equity=baseline,
+                )
+            )
+        equity = self.current_equity()
+        if daily_loss_reached(baseline, equity, DAILY_LOSS_FRACTION):
+            raise PaperTradingError("Daily loss limit reached; new entries are blocked.")
 
     def preview_order(
         self,
@@ -199,6 +368,7 @@ class PaperTradingService:
             )
         spec = self._get_supported_spec(requested)
         quote = self._fresh_quote(spec.symbol)
+        self._require_daily_loss_allowed(quote.time_msc)
         margin_to_usd = self._currency_to_usd(
             spec.currency_margin,
             quote.time_msc,
@@ -623,6 +793,13 @@ def _service(request: Request) -> PaperTradingService:
     return service
 
 
+def _auto_engine(request: Request) -> Any:
+    engine = getattr(request.app.state, "smc_auto_engine", None)
+    if engine is None:
+        raise HTTPException(status_code=503, detail="SMC auto engine chưa sẵn sàng.")
+    return engine
+
+
 def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (TradingUnavailableError, MarketDataError)):
         return HTTPException(status_code=503, detail=str(exc))
@@ -654,9 +831,44 @@ def watch_symbol(payload: WatchRequest, request: Request) -> dict[str, str]:
     try:
         service = _service(request)
         service.select_symbol(payload.symbol)
+        engine = getattr(request.app.state, "smc_auto_engine", None)
+        if engine is not None:
+            engine.on_symbol_changed(service.selected_symbol)
         return {"selected_symbol": service.selected_symbol}
     except Exception as exc:
         raise _http_error(exc) from exc
+
+
+@router.get("/auto/status")
+def get_auto_status(request: Request) -> Any:
+    try:
+        return _auto_engine(request).status()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/auto/control")
+def control_auto(payload: AutoControlRequest, request: Request) -> Any:
+    try:
+        engine = _auto_engine(request)
+        if payload.action == "enable":
+            status = engine.set_enabled(True)
+        elif payload.action == "disable":
+            status = engine.set_enabled(False)
+        elif payload.action == "pause":
+            status = engine.pause()
+        else:
+            status = engine.resume()
+        return status
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
+            raise _http_error(exc) from exc
+        logger.exception("SMC auto control failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.post("/preview")

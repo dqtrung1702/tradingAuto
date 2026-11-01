@@ -521,6 +521,11 @@ def _reaction_flags(
                 flags["trend_align"] = slope_ok
             else:
                 flags["trend_counter"] = True
+        vol_ok = False
+        if "tick_count" in window.columns and not window["tick_count"].empty:
+            med_tick = window["tick_count"].median()
+            last_tick = float(window["tick_count"].iloc[-1])
+            vol_ok = med_tick > 0 and last_tick >= med_tick * 1.2
         # Volume profile đơn giản: VAH/VAL/POC từ price*volume trên cửa sổ
         if "volume" in df.columns and not df["volume"].empty:
             tail_vp = df.tail(120)
@@ -590,11 +595,6 @@ def _reaction_flags(
             local_low = float(window["low"].tail(3).min())
             prev_high = float(window["high"].head(len(window) - 1).max())
             prev_low = float(window["low"].head(len(window) - 1).min())
-            vol_ok = False
-            if "tick_count" in window.columns and not window["tick_count"].empty:
-                med_tick = window["tick_count"].median()
-                last_tick = float(window["tick_count"].iloc[-1])
-                vol_ok = med_tick > 0 and last_tick >= med_tick * 1.2
             if local_high > prev_high and vol_ok:
                 flags["bos_volume"] = True
             if local_low < prev_low and vol_ok:

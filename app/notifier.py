@@ -441,24 +441,30 @@ async def periodic_notify(settings: Settings) -> None:
         interval_txt = f"{interval/60:.1f} phút"
     logger.info("Bật watcher Telegram mỗi %s (chỉ gửi khi có thay đổi tín hiệu/plan)", interval_txt)
     while True:
-        snap = snapshot_from_store(settings)
-        if snap:
-            msg = build_message(snap)
-            if msg:
-                await send_telegram(settings, msg)
-            activated = _update_price_watch_from_reversals(snap)
-            watch_active = _is_price_watch_active()
-            if activated and watch_active:
-                _last_plan_payload = None  # reset để gửi lại khi vừa bật theo dõi giá
-            react_msg = _format_reaction_change(
-                snap, allow_send=watch_active, force_first=activated and watch_active
+        try:
+            snap = snapshot_from_store(settings)
+            if snap:
+                msg = build_message(snap)
+                if msg:
+                    await send_telegram(settings, msg)
+                activated = _update_price_watch_from_reversals(snap)
+                watch_active = _is_price_watch_active()
+                if activated and watch_active:
+                    _last_plan_payload = None  # reset để gửi lại khi vừa bật theo dõi giá
+                react_msg = _format_reaction_change(
+                    snap, allow_send=watch_active, force_first=activated and watch_active
+                )
+                if react_msg:
+                    await send_telegram(settings, react_msg)
+                plan_msg = _format_plan_alert_change(snap, include_score=watch_active) if watch_active else None
+                if plan_msg:
+                    await send_telegram(settings, plan_msg)
+                mt_msg = _format_multi_tf_trigger(snap)
+                if mt_msg:
+                    await send_telegram(settings, mt_msg)
+        except Exception:
+            logger.exception(
+                "Telegram notification cycle failed; retrying in %s seconds.",
+                interval,
             )
-            if react_msg:
-                await send_telegram(settings, react_msg)
-            plan_msg = _format_plan_alert_change(snap, include_score=watch_active) if watch_active else None
-            if plan_msg:
-                await send_telegram(settings, plan_msg)
-            mt_msg = _format_multi_tf_trigger(snap)
-            if mt_msg:
-                await send_telegram(settings, mt_msg)
         await asyncio.sleep(interval)

@@ -1,4 +1,4 @@
-# Liquidity Radar
+# RadarTrading
 
 Thu thập tick (min/max mỗi giây), resample đa khung, dựng swing Fractal/ZigZag + ATR buffer để tạo vùng thanh khoản/kháng cự-hỗ trợ, kết hợp Fibonacci & phân kỳ, và hiển thị trên webapp candlestick.
 
@@ -17,7 +17,7 @@ Thu thập tick (min/max mỗi giây), resample đa khung, dựng swing Fractal/
 
 ## Cài đặt nhanh
 ```bash
-cd tradingAuto
+cd RadarTrading
 python -m venv .venv
 source .venv/bin/activate  # hoặc .venv\Scripts\activate trên Windows
 pip install -r requirements.txt
@@ -28,18 +28,18 @@ Chạy với `python -m app.cli <command> [options]`.
 
 - **Ingest realtime** (min/max mỗi giây, dọn retention tự động):
   ```bash
-  python -m app.cli ingest-live --symbol XAUUSD
+  python -m app.cli ingest-live --symbol XAUUSDm
   ```
   > Cần MetaTrader5 cài trên máy, terminal đang chạy và thư viện `MetaTrader5`.
 
 - **Backfill lịch sử**:
   ```bash
-  python -m app.cli backfill --symbol XAUUSD --start 2025-09-01 --end 2025-12-01 --chunk 5
+  python -m app.cli backfill --symbol XAUUSDm --start 2025-09-01 --end 2025-12-01 --chunk 5
   ```
 
 - **Phân tích offline & in zones**:
   ```bash
-  python -m app.cli analyze --symbol XAUUSD
+  python -m app.cli analyze --symbol XAUUSDm
   ```
 
 - **Webapp**:
@@ -52,13 +52,28 @@ Chạy với `python -m app.cli <command> [options]`.
 
 1. Trên Windows, cài MetaTrader 5, đăng nhập tài khoản demo trong terminal và mở các symbol muốn giao dịch trong Market Watch.
 2. Nếu cần chọn terminal hoặc đăng nhập qua cấu hình ứng dụng, khai báo `MT5_TERMINAL_PATH`, `MT5_LOGIN`, `MT5_PASSWORD` và `MT5_SERVER` trong file `.env`. Không commit thông tin đăng nhập; chỉ nên dùng tài khoản demo.
-3. Chạy webapp và mở `http://127.0.0.1:8000`. Giao diện Paper Trading mặc định chọn `XAUUSD`; bạn có thể chọn symbol khác được hỗ trợ, đặt Buy/Sell, khối lượng, Stop Loss và Take Profit rồi xem preview trước khi mở vị thế.
+3. Chạy webapp và mở `http://127.0.0.1:8000`. Giao diện Paper Trading mặc định chọn `XAUUSDm`; bạn có thể chọn symbol khác được hỗ trợ, đặt Buy/Sell, khối lượng, Stop Loss và Take Profit rồi xem preview trước khi mở vị thế.
 4. Danh sách symbol được tải từ MT5 và hiển thị bằng đúng tên broker, bao gồm chữ hoa/thường và hậu tố. Nếu symbol cấu hình không có hoặc không được hỗ trợ, ứng dụng tự chọn symbol được hỗ trợ đầu tiên; nếu MT5 không trả danh sách hoặc không có symbol hỗ trợ, trạng thái sẽ báo lỗi và khóa lệnh mới.
 5. Một lựa chọn symbol trong giao diện điều khiển đồng thời lệnh paper mới, biểu đồ snapshot và liquidity pools. Khi đổi symbol, ứng dụng tải lại chart/phân tích cho lựa chọn mới; nếu chưa có dữ liệu lịch sử của symbol đó thì hiển thị dữ liệu trống/lỗi tương ứng, không thay bằng dữ liệu của symbol khác. Các vị thế đang mở vẫn được theo dõi sau khi đổi symbol.
 
 Số dư ảo khởi tạo là 500 USD, leverage mô phỏng 1:200; vị thế và lịch sử được lưu cục bộ trong `data/paper_trading.sqlite3`. Giá vào/đóng dùng đúng phía Bid/Ask; Stop Loss và Take Profit chỉ được xử lý khi ứng dụng nhận được tick MT5. Mở hoặc đóng vị thế bị từ chối nếu báo giá cũ hơn 5 giây. Khi khởi động lại, nếu không thể xác nhận đầy đủ lịch sử tick cho vị thế đang mở, ứng dụng sẽ báo lỗi phục hồi và khóa lệnh mở mới.
 
 **Đây chỉ là paper trading:** ứng dụng đọc báo giá và metadata symbol từ MT5 nhưng không đọc số dư/vị thế MT5, không gửi lệnh thật; mọi số dư, vị thế, margin và P&L đều mô phỏng trong SQLite cục bộ. Server chỉ bind vào loopback; không mở cổng này ra mạng.
+
+### Auto-paper theo SMC
+
+Trong phần **SMC auto paper** của giao diện Paper Trading, chọn symbol muốn theo dõi rồi nhấn **Enable auto** để cho phép engine tìm setup và mở paper position. Trạng thái `Mode`, symbol, H4 bias, setup stage, Day P&L, daily loss limit và lý do chặn entry hiển thị ngay bên dưới. Nhấn **Pause auto** để ngừng entry mới; engine vẫn theo dõi và xử lý SL/TP cho paper position đang mở. Nhấn **Enable auto** để tiếp tục sau khi pause. Pause chỉ có hiệu lực trong phiên chạy hiện tại; trạng thái ON/OFF được lưu trong SQLite, vì vậy nếu ứng dụng được restart khi đang ON thì auto được khôi phục và chỉ tiếp tục tìm entry sau khi các kiểm tra phục hồi an toàn hoàn tất.
+
+Quy tắc tín hiệu:
+- Chỉ dùng nến đã đóng của symbol đang chọn; swing chỉ được xác nhận khi có hai nến ở mỗi phía. H4 là khung quyết định bias: cấu trúc HH/HL đã xác nhận cho hướng BUY, LL/LH đã xác nhận cho SELL; nếu H4 chưa rõ thì không vào lệnh. D1 chỉ cung cấp bối cảnh, không ghi đè bias H4 và không chặn entry ngược hướng D1.
+- Theo bias H4, tìm Order Block (nến ngược chiều cuối cùng trước khi giá đóng vượt swing đã xác nhận) hoặc Fair Value Gap (FVG; khoảng trống giữa nến thứ nhất và thứ ba trong mẫu ba nến) trên 20m; chờ nến 20m retest vùng. Chỉ sau khi nến retest đóng, chờ nến 9m đóng xác nhận MSS — đóng vượt swing đã xác nhận — và displacement cùng hướng có thân nến ít nhất `1.5 × ATR(14)` 9m. Entry paper dùng báo giá mới đầu tiên sau xác nhận.
+- Stop Loss nằm ngoài mép xa của vùng setup, thêm buffer `0.2 × ATR(14)` 9m. Take Profit đặt tại liquidity pool đối diện gần nhất trên 20m; nếu không có pool hợp lệ thì tìm trên H4. Chỉ vào khi Reward/Risk `≥ 1:2`.
+- Rủi ro tối đa mỗi lệnh là `2%` equity paper hiện tại; khối lượng được làm tròn xuống theo bước lot của symbol, và không vào nếu khối lượng nhỏ hơn mức tối thiểu. Chỉ cho phép một paper position mở trên toàn tài khoản tại một thời điểm.
+- Giới hạn lỗ ngày là `2%` equity đầu ngày theo `Asia/Ho_Chi_Minh` (ngày mới bắt đầu lúc 00:00). Day P&L tính cả lãi/lỗ đã chốt và chưa chốt. Khi chạm giới hạn, auto chặn entry mới trong ngày nhưng không tự đóng position; SL/TP và đóng thủ công vẫn hoạt động.
+
+Khi khởi động, ứng dụng khôi phục trạng thái auto ON/OFF, setup đang chờ và daily equity baseline từ SQLite, sau đó dựng lại khung nến từ tick history. Engine fail-closed và không mở entry nếu history khởi động không đủ (ít nhất 14 nến 9m, 5 nến 20m và 9 nến H4), paper positions chưa khôi phục xong, MT5 mất kết nối, chưa có báo giá mới trong vòng 5 giây, không xác minh được baseline đầu ngày, equity hiện tại không khả dụng, đã chạm daily loss limit, đã có paper position khác đang mở, symbol/metadata không được hỗ trợ, không đủ margin, không quy đổi được tiền tệ, hoặc không có target/SL hợp lệ hay không đạt RR tối thiểu. Trạng thái sẽ hiển thị lý do chặn; các điều kiện này không tự chuyển giao dịch sang live.
+
+**Ranh giới paper-only:** auto-paper chỉ dùng MT5 để nhận báo giá và metadata symbol, không đọc số dư/vị thế tài khoản MT5 và không bao giờ gửi, sửa hoặc đóng lệnh MT5 thật. Entry, sizing, SL/TP, vị thế, margin và P&L đều được xử lý trong paper trading cục bộ.
 
 ### Chạy kiểm thử
 

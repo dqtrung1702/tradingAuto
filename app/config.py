@@ -25,7 +25,7 @@ if _HAS_PYDANTIC:
         model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
         # Dữ liệu & thu thập
-        symbol: str = Field(default="XAUUSD", description="Symbol chính.")
+        symbol: str = Field(default="XAUUSDm", description="Symbol chính.")
         parquet_dir: str = Field(default="data/parquet_ticks", description="Thư mục lưu parquet ticks.")
         ohlcv_dir: str = Field(default="data/ohlcv", description="Thư mục lưu OHLCV resample.")
         retention_days: int = Field(default=90, description="Giữ dữ liệu tick bao nhiêu ngày (≈3 tháng).")
@@ -70,7 +70,7 @@ else:
 
         def __init__(
             self,
-            symbol: str = "XAUUSD",
+            symbol: str = "XAUUSDm",
             parquet_dir: str = "data/parquet_ticks",
             ohlcv_dir: str = "data/ohlcv",
             retention_days: int = 90,

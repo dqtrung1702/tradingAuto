@@ -6,4 +6,5 @@ scripts/__pycache__/
 */__pycache__/*.pyc
 logs/*
 app.log
-data/*
+*data*
+*logs*

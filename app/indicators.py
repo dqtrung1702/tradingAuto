@@ -18,7 +18,7 @@ def resample_ticks(df: pd.DataFrame, timeframe: str = "1min") -> pd.DataFrame:
     tf_raw = (timeframe or "1min").strip()
     tf_lower = tf_raw.lower()
     if tf_raw.endswith("M") or tf_lower in ("1month", "1mo", "1mon", "month", "monthly"):
-        tf = "1M"
+        tf = "1ME"
     elif tf_lower in ("1w", "w", "1week"):
         tf = "1W"  # dùng 'W' thay vì 'w' để tránh cảnh báo deprecated
     elif tf_lower in ("1day", "1d"):
