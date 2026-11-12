@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -14,6 +15,54 @@ from app.ohlcv_store import ParquetOHLCVStore
 
 
 class ParquetOHLCVStoreTests(unittest.TestCase):
+    def test_reader_and_writer_serialize_access_to_the_same_frame(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ParquetOHLCVStore(temp_dir)
+            path = Path(temp_dir, "9min", "EURUSD", "data.parquet")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"existing parquet")
+
+            reader_started = threading.Event()
+            release_reader = threading.Event()
+            replace_started = threading.Event()
+            real_replace = os.replace
+
+            def read_frame(_path: str) -> pd.DataFrame:
+                reader_started.set()
+                if not release_reader.wait(timeout=5):
+                    raise TimeoutError("test reader was not released")
+                return pd.DataFrame({"close": [1.0]})
+
+            def write_frame(_frame: pd.DataFrame, path: str, index: bool = False) -> None:
+                Path(path).write_bytes(b"new parquet")
+
+            def replace_frame(source: str, destination: str) -> None:
+                replace_started.set()
+                real_replace(source, destination)
+
+            with (
+                patch("app.ohlcv_store.pd.read_parquet", side_effect=read_frame),
+                patch("app.ohlcv_store.os.replace", side_effect=replace_frame),
+                patch.object(pd.DataFrame, "to_parquet", write_frame),
+                ThreadPoolExecutor(max_workers=2) as executor,
+            ):
+                reader = executor.submit(store.load_frame, "9min", "EURUSD")
+                self.assertTrue(reader_started.wait(timeout=5))
+                writer = executor.submit(
+                    store.save_frame,
+                    "9min",
+                    "EURUSD",
+                    pd.DataFrame({"close": [2.0]}),
+                )
+                try:
+                    self.assertFalse(replace_started.wait(timeout=0.1))
+                finally:
+                    release_reader.set()
+                reader.result(timeout=5)
+                writer.result(timeout=5)
+
+            self.assertTrue(replace_started.is_set())
+
     def test_concurrent_saves_serialize_replacements_for_the_same_frame(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             stores = [ParquetOHLCVStore(temp_dir) for _ in range(2)]

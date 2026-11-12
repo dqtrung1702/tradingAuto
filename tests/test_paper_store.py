@@ -43,6 +43,22 @@ def make_position(position_id: str = "position-1") -> paper_store.PaperPosition:
     )
 
 
+def make_cycle(cycle_id: str = "cycle-1") -> paper_store.PaperScalpCycle:
+    return paper_store.PaperScalpCycle(
+        cycle_id=cycle_id,
+        symbol="XAUUSDm",
+        side="buy",
+        stop_loss=D("1999.00"),
+        frozen_atr=D("1.00"),
+        initial_equity=D("500"),
+        risk_budget=D("10"),
+        take_profit=D("2002.00"),
+        fill_count=1,
+        opened_at_msc=1,
+        status="active",
+    )
+
+
 def make_trade(position: paper_store.PaperPosition, pnl: str = "15") -> paper_store.PaperTrade:
     return paper_store.PaperTrade(
         position=position,
@@ -158,6 +174,17 @@ class PaperStoreTests(unittest.TestCase):
         reopened.initialize()
 
         self.assertEqual(reopened.get_tick_cursor("XAUUSDm"), cursor)
+
+    def test_selected_symbol_defaults_to_none(self) -> None:
+        self.assertIsNone(self.store.get_selected_symbol())
+
+    def test_selected_symbol_survives_reopen(self) -> None:
+        self.store.save_selected_symbol("EURUSD")
+
+        reopened = paper_store.PaperStore(self.db_path)
+        reopened.initialize()
+
+        self.assertEqual(reopened.get_selected_symbol(), "EURUSD")
 
     def test_auto_state_defaults_off(self) -> None:
         state = self.store.get_auto_state()
@@ -291,6 +318,346 @@ class PaperStoreTests(unittest.TestCase):
 
         self.assertCountEqual(outcomes, ["opened", "rejected"])
         self.assertEqual(len(self.store.get_open_positions()), 1)
+
+
+    def test_scalp_cycle_schema_is_created_for_fresh_and_existing_databases(self) -> None:
+        fresh_path = Path(self.temp_dir.name) / "fresh.sqlite3"
+        fresh = paper_store.PaperStore(fresh_path)
+        fresh.initialize()
+        with closing(sqlite3.connect(fresh_path)) as connection:
+            fresh_tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+        self.assertIn("paper_auto_cycles", fresh_tables)
+        self.assertIn("paper_position_owners", fresh_tables)
+
+        legacy = make_position("legacy-before-migration")
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("DROP TABLE paper_position_owners")
+            connection.execute("DROP INDEX idx_paper_one_active_scalp_cycle")
+            connection.execute("DROP TABLE paper_auto_cycles")
+            connection.commit()
+            connection.execute(
+                f"INSERT INTO open_positions ({paper_store._POSITION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                paper_store._position_values(legacy),
+            )
+            connection.commit()
+        self.store.initialize()
+        self.assertEqual(self.store.get_open_positions(), [legacy])
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            existing_tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+        self.assertIn("paper_auto_cycles", existing_tables)
+        self.assertIn("paper_position_owners", existing_tables)
+
+    def test_active_scalp_cycle_and_membership_survive_reopen(self) -> None:
+        cycle = make_cycle()
+        first = make_position("scalp-1")
+        self.store.open_scalp_cycle(cycle, first, cursor="cursor-1")
+        second = replace(make_position("scalp-2"), opened_at_msc=2)
+        self.store.add_scalp_cycle_position(cycle.cycle_id, second, cursor="cursor-2")
+
+        reopened = paper_store.PaperStore(self.db_path)
+        reopened.initialize()
+
+        self.assertEqual(
+            reopened.get_active_scalp_cycle(),
+            replace(cycle, fill_count=2),
+        )
+        self.assertEqual(
+            reopened.get_scalp_cycle_positions(cycle.cycle_id), [first, second]
+        )
+        self.assertEqual(reopened.get_tick_cursor("XAUUSDm"), "cursor-2")
+        self.assertEqual(reopened.get_position_origin(first.position_id), "auto_scalp")
+        self.assertEqual(reopened.get_position_origin(second.position_id), "auto_scalp")
+
+    def test_no_active_scalp_cycle_returns_none(self) -> None:
+        self.assertIsNone(self.store.get_active_scalp_cycle())
+
+    def test_cycle_id_and_position_membership_are_unique(self) -> None:
+        cycle = make_cycle()
+        first = make_position("scalp-1")
+        self.store.open_scalp_cycle(cycle, first, cursor="cursor-1")
+
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.open_scalp_cycle(cycle, make_position("scalp-2"), cursor="cursor-2")
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.add_scalp_cycle_position(
+                cycle.cycle_id, first, cursor="cursor-3"
+            )
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    """
+                    INSERT INTO paper_position_owners (
+                        position_id, origin, cycle_id, fill_index
+                    ) VALUES ('other-position', 'auto_scalp', ?, 1)
+                    """,
+                    (cycle.cycle_id,),
+                )
+
+        self.assertEqual(self.store.get_scalp_cycle_positions(cycle.cycle_id), [first])
+        self.assertEqual(self.store.get_tick_cursor("XAUUSDm"), "cursor-1")
+
+    def test_open_scalp_cycle_rejects_invalid_metadata(self) -> None:
+        position = make_position()
+        invalid_cycles = (
+            replace(make_cycle(), cycle_id=""),
+            replace(make_cycle(), symbol=""),
+            replace(make_cycle(), side="hold"),
+            replace(make_cycle(), frozen_atr=D("0")),
+            replace(make_cycle(), initial_equity=D("NaN")),
+            replace(make_cycle(), risk_budget=D("10.01")),
+            replace(make_cycle(), fill_count=0),
+            replace(make_cycle(), opened_at_msc=-1),
+            replace(make_cycle(), status="closed"),
+            replace(make_cycle(), stop_loss=D("0")),
+        )
+        for invalid_cycle in invalid_cycles:
+            with self.subTest(cycle=invalid_cycle):
+                with self.assertRaises(paper_store.PaperTradingError):
+                    self.store.open_scalp_cycle(
+                        invalid_cycle, position, cursor="cursor"
+                    )
+        self.assertEqual(self.store.get_open_positions(), [])
+        self.assertIsNone(self.store.get_active_scalp_cycle())
+
+    def test_open_scalp_cycle_is_atomic_with_position_membership_and_cursor(self) -> None:
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_scalp_owner
+                BEFORE INSERT ON paper_position_owners
+                BEGIN
+                    SELECT RAISE(ABORT, 'forced write failure');
+                END
+                """
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.open_scalp_cycle(
+                make_cycle(), make_position(), cursor="cursor"
+            )
+        self.assertIsNone(self.store.get_active_scalp_cycle())
+        self.assertEqual(self.store.get_open_positions(), [])
+        self.assertIsNone(self.store.get_tick_cursor("XAUUSDm"))
+
+    def test_add_scalp_position_and_fill_count_are_atomic(self) -> None:
+        cycle = make_cycle()
+        first = make_position("scalp-1")
+        self.store.open_scalp_cycle(cycle, first, cursor="cursor-1")
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_second_scalp_owner
+                BEFORE INSERT ON paper_position_owners
+                WHEN NEW.position_id = 'scalp-2'
+                BEGIN
+                    SELECT RAISE(ABORT, 'forced write failure');
+                END
+                """
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.add_scalp_cycle_position(
+                cycle.cycle_id, make_position("scalp-2"), cursor="cursor-2"
+            )
+        self.assertEqual(self.store.get_active_scalp_cycle(), cycle)
+        self.assertEqual(self.store.get_scalp_cycle_positions(cycle.cycle_id), [first])
+        self.assertEqual(self.store.get_tick_cursor("XAUUSDm"), "cursor-1")
+
+    def test_cycle_protection_updates_all_open_legs_atomically(self) -> None:
+        cycle = make_cycle()
+        first = make_position("scalp-1")
+        second = make_position("scalp-2")
+        self.store.open_scalp_cycle(cycle, first, cursor="cursor-1")
+        self.store.add_scalp_cycle_position(cycle.cycle_id, second, cursor="cursor-2")
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.update_scalp_cycle_protection(
+                cycle.cycle_id, D("2001.00"), D("2003.00")
+            )
+
+        self.store.update_scalp_cycle_protection(
+            cycle.cycle_id, D("1998.50"), D("2003.00")
+        )
+        protected = [
+            replace(first, stop_loss=D("1998.50"), take_profit=D("2003.00")),
+            replace(second, stop_loss=D("1998.50"), take_profit=D("2003.00")),
+        ]
+        self.assertEqual(self.store.get_scalp_cycle_positions(cycle.cycle_id), protected)
+
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_cycle_protection
+                BEFORE UPDATE OF stop_loss ON open_positions
+                BEGIN
+                    SELECT RAISE(ABORT, 'forced write failure');
+                END
+                """
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.update_scalp_cycle_protection(
+                cycle.cycle_id, D("1998.00"), D("2004.00")
+            )
+        self.assertEqual(self.store.get_scalp_cycle_positions(cycle.cycle_id), protected)
+        self.assertEqual(
+            self.store.get_active_scalp_cycle(),
+            replace(cycle, fill_count=2, stop_loss=D("1998.50"), take_profit=D("2003.00")),
+        )
+
+    def test_close_scalp_cycle_requires_exact_open_membership(self) -> None:
+        cycle = make_cycle()
+        first = make_position("scalp-1")
+        second = make_position("scalp-2")
+        self.store.open_scalp_cycle(cycle, first, cursor="cursor-1")
+        self.store.add_scalp_cycle_position(cycle.cycle_id, second, cursor="cursor-2")
+
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.close_position(first.position_id, make_trade(first))
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.close_scalp_cycle(
+                cycle.cycle_id, [make_trade(first)], closed_at_msc=3
+            )
+        mismatched = replace(make_trade(second), position=make_position("unrelated"))
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.close_scalp_cycle(
+                cycle.cycle_id, [make_trade(first), mismatched], closed_at_msc=3
+            )
+        self.assertEqual(self.store.get_account().balance, D("500"))
+        self.assertEqual(self.store.get_active_scalp_cycle(), replace(cycle, fill_count=2))
+        self.assertEqual(len(self.store.get_open_positions()), 2)
+
+    def test_close_scalp_cycle_is_atomic_and_updates_balance_once(self) -> None:
+        cycle = make_cycle()
+        first = make_position("scalp-1")
+        second = make_position("scalp-2")
+        self.store.open_scalp_cycle(cycle, first, cursor="cursor-1")
+        self.store.add_scalp_cycle_position(cycle.cycle_id, second, cursor="cursor-2")
+        trades = [
+            replace(make_trade(first, "7.25"), closed_at_msc=3),
+            replace(make_trade(second, "-2.00"), closed_at_msc=3),
+        ]
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_scalp_close
+                BEFORE INSERT ON closed_trades
+                BEGIN
+                    SELECT RAISE(ABORT, 'forced write failure');
+                END
+                """
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.close_scalp_cycle(cycle.cycle_id, trades, closed_at_msc=3)
+        self.assertEqual(self.store.get_account().balance, D("500"))
+        self.assertEqual(self.store.get_open_positions(), [first, second])
+        self.assertEqual(self.store.get_history(), [])
+        self.assertEqual(self.store.get_active_scalp_cycle(), replace(cycle, fill_count=2))
+
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("DROP TRIGGER reject_scalp_close")
+        self.store.close_scalp_cycle(cycle.cycle_id, trades, closed_at_msc=3)
+        self.assertIsNone(self.store.get_active_scalp_cycle())
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            closed = connection.execute(
+                """
+                SELECT fill_count, status, closed_at_msc, close_reason, realized_pnl
+                FROM paper_auto_cycles WHERE cycle_id = ?
+                """,
+                (cycle.cycle_id,),
+            ).fetchone()
+        self.assertEqual(tuple(closed), (2, "closed", 3, "take_profit", "5.25"))
+        self.assertEqual(self.store.get_open_positions(), [])
+        self.assertEqual(self.store.get_account().balance, D("505.25"))
+        self.assertEqual(len(self.store.get_history()), 2)
+        self.assertEqual(self.store.get_position_origin(first.position_id), "auto_scalp")
+
+    def test_manual_positions_coexist_only_with_explicit_scalp_members(self) -> None:
+        cycle = make_cycle()
+        manual_position = make_position("manual-1")
+        self.store.open_position(manual_position, origin="manual")
+        scalp_position = make_position("scalp-1")
+        self.store.open_scalp_cycle(cycle, scalp_position, cursor="cursor-1")
+        self.assertEqual(self.store.get_position_origin(manual_position.position_id), "manual")
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.open_position(make_position("manual-2"), origin="manual")
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.open_position(make_position("smc-1"), origin="auto_smc")
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.open_position(make_position("scalp-generic"), origin="auto_scalp")
+
+    def test_legacy_positions_are_unknown_and_block_scalp_start(self) -> None:
+        legacy = make_position("legacy-position")
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                f"INSERT INTO open_positions ({paper_store._POSITION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                paper_store._position_values(legacy),
+            )
+            connection.commit()
+        self.assertEqual(self.store.get_position_origin(legacy.position_id), "legacy")
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.open_scalp_cycle(make_cycle(), make_position("scalp-1"), "cursor")
+        with self.assertRaises(paper_store.PaperTradingError):
+            self.store.open_position(make_position("manual-1"), origin="manual")
+
+
+    def test_add_scalp_fill_and_protection_update_are_atomic(self) -> None:
+        cycle = make_cycle()
+        first = make_position("atomic-first")
+        second = replace(
+            make_position("atomic-second"),
+            entry_price=D("2000.25"),
+            take_profit=D("2003.00"),
+        )
+        self.store.open_scalp_cycle(cycle, first, cursor="cursor-1")
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_cycle_tp_update
+                BEFORE UPDATE OF take_profit ON open_positions
+                BEGIN
+                    SELECT RAISE(ABORT, 'forced protection update failure');
+                END
+                """
+            )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.add_scalp_cycle_position(
+                cycle.cycle_id,
+                second,
+                cursor="cursor-2",
+                take_profit=D("2003.00"),
+            )
+
+        self.assertEqual(self.store.get_open_positions(), [first])
+        self.assertEqual(self.store.get_active_scalp_cycle(), cycle)
+        self.assertEqual(self.store.get_tick_cursor("XAUUSDm"), "cursor-1")
+
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("DROP TRIGGER reject_cycle_tp_update")
+        self.store.add_scalp_cycle_position(
+            cycle.cycle_id,
+            second,
+            cursor="cursor-2",
+            take_profit=D("2003.00"),
+        )
+
+        self.assertEqual(
+            self.store.get_scalp_cycle_positions(cycle.cycle_id),
+            [replace(first, take_profit=D("2003.00")), second],
+        )
+        self.assertEqual(
+            self.store.get_active_scalp_cycle(),
+            replace(cycle, take_profit=D("2003.00"), fill_count=2),
+        )
+        self.assertEqual(self.store.get_tick_cursor("XAUUSDm"), "cursor-2")
 
 
 if __name__ == "__main__":

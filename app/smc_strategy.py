@@ -63,7 +63,7 @@ def confirmed_swings(
     return swings
 
 
-def determine_h4_bias(frame: pd.DataFrame) -> Bias | None:
+def determine_structure_bias(frame: pd.DataFrame) -> Bias | None:
     swings = confirmed_swings(frame)
     highs = [swing for swing in swings if swing.kind == "high"]
     lows = [swing for swing in swings if swing.kind == "low"]
@@ -79,6 +79,16 @@ def determine_h4_bias(frame: pd.DataFrame) -> Bias | None:
     if lower_highs and lower_lows:
         return "sell"
     return None
+
+
+def determine_h4_bias(frame: pd.DataFrame) -> Bias | None:
+    """Keep the H4 API while sharing the confirmed-structure bias rule."""
+    return determine_structure_bias(frame)
+
+
+def determine_h1_bias(frame: pd.DataFrame) -> Bias | None:
+    """Determine structure bias from H1 frame."""
+    return determine_structure_bias(frame)
 
 
 def find_fvgs(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
@@ -158,7 +168,8 @@ def find_order_blocks(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
 def has_mss_displacement(
     frame: pd.DataFrame,
     side: Bias,
-    displacement_atr: float = 1.5,
+    displacement_atr: float = 0.5,
+    swing_window: int = 1,
 ) -> bool:
     if len(frame) < 2 or displacement_atr < 0:
         return False
@@ -168,7 +179,9 @@ def has_mss_displacement(
     relevant_kind: SwingKind = "high" if side == "buy" else "low"
     swings = [
         swing
-        for swing in confirmed_swings(frame.iloc[: last_index + 1])
+        for swing in confirmed_swings(
+            frame.iloc[: last_index + 1], left=swing_window, right=swing_window
+        )
         if swing.kind == relevant_kind and swing.index < last_index
     ]
     if not swings:
@@ -189,4 +202,4 @@ def has_mss_displacement(
     if not direction_matches:
         return False
     body = abs(close - open_price)
-    return pd.notna(current_atr) and body >= displacement_atr * current_atr
+    return pd.notna(current_atr) and body + 1e-9 >= displacement_atr * current_atr

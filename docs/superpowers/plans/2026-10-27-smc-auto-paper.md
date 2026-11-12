@@ -19,10 +19,10 @@ user to review.
 
 - All orders are simulated locally; MT5 is used only for market quotes and symbol metadata.
 - H4 decides direction; D1 is informational and never blocks an H4-directed setup.
-- Use 20m setup zones and 9m confirmation; only closed candles and confirmed swings may trigger decisions.
-- Displacement body is at least 1.5 × ATR(14) on 9m; SL buffer is 0.2 × ATR(14) on 9m.
+- Use 9m setup zones and 3m confirmation; only closed candles and confirmed swings may trigger decisions.
+- Displacement body is at least 1.5 × ATR(14) on 3m; SL buffer is 0.2 × ATR(14) on 3m.
 - Risk per trade is 2% of equity; daily loss limit is 2% of start-of-day equity, including realized and floating P&L, resetting at 00:00 `Asia/Ho_Chi_Minh`.
-- TP uses the nearest valid opposing liquidity pool on 20m, falling back to H4; skip if RR is below 1:2 or no target exists.
+- TP uses the nearest valid opposing liquidity pool on 9m, falling back to H4; skip if RR is below 1:2 or no target exists.
 - Permit at most one open position account-wide; after the daily loss limit is reached, block entries but keep SL/TP and manual close operational.
 - Persist ON/OFF mode, current setup and daily baseline; restore the selected mode only after market data, paper recovery, history warm-up and daily risk state are verified.
 - No complete backtest UI, trade journal, optimization, or live trading in this release.
@@ -83,7 +83,7 @@ Expected: PASS for swing and bias tests.
 - [ ] **Step 5: Add failing tests for FVG, Order Block, MSS and displacement**
 
 Add `test_fvg_uses_three_candle_gap`,
-`test_order_block_is_last_opposite_candle_before_20m_swing_break`,
+`test_order_block_is_last_opposite_candle_before_9m_swing_break`,
 `test_displacement_requires_body_at_least_one_point_five_atr`, and
 `test_mss_requires_close_beyond_confirmed_swing`. Assert zone boundaries and
 the exact `1.5 × ATR(14)` threshold, including a just-below-boundary case.
@@ -95,9 +95,9 @@ Expected: FAIL on missing FVG/OB/MSS functions.
 
 - [ ] **Step 7: Implement FVG, Order Block and MSS/displacement functions**
 
-Use the spec's three-candle FVG definition; on 20m, find the last opposite
+Use the spec's three-candle FVG definition; on 9m, find the last opposite
 candle before a candle closes beyond a confirmed swing. Apply the fixed
-1.5 × ATR(14) requirement only to the 9m MSS/displacement confirmation. An
+1.5 × ATR(14) requirement only to the 3m MSS/displacement confirmation. An
 Order Block zone is the full high-low range of its source candle.
 
 - [ ] **Step 8: Run strategy tests**
@@ -223,18 +223,23 @@ Expected: PASS with all existing paper-store tests still passing.
   - `SMCAutoEngine.pause() -> AutoTradingStatus`
   - `SMCAutoEngine.resume() -> AutoTradingStatus`
   - `SMCAutoEngine.status() -> AutoTradingStatus`
-- `initialize()` warms up from the existing tick parquet and resamples 9m/20m/H4/D1; it must not use an unfinished candle to signal.
+- `initialize()` warms up from the existing tick parquet and resamples 3m/9m/H4/D1; it requires 14 closed 3m, 5 closed 9m and 9 closed H4 candles and must not use an unfinished candle to signal.
 - Persist ON/OFF; pause is a runtime hold and an enabled engine resumes after restart only when all recovery gates pass.
 
 - [ ] **Step 1: Write failing tests for setup state transitions**
 
-Add `test_setup_waits_for_retest_then_mss_displacement_before_entry`,
+Add `test_setup_waits_for_retest_then_3m_mss_displacement_before_entry`,
+`test_confirmation_must_close_after_9m_retest_candle_closes`,
+`test_setup_uses_only_closed_9m_bars`,
 `test_zone_invalidation_or_h4_bias_change_clears_setup`,
 `test_setup_is_used_once`, and `test_symbol_change_clears_old_pending_setup`.
 Add `test_d1_opposite_does_not_override_h4`,
-`test_target_prefers_nearest_20m_pool_then_falls_back_to_h4`, and
-`test_rr_below_two_does_not_enter`. Use deterministic OHLC/pool fixtures and
-assert no entry before the full sequence.
+`test_target_prefers_nearest_9m_pool_then_falls_back_to_h4`, and
+`test_rr_below_two_does_not_enter`. Also verify
+`test_stop_uses_exactly_point_two_of_3m_atr14`,
+`test_stop_does_not_fall_back_when_3m_atr_is_unavailable`, and
+`test_warmup_accepts_14_3m_5_9m_and_9_h4_bars`. Use deterministic OHLC/pool
+fixtures and assert no entry before the full sequence.
 
 - [ ] **Step 2: Run engine tests and verify they fail**
 
@@ -243,9 +248,9 @@ Expected: FAIL because `app.smc_auto` and its state machine do not exist.
 
 - [ ] **Step 3: Implement the closed-bar setup state machine**
 
-Track candidate → retest → MSS/displacement. Build OB/FVG setup zones from 20m,
+Track candidate → retest → MSS/displacement. Build OB/FVG setup zones from 9m,
 select the nearest opposing liquidity pool from `build_pools_for_frame` on
-20m then H4, and reject RR below 1:2. Reuse existing liquidity analysis only
+9m then H4, and reject RR below 1:2. Reuse existing liquidity analysis only
 to select the exit target, not for H4 bias, OB/FVG, MSS or entry decisions.
 Invalidate once bias changes, the zone is closed through, the symbol changes,
 or the setup is consumed.
@@ -379,8 +384,8 @@ Expected: PASS, with no change to existing chart/symbol behavior.
 - [ ] **Step 1: Add or update the README section**
 
 Document 2% per-trade risk, 2% daily limit in `Asia/Ho_Chi_Minh`, H4/D1
-priority, 20m/9m signal sequence, 1.5 ATR displacement, 0.2 ATR SL buffer,
-20m→H4 liquidity target, RR ≥ 1:2 and the paper-only boundary.
+priority, 9m/3m signal sequence, 1.5 ATR displacement, 0.2 ATR SL buffer,
+9m→H4 liquidity target, RR ≥ 1:2 and the paper-only boundary.
 
 - [ ] **Step 2: Run the focused safety/regression suite**
 

@@ -8,3 +8,6 @@ logs/*
 app.log
 *data*
 *logs*
+
+!app/smc_data_quality.py
+!tests/test_smc_data_quality.py

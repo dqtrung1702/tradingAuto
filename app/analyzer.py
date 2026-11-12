@@ -10,7 +10,14 @@ import pandas as pd
 from .config import Settings
 from .ohlcv_store import ParquetOHLCVStore
 from .indicators import resample_ticks
-from .liquidity import build_snapshot, _enrich_frames, _zones_for_tf, build_pools_for_frame
+from .liquidity import (
+    build_snapshot,
+    _enrich_frames,
+    _zones_for_tf,
+    _detect_breakouts,
+    _detect_order_blocks,
+    build_pools_for_frame,
+)
 from .parquet_store import ParquetTickStore
 
 logger = logging.getLogger(__name__)
@@ -174,27 +181,60 @@ def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> 
 def liquidity_pools(settings: Settings, *, symbol: Optional[str] = None, timeframe: str = "45min") -> dict:
     sym = (symbol or settings.symbol).upper()
     ohlcv_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    tick_store = ParquetTickStore(settings.parquet_dir)
+    latest_tick_msc = tick_store.latest_time_msc_sync(sym)
+
+    order = ["9min", "20min", "45min", "1h", "4h", "6h", "1d", "1day", "1D", "D", "1w", "W", "1M"]
+    candidate_tfs = sorted(
+        set(settings.resample_timeframes) | {"1h", "4h", "6h", "1d"},
+        key=lambda x: order.index(x) if x in order else 999,
+    )
+    df_ticks_cache: Optional[pd.DataFrame] = None
+
+    def _get_tf_frame(target_tf: str) -> pd.DataFrame:
+        nonlocal df_ticks_cache
+        f_raw = ohlcv_store.load_frame(target_tf, sym)
+        if f_raw.empty or not _is_fresh(target_tf, f_raw, settings, latest_tick_msc):
+            if df_ticks_cache is None:
+                df_ticks_cache = load_ticks_window(
+                    settings, symbol=sym, days=getattr(settings, "snapshot_days", None)
+                )
+            if df_ticks_cache.empty:
+                return pd.DataFrame()
+            f_raw = resample_ticks(df_ticks_cache, target_tf)
+            if not f_raw.empty:
+                ohlcv_store.save_frame(target_tf, sym, f_raw)
+        else:
+            f_raw = _refresh_frame_with_latest_ticks(
+                target_tf, f_raw, settings, sym, latest_tick_msc, tick_store, ohlcv_store
+            )
+        return f_raw
+
+    available_tfs: list[str] = []
+    loaded_frames: Dict[str, pd.DataFrame] = {}
+    for cand_tf in candidate_tfs:
+        cand_frame = _get_tf_frame(cand_tf)
+        loaded_frames[cand_tf] = cand_frame
+        if len(cand_frame) >= 14:
+            available_tfs.append(cand_tf)
+
     tf = timeframe
-    frame_raw = ohlcv_store.load_frame(tf, sym)
-    latest_tick_msc = ParquetTickStore(settings.parquet_dir).latest_time_msc_sync(sym)
-    if frame_raw.empty or not _is_fresh(tf, frame_raw, settings, latest_tick_msc):
-        df_ticks = load_ticks_window(settings, symbol=sym, days=getattr(settings, "snapshot_days", None))
-        if df_ticks.empty:
-            return {"timeframe": tf, "pools": [], "state": None, "available_timeframes": []}
-        frame_raw = resample_ticks(df_ticks, tf)
+    if tf not in available_tfs and available_tfs:
+        tf = available_tfs[0]
+    frame_raw = loaded_frames.get(tf) if tf in loaded_frames else _get_tf_frame(tf)
+    if frame_raw is None or len(frame_raw) < 14:
+        return {"timeframe": tf, "pools": [], "state": None, "available_timeframes": available_tfs}
+
     frames_enriched = _enrich_frames({tf: frame_raw}, settings)
     frame = frames_enriched.get(tf, pd.DataFrame())
     zones_tf, _, _ = _zones_for_tf(frame, settings, tf)
+    br_tf = _detect_breakouts(frame, zones_tf, tf)
+    ob_tf = _detect_order_blocks(frame, br_tf, settings, timeframe=tf)
+    zones_tf.extend(ob_tf)
     pools, state = build_pools_for_frame(frame, zones_tf, timeframe=tf)
-    # available timeframes cho UI
-    order = ["9min","20min","45min","1h","4h","6h","1d","1day","1D","D","1w","W","1M"]
-    tfs = sorted(
-        set(settings.resample_timeframes) | {"1h", "4h", "6h", "1d", "1M"},
-        key=lambda x: order.index(x) if x in order else 999,
-    )
     return {
         "timeframe": tf,
         "pools": pools,
         "state": state,
-        "available_timeframes": tfs,
+        "available_timeframes": available_tfs,
     }

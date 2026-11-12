@@ -15,29 +15,65 @@ from .indicators import atr, resample_ticks
 from .liquidity import build_pools_for_frame
 from .market_data import HistoryUnavailableError, MT5MarketDataService
 from .models import LiquidityPool, Zone
-from .paper_store import PaperAutoState, PaperStore
+from .paper_store import PaperAutoState, PaperScalpCycle, PaperStore
 from .paper_trading import PaperPosition, Quote, Side, entry_price
 from .parquet_store import ParquetTickStore, downsample_per_second_extremes
 from .smc_risk import daily_loss_reached
+from .smc_data_quality import filter_strategy_bars
 from .smc_strategy import (
     Bias,
     SMCZone,
     confirmed_swings,
+    determine_h1_bias,
     determine_h4_bias,
+    determine_structure_bias,
     find_fvgs,
     find_order_blocks,
     has_mss_displacement,
 )
 
 
+AutoStrategyMode = Literal["smc", "scalp_9m_3m"]
+
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 DAILY_LOSS_FRACTION = Decimal("0.02")
 MAX_QUOTE_AGE_SECONDS = 5.0
 TIMEFRAMES = {
+    "1min": pd.Timedelta(minutes=1),
+    "3min": pd.Timedelta(minutes=3),
+    "5min": pd.Timedelta(minutes=5),
     "9min": pd.Timedelta(minutes=9),
-    "20min": pd.Timedelta(minutes=20),
+    "15min": pd.Timedelta(minutes=15),
+    "1h": pd.Timedelta(hours=1),
     "4h": pd.Timedelta(hours=4),
     "1d": pd.Timedelta(days=1),
+}
+
+TIMEFRAME_PRESETS: dict[str, dict[str, str]] = {
+    "3m_9m_1h": {
+        "label": "3m - 9m - 1h (Medium Scalp - Mặc định)",
+        "trigger": "3min",
+        "setup": "9min",
+        "macro": "1h",
+    },
+    "1m_5m_15m": {
+        "label": "1m - 5m - 15m (Fast Scalp)",
+        "trigger": "1min",
+        "setup": "5min",
+        "macro": "15min",
+    },
+    "5m_15m_4h": {
+        "label": "5m - 15m - 4h (Standard Intraday)",
+        "trigger": "5min",
+        "setup": "15min",
+        "macro": "4h",
+    },
+    "15m_1h_4h": {
+        "label": "15m - 1h - 4h (Swing Trend)",
+        "trigger": "15min",
+        "setup": "1h",
+        "macro": "4h",
+    },
 }
 
 
@@ -54,6 +90,19 @@ class AutoTradingStatus:
     history_attempt: int
     history_progress: str | None
     history_error: str | None
+    strategy_mode: AutoStrategyMode = "smc"
+    local_bias: Bias | None = None
+    advisory_h4_bias: Bias | None = None
+    advisory_h1_bias: Bias | None = None
+    latest_gate: dict[str, object] | None = None
+    cycle_snapshot: dict[str, object] | None = None
+    fills_per_hour: int = 0
+    cycles_per_hour: int = 0
+    funnel_counts: dict[str, int] | None = None
+    diagnostics: tuple[dict[str, object], ...] = ()
+    timeframe_preset: str = "3m_9m_1h"
+    timeframe_preset_label: str = "3m - 9m - 1h (Medium Scalp - Mặc định)"
+    available_timeframe_presets: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +128,22 @@ class AutoPaperExecutor(Protocol):
         stop_loss: Decimal,
         take_profit: Decimal,
     ) -> PaperPosition: ...
+
+    def open_scalp_cycle_with_risk(
+        self, symbol: str, side: Side, stop_loss: Decimal, frozen_atr: Decimal
+    ) -> tuple[PaperScalpCycle, PaperPosition]: ...
+
+    def preview_scalp_cycle_add_with_risk(
+        self, cycle_id: str
+    ) -> tuple[Decimal, Decimal]: ...
+
+    def add_scalp_cycle_position_with_risk(
+        self, cycle_id: str, take_profit: Decimal
+    ) -> PaperPosition: ...
+
+    def scalp_cycle_take_profit(
+        self, cycle_id: str, average_entry: Decimal
+    ) -> Decimal: ...
 
 
 @dataclass
@@ -119,12 +184,60 @@ class SMCAutoEngine:
         self._baseline_equity: Decimal | None = None
         self._entry_block_reason: str | None = None
         self._ready_to_open: tuple[Bias, Decimal, Decimal] | None = None
+        self._strategy_mode: AutoStrategyMode = "smc"
+        self._local_bias: Bias | None = None
+        self._advisory_h4_bias: Bias | None = None
+        self._advisory_h1_bias: Bias | None = None
+        self._quality_results: dict[str, object] = {}
+        self._latest_gate: dict[str, object] | None = None
+        self._diagnostics: list[dict[str, object]] = []
+        self._last_gate_signature: tuple[str, str] | None = None
+        self._funnel_counts: dict[str, int] = {
+            "closed_bar_decisions": 0,
+            "fills": 0,
+            "cycles": 0,
+            "local_bias": 0,
+            "zone": 0,
+            "retest": 0,
+            "mss_displacement": 0,
+            "outlier": 0,
+            "spread_floor": 0,
+            "risk_budget": 0,
+            "daily_loss": 0,
+            "quote_freshness": 0,
+            "recovery": 0,
+            "data_quality": 0,
+        }
+        self._ready_scalp_action: tuple[Bias, Decimal, Decimal] | None = None
+        self._observed_cycle_id: str | None = None
+        self._timeframe_preset: str = "3m_9m_1h"
+
+    @property
+    def _trigger_tf(self) -> str:
+        preset = TIMEFRAME_PRESETS.get(self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"])
+        return preset["trigger"]
+
+    @property
+    def _setup_tf(self) -> str:
+        preset = TIMEFRAME_PRESETS.get(self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"])
+        return preset["setup"]
+
+    @property
+    def _macro_tf(self) -> str:
+        preset = TIMEFRAME_PRESETS.get(self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"])
+        return preset["macro"]
 
     def initialize(self) -> None:
         auto_state = self.store.get_auto_state()
         self._enabled = auto_state.enabled
         self._baseline_date = auto_state.baseline_date
         self._baseline_equity = auto_state.baseline_equity
+        self._strategy_mode = auto_state.strategy_mode
+        self._timeframe_preset = getattr(auto_state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h"
+        if self._timeframe_preset not in TIMEFRAME_PRESETS:
+            self._timeframe_preset = "3m_9m_1h"
+        active_cycle = self.store.get_active_scalp_cycle()
+        self._observed_cycle_id = None if active_cycle is None else active_cycle.cycle_id
         self._restore_setup(auto_state.setup_json)
 
         now_msc = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -168,6 +281,8 @@ class SMCAutoEngine:
         self._last_quote = quote
         self._entry_block_reason = None
         self._ready_to_open = None
+        self._ready_scalp_action = None
+        self._sync_cycle_transition()
         self._append_tick(quote)
         if self._should_refresh_frames(quote.time_msc):
             self._refresh_frames()
@@ -179,12 +294,22 @@ class SMCAutoEngine:
                 self._ensure_baseline(quote.time_msc)
             except Exception as exc:
                 self._entry_block_reason = f"Daily baseline unavailable: {exc}"
+                self._record_gate(
+                    "recovery", self._entry_block_reason,
+                    pd.to_datetime(quote.time_msc, unit="ms", utc=True), {},
+                )
                 return
             self._try_entry(quote)
 
     def on_symbol_changed(self, symbol: str) -> None:
         self._setup = None
         self._bias = None
+        self._local_bias = None
+        self._advisory_h4_bias = None
+        self._advisory_h1_bias = None
+        self._quality_results.clear()
+        self._latest_gate = None
+        self._last_gate_signature = None
         self._last_quote = None
         self._ready_to_open = None
         self._ticks = pd.DataFrame()
@@ -242,6 +367,48 @@ class SMCAutoEngine:
         self._persist_state()
         return self.status()
 
+    def set_strategy_mode(self, mode: AutoStrategyMode) -> AutoTradingStatus:
+        if mode not in ("smc", "scalp_9m_3m"):
+            raise ValueError(f"Unsupported auto strategy mode: {mode!r}.")
+        if mode != self._strategy_mode and self.store.get_active_scalp_cycle() is not None:
+            raise ValueError("Cannot change strategy mode while an active scalp cycle is open.")
+        if mode == self._strategy_mode:
+            return self.status()
+        self._strategy_mode = mode
+        self._setup = None
+        self._ready_to_open = None
+        self._ready_scalp_action = None
+        self._entry_block_reason = None
+        self._persist_state()
+        return self.status()
+
+    def set_timeframe_preset(self, preset: str) -> AutoTradingStatus:
+        if preset not in TIMEFRAME_PRESETS:
+            raise ValueError(
+                f"Unsupported timeframe preset: {preset!r}. Supported: {', '.join(TIMEFRAME_PRESETS.keys())}."
+            )
+        if preset != self._timeframe_preset and self.store.get_active_scalp_cycle() is not None:
+            raise ValueError("Cannot change timeframe preset while an active scalp cycle is open.")
+        open_positions = self.store.get_open_positions()
+        if any(self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp") for p in open_positions):
+            raise ValueError("Cannot change timeframe preset while an auto position is open.")
+        if preset == self._timeframe_preset:
+            return self.status()
+        self._timeframe_preset = preset
+        self._setup = None
+        self._ready_to_open = None
+        self._ready_scalp_action = None
+        self._entry_block_reason = None
+        self._last_closed_at.clear()
+        self._persist_state()
+        now_msc = (
+            self._last_quote.time_msc
+            if self._last_quote is not None
+            else int(datetime.now(timezone.utc).timestamp() * 1000)
+        )
+        self._warm_up_closed_frames(now_msc)
+        return self.status()
+
     def pause(self) -> AutoTradingStatus:
         self._paused = True
         return self.status()
@@ -285,6 +452,26 @@ class SMCAutoEngine:
             history_attempt=history_status.attempt,
             history_progress=history_status.progress,
             history_error=history_status.error,
+            strategy_mode=self._strategy_mode,
+            local_bias=self._local_bias,
+            advisory_h4_bias=self._advisory_h1_bias or self._advisory_h4_bias,
+            advisory_h1_bias=self._advisory_h1_bias or self._advisory_h4_bias,
+            latest_gate=None if self._latest_gate is None else dict(self._latest_gate),
+            cycle_snapshot=self._cycle_snapshot(),
+            fills_per_hour=self._rolling_fill_count(),
+            cycles_per_hour=self._rolling_cycle_count(),
+            funnel_counts=dict(self._funnel_counts),
+            diagnostics=tuple(
+                {key: value for key, value in item.items() if key != "key"}
+                for item in self._diagnostics
+            ),
+            timeframe_preset=self._timeframe_preset,
+            timeframe_preset_label=TIMEFRAME_PRESETS.get(
+                self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"]
+            )["label"],
+            available_timeframe_presets={
+                k: v["label"] for k, v in TIMEFRAME_PRESETS.items()
+            },
         )
 
     def schedule_history_warmup(self, symbol: str) -> None:
@@ -588,7 +775,8 @@ class SMCAutoEngine:
             self._last_resample_time_msc = int(self._ticks["time_msc"].max())
 
     def _verify_warmup_history(self) -> None:
-        required_bars = {"9min": 14, "20min": 5, "4h": 9}
+        macro_tf = self._macro_tf if self._macro_tf in self._frames and not self._frames[self._macro_tf].empty else ("1h" if "1h" in self._frames and not self._frames["1h"].empty else "4h")
+        required_bars = {self._trigger_tf: 14, self._setup_tf: 5, macro_tf: 9}
         deficits = [
             f"{timeframe} requires {required} closed bars, found "
             f"{len(self._frames.get(timeframe, pd.DataFrame()))}"
@@ -600,33 +788,86 @@ class SMCAutoEngine:
         self._history_ready = True
         self._history_error = None
 
+    def _determine_macro_bias(self, frame: pd.DataFrame, timeframe: str) -> Bias | None:
+        if timeframe == "1h":
+            bias = determine_h1_bias(frame)
+            if bias is not None:
+                return bias
+            return determine_h4_bias(frame)
+        if timeframe == "4h":
+            return determine_h4_bias(frame)
+        return determine_structure_bias(frame)
+
     def _warm_up_closed_frames(self, now_msc: int) -> None:
         if not self._frames:
             return
-        for timeframe in TIMEFRAMES:
-            closed = self._closed_frame(timeframe, now_msc)
-            self._frames[timeframe] = closed
-            if not closed.empty:
-                self._mark_latest(timeframe, closed)
-        h4 = self._frames.get("4h", pd.DataFrame())
-        self._bias = determine_h4_bias(h4) if not h4.empty else None
-        if self._setup is not None:
-            frame20 = self._frames.get("20min", pd.DataFrame())
-            invalidated = (
-                self._setup.zone.side != self._bias
-                or frame20.empty
-                or (
-                    self._setup.zone.side == "buy"
-                    and float(frame20.iloc[-1]["close"]) < self._setup.zone.lower
+        raw_closed = {
+            timeframe: self._closed_frame(timeframe, now_msc)
+            for timeframe in TIMEFRAMES
+        }
+        macro_tf = self._macro_tf if self._macro_tf in raw_closed and not raw_closed[self._macro_tf].empty else ("1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h")
+        trigger_tf = self._trigger_tf
+        setup_tf = self._setup_tf
+        quality_timeframes = [tf for tf in (trigger_tf, setup_tf, macro_tf) if tf in raw_closed]
+        quality = {
+            timeframe: filter_strategy_bars(raw_closed[timeframe], timeframe)
+            for timeframe in quality_timeframes
+        }
+        self._quality_results = quality
+        for timeframe, result in quality.items():
+            for flagged in result.flagged_timestamps:
+                self._record_diagnostic(
+                    "decision_transition",
+                    pd.Timestamp(flagged),
+                    {"gate": "outlier", "timeframe": timeframe},
+                    key=("outlier", timeframe, pd.Timestamp(flagged).isoformat()),
                 )
-                or (
-                    self._setup.zone.side == "sell"
-                    and float(frame20.iloc[-1]["close"]) > self._setup.zone.upper
-                )
+        for timeframe, frame in raw_closed.items():
+            self._frames[timeframe] = (
+                quality[timeframe].frame if timeframe in quality else frame
             )
-            if invalidated:
-                self._setup = None
-                self._persist_state()
+            if not self._frames[timeframe].empty:
+                self._mark_latest(timeframe, self._frames[timeframe])
+        if not all(result.ready for result in quality.values()):
+            return
+        macro_frame = self._frames.get(macro_tf, pd.DataFrame())
+        frame_setup = self._frames.get(setup_tf, pd.DataFrame())
+        frame_trigger = self._frames.get(trigger_tf, pd.DataFrame())
+        macro_bias = (
+            self._determine_macro_bias(macro_frame, macro_tf)
+            if not macro_frame.empty
+            else None
+        )
+        self._advisory_h1_bias = macro_bias
+        self._advisory_h4_bias = macro_bias
+        self._local_bias = determine_structure_bias(frame_setup) if not frame_setup.empty else None
+        self._bias = self._local_bias if self._local_bias is not None else macro_bias
+        if self._bias is None and self._setup is not None:
+            self._bias = self._setup.zone.side
+        if self._strategy_mode == "scalp_9m_3m":
+            self._bias = self._local_bias
+        if not frame_setup.empty:
+            if self._setup is not None:
+                invalidated = (
+                    self._setup.zone.side != self._bias
+                    or (
+                        self._setup.zone.side == "buy"
+                        and float(frame_setup.iloc[-1]["close"]) < self._setup.zone.lower
+                    )
+                    or (
+                        self._setup.zone.side == "sell"
+                        and float(frame_setup.iloc[-1]["close"]) > self._setup.zone.upper
+                    )
+                )
+                if invalidated:
+                    self._setup = None
+                    self._persist_state()
+            if self._strategy_mode == "scalp_9m_3m":
+                self._advance_scalp_setup(frame_setup)
+            else:
+                self._advance_setup(frame_setup)
+            if self._setup is not None and self._setup.stage == "candidate":
+                self._maybe_promote_3m_retest(frame_trigger)
 
     def _closed_frame(self, timeframe: str, now_msc: int) -> pd.DataFrame:
         frame = self._frames.get(timeframe, pd.DataFrame())
@@ -638,35 +879,119 @@ class SMCAutoEngine:
         return frame.loc[starts + duration <= now].copy().reset_index(drop=True)
 
     def _process_closed_frames(self, quote: Quote) -> None:
-        closed = {
+        raw_closed = {
             timeframe: self._closed_frame(timeframe, quote.time_msc)
             for timeframe in TIMEFRAMES
         }
+        macro_tf = "1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h"
+        quality_timeframes = [tf for tf in ("3min", "9min", macro_tf) if tf in raw_closed]
+        quality = {
+            timeframe: filter_strategy_bars(raw_closed[timeframe], timeframe)
+            for timeframe in quality_timeframes
+        }
+        self._quality_results = quality
+        closed = {**raw_closed, **{key: result.frame for key, result in quality.items()}}
         for timeframe, frame in closed.items():
             self._frames[timeframe] = frame
 
-        h4 = closed["4h"]
-        if self._has_new_closed_bar("4h", h4):
-            new_bias = determine_h4_bias(h4)
-            if new_bias != self._bias:
-                self._bias = new_bias
-                self._setup = None
-                self._persist_state()
-            self._mark_latest("4h", h4)
+        raw_latest = {
+            timeframe: (
+                pd.Timestamp(frame.iloc[-1]["datetime"])
+                if not frame.empty else None
+            )
+            for timeframe, frame in raw_closed.items()
+        }
+        for timeframe, result in quality.items():
+            for flagged in result.flagged_timestamps:
+                self._record_diagnostic(
+                    "decision_transition",
+                    pd.Timestamp(flagged),
+                    {"gate": "outlier", "timeframe": timeframe},
+                    key=("outlier", timeframe, pd.Timestamp(flagged).isoformat()),
+                )
 
-        frame20 = closed["20min"]
-        if self._has_new_closed_bar("20min", frame20):
-            previous = self._last_closed_at.get("20min")
-            starts = pd.to_datetime(frame20["datetime"], utc=True, errors="coerce")
-            new_indexes = [
-                index for index, timestamp in starts.items()
-                if previous is None or timestamp > previous
-            ]
-            for index in new_indexes:
-                self._advance_setup(frame20.iloc[: index + 1])
-            self._mark_latest("20min", frame20)
+        new_bar = (
+            raw_latest.get("3min") is not None
+            and self._last_closed_at.get("3min") != raw_latest.get("3min")
+        )
+        latest_3m = raw_latest.get("3min")
+        if not all(result.ready for result in quality.values()):
+            if new_bar:
+                reasons = [
+                    f"{timeframe}: {result.reason}"
+                    for timeframe, result in quality.items()
+                    if not result.ready
+                ]
+                latest_is_outlier = any(
+                    raw_latest.get(timeframe) is not None
+                    and raw_latest.get(timeframe) in result.flagged_timestamps
+                    for timeframe, result in quality.items()
+                )
+                self._record_gate(
+                    "outlier" if latest_is_outlier else "data_quality",
+                    (
+                        "The latest closed strategy bar is a discontinuity and was excluded."
+                        if latest_is_outlier else "; ".join(reasons)
+                    ),
+                    latest_3m,
+                    {
+                        "readiness": {key: result.ready for key, result in quality.items()},
+                        "clean_bars": {key: len(result.frame) for key, result in quality.items()},
+                        "flagged_bars": {
+                            key: [stamp.isoformat() for stamp in result.flagged_timestamps]
+                            for key, result in quality.items()
+                        },
+                    },
+                )
+                self._funnel_counts["closed_bar_decisions"] += 1
+                if latest_3m is not None:
+                    self._last_closed_at["3min"] = latest_3m
+            return
 
-        frame9 = closed["9min"]
+        latest_flagged = any(
+            raw_latest.get(timeframe) is not None
+            and raw_latest.get(timeframe) in result.flagged_timestamps
+            for timeframe, result in quality.items()
+        )
+        if latest_flagged:
+            if new_bar:
+                self._funnel_counts["closed_bar_decisions"] += 1
+                self._record_gate(
+                    "outlier",
+                    "The latest closed strategy bar is a discontinuity and was excluded.",
+                    latest_3m,
+                    {
+                        "flagged_timestamps": [
+                            stamp.isoformat()
+                            for result in quality.values()
+                            for stamp in result.flagged_timestamps
+                        ],
+                        "measurements": {
+                            timeframe: {"clean_bars": len(result.frame), "ready": result.ready}
+                            for timeframe, result in quality.items()
+                        },
+                    },
+                )
+                if latest_3m is not None:
+                    self._last_closed_at["3min"] = latest_3m
+            return
+
+        macro_frame = closed.get(macro_tf, pd.DataFrame())
+        if self._has_new_closed_bar(macro_tf, macro_frame):
+            new_macro_bias = self._determine_macro_bias(macro_frame, macro_tf)
+            self._advisory_h1_bias = new_macro_bias
+            self._advisory_h4_bias = new_macro_bias
+            if self._strategy_mode == "smc":
+                effective_bias = (
+                    self._local_bias if self._local_bias is not None else new_macro_bias
+                )
+                if effective_bias != self._bias:
+                    self._bias = effective_bias
+                    self._setup = None
+                    self._persist_state()
+            self._mark_latest(macro_tf, macro_frame)
+
+        frame9 = closed.get("9min", pd.DataFrame())
         if self._has_new_closed_bar("9min", frame9):
             previous = self._last_closed_at.get("9min")
             starts = pd.to_datetime(frame9["datetime"], utc=True, errors="coerce")
@@ -675,27 +1000,72 @@ class SMCAutoEngine:
                 if previous is None or timestamp > previous
             ]
             for index in new_indexes:
-                self._try_mss_entry(
-                    quote,
-                    frame9.iloc[: index + 1],
-                    frame20,
-                    closed["4h"],
-                )
-                if self._ready_to_open is not None:
-                    break
+                prefix = frame9.iloc[: index + 1]
+                if self._strategy_mode == "smc":
+                    self._local_bias = determine_structure_bias(prefix)
+                    effective_bias = (
+                        self._local_bias
+                        if self._local_bias is not None
+                        else self._advisory_h1_bias
+                    )
+                    if effective_bias is None and self._setup is not None:
+                        effective_bias = self._setup.zone.side
+                    if effective_bias != self._bias:
+                        self._bias = effective_bias
+                        self._setup = None
+                        self._persist_state()
+                if self._strategy_mode == "scalp_9m_3m":
+                    self._advance_scalp_setup(prefix)
+                else:
+                    self._advance_setup(prefix)
             self._mark_latest("9min", frame9)
 
-    def _advance_setup(self, frame20: pd.DataFrame) -> None:
-        if frame20.empty:
+        frame3 = closed.get("3min", pd.DataFrame())
+        if self._has_new_closed_bar("3min", frame3):
+            previous = self._last_closed_at.get("3min")
+            starts = pd.to_datetime(frame3["datetime"], utc=True, errors="coerce")
+            new_indexes = [
+                index for index, timestamp in starts.items()
+                if previous is None or timestamp > previous
+            ]
+            for index in new_indexes:
+                self._funnel_counts["closed_bar_decisions"] += 1
+                latest = pd.Timestamp(frame3.iloc[index]["datetime"])
+                if self._strategy_mode == "scalp_9m_3m":
+                    self._try_scalp_decision(
+                        quote, frame3.iloc[: index + 1], frame9, latest
+                    )
+                else:
+                    self._try_mss_entry(
+                        quote,
+                        frame3.iloc[: index + 1],
+                        frame9,
+                        macro_frame,
+                    )
+            self._mark_latest("3min", frame3)
+
+    def _advance_scalp_setup(self, frame9: pd.DataFrame) -> None:
+        if frame9.empty:
             return
-        last = frame20.iloc[-1]
+        self._local_bias = determine_structure_bias(frame9)
+        last = frame9.iloc[-1]
         last_time = pd.Timestamp(last["datetime"])
+        if self._local_bias is None:
+            self._setup = None
+            self._record_gate(
+                "local_bias",
+                "Confirmed 9m structure does not establish a local direction.",
+                last_time,
+                {"clean_9m_bars": len(frame9)},
+            )
+            return
         if self._setup is not None:
             zone = self._setup.zone
             invalidated = (
-                zone.side == "buy" and float(last["close"]) < zone.lower
-            ) or (zone.side == "sell" and float(last["close"]) > zone.upper)
-            if invalidated or self._bias != zone.side:
+                (zone.side == "buy" and float(last["close"]) < zone.lower)
+                or (zone.side == "sell" and float(last["close"]) > zone.upper)
+            )
+            if invalidated or zone.side != self._local_bias:
                 self._setup = None
                 self._persist_state()
             elif self._setup.stage == "candidate" and last_time > zone.formed_at:
@@ -707,10 +1077,242 @@ class SMCAutoEngine:
                     self._setup.stage = "retest"
                     self._setup.retest_at = last_time
                     self._persist_state()
+        zones = find_order_blocks(frame9, self._local_bias) + find_fvgs(
+            frame9, self._local_bias
+        )
+        eligible = [
+            zone for zone in zones
+            if zone.side == self._local_bias
+            and pd.Timestamp(zone.formed_at) < last_time
+            and not (
+                (zone.side == "buy" and float(last["close"]) < zone.lower)
+                or (zone.side == "sell" and float(last["close"]) > zone.upper)
+            )
+        ]
+        if self._setup is not None and self._setup.stage == "retest":
+            still_touching = (
+                float(last["low"]) <= self._setup.zone.upper
+                and float(last["high"]) >= self._setup.zone.lower
+            )
+            if still_touching or not eligible:
+                return
+            latest_zone = max(eligible, key=lambda zone: pd.Timestamp(zone.formed_at))
+            if pd.Timestamp(latest_zone.formed_at) <= pd.Timestamp(self._setup.zone.formed_at):
+                return
+        if eligible:
+            latest_zone = max(eligible, key=lambda zone: pd.Timestamp(zone.formed_at))
+            if (
+                self._setup is None
+                or pd.Timestamp(latest_zone.formed_at) > pd.Timestamp(self._setup.zone.formed_at)
+            ):
+                self._setup = _PendingSetup(
+                    zone=latest_zone,
+                    stage="candidate",
+                )
+                self._persist_state()
+        elif self._setup is None:
+            self._record_gate(
+                "zone",
+                "No valid 9m order block or fair-value gap matches local structure.",
+                last_time,
+                {"local_bias": self._local_bias, "clean_9m_bars": len(frame9)},
+            )
 
-        if self._setup is not None or self._bias is None:
+    def _maybe_promote_3m_retest(self, frame3: pd.DataFrame) -> None:
+        if self._setup is None or self._setup.stage != "candidate" or frame3.empty:
             return
-        zones = find_order_blocks(frame20, self._bias) + find_fvgs(frame20, self._bias)
+        last3 = frame3.iloc[-1]
+        last3_time = pd.Timestamp(last3["datetime"])
+        last9_time = self._last_closed_at.get("9min")
+        if last9_time is not None and last3_time < last9_time + TIMEFRAMES["9min"]:
+            return
+        zone = self._setup.zone
+        if last3_time <= pd.Timestamp(zone.formed_at):
+            return
+        invalidated = (
+            zone.side == "buy" and float(last3["close"]) < zone.lower
+        ) or (zone.side == "sell" and float(last3["close"]) > zone.upper)
+        if invalidated:
+            return
+        intersects = (
+            float(last3["low"]) <= zone.upper
+            and float(last3["high"]) >= zone.lower
+        )
+        if intersects:
+            self._setup.stage = "retest"
+            self._setup.retest_at = last3_time
+            self._persist_state()
+
+    def _try_scalp_decision(
+        self,
+        quote: Quote,
+        frame3: pd.DataFrame,
+        frame9: pd.DataFrame,
+        decision_at: pd.Timestamp,
+    ) -> None:
+        self._maybe_promote_3m_retest(frame3)
+        setup = self._setup
+        if setup is None:
+            gate = "local_bias" if self._local_bias is None else "zone"
+            reason = (
+                "Confirmed 9m structure does not establish a local direction."
+                if gate == "local_bias"
+                else "No valid 9m setup is active."
+            )
+            self._record_gate(gate, reason, decision_at, {"local_bias": self._local_bias})
+            return
+        if setup.stage != "retest" or setup.retest_at is None:
+            self._record_gate(
+                "retest", "Waiting for a closed 9m/3m retest of the setup zone.",
+                decision_at, {"zone": [setup.zone.lower, setup.zone.upper]},
+            )
+            return
+        confirmation_close = pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES["3min"]
+        if confirmation_close <= setup.retest_at:
+            self._record_gate(
+                "retest", "3m confirmation must close after the retest starts.",
+                decision_at, {"retest_at": setup.retest_at.isoformat()},
+            )
+            return
+        if not has_mss_displacement(frame3, setup.zone.side):
+            self._record_gate(
+                "mss_displacement",
+                "No same-side 3m MSS/displacement at the 0.5 x ATR(14) threshold.",
+                decision_at,
+                {"confirmation_at": confirmation_close.isoformat()},
+            )
+            return
+        if len(frame3) < 14:
+            self._record_gate(
+                "data_quality", "3m ATR(14) requires 14 clean closed bars.",
+                decision_at, {"clean_3m_bars": len(frame3)},
+            )
+            return
+        current_atr = float(atr(frame3, period=14).iloc[-1])
+        if pd.isna(current_atr) or current_atr <= 0:
+            self._record_gate(
+                "data_quality", "3m ATR(14) is unavailable from clean closed bars.",
+                decision_at, {},
+            )
+            return
+        spread = quote.ask - quote.bid
+        if spread <= 0:
+            self._record_gate(
+                "spread_floor", "A positive current spread is required for scalp TP sizing.",
+                decision_at, {"spread": str(spread)},
+            )
+            return
+        self._record_gate(
+            "signal_ready",
+            "Closed 9m setup/retest and same-side 3m confirmation are ready.",
+            decision_at,
+            {
+                "side": setup.zone.side,
+                "atr_3m": current_atr,
+                "spread": str(spread),
+                "confirmation_at": confirmation_close.isoformat(),
+            },
+        )
+        self._ready_scalp_action = (
+            setup.zone.side,
+            self._stop_price(setup.zone, frame3),
+            Decimal(str(current_atr)),
+        )
+
+    def _record_gate(
+        self,
+        gate: str,
+        reason: str,
+        timestamp: pd.Timestamp | None,
+        measurements: dict[str, object],
+    ) -> None:
+        at = None if timestamp is None else pd.Timestamp(timestamp).isoformat()
+        self._latest_gate = {
+            "gate": gate,
+            "reason": reason,
+            "timestamp": at,
+            "measurements": measurements,
+        }
+        self._funnel_counts.setdefault(gate, 0)
+        self._funnel_counts[gate] += 1
+        signature = (gate, reason)
+        if signature != self._last_gate_signature:
+            self._record_diagnostic(
+                "decision_transition",
+                timestamp,
+                {"gate": gate, "reason": reason, **measurements},
+                key=("gate", *signature),
+            )
+            self._last_gate_signature = signature
+
+    def _record_diagnostic(
+        self,
+        event: str,
+        timestamp: pd.Timestamp | None,
+        measurements: dict[str, object],
+        *,
+        key: tuple[object, ...],
+    ) -> None:
+        if (
+            event == "decision_transition"
+            and key
+            and key[0] == "outlier"
+            and any(item.get("key") == key for item in self._diagnostics)
+        ):
+            return
+        self._diagnostics.append({
+            "event": event,
+            "symbol": self.executor.selected_symbol,
+            "timestamp": None if timestamp is None else pd.Timestamp(timestamp).isoformat(),
+            "measurements": measurements,
+            "key": key,
+        })
+        if len(self._diagnostics) > 200:
+            del self._diagnostics[:-200]
+
+    def _advance_setup(self, frame9: pd.DataFrame) -> None:
+        if frame9.empty:
+            return
+        last = frame9.iloc[-1]
+        last_time = pd.Timestamp(last["datetime"])
+        if self._bias is None:
+            self._record_gate(
+                "local_bias",
+                "SMC requires a confirmed 9m structure bias.",
+                last_time,
+                {"advisory_9m_bias": self._local_bias, "clean_9m_bars": len(frame9)},
+            )
+            return
+        last_time = pd.Timestamp(last["datetime"])
+        if self._setup is not None:
+            zone = self._setup.zone
+            invalidated = (
+                zone.side == "buy" and float(last["close"]) < zone.lower
+            ) or (zone.side == "sell" and float(last["close"]) > zone.upper)
+            if invalidated or self._bias != zone.side:
+                self._setup = None
+                if self._local_bias is None and self._advisory_h1_bias is None:
+                    self._bias = None
+                self._persist_state()
+                if self._bias is None:
+                    self._record_gate(
+                        "local_bias",
+                        "SMC requires a confirmed 9m structure bias.",
+                        last_time,
+                        {"advisory_9m_bias": self._local_bias, "clean_9m_bars": len(frame9)},
+                    )
+                    return
+            elif self._setup.stage == "candidate" and last_time > zone.formed_at:
+                intersects = (
+                    float(last["low"]) <= zone.upper
+                    and float(last["high"]) >= zone.lower
+                )
+                if intersects:
+                    self._setup.stage = "retest"
+                    self._setup.retest_at = last_time
+                    self._persist_state()
+
+        zones = find_order_blocks(frame9, self._bias) + find_fvgs(frame9, self._bias)
         eligible = [
             zone for zone in zones
             if zone.side == self._bias
@@ -722,51 +1324,137 @@ class SMCAutoEngine:
                 zone.side == "sell" and float(last["close"]) > zone.upper
             )
         ]
-        if eligible:
-            self._setup = _PendingSetup(
-                zone=max(eligible, key=lambda zone: pd.Timestamp(zone.formed_at)),
-                stage="candidate",
+        if self._setup is not None and self._setup.stage == "retest":
+            still_touching = (
+                float(last["low"]) <= self._setup.zone.upper
+                and float(last["high"]) >= self._setup.zone.lower
             )
-            self._persist_state()
+            if still_touching or not eligible:
+                return
+            latest_zone = max(eligible, key=lambda zone: pd.Timestamp(zone.formed_at))
+            if pd.Timestamp(latest_zone.formed_at) <= pd.Timestamp(self._setup.zone.formed_at):
+                return
+        had_candidate = self._setup is not None and self._setup.stage == "candidate"
+        if eligible:
+            latest_zone = max(eligible, key=lambda zone: pd.Timestamp(zone.formed_at))
+            if (
+                self._setup is None
+                or pd.Timestamp(latest_zone.formed_at) > pd.Timestamp(self._setup.zone.formed_at)
+            ):
+                self._setup = _PendingSetup(
+                    zone=latest_zone,
+                    stage="candidate",
+                )
+                self._persist_state()
+            if had_candidate and self._setup.stage == "candidate":
+                self._record_gate(
+                    "retest", "Waiting for a closed 9m retest of the setup zone.",
+                    last_time, {"zone": [self._setup.zone.lower, self._setup.zone.upper]},
+                )
+        elif self._setup is not None:
+            self._record_gate(
+                "retest", "Waiting for a closed 9m retest of the setup zone.",
+                last_time, {"zone": [self._setup.zone.lower, self._setup.zone.upper]},
+            )
+        else:
+            self._record_gate(
+                "zone", "No valid 9m order block or fair-value gap matches 9m bias.",
+                last_time, {"bias": self._bias, "clean_9m_bars": len(frame9)},
+            )
 
     def _try_mss_entry(
         self,
         quote: Quote,
+        frame3: pd.DataFrame,
         frame9: pd.DataFrame,
-        frame20: pd.DataFrame,
-        frame4h: pd.DataFrame,
+        frame_macro: pd.DataFrame,
     ) -> None:
+        self._maybe_promote_3m_retest(frame3)
         setup = self._setup
-        if setup is None or setup.stage != "retest" or self._bias != setup.zone.side:
-            return
-        if frame9.empty or setup.retest_at is None:
-            return
-        retest_close = setup.retest_at + TIMEFRAMES["20min"]
-        confirmation_close = (
-            pd.Timestamp(frame9.iloc[-1]["datetime"]) + TIMEFRAMES["9min"]
+        decision_at = (
+            None if frame3.empty
+            else pd.Timestamp(frame3.iloc[-1]["datetime"])
         )
-        if confirmation_close <= retest_close:
+        macro_label = "H1" if "1h" in self._frames and not self._frames["1h"].empty else "H4"
+        if setup is None:
+            gate = "local_bias" if self._bias is None else "zone"
+            reason = (
+                "SMC requires a confirmed 9m structure bias."
+                if gate == "local_bias"
+                else "No valid 9m setup is active."
+            )
+            self._record_gate(gate, reason, decision_at, {"local_bias": self._local_bias})
             return
-        if not has_mss_displacement(frame9, setup.zone.side):
+        if setup.stage != "retest" or self._bias != setup.zone.side:
+            self._record_gate(
+                "retest", "Waiting for a closed 9m/3m retest of the setup zone.",
+                decision_at, {"stage": setup.stage, "bias": self._bias},
+            )
+            return
+        if frame3.empty or setup.retest_at is None:
+            self._record_gate(
+                "data_quality", "Closed 3m confirmation history is unavailable.",
+                decision_at, {},
+            )
+            return
+        retest_start = setup.retest_at
+        confirmation_close = (
+            pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES["3min"]
+        )
+        if confirmation_close <= retest_start:
+            self._record_gate(
+                "retest", "3m confirmation must close after the retest starts.",
+                confirmation_close, {"retest_at": retest_start.isoformat()},
+            )
+            return
+        if not has_mss_displacement(frame3, setup.zone.side):
+            self._record_gate(
+                "mss_displacement",
+                "No same-side 3m MSS/displacement at the 0.5 x ATR(14) threshold.",
+                confirmation_close, {"side": setup.zone.side},
+            )
             return
         entry = entry_price(setup.zone.side, quote)
-        target = self._select_target(setup.zone.side, entry, frame20, frame4h)
-        if target is None:
-            self._entry_block_reason = "No opposing liquidity target is available."
-            return
         try:
-            stop = self._stop_price(setup.zone, frame9)
+            stop = self._stop_price(setup.zone, frame3)
         except ValueError as exc:
             self._entry_block_reason = str(exc)
+            self._record_gate("data_quality", str(exc), confirmation_close, {})
+            self._record_candidate_rejection("data_quality", str(exc), confirmation_close, {})
             return
         risk = abs(entry - stop)
-        reward = abs(target - entry)
-        if risk <= 0 or reward < risk * Decimal("2"):
-            self._entry_block_reason = "Risk/reward is below 1:2."
+        if risk <= 0:
+            self._entry_block_reason = "Risk/reward is below 1:1."
+            details = {"risk": str(risk), "reward": "0"}
+            self._record_gate("risk_reward", self._entry_block_reason, confirmation_close, details)
+            self._record_candidate_rejection(
+                "risk_reward", self._entry_block_reason, confirmation_close, details
+            )
             return
+        min_reward = risk
+        target = self._select_target(
+            setup.zone.side,
+            entry,
+            frame9,
+            frame_macro,
+            macro_label,
+            min_reward=min_reward,
+        )
+        if target is None or abs(target - entry) < min_reward:
+            target = entry + risk if setup.zone.side == "buy" else entry - risk
+        reward = abs(target - entry)
+        self._record_gate(
+            "signal_ready",
+            "Closed 9m setup/retest and same-side 3m confirmation are ready.",
+            confirmation_close,
+            {"side": setup.zone.side, "entry": str(entry), "target": str(target)},
+        )
         self._ready_to_open = (setup.zone.side, stop, target)
 
     def _try_entry(self, quote: Quote) -> None:
+        if self._strategy_mode == "scalp_9m_3m":
+            self._try_scalp_entry(quote)
+            return
         prepared = getattr(self, "_ready_to_open", None)
         self._ready_to_open = None
         if prepared is None:
@@ -775,9 +1463,12 @@ class SMCAutoEngine:
         reason = self._entry_gate_reason(quote)
         if reason:
             self._entry_block_reason = reason
+            gate_name = self._entry_gate_name(reason)
+            self._record_gate(gate_name, reason, self._latest_gate_timestamp(), {})
+            self._record_candidate_rejection(gate_name, reason, self._latest_gate_timestamp(), {})
             return
         try:
-            self.executor.open_position_with_risk(
+            position = self.executor.open_position_with_risk(
                 self.executor.selected_symbol,
                 side,
                 stop,
@@ -785,10 +1476,269 @@ class SMCAutoEngine:
             )
         except Exception as exc:
             self._entry_block_reason = str(exc)
+            self._record_candidate_rejection(
+                self._entry_gate_name(str(exc)), str(exc), self._latest_gate_timestamp(), {}
+            )
             return
+        self._record_fill(position, "auto_smc", None)
         self._setup = None
         self._entry_block_reason = None
         self._persist_state()
+
+    def _try_scalp_entry(self, quote: Quote) -> None:
+        action = self._ready_scalp_action
+        self._ready_scalp_action = None
+        if action is None:
+            return
+        side, stop, current_atr = action
+        gate = self._scalp_entry_gate(quote)
+        if gate is not None:
+            gate_name, reason = gate
+            details = {"symbol": quote.symbol, "spread": str(quote.ask - quote.bid)}
+            self._entry_block_reason = reason
+            self._record_gate(gate_name, reason, self._latest_gate_timestamp(), details)
+            self._record_candidate_rejection(
+                gate_name, reason, self._latest_gate_timestamp(), details
+            )
+            return
+        cycle = self.store.get_active_scalp_cycle()
+        try:
+            if cycle is None:
+                created, position = self.executor.open_scalp_cycle_with_risk(
+                    self.executor.selected_symbol, side, stop, current_atr
+                )
+                self._observed_cycle_id = created.cycle_id
+                self._funnel_counts["cycles"] += 1
+                self._record_fill(position, "auto_scalp", created.cycle_id)
+                self._latest_gate = {
+                    "gate": "filled",
+                    "reason": "Scalp cycle opened after all entry gates passed.",
+                    "timestamp": pd.to_datetime(
+                        position.opened_at_msc, unit="ms", utc=True
+                    ).isoformat(),
+                    "measurements": {"cycle_id": created.cycle_id, "fill_count": 1},
+                }
+            else:
+                if cycle.side != side:
+                    self._record_gate(
+                        "local_bias",
+                        "A live scalp cycle only accepts same-side confirmations.",
+                        self._latest_gate_timestamp(),
+                        {"cycle_side": cycle.side, "confirmation_side": side},
+                    )
+                    return
+                positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
+                if len(positions) != cycle.fill_count:
+                    raise RuntimeError("Scalp cycle membership is incomplete.")
+                if cycle.fill_count >= 4:
+                    details = {"fill_count": cycle.fill_count, "maximum": 4}
+                    reason = "Scalp cycle already has the maximum of four fills."
+                    self._record_gate("risk_budget", reason, self._latest_gate_timestamp(), details)
+                    self._record_candidate_rejection(
+                        "risk_budget", reason, self._latest_gate_timestamp(), details
+                    )
+                    return
+                position = self.executor.add_scalp_cycle_position_with_risk(
+                    cycle.cycle_id
+                )
+                added_positions = [*positions, position]
+                new_average = _weighted_average_entry(added_positions)
+                take_profit = position.take_profit
+                self._record_fill(position, "auto_scalp", cycle.cycle_id)
+                self._latest_gate = {
+                    "gate": "filled",
+                    "reason": "DCA fill added after adverse price and fresh confirmation.",
+                    "timestamp": pd.to_datetime(
+                        position.opened_at_msc, unit="ms", utc=True
+                    ).isoformat(),
+                    "measurements": {
+                        "cycle_id": cycle.cycle_id,
+                        "fill_count": cycle.fill_count + 1,
+                        "weighted_average_entry": str(new_average),
+                        "take_profit": str(take_profit),
+                        "frozen_atr": str(cycle.frozen_atr),
+                    },
+                }
+            self._entry_block_reason = None
+            self._setup = None
+        except Exception as exc:
+            text = str(exc)
+            gate_name = (
+                "daily_loss" if "daily loss" in text.casefold()
+                else "adverse_price" if "adverse" in text.casefold()
+                else "risk_budget" if "risk" in text.casefold() or "budget" in text.casefold()
+                else "recovery"
+            )
+            self._entry_block_reason = text
+            details = {"side": side, "stop_loss": str(stop)}
+            self._record_gate(gate_name, text, self._latest_gate_timestamp(), details)
+            self._record_candidate_rejection(
+                gate_name, text, self._latest_gate_timestamp(), details
+            )
+
+    def _entry_gate_name(self, reason: str) -> str:
+        text = reason.casefold()
+        if "daily loss" in text:
+            return "daily_loss"
+        if "fresh" in text or "quote" in text:
+            return "quote_freshness"
+        if "risk" in text or "budget" in text or "position" in text:
+            return "risk_budget"
+        return "recovery"
+
+    def _record_candidate_rejection(
+        self,
+        gate: str,
+        reason: str,
+        timestamp: pd.Timestamp | None,
+        measurements: dict[str, object],
+    ) -> None:
+        at = None if timestamp is None else pd.Timestamp(timestamp).isoformat()
+        self._record_diagnostic(
+            "candidate_rejected",
+            timestamp,
+            {"gate": gate, "reason": reason, **measurements},
+            key=("rejected", at, gate, reason),
+        )
+
+    def _scalp_entry_gate(self, quote: Quote) -> tuple[str, str] | None:
+        if quote.symbol.casefold() != self.executor.selected_symbol.casefold():
+            return "quote_freshness", "Quote does not match the selected symbol."
+        age_method = getattr(self.market_data, "get_quote_age_seconds", None)
+        age = age_method(quote.symbol) if callable(age_method) else None
+        if age is None or age > MAX_QUOTE_AGE_SECONDS:
+            return "quote_freshness", "A fresh quote is required."
+        if (
+            not self._history_ready
+            or not getattr(self.executor, "recovery_complete", True)
+            or getattr(self.market_data, "connected", True) is False
+        ):
+            return "recovery", self._recovery_block_reason() or "Paper recovery is incomplete."
+        if self._baseline_equity is None:
+            return "daily_loss", "Daily baseline is unavailable."
+        try:
+            if daily_loss_reached(self._baseline_equity, self.executor.current_equity()):
+                return "daily_loss", "Daily loss limit reached."
+        except Exception as exc:
+            return "recovery", f"Current equity unavailable: {exc}"
+        if quote.ask <= quote.bid:
+            return "spread_floor", "A positive current spread is required."
+        if self.store.get_active_scalp_cycle() is None:
+            for position in self.store.get_open_positions():
+                if self.store.get_position_origin(position.position_id) not in ("manual",):
+                    return "recovery", "Another auto-managed position blocks a new scalp cycle."
+        return None
+
+    def _latest_gate_timestamp(self) -> pd.Timestamp | None:
+        if self._latest_gate is None or self._latest_gate.get("timestamp") is None:
+            return None
+        return pd.Timestamp(str(self._latest_gate["timestamp"]))
+
+    def _record_fill(
+        self, position: PaperPosition, origin: str, cycle_id: str | None
+    ) -> None:
+        self._funnel_counts["fills"] += 1
+        self._record_diagnostic(
+            "fill",
+            pd.to_datetime(position.opened_at_msc, unit="ms", utc=True),
+            {
+                "position_id": position.position_id,
+                "origin": origin,
+                "cycle_id": cycle_id,
+                "side": position.side,
+                "volume": str(position.volume),
+                "entry_price": str(position.entry_price),
+                "stop_loss": str(position.stop_loss),
+                "take_profit": str(position.take_profit),
+            },
+            key=("fill", position.position_id),
+        )
+
+    def _sync_cycle_transition(self) -> None:
+        active = self.store.get_active_scalp_cycle()
+        active_id = None if active is None else active.cycle_id
+        if self._observed_cycle_id is not None and active_id != self._observed_cycle_id:
+            closed = self.store.get_latest_scalp_cycle()
+            if closed is not None and closed.cycle_id == self._observed_cycle_id:
+                at = (
+                    None if closed.closed_at_msc is None
+                    else pd.to_datetime(closed.closed_at_msc, unit="ms", utc=True)
+                )
+                self._record_diagnostic(
+                    "cycle_close",
+                    at,
+                    {
+                        "cycle_id": closed.cycle_id,
+                        "reason": closed.close_reason,
+                        "risk_budget": str(closed.risk_budget),
+                        "planned_loss_to_stop": None,
+                        "actual_realized_pnl": (
+                            None if closed.realized_pnl is None else str(closed.realized_pnl)
+                        ),
+                    },
+                    key=("cycle_close", closed.cycle_id),
+                )
+        self._observed_cycle_id = active_id
+
+    def _cycle_snapshot(self) -> dict[str, object] | None:
+        cycle = self.store.get_active_scalp_cycle() or self.store.get_latest_scalp_cycle()
+        if cycle is None:
+            return None
+        status_method = getattr(self.executor, "scalp_cycle_status", None)
+        service_status = status_method() if callable(status_method) else {}
+        return {
+            "cycle_id": cycle.cycle_id,
+            "status": cycle.status,
+            "symbol": cycle.symbol,
+            "side": cycle.side,
+            "fill_count": cycle.fill_count,
+            "stop_loss": str(cycle.stop_loss),
+            "take_profit": str(cycle.take_profit),
+            "frozen_atr": str(cycle.frozen_atr),
+            "risk_budget": str(cycle.risk_budget),
+            "planned_loss_to_stop": service_status.get("planned_loss_to_stop"),
+            "actual_realized_pnl": (
+                service_status.get("actual_realized_pnl")
+                if cycle.status == "closed"
+                else None
+            ),
+            "opened_at_msc": cycle.opened_at_msc,
+            "closed_at_msc": cycle.closed_at_msc,
+            "close_reason": cycle.close_reason,
+        }
+
+    def _rolling_fill_count(self) -> int:
+        now_msc = (
+            self._last_quote.time_msc
+            if self._last_quote is not None
+            else int(datetime.now(timezone.utc).timestamp() * 1000)
+        )
+        cutoff = now_msc - 60 * 60 * 1000
+        origin = "auto_scalp" if self._strategy_mode == "scalp_9m_3m" else "auto_smc"
+        method = getattr(self.store, "get_auto_fills_opened_since", None)
+        if callable(method):
+            return method(cutoff, origin=origin)
+        positions = [
+            *self.store.get_open_positions(),
+            *(trade.position for trade in self.store.get_history(limit=10_000)),
+        ]
+        return sum(
+            1 for position in positions
+            if position.opened_at_msc >= cutoff
+            and self.store.get_position_origin(position.position_id) == origin
+        )
+
+    def _rolling_cycle_count(self) -> int:
+        now_msc = (
+            self._last_quote.time_msc
+            if self._last_quote is not None
+            else int(datetime.now(timezone.utc).timestamp() * 1000)
+        )
+        method = getattr(self.store, "get_scalp_cycles_opened_since", None)
+        if callable(method):
+            return method(now_msc - 60 * 60 * 1000)
+        cycle = self.store.get_active_scalp_cycle()
+        return int(cycle is not None and cycle.opened_at_msc >= now_msc - 60 * 60 * 1000)
 
     def _entry_gate_reason(self, quote: Quote) -> str | None:
         reason = self._recovery_block_reason()
@@ -817,10 +1767,16 @@ class SMCAutoEngine:
         self,
         side: Bias,
         entry: Decimal,
-        frame20: pd.DataFrame,
-        frame4h: pd.DataFrame,
+        frame9: pd.DataFrame,
+        frame_macro: pd.DataFrame,
+        macro_label: str = "H1",
+        min_reward: Decimal | None = None,
     ) -> Decimal | None:
-        for frame, timeframe in ((frame20, "20m"), (frame4h, "H4")):
+        candidates = [(frame9, "9m"), (frame_macro, macro_label)]
+        if macro_label != "H4":
+            candidates.append((frame_macro, "H4"))
+        fallback: Decimal | None = None
+        for frame, timeframe in candidates:
             if frame.empty:
                 continue
             target_zones = self._liquidity_zones(frame, side, timeframe)
@@ -830,9 +1786,20 @@ class SMCAutoEngine:
                 for pool in pools
             ]
             valid = [target for target in targets if target is not None]
-            if valid:
-                return min(valid, key=lambda value: abs(value - entry))
-        return None
+            if not valid:
+                continue
+            nearest = min(valid, key=lambda value: abs(value - entry))
+            if fallback is None:
+                fallback = nearest
+            if min_reward is None:
+                return nearest
+            qualifying = [
+                target for target in valid
+                if abs(target - entry) >= min_reward
+            ]
+            if qualifying:
+                return min(qualifying, key=lambda value: abs(value - entry))
+        return fallback
 
     @staticmethod
     def _liquidity_zones(frame: pd.DataFrame, side: Bias, timeframe: str) -> list[Zone]:
@@ -865,13 +1832,13 @@ class SMCAutoEngine:
         levels = [level for level in (lower, upper) if level < entry]
         return max(levels) if levels else None
 
-    def _stop_price(self, zone: SMCZone, frame9: pd.DataFrame) -> Decimal:
+    def _stop_price(self, zone: SMCZone, frame3: pd.DataFrame) -> Decimal:
         zone_edge = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
-        if len(frame9) < 14:
-            raise ValueError("9m ATR(14) requires 14 closed candles.")
-        current_atr = float(atr(frame9, period=14).iloc[-1])
+        if len(frame3) < 14:
+            raise ValueError("3m ATR(14) requires 14 closed candles.")
+        current_atr = float(atr(frame3, period=14).iloc[-1])
         if pd.isna(current_atr) or current_atr <= 0:
-            raise ValueError("9m ATR(14) is unavailable.")
+            raise ValueError("3m ATR(14) is unavailable.")
         buffer = Decimal(str(current_atr)) * Decimal("0.2")
         return zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
 
@@ -969,6 +1936,8 @@ class SMCAutoEngine:
                 setup_json=setup_json,
                 baseline_date=self._baseline_date,
                 baseline_equity=self._baseline_equity,
+                strategy_mode=self._strategy_mode,
+                timeframe_preset=self._timeframe_preset,
             )
         )
 
@@ -1002,3 +1971,13 @@ class SMCAutoEngine:
             self._setup = _PendingSetup(zone, stage, retest_at)
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             self._setup = None
+
+
+def _weighted_average_entry(positions: list[PaperPosition]) -> Decimal:
+    total_volume = sum((position.volume for position in positions), Decimal("0"))
+    if total_volume <= 0:
+        raise ValueError("Scalp cycle positions have no positive volume.")
+    return sum(
+        (position.entry_price * position.volume for position in positions),
+        Decimal("0"),
+    ) / total_volume

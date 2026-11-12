@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+import sqlite3
 import unittest
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -15,7 +16,7 @@ import pandas as pd
 from app.config import Settings
 from app.indicators import resample_ticks as actual_resample_ticks
 from app.models import LiquidityPool
-from app.paper_store import PaperAutoState, PaperStore
+from app.paper_store import PaperAutoState, PaperScalpCycle, PaperStore
 from app.paper_trading import PaperPosition, PaperTrade, Quote
 from app.market_data import HistoryUnavailableError
 from app.smc_strategy import SMCZone
@@ -83,6 +84,9 @@ class FakeExecutor:
         self.positions: list[PaperPosition] = []
         self.opens: list[tuple[str, str, Decimal, Decimal]] = []
         self.equity_times: list[int] = []
+        self.store: PaperStore | None = None
+        self.quote = quote(BASE_TIME)
+        self.no_risk_remaining = False
 
     def current_equity(self) -> Decimal:
         return self.equity
@@ -92,6 +96,92 @@ class FakeExecutor:
         if self.midnight_equity is None:
             raise RuntimeError("Historical equity is unavailable")
         return self.midnight_equity
+
+    def open_scalp_cycle_with_risk(
+        self, symbol: str, side: str, stop_loss: Decimal, frozen_atr: Decimal
+    ) -> tuple[PaperScalpCycle, PaperPosition]:
+        if self.store is None:
+            raise RuntimeError("test paper store is not attached")
+        entry = self.quote.ask if side == "buy" else self.quote.bid
+        distance = max(frozen_atr * D("0.5"), (self.quote.ask - self.quote.bid) * D("2"))
+        target = entry + distance if side == "buy" else entry - distance
+        position = PaperPosition(
+            position_id=f"scalp-{uuid4().hex}",
+            symbol=symbol,
+            side=side,  # type: ignore[arg-type]
+            volume=D("0.10"),
+            entry_price=entry,
+            stop_loss=stop_loss,
+            take_profit=target,
+            opened_at_msc=self.quote.time_msc,
+            margin_used=D("10"),
+        )
+        cycle = PaperScalpCycle(
+            cycle_id=f"cycle-{uuid4().hex}",
+            symbol=symbol,
+            side=side,  # type: ignore[arg-type]
+            stop_loss=stop_loss,
+            frozen_atr=frozen_atr,
+            initial_equity=self.equity,
+            risk_budget=self.equity * D("0.02"),
+            take_profit=target,
+            fill_count=1,
+            opened_at_msc=self.quote.time_msc,
+            status="active",
+        )
+        self.store.open_scalp_cycle(cycle, position, self.quote.cursor or "fake-cursor")
+        return cycle, position
+
+    def scalp_cycle_take_profit(
+        self, cycle_id: str, average_entry: Decimal
+    ) -> Decimal:
+        if self.store is None:
+            raise RuntimeError("test paper store is not attached")
+        cycle = self.store.get_active_scalp_cycle()
+        assert cycle is not None and cycle.cycle_id == cycle_id
+        distance = max(cycle.frozen_atr * D("0.5"), (self.quote.ask - self.quote.bid) * D("2"))
+        return average_entry + distance if cycle.side == "buy" else average_entry - distance
+
+    def add_scalp_cycle_position_with_risk(
+        self, cycle_id: str
+    ) -> PaperPosition:
+        if self.no_risk_remaining:
+            raise RuntimeError("No cycle risk budget remains for another fill.")
+        if self.store is None:
+            raise RuntimeError("test paper store is not attached")
+        cycle = self.store.get_active_scalp_cycle()
+        assert cycle is not None and cycle.cycle_id == cycle_id
+        positions = self.store.get_scalp_cycle_positions(cycle_id)
+        entry = self.quote.ask if cycle.side == "buy" else self.quote.bid
+        previous_average = sum(
+            (item.entry_price * item.volume for item in positions), D("0")
+        ) / sum((item.volume for item in positions), D("0"))
+        if (cycle.side == "buy" and entry >= previous_average) or (
+            cycle.side == "sell" and entry <= previous_average
+        ):
+            raise RuntimeError("DCA requires price adverse to the cycle weighted-average entry.")
+        volume = D("0.10")
+        average = (
+            sum((item.entry_price * item.volume for item in positions), D("0"))
+            + entry * volume
+        ) / (sum((item.volume for item in positions), D("0")) + volume)
+        distance = max(cycle.frozen_atr * D("0.5"), (self.quote.ask - self.quote.bid) * D("2"))
+        take_profit = average + distance if cycle.side == "buy" else average - distance
+        position = PaperPosition(
+            position_id=f"scalp-{uuid4().hex}",
+            symbol=cycle.symbol,
+            side=cycle.side,
+            volume=volume,
+            entry_price=entry,
+            stop_loss=cycle.stop_loss,
+            take_profit=take_profit,
+            opened_at_msc=self.quote.time_msc,
+            margin_used=D("10"),
+        )
+        self.store.add_scalp_cycle_position(
+            cycle_id, position, self.quote.cursor or "fake-cursor", take_profit=take_profit
+        )
+        return position
 
     def open_position_with_risk(
         self, symbol: str, side: str, stop_loss: Decimal, take_profit: Decimal
@@ -124,6 +214,7 @@ class SMCAutoTestCase(unittest.TestCase):
         self.store.initialize()
         self.market = FakeMarketData(self.settings)
         self.executor = FakeExecutor()
+        self.executor.store = self.store
         self.engine = SMCAutoEngine(
             self.store, self.market, self.settings, self.executor
         )
@@ -131,8 +222,8 @@ class SMCAutoTestCase(unittest.TestCase):
         # These state-machine tests inject deterministic closed-bar frames below.
         self.engine._history_ready = True
         self.frames: dict[str, pd.DataFrame] = {
-            "9min": candle_frame([BASE_TIME - pd.Timedelta(minutes=9)]),
-            "20min": candle_frame([BASE_TIME]),
+            "3min": candle_frame([BASE_TIME - pd.Timedelta(minutes=3)]),
+            "9min": candle_frame([BASE_TIME]),
             "4h": candle_frame(
                 [BASE_TIME - pd.Timedelta(hours=8), BASE_TIME - pd.Timedelta(hours=4)]
             ),
@@ -146,13 +237,13 @@ class SMCAutoTestCase(unittest.TestCase):
             formed_at=BASE_TIME - pd.Timedelta(minutes=20),
         )
         self.target_pools: dict[str, list[LiquidityPool]] = {
-            "20m": [
+            "9m": [
                 LiquidityPool(
                     lower=109.0,
                     upper=110.0,
                     kind="pivot",
                     bias="sell",
-                    label="nearest-20m",
+                    label="nearest-9m",
                     distance_abs=9.0,
                 )
             ],
@@ -199,7 +290,41 @@ class SMCAutoTestCase(unittest.TestCase):
             tick_dir.rmdir()
 
     def _resample(self, ticks: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-        return self.frames[timeframe].copy()
+        if timeframe not in self.frames:
+            if timeframe == "1h" and "4h" in self.frames:
+                frame = self.frames["4h"].copy()
+            else:
+                return pd.DataFrame()
+        else:
+            frame = self.frames[timeframe].copy()
+        if timeframe == "3min":
+            interval = pd.Timedelta(minutes=3)
+        elif timeframe == "9min":
+            interval = pd.Timedelta(minutes=9)
+        elif timeframe == "1h":
+            interval = pd.Timedelta(hours=1)
+        elif timeframe == "4h":
+            interval = pd.Timedelta(hours=4)
+        else:
+            return frame
+        missing = max(0, 20 - len(frame))
+        if not missing:
+            return frame
+        first = pd.Timestamp(frame.iloc[0]["datetime"])
+        padding_offsets = (
+            range(missing + 2, 2, -1)
+            if timeframe == "9min"
+            else range(missing, 0, -1)
+        )
+        starts = [first - interval * offset for offset in padding_offsets]
+        padding = candle_frame(
+            starts,
+            opens=[100.5] * missing,
+            highs=[100.9] * missing if timeframe == "9min" else [101.0] * missing,
+            lows=[100.1] * missing if timeframe == "9min" else [99.0] * missing,
+            closes=[100.5] * missing,
+        )
+        return pd.concat([padding, frame], ignore_index=True)
 
     def _build_pools(self, frame: pd.DataFrame, zones: list, *, timeframe: str):
         return self.target_pools.get(timeframe, []), None
@@ -211,8 +336,8 @@ class SMCAutoTestCase(unittest.TestCase):
         self.engine.process_tick(quote(at))
 
     def add_retest_bar(self) -> None:
-        retest_at = BASE_TIME + pd.Timedelta(minutes=20)
-        self.frames["20min"] = candle_frame(
+        retest_at = BASE_TIME + pd.Timedelta(minutes=9)
+        self.frames["9min"] = candle_frame(
             [BASE_TIME, retest_at],
             lows=[100.5, 99.5],
             highs=[101.0, 100.8],
@@ -220,12 +345,12 @@ class SMCAutoTestCase(unittest.TestCase):
         )
 
     def add_mss_bar(self, *, displaced: bool) -> None:
-        mss_at = BASE_TIME + pd.Timedelta(minutes=36 if displaced else 27)
+        mss_at = BASE_TIME + pd.Timedelta(minutes=21 if displaced else 18)
         starts = [
-            mss_at - pd.Timedelta(minutes=9 * (13 - index))
+            mss_at - pd.Timedelta(minutes=3 * (13 - index))
             for index in range(14)
         ]
-        self.frames["9min"] = candle_frame(
+        self.frames["3min"] = candle_frame(
             starts,
             opens=[100.0] * 13 + [100.0],
             highs=[101.0] * 13 + [103.0],
@@ -245,42 +370,42 @@ class SMCAutoTestCase(unittest.TestCase):
 
     def setup_candidate(self) -> None:
         self.enable()
-        self.process(BASE_TIME + pd.Timedelta(minutes=20))
+        self.process(BASE_TIME + pd.Timedelta(minutes=9))
 
     def drive_to_entry_signal(self) -> None:
         self.setup_candidate()
         self.add_retest_bar()
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.add_mss_bar(displaced=True)
-        self.process(BASE_TIME + pd.Timedelta(minutes=54))
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
 
 
 class SetupStateMachineTests(SMCAutoTestCase):
-    def test_setup_waits_for_retest_then_mss_displacement_before_entry(self) -> None:
+    def test_setup_waits_for_retest_then_3m_mss_displacement_before_entry(self) -> None:
         self.setup_candidate()
         self.assertEqual(self.executor.opens, [])
         self.assertEqual(self.engine.status().setup_stage, "candidate")
 
         self.add_retest_bar()
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.assertEqual(self.executor.opens, [])
         self.assertEqual(self.engine.status().setup_stage, "retest")
 
         self.add_mss_bar(displaced=False)
-        self.process(BASE_TIME + pd.Timedelta(minutes=45))
+        self.process(BASE_TIME + pd.Timedelta(minutes=21))
         self.assertEqual(self.executor.opens, [])
 
         self.add_mss_bar(displaced=True)
-        self.process(BASE_TIME + pd.Timedelta(minutes=54))
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
         self.assertEqual(len(self.executor.opens), 1)
 
-    def test_confirmation_must_close_after_retest_candle_closes(self) -> None:
+    def test_confirmation_must_close_after_9m_retest_candle_closes(self) -> None:
         self.setup_candidate()
         self.add_retest_bar()
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
 
         pre_starts = [
-            BASE_TIME + pd.Timedelta(minutes=27 - 9 * (13 - index))
+            BASE_TIME + pd.Timedelta(minutes=6 - 3 * (13 - index))
             for index in range(14)
         ]
         pre_confirmation = candle_frame(
@@ -298,9 +423,9 @@ class SetupStateMachineTests(SMCAutoTestCase):
         displacement_patch.start()
         self.addCleanup(displacement_patch.stop)
         self.engine._try_mss_entry(
-            quote(BASE_TIME + pd.Timedelta(minutes=40)),
+            quote(BASE_TIME + pd.Timedelta(minutes=18)),
             pre_confirmation,
-            self.frames["20min"],
+            self.frames["9min"],
             self.frames["4h"],
         )
         self.assertIsNone(self.engine._ready_to_open)
@@ -308,7 +433,7 @@ class SetupStateMachineTests(SMCAutoTestCase):
         self.assertEqual(self.engine.status().setup_stage, "retest")
 
         post_starts = [
-            BASE_TIME + pd.Timedelta(minutes=36 - 9 * (13 - index))
+            BASE_TIME + pd.Timedelta(minutes=9 - 3 * (13 - index))
             for index in range(14)
         ]
         post_confirmation = candle_frame(
@@ -319,47 +444,47 @@ class SetupStateMachineTests(SMCAutoTestCase):
             closes=[100.5] * 13 + [102.0],
         )
         self.engine._try_mss_entry(
-            quote(BASE_TIME + pd.Timedelta(minutes=45)),
+            quote(BASE_TIME + pd.Timedelta(minutes=21)),
             post_confirmation,
-            self.frames["20min"],
+            self.frames["9min"],
             self.frames["4h"],
         )
         self.assertIsNotNone(self.engine._ready_to_open)
 
-    def test_stop_uses_exactly_point_two_of_9m_atr14(self) -> None:
-        frame9 = candle_frame(
-            [BASE_TIME + pd.Timedelta(minutes=9 * index) for index in range(14)],
+    def test_stop_uses_exactly_point_two_of_3m_atr14(self) -> None:
+        frame3 = candle_frame(
+            [BASE_TIME + pd.Timedelta(minutes=3 * index) for index in range(14)],
             highs=[104.0] * 14,
             lows=[100.0] * 14,
             closes=[102.0] * 14,
         )
 
-        stop = self.engine._stop_price(self.zone, frame9)
+        stop = self.engine._stop_price(self.zone, frame3)
 
         self.assertEqual(stop, D("98.2"))
 
-    def test_stop_does_not_fall_back_when_9m_atr_is_unavailable(self) -> None:
-        with self.assertRaisesRegex(ValueError, "9m ATR\\(14\\)"):
+    def test_stop_does_not_fall_back_when_3m_atr_is_unavailable(self) -> None:
+        with self.assertRaisesRegex(ValueError, "3m ATR\\(14\\)"):
             self.engine._stop_price(self.zone, pd.DataFrame())
 
     def test_zone_invalidation_or_h4_bias_change_clears_setup(self) -> None:
         self.setup_candidate()
-        self.frames["20min"] = candle_frame(
-            [BASE_TIME, BASE_TIME + pd.Timedelta(minutes=20)],
+        self.frames["9min"] = candle_frame(
+            [BASE_TIME, BASE_TIME + pd.Timedelta(minutes=9)],
             lows=[99.5, 97.0],
             highs=[101.0, 100.0],
             closes=[100.2, 98.0],
         )
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.assertEqual(self.engine.status().setup_stage, "idle")
 
-        self.frames["20min"] = candle_frame(
-            [BASE_TIME + pd.Timedelta(minutes=40)],
+        self.frames["9min"] = candle_frame(
+            [BASE_TIME + pd.Timedelta(minutes=18)],
             lows=[99.5],
             highs=[101.0],
             closes=[100.2],
         )
-        self.process(BASE_TIME + pd.Timedelta(minutes=60))
+        self.process(BASE_TIME + pd.Timedelta(minutes=27))
         self.assertEqual(self.engine.status().setup_stage, "candidate")
         self.strategy_patches[0].stop()
         bias_patch = patch("app.smc_auto.determine_h4_bias", return_value="sell")
@@ -375,19 +500,32 @@ class SetupStateMachineTests(SMCAutoTestCase):
         self.process(BASE_TIME + pd.Timedelta(hours=8))
         self.assertEqual(self.engine.status().setup_stage, "idle")
 
-    def test_unfinished_20m_candle_does_not_create_setup(self) -> None:
+    def test_setup_uses_only_closed_9m_bars(self) -> None:
         self.enable()
-        self.process(BASE_TIME + pd.Timedelta(minutes=19))
+        self.process(BASE_TIME + pd.Timedelta(minutes=8))
 
+        self.assertEqual(self.engine.status().setup_stage, "idle")
+        self.process(BASE_TIME + pd.Timedelta(minutes=9))
+        self.assertEqual(self.engine.status().setup_stage, "candidate")
+
+        self.frames["9min"] = candle_frame(
+            [BASE_TIME, BASE_TIME + pd.Timedelta(minutes=9)],
+            lows=[100.5, 97.0],
+            highs=[101.0, 100.0],
+            closes=[100.7, 98.0],
+        )
+        self.process(BASE_TIME + pd.Timedelta(minutes=17))
+        self.assertEqual(self.engine.status().setup_stage, "candidate")
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.assertEqual(self.engine.status().setup_stage, "idle")
 
     def test_setup_is_used_once(self) -> None:
         self.setup_candidate()
         self.add_retest_bar()
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.add_mss_bar(displaced=True)
-        self.process(BASE_TIME + pd.Timedelta(minutes=54))
-        self.process(BASE_TIME + pd.Timedelta(minutes=63))
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
+        self.process(BASE_TIME + pd.Timedelta(minutes=33))
         self.assertEqual(len(self.executor.opens), 1)
 
     def test_symbol_change_clears_old_pending_setup(self) -> None:
@@ -397,35 +535,39 @@ class SetupStateMachineTests(SMCAutoTestCase):
         self.assertEqual(self.engine.status().setup_stage, "idle")
         self.add_retest_bar()
         self.add_mss_bar(displaced=True)
-        self.process(BASE_TIME + pd.Timedelta(minutes=54))
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
         self.assertEqual(self.executor.opens, [])
 
     def test_d1_opposite_does_not_override_h4(self) -> None:
         self.setup_candidate()
         self.assertEqual(self.engine.status().bias, "buy")
 
-    def test_target_prefers_nearest_20m_pool_then_falls_back_to_h4(self) -> None:
+    def test_target_prefers_nearest_9m_pool_then_falls_back_to_h4(self) -> None:
         self.setup_candidate()
         self.add_retest_bar()
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.add_mss_bar(displaced=True)
-        self.process(BASE_TIME + pd.Timedelta(minutes=54))
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
+        self.assertTrue(
+            self.executor.opens,
+            "expected an entry using the available 9m liquidity target",
+        )
         self.assertEqual(self.executor.opens[0][3], D("109.0"))
 
         self.executor.positions.clear()
         self.executor.opens.clear()
         self.engine.on_symbol_changed(SYMBOL)
         self.engine._history_ready = True
-        self.target_pools["20m"] = []
+        self.target_pools["9m"] = []
         self.setup_candidate()
         self.add_retest_bar()
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.add_mss_bar(displaced=True)
-        self.process(BASE_TIME + pd.Timedelta(minutes=54))
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
         self.assertEqual(self.executor.opens[-1][3], D("119.0"))
 
-    def test_rr_below_two_does_not_enter(self) -> None:
-        self.target_pools["20m"] = [
+    def test_rr_below_two_falls_back_to_one_to_one_target(self) -> None:
+        self.target_pools["9m"] = [
             LiquidityPool(
                 lower=102.0,
                 upper=102.1,
@@ -438,10 +580,75 @@ class SetupStateMachineTests(SMCAutoTestCase):
         self.target_pools["H4"] = []
         self.setup_candidate()
         self.add_retest_bar()
-        self.process(BASE_TIME + pd.Timedelta(minutes=40))
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
         self.add_mss_bar(displaced=True)
-        self.process(BASE_TIME + pd.Timedelta(minutes=54))
-        self.assertEqual(self.executor.opens, [])
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
+        self.assertEqual(len(self.executor.opens), 1)
+        _symbol, _side, stop, target = self.executor.opens[0]
+        entry = D("100.6")
+        self.assertEqual(target - entry, entry - stop)
+
+    def test_select_target_skips_pool_below_two_rr_when_qualifying_pool_exists(self) -> None:
+        self.target_pools["9m"] = [
+            LiquidityPool(
+                lower=102.0,
+                upper=102.1,
+                kind="pivot",
+                bias="sell",
+                label="too-close-9m",
+                distance_abs=1.5,
+            ),
+            LiquidityPool(
+                lower=112.0,
+                upper=112.5,
+                kind="pivot",
+                bias="sell",
+                label="qualifying-9m",
+                distance_abs=11.5,
+            ),
+        ]
+        self.setup_candidate()
+        self.add_retest_bar()
+        self.process(BASE_TIME + pd.Timedelta(minutes=18))
+        self.add_mss_bar(displaced=True)
+        self.process(BASE_TIME + pd.Timedelta(minutes=24))
+        self.assertEqual(len(self.executor.opens), 1)
+        self.assertEqual(self.executor.opens[0][3], D("112.0"))
+
+    def test_smc_mode_uses_confirmed_9m_structure_when_macro_bias_is_none(self) -> None:
+        with (
+            patch("app.smc_auto.determine_h1_bias", return_value=None),
+            patch("app.smc_auto.determine_h4_bias", return_value=None),
+            patch("app.smc_auto.determine_structure_bias", return_value="buy"),
+        ):
+            self.setup_candidate()
+            self.assertEqual(self.engine.status().bias, "buy")
+            self.assertEqual(self.engine.status().local_bias, "buy")
+            self.assertEqual(self.engine.status().setup_stage, "candidate")
+
+    def test_candidate_setup_updates_to_newer_eligible_9m_zone(self) -> None:
+        self.setup_candidate()
+        self.assertEqual(self.engine._setup.zone.formed_at, self.zone.formed_at)
+        newer_zone = SMCZone(
+            lower=100.0,
+            upper=100.4,
+            side="buy",
+            kind="fvg",
+            formed_at=BASE_TIME,
+        )
+        next_9m = BASE_TIME + pd.Timedelta(minutes=9)
+        self.frames["9min"] = candle_frame(
+            [BASE_TIME, next_9m],
+            lows=[100.5, 100.6],
+            highs=[101.0, 101.2],
+            closes=[100.7, 100.9],
+        )
+        with patch("app.smc_auto.find_fvgs", return_value=[self.zone, newer_zone]):
+            self.process(BASE_TIME + pd.Timedelta(minutes=18))
+
+        self.assertEqual(self.engine.status().setup_stage, "candidate")
+        self.assertEqual(self.engine._setup.zone.formed_at, newer_zone.formed_at)
+        self.assertEqual((self.engine._setup.zone.lower, self.engine._setup.zone.upper), (100.0, 100.4))
 
 
 class RecoveryGateTests(SMCAutoTestCase):
@@ -643,14 +850,14 @@ class RecoveryGateTests(SMCAutoTestCase):
         )
         history_time = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=2)
         short_frames = {
+            "3min": candle_frame([history_time]),
             "9min": candle_frame([history_time]),
-            "20min": candle_frame([history_time]),
             "4h": candle_frame([history_time]),
             "1d": candle_frame([history_time]),
         }
 
         def resample_short_history(_ticks: pd.DataFrame, timeframe: str) -> pd.DataFrame:
-            return short_frames[timeframe]
+            return short_frames.get(timeframe, pd.DataFrame())
 
         with patch(
             "app.smc_auto.ParquetTickStore.load_recent_sync",
@@ -659,15 +866,37 @@ class RecoveryGateTests(SMCAutoTestCase):
             restarted.initialize()
             status = restarted.set_enabled(True)
             self.assertIn("history", status.entry_block_reason or "")
-            self.assertIn("requires 14 closed bars", status.entry_block_reason or "")
+            self.assertIn("3min requires 14 closed bars", status.entry_block_reason or "")
+            self.assertIn("9min requires 5 closed bars", status.entry_block_reason or "")
+            self.assertIn("4h requires 9 closed bars", status.entry_block_reason or "")
 
             restarted.process_tick(quote(BASE_TIME + pd.Timedelta(minutes=20)))
 
         status = restarted.status()
         self.assertEqual(status.mode, "blocked")
         self.assertIn("history", status.entry_block_reason or "")
-        self.assertIn("requires 14 closed bars", status.entry_block_reason or "")
+        self.assertIn("3min requires 14 closed bars", status.entry_block_reason or "")
         self.assertEqual(self.executor.opens, [])
+
+    def test_warmup_accepts_14_3m_5_9m_and_9_h4_bars(self) -> None:
+        self.engine._frames = {
+            "3min": candle_frame(
+                [BASE_TIME + pd.Timedelta(minutes=3 * index) for index in range(14)]
+            ),
+            "9min": candle_frame(
+                [BASE_TIME + pd.Timedelta(minutes=9 * index) for index in range(5)]
+            ),
+            "4h": candle_frame(
+                [BASE_TIME + pd.Timedelta(hours=4 * index) for index in range(9)]
+            ),
+        }
+
+        try:
+            self.engine._verify_warmup_history()
+        except RuntimeError as exc:
+            self.fail(f"the required timeframe history should be sufficient: {exc}")
+
+        self.assertTrue(self.engine._history_ready)
 
     def test_auto_requires_fresh_quote_and_completed_recovery(self) -> None:
         self.executor.recovery_complete = False
@@ -802,6 +1031,451 @@ class RecoveryGateTests(SMCAutoTestCase):
 
         self.assertIn("No saved quote", restarted.status().entry_block_reason or "")
         self.assertEqual(restarted.status().mode, "blocked")
+
+
+class StrategyModeTests(SMCAutoTestCase):
+    def test_strategy_mode_defaults_to_smc_and_persists_without_enabling_auto(self) -> None:
+        initial = self.engine.status()
+        self.assertEqual(initial.strategy_mode, "smc")
+        self.assertEqual(initial.mode, "off")
+
+        selected = self.engine.set_strategy_mode("scalp_9m_3m")
+
+        self.assertEqual(selected.strategy_mode, "scalp_9m_3m")
+        self.assertEqual(selected.mode, "off")
+        self.assertFalse(self.store.get_auto_state().enabled)
+        restarted = SMCAutoEngine(self.store, self.market, self.settings, self.executor)
+        restarted.initialize()
+        self.assertEqual(restarted.status().strategy_mode, "scalp_9m_3m")
+        self.assertEqual(restarted.status().mode, "off")
+
+    def test_fills_per_hour_is_scoped_to_selected_strategy_and_includes_dca(self) -> None:
+        now_msc = int(pd.Timestamp.now(tz="UTC").timestamp() * 1000)
+        self.engine._last_quote = quote(pd.to_datetime(now_msc, unit="ms", utc=True))
+        smc_position = PaperPosition(
+            position_id="recent-smc-fill-rate",
+            symbol=SYMBOL,
+            side="buy",
+            volume=D("0.10"),
+            entry_price=D("100"),
+            stop_loss=D("99"),
+            take_profit=D("101"),
+            opened_at_msc=now_msc - 1000,
+            margin_used=D("10"),
+        )
+        self.store.open_position(smc_position, origin="auto_smc")
+        self.store.close_position(
+            smc_position.position_id,
+            PaperTrade(
+                position=smc_position,
+                exit_price=D("100.5"),
+                closed_at_msc=now_msc,
+                reason="take_profit",
+                realized_pnl=D("5"),
+            ),
+        )
+
+        self.assertEqual(self.engine.status().fills_per_hour, 1)
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.executor.quote = Quote(
+            symbol=SYMBOL,
+            time_msc=now_msc,
+            bid=D("100.60"),
+            ask=D("100.70"),
+            cursor="recent-scalp-rate",
+        )
+        cycle, first = self.executor.open_scalp_cycle_with_risk(
+            SYMBOL, "buy", D("99"), D("1")
+        )
+        self.executor.quote = Quote(
+            symbol=SYMBOL,
+            time_msc=now_msc + 1000,
+            bid=D("100.40"),
+            ask=D("100.50"),
+            cursor="recent-scalp-dca-rate",
+        )
+        second = self.executor.add_scalp_cycle_position_with_risk(cycle.cycle_id)
+        self.assertEqual(
+            [position.position_id for position in self.store.get_scalp_cycle_positions(cycle.cycle_id)],
+            [first.position_id, second.position_id],
+        )
+        self.assertEqual(self.engine.status().fills_per_hour, 2)
+
+    def test_active_scalp_cycle_rejects_strategy_mode_change(self) -> None:
+        position = PaperPosition(
+            position_id="active-scalp-mode-guard",
+            symbol=SYMBOL,
+            side="buy",
+            volume=D("0.10"),
+            entry_price=D("100"),
+            stop_loss=D("99"),
+            take_profit=D("100.5"),
+            opened_at_msc=int(BASE_TIME.timestamp() * 1000),
+            margin_used=D("10"),
+        )
+        cycle = PaperScalpCycle(
+            cycle_id="active-scalp-mode-guard",
+            symbol=SYMBOL,
+            side="buy",
+            stop_loss=D("99"),
+            frozen_atr=D("1"),
+            initial_equity=BASELINE,
+            risk_budget=D("200"),
+            take_profit=D("100.5"),
+            fill_count=1,
+            opened_at_msc=int(BASE_TIME.timestamp() * 1000),
+            status="active",
+        )
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.store.open_scalp_cycle(cycle, position, "mode-guard-cursor")
+
+        with self.assertRaisesRegex(ValueError, "active scalp cycle"):
+            self.engine.set_strategy_mode("smc")
+
+        self.assertEqual(self.engine.status().strategy_mode, "scalp_9m_3m")
+
+
+
+class DecisionTelemetryTests(SMCAutoTestCase):
+    def test_quality_readiness_blocks_strategy_in_both_modes_with_closed_bar_context(self) -> None:
+        for strategy_mode in ("smc", "scalp_9m_3m"):
+            with self.subTest(strategy_mode=strategy_mode):
+                previous_decisions = self.engine.status().funnel_counts["closed_bar_decisions"]
+                self.engine.set_strategy_mode(strategy_mode)
+                self.engine._frames = {
+                    "3min": candle_frame([BASE_TIME - pd.Timedelta(minutes=3)]),
+                    "9min": candle_frame([BASE_TIME]),
+                    "4h": candle_frame(
+                        [BASE_TIME - pd.Timedelta(hours=8), BASE_TIME - pd.Timedelta(hours=4)]
+                    ),
+                    "1d": candle_frame([BASE_TIME - pd.Timedelta(days=1)]),
+                }
+                self.engine._last_closed_at.clear()
+                with (
+                    patch("app.smc_auto.determine_h4_bias") as h4_bias,
+                    patch("app.smc_auto.determine_structure_bias") as local_bias,
+                ):
+                    self.engine._process_closed_frames(
+                        quote(BASE_TIME + pd.Timedelta(minutes=10))
+                    )
+                    h4_bias.assert_not_called()
+                    local_bias.assert_not_called()
+
+                status = self.engine.status()
+                self.assertEqual(status.latest_gate["gate"], "data_quality")
+                self.assertEqual(
+                    status.latest_gate["timestamp"],
+                    (BASE_TIME - pd.Timedelta(minutes=3)).isoformat(),
+                )
+                self.assertIn("20 clean bars", status.latest_gate["reason"])
+                self.assertEqual(status.diagnostics[-1]["event"], "decision_transition")
+                diagnostic_count = len(status.diagnostics)
+                self.assertEqual(
+                    status.funnel_counts["closed_bar_decisions"], previous_decisions + 1
+                )
+                self.engine._process_closed_frames(
+                    quote(BASE_TIME + pd.Timedelta(minutes=11))
+                )
+                self.assertEqual(len(self.engine.status().diagnostics), diagnostic_count)
+                self.assertEqual(
+                    self.engine.status().funnel_counts["closed_bar_decisions"],
+                    previous_decisions + 1,
+                )
+
+
+    def test_latest_discontinuity_is_the_first_gate_and_skips_strategy_calculations(self) -> None:
+        starts3 = [BASE_TIME - pd.Timedelta(minutes=3 * offset) for offset in range(20, -1, -1)]
+        frame3 = candle_frame(starts3)
+        frame3.loc[frame3.index[-1], ["open", "high", "low", "close"]] = [100.0, 150.0, 99.0, 100.0]
+        self.engine._frames = {
+            "3min": frame3,
+            "9min": candle_frame(
+                [BASE_TIME - pd.Timedelta(minutes=9 * offset) for offset in range(20, 0, -1)]
+            ),
+            "4h": candle_frame(
+                [BASE_TIME - pd.Timedelta(hours=4 * offset) for offset in range(20, 0, -1)]
+            ),
+            "1d": candle_frame([BASE_TIME - pd.Timedelta(days=1)]),
+        }
+        self.engine._last_closed_at.clear()
+
+        with patch("app.smc_auto.determine_h4_bias") as h4_bias:
+            self.engine._process_closed_frames(quote(BASE_TIME + pd.Timedelta(minutes=4)))
+            h4_bias.assert_not_called()
+
+        status = self.engine.status()
+        self.assertEqual(status.latest_gate["gate"], "outlier")
+        self.assertIn("discontinuity", status.latest_gate["reason"])
+        self.assertTrue(
+            any(
+                item["event"] == "decision_transition"
+                and item["measurements"].get("gate") == "outlier"
+                for item in status.diagnostics
+            )
+        )
+
+
+
+class ScalpModeEngineTests(SMCAutoTestCase):
+
+    def test_scalp_closed_bar_pipeline_opens_on_clean_9m_local_bias_with_opposing_h4(self) -> None:
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.enable()
+        base = BASE_TIME
+
+        def bars(interval: pd.Timedelta, last: pd.Timestamp, *, retest: bool = False) -> pd.DataFrame:
+            starts = [last - interval * offset for offset in range(19, -1, -1)]
+            frame = candle_frame(
+                starts,
+                opens=[100.5] * 20,
+                highs=[100.9] * 20,
+                lows=[100.1] * 20,
+                closes=[100.5] * 20,
+            )
+            if retest:
+                frame.loc[frame.index[-1], ["low", "high", "close"]] = [99.5, 100.8, 100.2]
+            return frame
+
+        self.engine._frames = {
+            "3min": bars(pd.Timedelta(minutes=3), base - pd.Timedelta(minutes=3)),
+            "9min": bars(pd.Timedelta(minutes=9), base - pd.Timedelta(minutes=9)),
+            "4h": bars(pd.Timedelta(hours=4), base - pd.Timedelta(hours=4)),
+            "1d": candle_frame([base - pd.Timedelta(days=1)]),
+        }
+        with (
+            patch("app.smc_auto.determine_structure_bias", return_value="buy"),
+            patch("app.smc_auto.determine_h4_bias", return_value="sell"),
+            patch("app.smc_auto.has_mss_displacement", return_value=True),
+        ):
+            self.engine._process_closed_frames(quote(base))
+            self.assertEqual(self.engine.status().setup_stage, "candidate")
+            self.assertEqual(self.engine.status().advisory_h4_bias, "sell")
+            self.engine._frames["3min"] = bars(
+                pd.Timedelta(minutes=3), base + pd.Timedelta(minutes=18)
+            )
+            self.engine._frames["9min"] = bars(
+                pd.Timedelta(minutes=9), base + pd.Timedelta(minutes=9), retest=True
+            )
+            self.executor.quote = quote(base + pd.Timedelta(minutes=21))
+            self.engine._process_closed_frames(self.executor.quote)
+
+        self.engine._try_entry(self.executor.quote)
+
+        cycle = self.store.get_active_scalp_cycle()
+        self.assertIsNotNone(cycle)
+        self.assertEqual(cycle.side, "buy")
+        self.assertEqual(self.store.get_scalp_cycle_positions(cycle.cycle_id)[0].take_profit, cycle.take_profit)
+        self.assertEqual(self.engine.status().local_bias, "buy")
+        self.assertEqual(self.engine.status().advisory_h4_bias, "sell")
+
+    def test_scalp_setup_uses_local_9m_bias_even_when_h4_is_opposite(self) -> None:
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.enable()
+        self.engine._advisory_h4_bias = "sell"
+        local_bias = patch("app.smc_auto.determine_structure_bias", return_value="buy")
+        local_bias.start()
+        self.addCleanup(local_bias.stop)
+        frame9 = candle_frame([BASE_TIME])
+
+        self.engine._advance_scalp_setup(frame9)
+        self.assertEqual(self.engine._local_bias, "buy")
+        self.assertEqual(self.engine.status().advisory_h4_bias, "sell")
+        self.assertEqual(self.engine.status().setup_stage, "candidate")
+
+        retest = candle_frame(
+            [BASE_TIME, BASE_TIME + pd.Timedelta(minutes=9)],
+            lows=[100.5, 99.5],
+            highs=[101.0, 100.8],
+            closes=[100.7, 100.2],
+        )
+        self.engine._advance_scalp_setup(retest)
+        confirmation_starts = [
+            BASE_TIME + pd.Timedelta(minutes=3 * (index - 12))
+            for index in range(20)
+        ]
+        confirmation = candle_frame(confirmation_starts)
+        with patch("app.smc_auto.has_mss_displacement", return_value=True):
+            self.engine._try_scalp_decision(
+                quote(BASE_TIME + pd.Timedelta(minutes=24)),
+                confirmation,
+                retest,
+                confirmation_starts[-1],
+            )
+        self.assertIsNotNone(self.engine._ready_scalp_action)
+
+        self.executor.quote = quote(pd.Timestamp.now(tz="UTC"))
+        self.engine._try_scalp_entry(self.executor.quote)
+
+        cycle = self.store.get_active_scalp_cycle()
+        self.assertIsNotNone(cycle)
+        self.assertEqual(cycle.side, "buy")
+        self.assertEqual(self.engine.status().fills_per_hour, 1)
+        self.assertEqual(self.engine.status().cycles_per_hour, 1)
+        self.assertEqual(self.engine.status().cycle_snapshot["planned_loss_to_stop"], None)
+
+    def test_dca_recomputes_weighted_average_tp_with_frozen_atr(self) -> None:
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.enable()
+        cycle, first = self.executor.open_scalp_cycle_with_risk(
+            SYMBOL, "buy", D("99"), D("2")
+        )
+        self.executor.quote = Quote(
+            symbol=SYMBOL,
+            time_msc=int((BASE_TIME + pd.Timedelta(minutes=30)).timestamp() * 1000),
+            bid=D("100.30"),
+            ask=D("100.40"),
+            cursor="dca-quote",
+        )
+        self.enable()
+        self.engine._ready_scalp_action = ("buy", D("98"), D("5"))
+
+        self.engine._try_scalp_entry(self.executor.quote)
+
+        positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
+        self.assertEqual(len(positions), 2)
+        expected_average = (
+            first.entry_price * first.volume + positions[1].entry_price * positions[1].volume
+        ) / (first.volume + positions[1].volume)
+        expected_distance = max(cycle.frozen_atr * D("0.5"), D("0.20"))
+        self.assertEqual(positions[1].take_profit, expected_average + expected_distance)
+        self.assertEqual(positions[0].take_profit, positions[1].take_profit)
+        self.assertEqual(positions[0].stop_loss, positions[1].stop_loss)
+        self.assertEqual(self.store.get_active_scalp_cycle().frozen_atr, D("2"))
+
+    def test_dca_stops_when_cycle_risk_is_exhausted(self) -> None:
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.enable()
+        cycle, _first = self.executor.open_scalp_cycle_with_risk(
+            SYMBOL, "buy", D("99"), D("1")
+        )
+        self.executor.no_risk_remaining = True
+        self.engine._ready_scalp_action = ("buy", D("98"), D("1"))
+
+        self.engine._try_scalp_entry(quote(BASE_TIME + pd.Timedelta(minutes=30)))
+
+        self.assertEqual(len(self.store.get_scalp_cycle_positions(cycle.cycle_id)), 1)
+        self.assertEqual(self.engine.status().latest_gate["gate"], "risk_budget")
+        self.assertIn("risk", self.engine.status().latest_gate["reason"].casefold())
+
+
+    def test_existing_auto_state_schema_migrates_mode_without_changing_saved_fields(self) -> None:
+        connection = sqlite3.connect(self.db_path)
+        try:
+            connection.execute("DROP TABLE paper_auto_state")
+            connection.execute(
+                """CREATE TABLE paper_auto_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+                    setup_json TEXT,
+                    baseline_date TEXT,
+                    baseline_equity TEXT
+                )"""
+            )
+            connection.execute(
+                "INSERT INTO paper_auto_state VALUES (1, 0, ?, ?, ?)",
+                ('{"saved":"setup"}', "2026-11-02", "12345.67"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self.store.initialize()
+        migrated = self.store.get_auto_state()
+
+        self.assertFalse(migrated.enabled)
+        self.assertEqual(migrated.setup_json, '{"saved":"setup"}')
+        self.assertEqual(migrated.baseline_date, "2026-11-02")
+        self.assertEqual(migrated.baseline_equity, D("12345.67"))
+        self.assertEqual(migrated.strategy_mode, "smc")
+
+    def test_restarting_open_cycle_restores_mode_without_turning_auto_on(self) -> None:
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.enable()
+        self.engine.set_enabled(False)
+        cycle, _position = self.executor.open_scalp_cycle_with_risk(
+            SYMBOL, "buy", D("99"), D("1.5")
+        )
+
+        restarted = SMCAutoEngine(self.store, self.market, self.settings, self.executor)
+        restarted.initialize()
+        status = restarted.status()
+
+        self.assertEqual(status.strategy_mode, "scalp_9m_3m")
+        self.assertEqual(status.mode, "off")
+        self.assertEqual(status.cycle_snapshot["cycle_id"], cycle.cycle_id)
+        self.assertEqual(status.cycle_snapshot["fill_count"], 1)
+        self.assertEqual(status.cycle_snapshot["stop_loss"], "99")
+        self.assertEqual(status.cycle_snapshot["frozen_atr"], "1.5")
+        self.assertFalse(self.store.get_auto_state().enabled)
+
+    def test_dca_ignores_manual_position_and_allows_sub_atr_adverse_move(self) -> None:
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.enable()
+        manual = PaperPosition(
+            position_id="manual-coexists",
+            symbol=SYMBOL,
+            side="sell",
+            volume=D("0.10"),
+            entry_price=D("105"),
+            stop_loss=D("106"),
+            take_profit=D("100"),
+            opened_at_msc=int(BASE_TIME.timestamp() * 1000),
+            margin_used=D("10"),
+        )
+        self.store.open_position(manual, origin="manual")
+        cycle, first = self.executor.open_scalp_cycle_with_risk(
+            SYMBOL, "buy", D("99"), D("2")
+        )
+        self.executor.quote = Quote(
+            symbol=SYMBOL,
+            time_msc=int((BASE_TIME + pd.Timedelta(minutes=1)).timestamp() * 1000),
+            bid=D("100.40"),
+            ask=D("100.50"),
+            cursor="small-adverse-move",
+        )
+        self.engine._ready_scalp_action = ("buy", D("98"), D("3"))
+
+        self.engine._try_scalp_entry(self.executor.quote)
+
+        positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
+        self.assertEqual(len(positions), 2)
+        self.assertEqual(self.store.get_position_origin(manual.position_id), "manual")
+        self.assertEqual(positions[0].position_id, first.position_id)
+        self.assertEqual(self.store.get_open_positions()[0].position_id, manual.position_id)
+        self.assertEqual(self.store.get_active_scalp_cycle().fill_count, 2)
+
+    def test_dca_four_fill_cap_is_hard(self) -> None:
+        self.engine.set_strategy_mode("scalp_9m_3m")
+        self.enable()
+        cycle, _first = self.executor.open_scalp_cycle_with_risk(
+            SYMBOL, "buy", D("99"), D("2")
+        )
+        for index in range(3):
+            position = PaperPosition(
+                position_id=f"cap-leg-{index}",
+                symbol=SYMBOL,
+                side="buy",
+                volume=D("0.01"),
+                entry_price=D("100.60"),
+                stop_loss=D("99"),
+                take_profit=cycle.take_profit,
+                opened_at_msc=int(BASE_TIME.timestamp() * 1000) + index + 1,
+                margin_used=D("1"),
+            )
+            self.store.add_scalp_cycle_position(
+                cycle.cycle_id,
+                position,
+                f"cap-cursor-{index}",
+                take_profit=cycle.take_profit,
+            )
+        self.engine._ready_scalp_action = ("buy", D("98"), D("1"))
+
+        self.engine._try_scalp_entry(quote(BASE_TIME + pd.Timedelta(minutes=30)))
+
+        self.assertEqual(self.store.get_active_scalp_cycle().fill_count, 4)
+        self.assertEqual(self.engine.status().latest_gate["gate"], "risk_budget")
+        self.assertIn("maximum of four", self.engine.status().latest_gate["reason"])
+
 
 
 if __name__ == "__main__":

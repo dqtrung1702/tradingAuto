@@ -166,18 +166,21 @@ def _swing_zone(price: float, side: str, atr_val: float, settings: Settings, *, 
 def _accumulation_zones(df: pd.DataFrame, settings: Settings, timeframe: str) -> List[Zone]:
     if df.empty or "atr" not in df.columns:
         return []
-    atr_threshold = rolling_percentile(df["atr"], settings.atr_percentile)
-    tick_threshold = df["tick_count"].median() if "tick_count" in df.columns else 0
-    mask = (df["atr"] <= atr_threshold) & (df.get("tick_count", 0) >= tick_threshold)
+    window = df.tail(120).reset_index(drop=True)
+    if len(window) < 10:
+        return []
+    atr_threshold = rolling_percentile(window["atr"], settings.atr_percentile)
+    tick_threshold = window["tick_count"].median() if "tick_count" in window.columns else 0
+    mask = (window["atr"] <= atr_threshold) & (window.get("tick_count", 0) >= tick_threshold)
     ranges = _mask_to_ranges(mask)
-    recent_high = df["high"].max()
-    recent_low = df["low"].min()
+    recent_high = window["high"].max()
+    recent_low = window["low"].min()
     span = max(recent_high - recent_low, 1e-9)
     zones: List[Zone] = []
     for start_idx, end_idx in ranges:
         if end_idx - start_idx < 2:
             continue
-        segment = df.iloc[start_idx : end_idx + 1]
+        segment = window.iloc[start_idx : end_idx + 1]
         lower = float(segment["low"].min())
         upper = float(segment["high"].max())
         mid_pos = (upper - recent_low) / span
@@ -740,18 +743,26 @@ def _zones_for_tf(df_tf: pd.DataFrame, settings: Settings, tf: str) -> Tuple[Lis
 def _merge_zones(zones: List[Zone], *, tolerance_ratio: float = 0.0015) -> List[Zone]:
     if not zones:
         return []
-    zones_sorted = sorted(zones, key=lambda z: z.lower)
+    zones_sorted = sorted(zones, key=lambda z: (z.kind, z.bias, z.lower))
     merged: List[Zone] = []
     for zone in zones_sorted:
-        if merged and zone.lower <= merged[-1].upper * (1 + tolerance_ratio):
+        if (
+            merged
+            and zone.kind == merged[-1].kind
+            and zone.bias == merged[-1].bias
+            and zone.lower <= merged[-1].upper * (1 + tolerance_ratio)
+            and (max(merged[-1].upper, zone.upper) - min(merged[-1].lower, zone.lower))
+            <= max(zone.upper - zone.lower, merged[-1].upper - merged[-1].lower, 1e-9) * 2.0
+        ):
             merged[-1].upper = max(merged[-1].upper, zone.upper)
             merged[-1].lower = min(merged[-1].lower, zone.lower)
-            merged[-1].reason = f"{merged[-1].reason}; {zone.reason}"
+            if zone.reason and zone.reason not in (merged[-1].reason or ""):
+                merged[-1].reason = f"{merged[-1].reason}; {zone.reason}"
             merged[-1].strength = max(merged[-1].strength, zone.strength)
             merged[-1].label = merged[-1].label or zone.label
         else:
             merged.append(zone)
-    return merged
+    return sorted(merged, key=lambda z: z.lower)
 
 
 def _divergence_notes(df: pd.DataFrame, swings: List[Tuple[int, float, str]], fibs: List[FibLevel], settings: Settings) -> List[str]:
@@ -892,7 +903,7 @@ def build_snapshot(
 
     trend_h4_raw = _detect_trend(frames.get("4h", pd.DataFrame()), settings)
     trend_h1_raw = _detect_trend(frames.get("1h", pd.DataFrame()), settings)
-    bias_raw = trend_h4_raw if trend_h4_raw == trend_h1_raw else trend_h4_raw if trend_h4_raw != "neutral" else trend_h1_raw
+    bias_raw = trend_h1_raw if trend_h1_raw != "neutral" else trend_h4_raw
 
     sweep_note = _detect_sweep(df_main, _compute_swings(df_main, settings), settings)
     divergence = ann_by_tf.get(tf_main, [])
@@ -1272,15 +1283,29 @@ def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str
     pools: List[LiquidityPool] = []
     if df is None:
         df = pd.DataFrame()
-    last_price = float(df["close"].iloc[-1]) if not df.empty and "close" in df.columns else None
-    atr_curr = float(df["atr"].iloc[-1]) if not df.empty and "atr" in df.columns else None
-    tick_avg = float(df["tick_count"].rolling(50).mean().iloc[-1]) if "tick_count" in df.columns and not df["tick_count"].empty else None
-    tick_last = float(df["tick_count"].iloc[-1]) if "tick_count" in df.columns and not df["tick_count"].empty else None
-    tick_vs_avg = tick_last / tick_avg if tick_avg and tick_avg > 0 else None
+    has_atr_col = "atr" in df.columns
+    has_enough_bars = not df.empty and len(df) >= 14 and "close" in df.columns
+    last_price = (
+        float(df["close"].iloc[-1])
+        if (has_enough_bars if has_atr_col else (not df.empty and "close" in df.columns))
+        else None
+    )
+    raw_atr = float(df["atr"].iloc[-1]) if has_enough_bars and has_atr_col and pd.notna(df["atr"].iloc[-1]) else None
+    atr_curr = raw_atr if raw_atr is not None and raw_atr > 0 else None
+    tick_vs_avg = None
+    if has_enough_bars and "tick_count" in df.columns and len(df) >= 20:
+        tick_series = pd.to_numeric(df["tick_count"], errors="coerce").dropna()
+        if len(tick_series) >= 20:
+            tick_avg = float(tick_series.tail(50).mean())
+            tick_last = float(tick_series.iloc[-1])
+            if tick_avg > 0 and tick_last > 0:
+                tick_vs_avg = tick_last / tick_avg
     atr_pct = None
-    if "atr" in df.columns and not df["atr"].empty:
+    if atr_curr is not None and "atr" in df.columns:
         try:
-            atr_pct = float(rolling_percentile(df["atr"], 0.5))
+            val = float(rolling_percentile(df["atr"].dropna(), 0.5))
+            if pd.notna(val) and val > 0:
+                atr_pct = val
         except Exception:
             atr_pct = None
 
@@ -1288,9 +1313,11 @@ def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str
         if df.empty or "close" not in df.columns:
             return 0
         window = df.tail(lookback)
+        if "high" in window.columns and "low" in window.columns:
+            return int(((window["low"] <= z.upper) & (window["high"] >= z.lower)).sum())
         return int(((window["close"] >= z.lower) & (window["close"] <= z.upper)).sum())
 
-    if zones:
+    if zones and (not has_atr_col or (has_enough_bars and atr_curr is not None)):
         for z in zones:
             if last_price is None:
                 dist_abs = 0.0
@@ -1302,6 +1329,8 @@ def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str
                 else:
                     dist_abs = 0.0
             dist_atr = (dist_abs / atr_curr) if atr_curr and atr_curr > 0 else None
+            if dist_atr is not None and dist_atr > 15.0:
+                continue
             pools.append(
                 LiquidityPool(
                     lower=float(z.lower),

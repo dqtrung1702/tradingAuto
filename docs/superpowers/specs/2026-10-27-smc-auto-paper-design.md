@@ -77,7 +77,7 @@ hiện có. Không gửi lệnh thật sang broker.
   tạo entry.
 - **D1 chỉ là bối cảnh.** H4 có quyền quyết định hướng và được phép trade ngược
   D1; D1 không khóa entry.
-- Dùng dữ liệu H4, D1, 20m và 9m của đúng symbol đã chọn. Chỉ nến đóng được đưa
+- Dùng dữ liệu H4, D1, 9m và 3m của đúng symbol đã chọn. Chỉ nến đóng được đưa
   vào xác định cấu trúc và tín hiệu.
 
 ### 6.2 Setup, retest và xác nhận
@@ -86,15 +86,16 @@ hiện có. Không gửi lệnh thật sang broker.
   nhất; bearish khi high nến thứ ba thấp hơn low nến thứ nhất.
 - Xác định Order Block là nến ngược chiều cuối cùng trước displacement phá
   swing đã xác nhận.
-- Displacement trên 9m yêu cầu thân nến (abs(close - open)) >= 1.5 × ATR(14)
-  9m và nến đóng vượt swing đã xác nhận theo hướng giao dịch.
-- MSS là nến 9m đóng vượt một swing đã xác nhận. Swing phải được xác nhận bằng
+- Displacement trên 3m yêu cầu thân nến (abs(close - open)) >= 1.5 × ATR(14)
+  3m và nến đóng vượt swing đã xác nhận theo hướng giao dịch.
+- MSS là nến 3m đóng vượt một swing đã xác nhận. Swing phải được xác nhận bằng
   dữ liệu phía sau trước khi được dùng; không dùng pivot chưa xác nhận.
-- Khi có OB/FVG 20m hợp lệ cùng hướng H4, chờ giá retest vùng. Sau retest, chỉ
-  mở khi có MSS và displacement 9m cùng hướng. Mở market tại quote mới đầu
+- Khi có OB/FVG 9m hợp lệ cùng hướng H4, chờ giá retest vùng. Sau khi nến retest
+  9m đóng, chỉ mở khi có MSS và displacement 3m cùng hướng trên một nến 3m đóng
+  muộn hơn thời điểm đóng nến retest. Mở market tại quote mới đầu
   tiên sau khi nến xác nhận đóng.
 - Mỗi setup chỉ được dùng một lần. Vô hiệu hóa setup khi bias H4 đổi hoặc nến
-  20m đóng xuyên qua mép xa của vùng setup trước khi entry. Setup cũ không được
+  9m đóng xuyên qua mép xa của vùng setup trước khi entry. Setup cũ không được
   mở lệnh lại sau khi đã hết hiệu lực.
 - Với OB và FVG cùng hướng, mỗi vùng hợp lệ có thể tạo vùng retest riêng; nếu
   chúng giao nhau thì hợp nhất thành vùng giao dịch dùng chung. SL được đặt
@@ -107,8 +108,8 @@ hiện có. Không gửi lệnh thật sang broker.
   theo `volume_step`, không làm tròn lên. Nếu lot sau khi làm tròn thấp hơn
   `volume_min`, không vào lệnh.
 - SL nằm ngoài mép xa của vùng OB/FVG được retest, thêm buffer **0.2 × ATR(14)
-  9m**. Giá SL/TP phải hợp lệ theo tick size/digits của symbol.
-- TP cố định tại liquidity pool đối diện gần nhất trên 20m; nếu không có pool
+  3m**. Giá SL/TP phải hợp lệ theo tick size/digits của symbol.
+- TP cố định tại liquidity pool đối diện gần nhất trên 9m; nếu không có pool
   hợp lệ thì tìm trên H4. Không có target hợp lệ thì bỏ setup.
 - RR tối thiểu **1:2**, tính từ giá entry thực thi dự kiến đến SL và TP. Nếu
   dưới 1:2, bỏ setup.
@@ -152,7 +153,7 @@ hiện có. Không gửi lệnh thật sang broker.
 - Thêm engine/strategy service độc lập nhận tick sau `PaperTradingService` xử
   lý protective exits, dùng cùng `MT5MarketDataService` và không tạo kết nối
   MT5 thứ hai.
-- Tạo OHLC cho 9m/20m/H4/D1 từ tick store hiện có và cùng quy tắc giá midpoint
+- Tạo OHLC cho 3m/9m/H4/D1 từ tick store hiện có và cùng quy tắc giá midpoint
   của `resample_ticks`. Engine khởi động bằng warm-up lịch sử và chỉ dùng nến
   đã đóng; dữ liệu thiếu hoặc không đủ phủ phải chặn entry.
 - Tách hàm xác định swing, FVG, OB, bias, retest, MSS/displacement, SL/TP, RR
@@ -171,11 +172,12 @@ hiện có. Không gửi lệnh thật sang broker.
 
 - Kiểm tra cấu trúc H4 tăng/giảm/không rõ; D1 trái bias không chặn H4; swing
   chưa xác nhận không tạo MSS.
+- Kiểm tra warm-up fail-closed nếu thiếu 14 nến 3m, 5 nến 9m hoặc 9 nến H4.
 - Kiểm tra điều kiện FVG 3 nến, OB trước displacement, thân nến đúng ranh giới
   1.5 ATR và nến đóng vượt swing.
 - Kiểm tra state setup mới → chờ retest → chờ MSS/displacement → entry; vùng
   invalid, bias đổi, symbol đổi, hoặc setup đã dùng thì không entry trùng.
-- Kiểm tra SL buffer 0.2 ATR, TP 20m/fallback H4, RR đúng/ngay dưới/ngay trên
+- Kiểm tra SL buffer 0.2 ATR trên 3m, TP 9m/fallback H4, RR đúng/ngay dưới/ngay trên
   1:2, và không entry nếu thiếu target.
 - Kiểm tra risk size 2% với các volume step khác nhau, floor-to-step, dưới
   minimum, volume max, margin thiếu, conversion lỗi và quote stale.

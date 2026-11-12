@@ -73,6 +73,7 @@ FAVICON_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     store = PaperStore(Path(settings.paper_db_path))
+    store.initialize()
     market_data = MT5MarketDataService(settings)
     paper_service = PaperTradingService(store, market_data)
     application.state.paper_store = store
@@ -115,7 +116,10 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 periodic_notify(settings),
                 name="telegram-notifier",
             )
-        yield
+        try:
+            yield
+        except asyncio.CancelledError:
+            logger.info("Lifespan nhận tín hiệu dừng (reload/shutdown).")
     except Exception:
         logger.exception("FastAPI startup or runtime failed.")
         raise
@@ -161,7 +165,7 @@ async def api_snapshot() -> Any:
 
     t0 = time.perf_counter()
     try:
-        snap = snapshot_from_store(settings, symbol=symbol)
+        snap = await asyncio.to_thread(snapshot_from_store, settings, symbol=symbol)
     except Exception as exc:  # pragma: no cover - runtime guard
         logger.exception("Snapshot error: %s", exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý snapshot, xem log server.")
@@ -185,7 +189,7 @@ async def api_liquidity_pools(tf: str = "45min") -> Any:
     settings = get_settings()
     symbol = _selected_symbol()
     try:
-        res = liquidity_pools(settings, symbol=symbol, timeframe=tf)
+        res = await asyncio.to_thread(liquidity_pools, settings, symbol=symbol, timeframe=tf)
     except Exception as exc:  # pragma: no cover
         logger.exception("Pools error: %s", exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý liquidity pools.")
@@ -331,6 +335,57 @@ HTML_PAGE = r"""<!doctype html>
     .paper-table-wrap { overflow-x:auto; }
     .paper-table { width:100%; border-collapse:collapse; font-size:12px; }
     .paper-table th, .paper-table td { padding:7px; border-bottom:1px solid rgba(255,255,255,0.06); text-align:left; white-space:nowrap; }
+    .screen-nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 16px;
+      padding: 6px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(12, 20, 41, 0.75);
+      flex-wrap: wrap;
+    }
+    .screen-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 14px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .screen-tab:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .screen-tab.active {
+      color: #dffff1;
+      background: linear-gradient(120deg, rgba(124,231,172,0.22), rgba(124,231,172,0.06));
+      border-color: rgba(124,231,172,0.55);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+    }
+    .screen-tab-badge {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(124,231,172,0.16);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .screen-panel {
+      display: none;
+      width: 100%;
+    }
+    .screen-panel.active {
+      display: block;
+    }
     @media (max-width: 1100px) {
       #chart { height: 400px; }
     }
@@ -342,7 +397,7 @@ HTML_PAGE = r"""<!doctype html>
 </head>
 <body>
   <header>
-    <div class="title">RadarTrading • Vùng giá / Fibonacci / Quét / Phân kỳ</div>
+    <div class="title">RadarTrading • Auto Trading / Vùng giá / Thanh khoản</div>
     <div class="badge-row">
       <span class="pill" id="biasBadge">Xu hướng ưu tiên: -</span>
       <span class="pill" id="trendBadge">H4/H1: -</span>
@@ -350,6 +405,20 @@ HTML_PAGE = r"""<!doctype html>
     </div>
   </header>
 
+  <nav class="screen-nav" id="screenNav" aria-label="Chuyển màn hình chức năng">
+    <button type="button" class="screen-tab active" id="tab-trading" data-screen="trading">
+      <span>⚡ Auto &amp; Paper Trading</span>
+      <span class="screen-tab-badge">Mặc định • Nhẹ</span>
+    </button>
+    <button type="button" class="screen-tab" id="tab-analysis" data-screen="analysis">
+      <span>📈 Biểu đồ &amp; Phân tích (SMC / Fibo / Plan)</span>
+    </button>
+    <button type="button" class="screen-tab" id="tab-pools" data-screen="pools">
+      <span>🌊 Pool Thanh khoản &amp; Dòng tiền</span>
+    </button>
+  </nav>
+
+  <div class="screen-panel active" id="screen-trading" data-screen="trading">
   <section class="card paper-card" aria-labelledby="paperTitle">
     <div class="paper-toolbar">
       <div class="section-title" id="paperTitle" style="margin-right:auto;">Paper Trading · MT5 chỉ cung cấp giá; lệnh được mô phỏng cục bộ</div>
@@ -361,13 +430,21 @@ HTML_PAGE = r"""<!doctype html>
     <div class="paper-auto">
       <div class="paper-actions">
         <div class="section-title" style="margin-right:auto;">SMC auto paper</div>
+        <label class="paper-field">Strategy
+          <select id="autoStrategyMode" aria-label="SMC auto strategy">
+            <option value="smc" selected>SMC</option>
+            <option value="scalp_9m_3m">Scalp 9m / 3m</option>
+          </select>
+        </label>
         <button class="paper-button primary" id="autoEnable" type="button" disabled>Enable auto</button>
         <button class="paper-button" id="autoPause" type="button" disabled>Pause auto</button>
       </div>
       <div class="paper-stats" id="autoStatus" role="status" aria-live="polite">
         <span class="stat"><strong>Mode:</strong> <span id="auto-mode">-</span></span>
         <span class="stat"><strong>Symbol:</strong> <span id="auto-symbol">-</span></span>
-        <span class="stat"><strong>H4 bias:</strong> <span id="auto-bias">-</span></span>
+        <span class="stat"><strong>H1 bias:</strong> <span id="auto-bias">-</span></span>
+        <span class="stat"><strong>Local bias:</strong> <span id="auto-local_bias">-</span></span>
+        <span class="stat"><strong>Advisory H1 bias:</strong> <span id="auto-advisory_h4_bias">-</span></span>
         <span class="stat"><strong>Setup stage:</strong> <span id="auto-setup_stage">-</span></span>
         <span class="stat"><strong>Day P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
         <span class="stat"><strong>Daily loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
@@ -376,6 +453,18 @@ HTML_PAGE = r"""<!doctype html>
         <span class="stat"><strong>Backfill attempt:</strong> <span id="auto-history_attempt">-</span></span>
         <span class="stat"><strong>History progress:</strong> <span id="auto-history_progress">-</span></span>
         <span class="stat"><strong>History error:</strong> <span id="auto-history_error">-</span></span>
+        <span class="stat"><strong>Cycle status:</strong> <span id="auto-cycle_status">-</span></span>
+        <span class="stat"><strong>Cycle legs:</strong> <span id="auto-cycle_fill_count">-</span></span>
+        <span class="stat"><strong>Cycle SL:</strong> <span id="auto-cycle_stop_loss">-</span></span>
+        <span class="stat"><strong>Cycle TP:</strong> <span id="auto-cycle_take_profit">-</span></span>
+        <span class="stat"><strong>Risk to stop:</strong> <span id="auto-cycle_planned_loss_to_stop">-</span></span>
+        <span class="stat"><strong>Cycle realized P&amp;L:</strong> <span id="auto-cycle_actual_realized_pnl">-</span></span>
+        <span class="stat"><strong>Last decision:</strong> <span id="auto-latest_gate">-</span></span>
+        <span class="stat"><strong>Fills/hour:</strong> <span id="auto-fills_per_hour">-</span></span>
+        <span class="stat"><strong>Cycles/hour:</strong> <span id="auto-cycles_per_hour">-</span></span>
+        <span class="stat"><strong>Decision funnel:</strong> <span id="auto-funnel_counts">-</span></span>
+        <span class="stat"><strong>History / data quality diagnostics:</strong> <span id="auto-diagnostics">-</span></span>
+        <span class="stat"><strong>Cycle snapshot:</strong> <span id="auto-cycle_snapshot">-</span></span>
       </div>
       <div class="paper-error" id="autoStatusError" role="alert"></div>
       <div class="paper-error" id="autoError" role="alert"></div>
@@ -394,10 +483,10 @@ HTML_PAGE = r"""<!doctype html>
         <input id="paperVolume" type="number" min="0.01" step="0.01" value="0.01">
       </label>
       <label class="paper-field">Stop Loss
-        <input id="paperStopLoss" type="number" min="0" step="any" placeholder="Bắt buộc">
+        <input id="paperStopLoss" type="number" min="0" step="any" placeholder="Tự động ±10 giá">
       </label>
       <label class="paper-field">Take Profit
-        <input id="paperTakeProfit" type="number" min="0" step="any" placeholder="Bắt buộc">
+        <input id="paperTakeProfit" type="number" min="0" step="any" placeholder="Tự động ±10 giá">
       </label>
     </div>
     <div class="paper-actions" style="margin-top:10px;">
@@ -421,7 +510,9 @@ HTML_PAGE = r"""<!doctype html>
       </table>
     </div>
   </section>
+  </div>
 
+  <div class="screen-panel" id="screen-analysis" data-screen="analysis">
   <div class="grid">
     <div class="card chart" style="position:relative;">
       <div class="toolbar">
@@ -431,6 +522,7 @@ HTML_PAGE = r"""<!doctype html>
           <label for="candleLimit" style="color: var(--muted); font-size:12px;">Số nến hiển thị:</label>
           <input id="candleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:90px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
           <button id="applyLimit" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid var(--border); background:rgba(124,231,172,0.18); color:var(--text); font-weight:600; cursor:pointer;">Áp dụng</button>
+          <button id="refreshSnapshotBtn" type="button" class="paper-button" style="padding:5px 10px;">Làm mới phân tích</button>
         </div>
       </div>
       <div id="chart"></div>
@@ -456,7 +548,7 @@ HTML_PAGE = r"""<!doctype html>
       <div id="sweepNote" class="alert" style="display:none; margin-top:4px;"></div>
     </div>
     <div class="card notes">
-      <div class="section-title">Ghi chú & phân kỳ</div>
+      <div class="section-title">Ghi chú &amp; phân kỳ</div>
       <div style="padding-right:0;">
         <ul id="annoList" style="list-style:none; padding-left:0;"></ul>
       </div>
@@ -475,8 +567,33 @@ HTML_PAGE = r"""<!doctype html>
         <ul id="planKeyList" style="list-style:none; padding-left:0;"></ul>
       </div>
     </div>
+  </div>
+  </div>
+
+  <div class="screen-panel" id="screen-pools" data-screen="pools">
+  <div class="grid">
+    <div class="card" id="poolDashboardCard">
+      <div class="toolbar" style="justify-content:space-between; margin-bottom:8px;">
+        <div class="section-title" style="margin:0;">Dashboard Pool thanh khoản &amp; dòng tiền</div>
+        <button id="refreshPoolsBtn" type="button" class="paper-button" style="padding:5px 10px;">Làm mới Pool</button>
+      </div>
+      <div class="toolbar" id="poolTfSwitch" style="margin-bottom:8px;"></div>
+      <div class="muted" id="poolState" style="margin-bottom:8px;"></div>
+      <div id="poolTableWrap" style="overflow-x:auto;">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Loại</th><th>Range</th><th>Bias</th><th>Khoảng cách</th><th>Độ lệch ATR</th><th>Chạm vùng</th><th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="poolBody"></tbody>
+        </table>
+      </div>
+      <div class="muted" id="poolError" style="color:#ff7e67; margin-top:6px;"></div>
+    </div>
+
     <div class="card poolchart">
-      <div class="section-title" style="margin-bottom:8px;">Biểu đồ 2</div>
+      <div class="section-title" style="margin-bottom:8px;">Biểu đồ Pool Thanh khoản &amp; Trendline</div>
       <div class="toolbar" style="margin-bottom:8px; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <div id="poolChartTfSwitch" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
@@ -489,22 +606,6 @@ HTML_PAGE = r"""<!doctype html>
       <div id="poolTrendLegend" class="muted" style="margin-top:8px; font-size:12px; display:flex; gap:10px; flex-wrap:wrap;"></div>
     </div>
   </div>
-
-  <div class="card" style="margin-top:16px;">
-    <div class="section-title" style="margin-bottom:8px;">Dashboard Pool thanh khoản & dòng tiền</div>
-    <div class="toolbar" id="poolTfSwitch" style="margin-bottom:8px;"></div>
-    <div class="muted" id="poolState" style="margin-bottom:8px;"></div>
-    <div style="overflow-x:auto;">
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Loại</th><th>Range</th><th>Bias</th><th>Khoảng cách</th><th>%ATR</th><th>Hit</th><th>Trạng thái</th>
-          </tr>
-        </thead>
-        <tbody id="poolBody"></tbody>
-      </table>
-    </div>
-    <div class="muted" id="poolError" style="color:#ff7e67; margin-top:6px;"></div>
   </div>
 
   <script>
@@ -1220,7 +1321,14 @@ HTML_PAGE = r"""<!doctype html>
             renderMarkers(snapshot.last_reversals, snapshot.breakouts);
           }
         }
-        if (snapshot && poolChart) {
+        if (fromInput.id === 'poolCandleLimit' || activeScreen === 'pools') {
+          const selectedTf = poolTf || activeTf || '9min';
+          if (!snapshot || !latestPools || !latestPools.length) {
+            loadSnapshot().then(() => loadPools(selectedTf));
+          } else {
+            loadPools(selectedTf);
+          }
+        } else if (snapshot && poolChart) {
           renderPoolChart(poolTf || activeTf || '9min', latestPools);
         }
       }
@@ -1242,7 +1350,12 @@ HTML_PAGE = r"""<!doctype html>
       syncCandleInputs(candleLimit);
     }
 
+    let activeScreen = 'trading';
+    let snapshotLoadedRevision = -1;
+    let poolsLoadedRevision = -1;
+
     async function loadSnapshot() {
+      const revision = paperSelectionRevision;
       try {
         const res = await fetch('/api/snapshot');
         if (!res.ok) {
@@ -1250,26 +1363,31 @@ HTML_PAGE = r"""<!doctype html>
           throw new Error(txt || `Lỗi tải dữ liệu (${res.status})`);
         }
         const snap = await res.json();
+        if (revision !== paperSelectionRevision) return;
         snapshot = snap;
-        if (!chart) initChart();
-        buildTfSwitch(snap.timeframes);
-        const currentTf = activeTf || Object.keys(snap.timeframes || {})[0];
-        const zones = snap.zones_by_tf?.[currentTf] || snap.zones;
-        const fibs = snap.fib_levels_by_tf?.[currentTf] || snap.fib_levels;
-        const strong = snap.strong_levels_by_tf?.[currentTf] || snap.strong_levels;
-        const ann = snap.annotations_by_tf?.[currentTf] || snap.annotations;
-        renderZones(zones);
-        renderFibs(fibs, snap.weekly_fib_levels);
-        renderStrongLevels(strong);
-        renderAnnotations(ann);
-        renderReactions(snap.reaction_flags);
+        snapshotLoadedRevision = revision;
+        if (activeScreen === 'analysis') {
+          if (!chart) initChart();
+          buildTfSwitch(snap.timeframes);
+          const currentTf = activeTf || Object.keys(snap.timeframes || {})[0];
+          const zones = snap.zones_by_tf?.[currentTf] || snap.zones;
+          const fibs = snap.fib_levels_by_tf?.[currentTf] || snap.fib_levels;
+          const strong = snap.strong_levels_by_tf?.[currentTf] || snap.strong_levels;
+          const ann = snap.annotations_by_tf?.[currentTf] || snap.annotations;
+          renderZones(zones);
+          renderFibs(fibs, snap.weekly_fib_levels);
+          renderStrongLevels(strong);
+          renderAnnotations(ann);
+          renderReactions(snap.reaction_flags);
+          const revs = snap.last_reversals_by_tf?.[currentTf] || snap.last_reversals || [];
+          renderMarkers(revs, snap.breakouts, currentTf);
+        }
         updateBadges(snap);
-        const revs = snap.last_reversals_by_tf?.[currentTf] || snap.last_reversals || [];
-        renderMarkers(revs, snap.breakouts, currentTf);
         const errBox = document.getElementById('errorBox');
         errBox.style.display = 'none';
         errBox.textContent = '';
       } catch (e) {
+        if (revision !== paperSelectionRevision) return;
         console.error('Không tải được snapshot', e);
         clearAnalysisView();
         const errBox = document.getElementById('errorBox');
@@ -1280,12 +1398,16 @@ HTML_PAGE = r"""<!doctype html>
 
     setupCandleLimitInput();
     setInterval(() => {
-      if (sharedSymbolReady) loadSnapshot();
+      if (sharedSymbolReady && activeScreen === 'analysis') {
+        loadSnapshot();
+      }
     }, 20000);
 
     function clearAnalysisView() {
       snapshot = null;
       latestPools = [];
+      snapshotLoadedRevision = -1;
+      poolsLoadedRevision = -1;
       if (candleSeries) {
         candleSeries.setData([]);
         candleSeries.setMarkers([]);
@@ -1307,56 +1429,100 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     async function loadPools(tf) {
+      const revision = paperSelectionRevision;
+      const cardEl = document.getElementById('poolDashboardCard');
+      const tableWrap = document.getElementById('poolTableWrap');
       const err = document.getElementById('poolError');
       const body = document.getElementById('poolBody');
       const stateEl = document.getElementById('poolState');
       if (err) { err.textContent = ''; }
       if (body) { body.innerHTML = ''; }
       try {
-        const res = await fetch(`/api/liquidity-pools?tf=${encodeURIComponent(tf||poolTf)}`);
+        const res = await fetch(`/api/liquidity-pools?tf=${encodeURIComponent(tf||poolTf||'9min')}`);
         if (!res.ok) throw new Error(await res.text());
         const data = await res.json();
+        if (revision !== paperSelectionRevision) return;
+        const availTfs = Array.isArray(data.available_timeframes) ? data.available_timeframes : [];
         poolTf = data.timeframe || tf || poolTf;
-        renderPoolTfSwitch(data.available_timeframes || []);
-        const pools = data.pools || [];
+        renderPoolTfSwitch(availTfs);
+        const pools = (data.pools || []).filter(
+          p => Number.isFinite(Number(p.lower)) && Number.isFinite(Number(p.upper)) && Number(p.upper) >= Number(p.lower)
+        );
         latestPools = pools;
         const state = data.state || {};
-        if (body) {
+        if (!availTfs.length && !pools.length) {
+          if (cardEl) cardEl.style.display = 'none';
+          renderPoolChart(poolTf, []);
+          return;
+        }
+        if (cardEl) cardEl.style.display = '';
+        if (tableWrap) {
+          tableWrap.style.display = pools.length ? '' : 'none';
+        }
+        if (body && pools.length) {
+          const kindMap = {
+            swing: 'Swing (Đỉnh/Đáy)',
+            pivot: 'Điểm xoay (Pivot)',
+            accumulation: 'Range tích luỹ',
+            distribution: 'Vùng phân phối',
+            sweep: 'Quét thanh khoản',
+            orderblock: 'Order Block',
+            impulse: 'Nến xung lực',
+            fib: 'Fibonacci',
+          };
+          const biasMap = {
+            buy: '<span style="color:#7ce7ac;font-weight:600;">Mua</span>',
+            sell: '<span style="color:#ff7e67;font-weight:600;">Bán</span>',
+            neutral: '<span class="muted">Trung lập</span>',
+          };
           pools.slice(0, 20).forEach(p => {
             const tr = document.createElement('tr');
-            const kindMap = {
-              swing: 'Swing',
-              accumulation: 'Tích luỹ',
-              distribution: 'Phân phối',
-              sweep: 'Quét',
-              orderblock: 'Order Block',
-              impulse: 'Xung lực',
-              fib: 'Fibonacci',
-            };
-            const kindLabel = kindMap[p.kind] || p.kind;
+            const kindLabel = p.label || kindMap[p.kind] || p.kind;
+            const distAtrTxt =
+              p.distance_atr !== null && p.distance_atr !== undefined && Number.isFinite(Number(p.distance_atr))
+                ? `${Number(p.distance_atr).toFixed(2)} ATR`
+                : '-';
             tr.innerHTML = `
-              <td>${p.kind} (${kindLabel})</td>
+              <td>${kindLabel}</td>
               <td>${Number(p.lower).toFixed(2)}–${Number(p.upper).toFixed(2)}</td>
-              <td>${p.bias}</td>
-              <td>${Number(p.distance_abs||0).toFixed(2)}</td>
-              <td>${p.distance_atr ? (p.distance_atr*100).toFixed(1)+'%' : '-'}</td>
-              <td>${p.hit_count||0}</td>
-              <td>${p.in_range ? '<span style="color:#7ce7ac;">Trong vùng</span>' : ''}</td>
+              <td>${biasMap[p.bias] || p.bias || '-'}</td>
+              <td>${Number(p.distance_abs || 0).toFixed(2)}</td>
+              <td>${distAtrTxt}</td>
+              <td>${p.hit_count ?? 0}</td>
+              <td>${p.in_range ? '<span style="color:#7ce7ac;font-weight:600;">Trong vùng</span>' : '<span class="muted">Chờ chạm</span>'}</td>
             `;
             body.appendChild(tr);
           });
         }
         if (stateEl) {
-          const atrTxt = state.atr_current ? `ATR: ${Number(state.atr_current).toFixed(2)}` : 'ATR: -';
-          const tickTxt = state.tick_vs_avg ? `Tick vs avg: ${state.tick_vs_avg.toFixed(2)}x` : 'Tick: -';
-          stateEl.textContent = `[${poolTf}] ${atrTxt} • ${tickTxt}`;
+          const parts = [];
+          if (poolTf) parts.push(`[${poolTf}]`);
+          if (Number.isFinite(Number(state.last_price)) && Number(state.last_price) > 0) {
+            parts.push(`Giá: ${Number(state.last_price).toFixed(2)}`);
+          }
+          if (Number.isFinite(Number(state.atr_current)) && Number(state.atr_current) > 0) {
+            parts.push(`ATR: ${Number(state.atr_current).toFixed(2)}`);
+          }
+          if (Number.isFinite(Number(state.tick_vs_avg)) && Number(state.tick_vs_avg) > 0) {
+            parts.push(`Dòng tiền (Tick vs TB): ${Number(state.tick_vs_avg).toFixed(2)}x`);
+          }
+          if (!pools.length) {
+            parts.push('Chưa có vùng thanh khoản đủ điều kiện ở khung này');
+          }
+          stateEl.textContent = parts.join(' • ');
+          stateEl.style.display = parts.length ? '' : 'none';
         }
-        renderPoolChart(poolTf, pools);
+        poolsLoadedRevision = revision;
+        if (activeScreen === 'pools') {
+          renderPoolChart(poolTf, pools);
+        }
       } catch (e) {
+        if (revision !== paperSelectionRevision) return;
         latestPools = [];
         clearPoolLines();
         clearPoolTrendlines();
         if (poolCandle) poolCandle.setData([]);
+        if (tableWrap) tableWrap.style.display = 'none';
         if (err) err.textContent = 'Không tải được pools: ' + (e?.message || e);
       }
     }
@@ -1371,9 +1537,12 @@ HTML_PAGE = r"""<!doctype html>
         const i = order.indexOf(tf);
         return i >= 0 ? i : order.length;
       };
-      const list = (tfs && tfs.length ? [...tfs] : ['45min','1h','4h','1d']).sort((a,b)=>tfIdx(a)-tfIdx(b));
+      const list = Array.isArray(tfs)
+        ? [...tfs].sort((a,b)=>tfIdx(a)-tfIdx(b))
+        : ['9min','20min','45min','1h','4h','1d'];
       targets.forEach(wrap => {
         wrap.innerHTML = '';
+        wrap.style.display = list.length ? 'flex' : 'none';
         list.forEach(tf => {
           const btn = document.createElement('button');
           btn.textContent = tf;
@@ -1391,10 +1560,6 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     renderPoolTfSwitch();
-    // Tự động refresh pool/liquidity chart định kỳ để tránh đứng hình
-    setInterval(() => {
-      if (sharedSymbolReady) loadPools(poolTf || activeTf || '9min');
-    }, 20000);
 
     function initPoolChart() {
       const el = document.getElementById('poolChart');
@@ -1489,7 +1654,9 @@ HTML_PAGE = r"""<!doctype html>
     let sharedSymbolReady = false;
     let paperSymbolsReady = false;
     let paperPreviewRequest = null;
-    let paperLoading = false;
+    let paperLoadPromise = null;
+    let paperLoadRevision = null;
+    let paperSelectionRevision = 0;
 
     async function paperRequest(url, options = {}) {
       const response = await fetch(url, options);
@@ -1506,13 +1673,69 @@ HTML_PAGE = r"""<!doctype html>
       return response.json();
     }
 
+    const MANUAL_SL_TP_OFFSET = 10;
+    let manualSlEdited = false;
+    let manualTpEdited = false;
+
+    function getCurrentManualReferencePrice() {
+      const side = document.getElementById('paperSide')?.value || 'buy';
+      if (paperStatus) {
+        const quotePrice = Number(side === 'buy' ? paperStatus.ask : paperStatus.bid);
+        if (Number.isFinite(quotePrice) && quotePrice > 0) return quotePrice;
+      }
+      const fallback = Number(snapshot?.last_price);
+      return Number.isFinite(fallback) && fallback > 0 ? fallback : null;
+    }
+
+    function updateHeaderFromRealtime() {
+      if (!snapshot) {
+        if (paperStatus) {
+          const bid = Number(paperStatus.bid);
+          const ask = Number(paperStatus.ask);
+          if (Number.isFinite(bid) && bid > 0) {
+            const txt = Number.isFinite(ask) && ask > 0
+              ? `${bid.toFixed(2)} / ${ask.toFixed(2)}`
+              : bid.toFixed(2);
+            document.getElementById('priceBadge').textContent = `Giá hiện tại: ${txt}`;
+          }
+        }
+        if (latestAutoStatus) {
+          const bias = latestAutoStatus.local_bias || latestAutoStatus.bias || '-';
+          const h1Bias = latestAutoStatus.advisory_h4_bias || latestAutoStatus.bias || '-';
+          document.getElementById('biasBadge').textContent = `Xu hướng ưu tiên: ${bias}`;
+          document.getElementById('trendBadge').textContent = `M9/H1: ${bias} / ${h1Bias}`;
+        }
+      }
+    }
+
+    function syncManualSlTp(force = false) {
+      if (!force && paperPreviewRequest) return;
+      const refPrice = getCurrentManualReferencePrice();
+      if (refPrice === null) return;
+      const side = document.getElementById('paperSide')?.value || 'buy';
+      const slInput = document.getElementById('paperStopLoss');
+      const tpInput = document.getElementById('paperTakeProfit');
+      if (!slInput || !tpInput) return;
+      const sl = side === 'buy' ? refPrice - MANUAL_SL_TP_OFFSET : refPrice + MANUAL_SL_TP_OFFSET;
+      const tp = side === 'buy' ? refPrice + MANUAL_SL_TP_OFFSET : refPrice - MANUAL_SL_TP_OFFSET;
+      if (force || !manualSlEdited || slInput.value.trim() === '') {
+        slInput.value = sl.toFixed(2);
+      }
+      if (force || !manualTpEdited || tpInput.value.trim() === '') {
+        tpInput.value = tp.toFixed(2);
+      }
+    }
+
     function paperPayload() {
+      syncManualSlTp(false);
+      const slVal = document.getElementById('paperStopLoss').value.trim();
+      const tpVal = document.getElementById('paperTakeProfit').value.trim();
       return {
         symbol: document.getElementById('paperSymbol').value,
         side: document.getElementById('paperSide').value,
         volume: document.getElementById('paperVolume').value,
-        stop_loss: document.getElementById('paperStopLoss').value,
-        take_profit: document.getElementById('paperTakeProfit').value,
+        stop_loss: slVal === '' ? null : slVal,
+        take_profit: tpVal === '' ? null : tpVal,
       };
     }
 
@@ -1619,7 +1842,13 @@ HTML_PAGE = r"""<!doctype html>
       });
     }
 
+    let autoEnableAction = 'enable';
+    let autoControlPending = false;
+    let autoControlRevision = 0;
+    let latestAutoStatus = null;
+
     function renderAutoStatus(status) {
+      latestAutoStatus = status;
       [
         ['mode', status.mode],
         ['symbol', status.symbol],
@@ -1632,10 +1861,44 @@ HTML_PAGE = r"""<!doctype html>
         ['history_attempt', status.history_attempt],
         ['history_progress', status.history_progress],
         ['history_error', status.history_error],
+        ['local_bias', status.local_bias],
+        ['advisory_h4_bias', status.advisory_h4_bias],
+        ['cycle_snapshot', status.cycle_snapshot],
+        ['latest_gate', status.latest_gate],
+        ['fills_per_hour', status.fills_per_hour],
+        ['cycles_per_hour', status.cycles_per_hour],
+        ['funnel_counts', status.funnel_counts],
+        ['diagnostics', status.diagnostics],
       ].forEach(([field, value]) => {
-        document.getElementById(`auto-${field}`).textContent =
-          value === null || value === undefined || value === '' ? '-' : String(value);
+        const el = document.getElementById(`auto-${field}`);
+        if (el) {
+          el.textContent =
+            value === null || value === undefined || value === ''
+              ? '-'
+              : (typeof value === 'object' ? JSON.stringify(value) : String(value));
+        }
       });
+      const cycle = status.cycle_snapshot || {};
+      [
+        ['cycle_fill_count', cycle.fill_count],
+        ['cycle_planned_loss_to_stop', cycle.planned_loss_to_stop],
+        ['cycle_actual_realized_pnl', cycle.actual_realized_pnl],
+        ['cycle_stop_loss', cycle.stop_loss],
+        ['cycle_take_profit', cycle.take_profit],
+      ].forEach(([field, value]) => {
+        const el = document.getElementById(`auto-${field}`);
+        if (el) {
+          el.textContent =
+            value === null || value === undefined || value === '' ? '-' : String(value);
+        }
+      });
+      const strategySelect = document.getElementById('autoStrategyMode');
+      if (strategySelect) {
+        if (status.strategy_mode) strategySelect.value = status.strategy_mode;
+        strategySelect.disabled = Boolean(
+          status.cycle_snapshot && status.cycle_snapshot.status === 'active'
+        );
+      }
       const historyLabels = {
         checking: 'Đang kiểm tra',
         backfilling: 'Đang backfill',
@@ -1646,17 +1909,37 @@ HTML_PAGE = r"""<!doctype html>
         historyLabels[status.history_state] || String(status.history_state || '-');
       document.getElementById('auto-history_attempt').textContent =
         `${status.history_attempt ?? 0}/4`;
-      document.getElementById('autoEnable').disabled = status.mode === 'blocked';
+      const enableButton = document.getElementById('autoEnable');
+      const enableButtonState = {
+        off: { label: 'Enable auto', action: 'enable', disabled: false },
+        running: { label: 'Auto đang chạy', action: 'enable', disabled: true },
+        paused: { label: 'Tiếp tục auto', action: 'resume', disabled: false },
+        blocked: { label: 'Auto bị chặn', action: 'enable', disabled: true },
+      }[status.mode];
+      if (!enableButtonState) {
+        throw new Error(`Trạng thái auto không hợp lệ: ${status.mode}`);
+      }
+      enableButton.textContent = enableButtonState.label;
+      enableButton.disabled = enableButtonState.disabled || autoControlPending;
+      autoEnableAction = enableButtonState.action;
       document.getElementById('autoPause').disabled =
-        status.mode === 'off' || status.mode === 'paused';
+        autoControlPending || status.mode === 'off' || status.mode === 'paused';
     }
 
     async function controlAuto(action) {
+      if (autoControlPending) return;
+
+      autoControlPending = true;
+      autoControlRevision += 1;
       const enableButton = document.getElementById('autoEnable');
       const pauseButton = document.getElementById('autoPause');
       const error = document.getElementById('autoError');
-      enableButton.disabled = true;
-      pauseButton.disabled = true;
+      if (latestAutoStatus) {
+        renderAutoStatus(latestAutoStatus);
+      } else {
+        enableButton.disabled = true;
+        pauseButton.disabled = true;
+      }
       error.textContent = '';
       try {
         const status = await paperRequest('/api/paper/auto/control', {
@@ -1665,17 +1948,44 @@ HTML_PAGE = r"""<!doctype html>
           body: JSON.stringify({ action }),
         });
         renderAutoStatus(status);
+        document.getElementById('autoStatusError').textContent = '';
       } catch (requestError) {
         error.textContent = `Không thể cập nhật auto: ${requestError.message}`;
+      } finally {
+        autoControlPending = false;
+        autoControlRevision += 1;
+        if (latestAutoStatus) renderAutoStatus(latestAutoStatus);
       }
     }
 
     async function loadPaper() {
-      if (paperLoading) return Boolean(paperStatus && paperSymbolsReady);
-      paperLoading = true;
+      const revision = paperSelectionRevision;
+      if (paperLoadPromise) {
+        const activeLoad = paperLoadPromise;
+        const activeRevision = paperLoadRevision;
+        const result = await activeLoad;
+        if (revision !== paperSelectionRevision) return false;
+        return activeRevision === paperSelectionRevision ? result : loadPaper();
+      }
+
+      paperLoadRevision = revision;
+      const load = refreshPaper(revision);
+      const trackedLoad = load.finally(() => {
+        if (paperLoadPromise === trackedLoad) {
+          paperLoadPromise = null;
+          paperLoadRevision = null;
+        }
+      });
+      paperLoadPromise = trackedLoad;
+      return trackedLoad;
+    }
+
+    async function refreshPaper(revision) {
       try {
         const status = await paperRequest('/api/paper/status');
+        if (revision !== paperSelectionRevision) return false;
         paperStatus = status;
+        syncManualSlTp(false);
         const connection = document.getElementById('paperConnection');
         connection.textContent = status.connected ? 'MT5: đã kết nối' : 'MT5: mất kết nối';
         const age = status.quote_age_seconds;
@@ -1690,15 +2000,18 @@ HTML_PAGE = r"""<!doctype html>
         const errors = [];
         try {
           const symbols = await paperRequest('/api/paper/symbols');
+          if (revision !== paperSelectionRevision) return false;
           renderPaperSymbols(symbols, status.selected_symbol);
           paperSymbolsReady = symbols.some(
             item => item.symbol === status.selected_symbol && item.supported
           );
         } catch (error) {
+          if (revision !== paperSelectionRevision) return false;
           paperSymbolsReady = false;
           errors.push(`Không tải được danh sách symbol: ${error.message}`);
         }
 
+        const autoStatusRevision = autoControlRevision;
         const [accountResult, positionsResult, historyResult, autoStatusResult] =
           await Promise.allSettled([
             paperRequest('/api/paper/account'),
@@ -1706,31 +2019,109 @@ HTML_PAGE = r"""<!doctype html>
             paperRequest('/api/paper/history'),
             paperRequest('/api/paper/auto/status'),
           ]);
+        if (revision !== paperSelectionRevision) return false;
         if (accountResult.status === 'fulfilled') renderPaperAccount(accountResult.value);
         if (positionsResult.status === 'fulfilled') renderPaperPositions(positionsResult.value);
         if (historyResult.status === 'fulfilled') renderPaperHistory(historyResult.value);
         if (autoStatusResult.status === 'fulfilled') {
-          renderAutoStatus(autoStatusResult.value);
-          document.getElementById('autoStatusError').textContent = '';
-        } else {
+          if (
+            autoStatusRevision === autoControlRevision &&
+            !autoControlPending
+          ) {
+            renderAutoStatus(autoStatusResult.value);
+            document.getElementById('autoStatusError').textContent = '';
+          }
+        } else if (
+          autoStatusRevision === autoControlRevision &&
+          !autoControlPending
+        ) {
           document.getElementById('autoStatusError').textContent =
             `Không tải được trạng thái auto: ${autoStatusResult.reason.message}`;
         }
+        updateHeaderFromRealtime();
         [accountResult, positionsResult, historyResult].forEach(result => {
           if (result.status === 'rejected') errors.push(result.reason.message);
         });
         document.getElementById('paperError').textContent = errors.join(' · ');
         return Boolean(paperStatus && paperSymbolsReady);
       } catch (error) {
+        if (revision !== paperSelectionRevision) return false;
         paperSymbolsReady = false;
         document.getElementById('paperError').textContent = `Lỗi paper trading: ${error.message}`;
         return false;
-      } finally {
-        paperLoading = false;
       }
     }
 
+    async function switchScreen(screen) {
+      activeScreen = screen;
+      document.querySelectorAll('#screenNav .screen-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.screen === screen);
+      });
+      document.querySelectorAll('.screen-panel').forEach(panel => {
+        panel.classList.toggle('active', panel.dataset.screen === screen);
+      });
+      if (!sharedSymbolReady) return;
+      if (screen === 'analysis') {
+        if (snapshotLoadedRevision !== paperSelectionRevision || !snapshot) {
+          await loadSnapshot();
+        } else {
+          if (!chart) initChart();
+          buildTfSwitch(snapshot.timeframes);
+        }
+        const chartEl = document.getElementById('chart');
+        if (chart && chartEl && chartEl.clientWidth > 0) {
+          chart.applyOptions({ width: chartEl.clientWidth });
+        }
+      } else if (screen === 'pools') {
+        if (snapshotLoadedRevision !== paperSelectionRevision || !snapshot) {
+          await loadSnapshot();
+        }
+        if (poolsLoadedRevision !== paperSelectionRevision) {
+          await loadPools(poolTf || activeTf || '9min');
+        } else {
+          renderPoolChart(poolTf || activeTf || '9min', latestPools);
+        }
+        const poolChartEl = document.getElementById('poolChart');
+        if (poolChart && poolChartEl && poolChartEl.clientWidth > 0) {
+          poolChart.applyOptions({ width: poolChartEl.clientWidth });
+        }
+      }
+    }
+
+    document.querySelectorAll('#screenNav .screen-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.screen) switchScreen(btn.dataset.screen);
+      });
+    });
+
+    const refreshSnapshotBtn = document.getElementById('refreshSnapshotBtn');
+    if (refreshSnapshotBtn) {
+      refreshSnapshotBtn.addEventListener('click', () => {
+        if (sharedSymbolReady) loadSnapshot();
+      });
+    }
+    const refreshPoolsBtn = document.getElementById('refreshPoolsBtn');
+    if (refreshPoolsBtn) {
+      refreshPoolsBtn.addEventListener('click', async () => {
+        if (!sharedSymbolReady) return;
+        const originalText = refreshPoolsBtn.textContent;
+        refreshPoolsBtn.disabled = true;
+        refreshPoolsBtn.textContent = 'Đang tải...';
+        try {
+          await loadSnapshot();
+          await loadPools(poolTf || activeTf || '9min');
+        } finally {
+          refreshPoolsBtn.disabled = false;
+          refreshPoolsBtn.textContent = originalText;
+        }
+      });
+    }
+
     document.getElementById('paperSymbol').addEventListener('change', async event => {
+      const revision = ++paperSelectionRevision;
+      sharedSymbolReady = false;
+      manualSlEdited = false;
+      manualTpEdited = false;
       clearPaperPreview();
       try {
         const result = await paperRequest('/api/paper/watch', {
@@ -1738,32 +2129,68 @@ HTML_PAGE = r"""<!doctype html>
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ symbol: event.target.value }),
         });
-        paperStatus.selected_symbol = result.selected_symbol;
+        if (revision !== paperSelectionRevision) return;
+        const confirmedRevision = ++paperSelectionRevision;
+        paperStatus = { ...(paperStatus || {}), selected_symbol: result.selected_symbol };
         event.target.value = result.selected_symbol;
         sharedSymbolReady = false;
         clearAnalysisView();
         const statusReady = await loadPaper();
-        if (!statusReady) return;
+        if (
+          !statusReady ||
+          confirmedRevision !== paperSelectionRevision ||
+          paperStatus?.selected_symbol !== result.selected_symbol
+        ) return;
         sharedSymbolReady = true;
-        await loadSnapshot();
-        await loadPools(poolTf || activeTf || '9min');
+        if (activeScreen === 'analysis') {
+          await loadSnapshot();
+        } else if (activeScreen === 'pools') {
+          await loadSnapshot();
+          await loadPools(poolTf || activeTf || '9min');
+        }
       } catch (error) {
+        if (revision !== paperSelectionRevision) return;
         document.getElementById('paperError').textContent = `Không chọn được symbol: ${error.message}`;
       }
     });
 
     document.getElementById('autoEnable').addEventListener(
       'click',
-      () => controlAuto('enable')
+      () => controlAuto(autoEnableAction)
     );
     document.getElementById('autoPause').addEventListener(
       'click',
       () => controlAuto('pause')
     );
+    document.getElementById('autoStrategyMode').addEventListener('change', async event => {
+      const mode = event.target.value;
+      try {
+        const status = await paperRequest('/api/paper/auto/strategy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ strategy_mode: mode }),
+        });
+        renderAutoStatus(status);
+        document.getElementById('autoError').textContent = '';
+      } catch (err) {
+        document.getElementById('autoError').textContent = `Không thể đổi chiến lược: ${err.message}`;
+      }
+    });
 
     ['paperSide', 'paperVolume', 'paperStopLoss', 'paperTakeProfit'].forEach(id => {
       document.getElementById(id).addEventListener('input', clearPaperPreview);
       document.getElementById(id).addEventListener('change', clearPaperPreview);
+    });
+    document.getElementById('paperSide').addEventListener('change', () => {
+      manualSlEdited = false;
+      manualTpEdited = false;
+      syncManualSlTp(true);
+    });
+    document.getElementById('paperStopLoss').addEventListener('input', event => {
+      manualSlEdited = event.target.value.trim() !== '';
+    });
+    document.getElementById('paperTakeProfit').addEventListener('input', event => {
+      manualTpEdited = event.target.value.trim() !== '';
     });
 
     document.getElementById('paperPreview').addEventListener('click', async () => {
@@ -1775,9 +2202,17 @@ HTML_PAGE = r"""<!doctype html>
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
+        if (preview.stop_loss) {
+          document.getElementById('paperStopLoss').value = preview.stop_loss;
+          payload.stop_loss = preview.stop_loss;
+        }
+        if (preview.take_profit) {
+          document.getElementById('paperTakeProfit').value = preview.take_profit;
+          payload.take_profit = preview.take_profit;
+        }
         paperPreviewRequest = payload;
         document.getElementById('paperPreviewResult').textContent =
-          `Giá vào ${preview.entry_price} · Margin ước tính ${preview.margin_required} USD`;
+          `Giá vào ${preview.entry_price} · SL ${preview.stop_loss} · TP ${preview.take_profit} · Margin ước tính ${preview.margin_required} USD`;
         document.getElementById('paperOpen').disabled = !paperStatus?.can_open;
         document.getElementById('paperError').textContent = '';
       } catch (error) {
@@ -1794,8 +2229,11 @@ HTML_PAGE = r"""<!doctype html>
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(paperPreviewRequest),
         });
+        manualSlEdited = false;
+        manualTpEdited = false;
         clearPaperPreview();
         await loadPaper();
+        syncManualSlTp(true);
       } catch (error) {
         document.getElementById('paperError').textContent = `Không mở được paper trade: ${error.message}`;
       }
@@ -1805,8 +2243,12 @@ HTML_PAGE = r"""<!doctype html>
       const statusReady = await loadPaper();
       if (!statusReady) return;
       sharedSymbolReady = true;
-      await loadSnapshot();
-      await loadPools(poolTf || activeTf || '9min');
+      if (activeScreen === 'analysis') {
+        await loadSnapshot();
+      } else if (activeScreen === 'pools') {
+        await loadSnapshot();
+        await loadPools(poolTf || activeTf || '9min');
+      }
     }
 
     initializeDashboard();

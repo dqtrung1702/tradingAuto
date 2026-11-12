@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 import sqlite3
-from typing import Iterator
+from typing import Iterator, Literal, Sequence
 
 from .paper_trading import (
+    ExitReason,
     PaperAccount,
     PaperPosition,
     PaperTrade,
     PaperTradingError,
+    Side,
 )
 
 
@@ -22,11 +24,31 @@ _POSITION_COLUMNS = (
 
 
 @dataclass(frozen=True)
+class PaperScalpCycle:
+    cycle_id: str
+    symbol: str
+    side: Side
+    stop_loss: Decimal
+    frozen_atr: Decimal
+    initial_equity: Decimal
+    risk_budget: Decimal
+    take_profit: Decimal
+    fill_count: int
+    opened_at_msc: int
+    status: Literal["active", "closed"]
+    closed_at_msc: int | None = None
+    close_reason: ExitReason | None = None
+    realized_pnl: Decimal | None = None
+
+
+@dataclass(frozen=True)
 class PaperAutoState:
     enabled: bool
     setup_json: str | None
     baseline_date: str | None
     baseline_equity: Decimal | None
+    strategy_mode: Literal["smc", "scalp_9m_3m"] = "smc"
+    timeframe_preset: str = "3m_9m_1h"
 
 
 class PaperStore:
@@ -38,8 +60,9 @@ class PaperStore:
         if self.db_path != Path(":memory:"):
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.db_path, timeout=5, isolation_level=None)
-        connection.row_factory = sqlite3.Row
         try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
             yield connection
         finally:
             connection.close()
@@ -114,7 +137,80 @@ class PaperStore:
                         enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
                         setup_json TEXT,
                         baseline_date TEXT,
-                        baseline_equity TEXT
+                        baseline_equity TEXT,
+                        strategy_mode TEXT NOT NULL DEFAULT 'smc'
+                            CHECK (strategy_mode IN ('smc', 'scalp_9m_3m'))
+                    )
+                    """
+                )
+                auto_state_columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(paper_auto_state)"
+                    ).fetchall()
+                }
+                if "strategy_mode" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN strategy_mode TEXT NOT NULL DEFAULT 'smc'"
+                    )
+                if "timeframe_preset" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN timeframe_preset TEXT NOT NULL DEFAULT '3m_9m_1h'"
+                    )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS paper_selected_symbol (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        symbol TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS paper_auto_cycles (
+                        cycle_id TEXT PRIMARY KEY,
+                        symbol TEXT NOT NULL,
+                        side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+                        stop_loss TEXT NOT NULL,
+                        frozen_atr TEXT NOT NULL,
+                        initial_equity TEXT NOT NULL,
+                        risk_budget TEXT NOT NULL,
+                        take_profit TEXT NOT NULL,
+                        fill_count INTEGER NOT NULL CHECK (fill_count > 0),
+                        opened_at_msc INTEGER NOT NULL CHECK (opened_at_msc >= 0),
+                        status TEXT NOT NULL CHECK (status IN ('active', 'closed')),
+                        closed_at_msc INTEGER,
+                        close_reason TEXT CHECK (
+                            close_reason IS NULL OR close_reason IN ('manual', 'stop_loss', 'take_profit')
+                        ),
+                        realized_pnl TEXT,
+                        CHECK (
+                            (status = 'active' AND closed_at_msc IS NULL
+                                AND close_reason IS NULL AND realized_pnl IS NULL)
+                            OR
+                            (status = 'closed' AND closed_at_msc IS NOT NULL
+                                AND close_reason IS NOT NULL AND realized_pnl IS NOT NULL)
+                        )
+                    )
+                    """
+                )
+                connection.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_paper_one_active_scalp_cycle "
+                    "ON paper_auto_cycles (status) WHERE status = 'active'"
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS paper_position_owners (
+                        position_id TEXT PRIMARY KEY,
+                        origin TEXT NOT NULL CHECK (origin IN ('manual', 'auto_smc', 'auto_scalp')),
+                        cycle_id TEXT REFERENCES paper_auto_cycles(cycle_id),
+                        fill_index INTEGER,
+                        CHECK (
+                            (origin = 'auto_scalp' AND cycle_id IS NOT NULL AND fill_index IS NOT NULL)
+                            OR
+                            (origin IN ('manual', 'auto_smc') AND cycle_id IS NULL AND fill_index IS NULL)
+                        ),
+                        UNIQUE (cycle_id, fill_index)
                     )
                     """
                 )
@@ -146,6 +242,89 @@ class PaperStore:
                 f"SELECT {_POSITION_COLUMNS} FROM open_positions ORDER BY opened_at_msc, position_id"
             ).fetchall()
         return [_position_from_row(row) for row in rows]
+
+    def get_active_scalp_cycle(self) -> PaperScalpCycle | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM paper_auto_cycles WHERE status = 'active'"
+            ).fetchone()
+        return None if row is None else _scalp_cycle_from_row(row)
+
+    def get_latest_scalp_cycle(self) -> PaperScalpCycle | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM paper_auto_cycles ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        return None if row is None else _scalp_cycle_from_row(row)
+
+    def get_auto_fills_opened_since(
+        self,
+        opened_at_msc: int,
+        *,
+        origin: Literal["auto_smc", "auto_scalp"],
+    ) -> int:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT COUNT(*) AS count
+                FROM (
+                    SELECT positions.position_id
+                    FROM open_positions AS positions
+                    JOIN paper_position_owners AS owners USING (position_id)
+                    WHERE positions.opened_at_msc >= ?
+                      AND owners.origin = ?
+                    UNION ALL
+                    SELECT trades.position_id
+                    FROM closed_trades AS trades
+                    JOIN paper_position_owners AS owners USING (position_id)
+                    WHERE trades.opened_at_msc >= ?
+                      AND owners.origin = ?
+                )
+                """,
+                (opened_at_msc, origin, opened_at_msc, origin),
+            ).fetchone()
+        return int(row["count"])
+
+    def get_scalp_cycles_opened_since(self, opened_at_msc: int) -> int:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS count FROM paper_auto_cycles WHERE opened_at_msc >= ?",
+                (opened_at_msc,),
+            ).fetchone()
+        return int(row["count"])
+
+    def get_scalp_cycle_positions(self, cycle_id: str) -> list[PaperPosition]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT {_POSITION_COLUMNS}
+                FROM paper_position_owners AS owners
+                JOIN open_positions AS positions USING (position_id)
+                WHERE owners.cycle_id = ? AND owners.origin = 'auto_scalp'
+                ORDER BY owners.fill_index
+                """,
+                (cycle_id,),
+            ).fetchall()
+        return [_position_from_row(row) for row in rows]
+
+    def get_position_origin(
+        self, position_id: str
+    ) -> Literal["manual", "auto_smc", "auto_scalp", "legacy"]:
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT origin FROM paper_position_owners WHERE position_id = ?
+                UNION ALL
+                SELECT 'legacy' AS origin FROM open_positions WHERE position_id = ?
+                UNION ALL
+                SELECT 'legacy' AS origin FROM closed_trades WHERE position_id = ?
+                LIMIT 1
+                """,
+                (position_id, position_id, position_id),
+            ).fetchone()
+        if row is None:
+            raise PaperTradingError("Position was not found.")
+        return row["origin"]
 
     def get_history(self, limit: int = 100) -> list[PaperTrade]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
@@ -199,24 +378,43 @@ class PaperStore:
     def get_auto_state(self) -> PaperAutoState:
         with self._connection() as connection:
             row = connection.execute(
-                """
-                SELECT enabled, setup_json, baseline_date, baseline_equity
-                FROM paper_auto_state WHERE id = 1
-                """
+                "SELECT * FROM paper_auto_state WHERE id = 1"
             ).fetchone()
         if row is None:
             return PaperAutoState(False, None, None, None)
         equity = row["baseline_equity"]
+        cols = row.keys()
         return PaperAutoState(
             enabled=bool(row["enabled"]),
             setup_json=row["setup_json"],
             baseline_date=row["baseline_date"],
             baseline_equity=None if equity is None else Decimal(equity),
+            strategy_mode=row["strategy_mode"] if "strategy_mode" in cols else "smc",
+            timeframe_preset=row["timeframe_preset"] if "timeframe_preset" in cols and row["timeframe_preset"] else "3m_9m_1h",
         )
+
+    def get_selected_symbol(self) -> str | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT symbol FROM paper_selected_symbol WHERE id = 1"
+            ).fetchone()
+        return None if row is None else str(row["symbol"])
+
+    def save_selected_symbol(self, symbol: str) -> None:
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO paper_selected_symbol (id, symbol) VALUES (1, ?)
+                ON CONFLICT(id) DO UPDATE SET symbol = excluded.symbol
+                """,
+                (symbol,),
+            )
 
     def save_auto_state(self, state: PaperAutoState) -> None:
         if not isinstance(state.enabled, bool):
             raise PaperTradingError("Auto trading enabled state must be a boolean.")
+        if state.strategy_mode not in ("smc", "scalp_9m_3m"):
+            raise PaperTradingError("Unsupported auto strategy mode.")
         if state.baseline_equity is not None and (
             not isinstance(state.baseline_equity, Decimal)
             or not state.baseline_equity.is_finite()
@@ -234,59 +432,373 @@ class PaperStore:
             connection.execute(
                 """
                 INSERT INTO paper_auto_state (
-                    id, enabled, setup_json, baseline_date, baseline_equity
-                ) VALUES (1, ?, ?, ?, ?)
+                    id, enabled, setup_json, baseline_date, baseline_equity,
+                    strategy_mode, timeframe_preset
+                ) VALUES (1, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     enabled = excluded.enabled,
                     setup_json = excluded.setup_json,
                     baseline_date = excluded.baseline_date,
-                    baseline_equity = excluded.baseline_equity
+                    baseline_equity = excluded.baseline_equity,
+                    strategy_mode = excluded.strategy_mode,
+                    timeframe_preset = excluded.timeframe_preset
                 """,
                 (
                     int(state.enabled),
                     state.setup_json,
                     state.baseline_date,
                     None if state.baseline_equity is None else str(state.baseline_equity),
+                    state.strategy_mode,
+                    getattr(state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h",
                 ),
             )
 
-    def open_position(self, position: PaperPosition, cursor: str | None = None) -> None:
+    def open_position(
+        self,
+        position: PaperPosition,
+        cursor: str | None = None,
+        origin: Literal["manual", "auto_smc", "auto_scalp"] = "manual",
+    ) -> None:
         if not position.position_id or not position.symbol:
             raise PaperTradingError("Position must include an ID and symbol.")
+        if origin not in ("manual", "auto_smc", "auto_scalp"):
+            raise PaperTradingError(f"Unsupported position origin: {origin!r}.")
+        if origin == "auto_scalp":
+            raise PaperTradingError("Scalp positions must be opened through a scalp cycle.")
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                if connection.execute(
-                    "SELECT 1 FROM paper_account WHERE id = 1"
-                ).fetchone() is None:
-                    raise PaperTradingError("Paper trading account has not been initialized.")
-                if connection.execute(
-                    "SELECT 1 FROM open_positions LIMIT 1"
-                ).fetchone() is not None:
-                    raise PaperTradingError("Only one open paper position is allowed.")
-                existing = connection.execute(
+                _require_initialized_account(connection)
+                _ensure_position_id_available(connection, position.position_id)
+                open_rows = connection.execute(
                     """
-                    SELECT 1 FROM open_positions WHERE position_id = ?
-                    UNION ALL
-                    SELECT 1 FROM closed_trades WHERE position_id = ?
-                    LIMIT 1
-                    """,
-                    (position.position_id, position.position_id),
-                ).fetchone()
-                if existing is not None:
-                    raise PaperTradingError("Position ID has already been used.")
+                    SELECT owners.origin
+                    FROM open_positions AS positions
+                    LEFT JOIN paper_position_owners AS owners USING (position_id)
+                    """
+                ).fetchall()
+                if origin == "auto_smc":
+                    if open_rows or _has_active_scalp_cycle(connection):
+                        raise PaperTradingError(
+                            "Auto SMC positions require an otherwise empty account."
+                        )
+                else:
+                    if any(
+                        row["origin"] not in ("manual", "auto_scalp")
+                        for row in open_rows
+                    ):
+                        raise PaperTradingError(
+                            "Manual positions cannot coexist with auto-managed or legacy positions."
+                        )
+                    if any(row["origin"] == "manual" for row in open_rows):
+                        raise PaperTradingError("Only one independent manual position is allowed.")
+                _insert_open_position(connection, position)
                 connection.execute(
-                    f"INSERT INTO open_positions ({_POSITION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    _position_values(position),
+                    "INSERT INTO paper_position_owners (position_id, origin) VALUES (?, ?)",
+                    (position.position_id, origin),
                 )
-                if cursor is not None:
+                _save_cursor(connection, position.symbol, cursor)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def open_scalp_cycle(
+        self, cycle: PaperScalpCycle, position: PaperPosition, cursor: str
+    ) -> None:
+        _validate_new_scalp_cycle(cycle)
+        _validate_cycle_position(cycle, position, initial=True)
+        _validate_cursor(position.symbol, cursor)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                _require_initialized_account(connection)
+                if connection.execute(
+                    "SELECT 1 FROM paper_auto_cycles WHERE cycle_id = ?",
+                    (cycle.cycle_id,),
+                ).fetchone() is not None:
+                    raise PaperTradingError("Scalp cycle ID has already been used.")
+                if _has_active_scalp_cycle(connection):
+                    raise PaperTradingError("An auto-managed cycle is already active.")
+                _ensure_scalp_can_coexist(connection)
+                _ensure_position_id_available(connection, position.position_id)
+                _insert_scalp_cycle(connection, cycle)
+                _insert_open_position(connection, position)
+                connection.execute(
+                    """
+                    INSERT INTO paper_position_owners (
+                        position_id, origin, cycle_id, fill_index
+                    ) VALUES (?, 'auto_scalp', ?, 1)
+                    """,
+                    (position.position_id, cycle.cycle_id),
+                )
+                _save_cursor(connection, position.symbol, cursor)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def add_scalp_cycle_position(
+        self,
+        cycle_id: str,
+        position: PaperPosition,
+        cursor: str,
+        take_profit: Decimal | None = None,
+    ) -> None:
+        _validate_cursor(position.symbol, cursor)
+        if not position.position_id or not position.symbol:
+            raise PaperTradingError("Position must include an ID and symbol.")
+        if take_profit is not None:
+            _require_positive_decimal(take_profit, "Take Profit")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                cycle_row = connection.execute(
+                    "SELECT * FROM paper_auto_cycles WHERE cycle_id = ? AND status = 'active'",
+                    (cycle_id,),
+                ).fetchone()
+                if cycle_row is None:
+                    raise PaperTradingError("Active scalp cycle was not found.")
+                cycle = _scalp_cycle_from_row(cycle_row)
+                updated_cycle = (
+                    replace(cycle, take_profit=take_profit)
+                    if take_profit is not None
+                    else cycle
+                )
+                _validate_cycle_position(updated_cycle, position, initial=False)
+                other_cycle_active = _has_active_scalp_cycle(
+                    connection, except_cycle_id=cycle_id
+                )
+                if other_cycle_active or not _scalp_can_coexist_for_cycle(
+                    connection, cycle_id
+                ):
+                    raise PaperTradingError(
+                        "Scalp positions may coexist only with manual positions and their own cycle."
+                    )
+                if take_profit is not None:
+                    existing_positions = connection.execute(
+                        """
+                        SELECT positions.side, positions.entry_price, positions.volume
+                        FROM paper_position_owners AS owners
+                        JOIN open_positions AS positions USING (position_id)
+                        WHERE owners.cycle_id = ? AND owners.origin = 'auto_scalp'
+                        """,
+                        (cycle_id,),
+                    ).fetchall()
+                    all_positions = [
+                        *existing_positions,
+                        {
+                            "side": position.side,
+                            "entry_price": str(position.entry_price),
+                            "volume": str(position.volume),
+                        },
+                    ]
+                    if any(
+                        (item["side"] == "buy" and cycle.stop_loss >= Decimal(item["entry_price"]))
+                        or (item["side"] == "sell" and cycle.stop_loss <= Decimal(item["entry_price"]))
+                        for item in all_positions
+                    ) or not _protection_contains_entry(
+                        cycle.side,
+                        _weighted_entry(all_positions),
+                        cycle.stop_loss,
+                        take_profit,
+                    ):
+                        raise PaperTradingError(
+                            "Cycle protection must protect the shared stop and weighted entry."
+                        )
+                _ensure_position_id_available(connection, position.position_id)
+                fill_index = cycle.fill_count + 1
+                _insert_open_position(connection, position)
+                connection.execute(
+                    """
+                    INSERT INTO paper_position_owners (
+                        position_id, origin, cycle_id, fill_index
+                    ) VALUES (?, 'auto_scalp', ?, ?)
+                    """,
+                    (position.position_id, cycle_id, fill_index),
+                )
+                if take_profit is None:
+                    connection.execute(
+                        "UPDATE paper_auto_cycles SET fill_count = ? WHERE cycle_id = ? AND status = 'active'",
+                        (fill_index, cycle_id),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE paper_auto_cycles SET fill_count = ?, take_profit = ? WHERE cycle_id = ? AND status = 'active'",
+                        (fill_index, str(take_profit), cycle_id),
+                    )
                     connection.execute(
                         """
-                        INSERT INTO tick_cursors (symbol, cursor) VALUES (?, ?)
-                        ON CONFLICT(symbol) DO UPDATE SET cursor = excluded.cursor
+                        UPDATE open_positions SET stop_loss = ?, take_profit = ?
+                        WHERE position_id IN (
+                            SELECT position_id FROM paper_position_owners
+                            WHERE cycle_id = ? AND origin = 'auto_scalp'
+                        )
                         """,
-                        (position.symbol, cursor),
+                        (str(cycle.stop_loss), str(take_profit), cycle_id),
                     )
+                _save_cursor(connection, position.symbol, cursor)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def update_scalp_cycle_protection(
+        self, cycle_id: str, stop_loss: Decimal, take_profit: Decimal
+    ) -> None:
+        _require_positive_decimal(stop_loss, "Stop Loss")
+        _require_positive_decimal(take_profit, "Take Profit")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT side, fill_count FROM paper_auto_cycles WHERE cycle_id = ? AND status = 'active'",
+                    (cycle_id,),
+                ).fetchone()
+                if row is None:
+                    raise PaperTradingError("Active scalp cycle was not found.")
+                if not _protection_matches_side(row["side"], stop_loss, take_profit):
+                    raise PaperTradingError(
+                        "Stop Loss and Take Profit must be on the protective sides for the cycle direction."
+                    )
+                positions = connection.execute(
+                    """
+                    SELECT positions.side, positions.entry_price, positions.volume
+                    FROM paper_position_owners AS owners
+                    JOIN open_positions AS positions USING (position_id)
+                    WHERE owners.cycle_id = ? AND owners.origin = 'auto_scalp'
+                    """,
+                    (cycle_id,),
+                ).fetchall()
+                if len(positions) != row["fill_count"] or not positions:
+                    raise PaperTradingError("Scalp cycle membership is incomplete.")
+                if any(
+                    (position["side"] == "buy" and stop_loss >= Decimal(position["entry_price"]))
+                    or (position["side"] == "sell" and stop_loss <= Decimal(position["entry_price"]))
+                    for position in positions
+                ) or not _protection_contains_entry(
+                    row["side"],
+                    _weighted_entry(positions),
+                    stop_loss,
+                    take_profit,
+                ):
+                    raise PaperTradingError(
+                        "Cycle protection must protect the shared stop and weighted entry."
+                    )
+                connection.execute(
+                    "UPDATE paper_auto_cycles SET stop_loss = ?, take_profit = ? WHERE cycle_id = ?",
+                    (str(stop_loss), str(take_profit), cycle_id),
+                )
+                connection.execute(
+                    """
+                    UPDATE open_positions SET stop_loss = ?, take_profit = ?
+                    WHERE position_id IN (
+                        SELECT position_id FROM paper_position_owners
+                        WHERE cycle_id = ? AND origin = 'auto_scalp'
+                    )
+                    """,
+                    (str(stop_loss), str(take_profit), cycle_id),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def close_scalp_cycle(
+        self, cycle_id: str, trades: list[PaperTrade], closed_at_msc: int
+    ) -> None:
+        if (
+            isinstance(closed_at_msc, bool)
+            or not isinstance(closed_at_msc, int)
+            or closed_at_msc < 0
+        ):
+            raise PaperTradingError("Cycle close timestamp must be a non-negative integer.")
+        if not isinstance(trades, list) or not trades:
+            raise PaperTradingError("Cycle close requires every open scalp trade.")
+        if any(
+            not isinstance(trade, PaperTrade)
+            or not isinstance(trade.position, PaperPosition)
+            for trade in trades
+        ):
+            raise PaperTradingError("Cycle close requires valid paper trades.")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                cycle_row = connection.execute(
+                    "SELECT * FROM paper_auto_cycles WHERE cycle_id = ? AND status = 'active'",
+                    (cycle_id,),
+                ).fetchone()
+                if cycle_row is None:
+                    raise PaperTradingError("Active scalp cycle was not found.")
+                cycle = _scalp_cycle_from_row(cycle_row)
+                position_rows = connection.execute(
+                    f"""
+                    SELECT {_POSITION_COLUMNS}
+                    FROM paper_position_owners AS owners
+                    JOIN open_positions AS positions USING (position_id)
+                    WHERE owners.cycle_id = ? AND owners.origin = 'auto_scalp'
+                    ORDER BY owners.fill_index
+                    """,
+                    (cycle_id,),
+                ).fetchall()
+                stored_positions = [_position_from_row(row) for row in position_rows]
+                by_id = {trade.position.position_id: trade for trade in trades}
+                expected_ids = {position.position_id for position in stored_positions}
+                if (
+                    len(stored_positions) != cycle.fill_count
+                    or len(by_id) != len(trades)
+                    or set(by_id) != expected_ids
+                ):
+                    raise PaperTradingError(
+                        "Cycle close trades must match every open scalp position exactly once."
+                    )
+                reasons: set[str] = set()
+                pnl = Decimal("0")
+                for position in stored_positions:
+                    trade = by_id[position.position_id]
+                    _validate_cycle_trade(trade, position, closed_at_msc)
+                    reasons.add(trade.reason)
+                    pnl += trade.realized_pnl
+                if len(reasons) != 1:
+                    raise PaperTradingError("All cycle trades must share one close reason.")
+                account = connection.execute(
+                    "SELECT balance FROM paper_account WHERE id = 1"
+                ).fetchone()
+                if account is None:
+                    raise PaperTradingError("Paper trading account has not been initialized.")
+                new_balance = Decimal(account["balance"]) + pnl
+                connection.execute(
+                    "UPDATE paper_account SET balance = ? WHERE id = 1",
+                    (str(new_balance),),
+                )
+                for position in stored_positions:
+                    trade = by_id[position.position_id]
+                    connection.execute(
+                        "DELETE FROM open_positions WHERE position_id = ?",
+                        (position.position_id,),
+                    )
+                    connection.execute(
+                        f"""
+                        INSERT INTO closed_trades (
+                            {_POSITION_COLUMNS}, exit_price, closed_at_msc, reason, realized_pnl
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        _position_values(trade.position)
+                        + (
+                            str(trade.exit_price),
+                            trade.closed_at_msc,
+                            trade.reason,
+                            str(trade.realized_pnl),
+                        ),
+                    )
+                connection.execute(
+                    """
+                    UPDATE paper_auto_cycles
+                    SET status = 'closed', closed_at_msc = ?, close_reason = ?, realized_pnl = ?
+                    WHERE cycle_id = ? AND status = 'active'
+                    """,
+                    (closed_at_msc, next(iter(reasons)), str(pnl), cycle_id),
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -319,6 +831,14 @@ class PaperStore:
                 stored_position = _position_from_row(row)
                 if stored_position != trade.position:
                     raise PaperTradingError("Closed trade does not match the stored position.")
+                owner = connection.execute(
+                    "SELECT origin FROM paper_position_owners WHERE position_id = ?",
+                    (position_id,),
+                ).fetchone()
+                if owner is not None and owner["origin"] == "auto_scalp":
+                    raise PaperTradingError(
+                        "Scalp cycle positions must be closed together."
+                    )
 
                 account = connection.execute(
                     "SELECT balance FROM paper_account WHERE id = 1"
@@ -373,6 +893,286 @@ class PaperStore:
                 (symbol, cursor),
             )
 
+
+def _scalp_cycle_from_row(row: sqlite3.Row) -> PaperScalpCycle:
+    pnl = row["realized_pnl"]
+    return PaperScalpCycle(
+        cycle_id=str(row["cycle_id"]),
+        symbol=str(row["symbol"]),
+        side=row["side"],
+        stop_loss=Decimal(row["stop_loss"]),
+        frozen_atr=Decimal(row["frozen_atr"]),
+        initial_equity=Decimal(row["initial_equity"]),
+        risk_budget=Decimal(row["risk_budget"]),
+        take_profit=Decimal(row["take_profit"]),
+        fill_count=int(row["fill_count"]),
+        opened_at_msc=int(row["opened_at_msc"]),
+        status=row["status"],
+        closed_at_msc=None if row["closed_at_msc"] is None else int(row["closed_at_msc"]),
+        close_reason=row["close_reason"],
+        realized_pnl=None if pnl is None else Decimal(pnl),
+    )
+
+
+def _validate_new_scalp_cycle(cycle: PaperScalpCycle) -> None:
+    if not isinstance(cycle.cycle_id, str) or not cycle.cycle_id.strip():
+        raise PaperTradingError("Scalp cycle must include an ID.")
+    if not isinstance(cycle.symbol, str) or not cycle.symbol.strip():
+        raise PaperTradingError("Scalp cycle must include a symbol.")
+    if cycle.side not in ("buy", "sell"):
+        raise PaperTradingError(f"Unsupported scalp cycle side: {cycle.side!r}.")
+    for value, label in (
+        (cycle.stop_loss, "Cycle Stop Loss"),
+        (cycle.frozen_atr, "Frozen ATR"),
+        (cycle.initial_equity, "Initial equity"),
+        (cycle.risk_budget, "Cycle risk budget"),
+        (cycle.take_profit, "Cycle Take Profit"),
+    ):
+        _require_positive_decimal(value, label)
+    if cycle.risk_budget > cycle.initial_equity * Decimal("0.02"):
+        raise PaperTradingError("Scalp cycle risk budget must not exceed 2% of initial equity.")
+    if (
+        isinstance(cycle.fill_count, bool)
+        or not isinstance(cycle.fill_count, int)
+        or cycle.fill_count != 1
+    ):
+        raise PaperTradingError("A new scalp cycle must have exactly one initial fill.")
+    if (
+        isinstance(cycle.opened_at_msc, bool)
+        or not isinstance(cycle.opened_at_msc, int)
+        or cycle.opened_at_msc < 0
+    ):
+        raise PaperTradingError("Cycle open timestamp must be a non-negative integer.")
+    if cycle.status != "active":
+        raise PaperTradingError("A new scalp cycle must be active.")
+    if (
+        cycle.closed_at_msc is not None
+        or cycle.close_reason is not None
+        or cycle.realized_pnl is not None
+    ):
+        raise PaperTradingError("An active scalp cycle cannot have close metadata.")
+    if not _protection_matches_side(cycle.side, cycle.stop_loss, cycle.take_profit):
+        raise PaperTradingError("Scalp cycle protection is invalid for its direction.")
+
+
+def _validate_cycle_position(
+    cycle: PaperScalpCycle, position: PaperPosition, *, initial: bool
+) -> None:
+    if not position.position_id or not position.symbol:
+        raise PaperTradingError("Position must include an ID and symbol.")
+    if position.symbol != cycle.symbol or position.side != cycle.side:
+        raise PaperTradingError("Scalp position symbol and side must match its cycle.")
+    if position.stop_loss != cycle.stop_loss or position.take_profit != cycle.take_profit:
+        raise PaperTradingError("Scalp position protection must match its cycle.")
+    if isinstance(position.opened_at_msc, bool) or not isinstance(position.opened_at_msc, int):
+        raise PaperTradingError("Position open timestamp must be an integer.")
+    if position.opened_at_msc < cycle.opened_at_msc:
+        raise PaperTradingError("Scalp position cannot predate its cycle.")
+    if initial and position.opened_at_msc != cycle.opened_at_msc:
+        raise PaperTradingError("Initial scalp fill timestamp must match its cycle.")
+    if position.side not in ("buy", "sell"):
+        raise PaperTradingError(f"Unsupported position side: {position.side!r}.")
+    for value, label in (
+        (position.volume, "Position volume"),
+        (position.entry_price, "Position entry price"),
+        (position.stop_loss, "Position Stop Loss"),
+        (position.take_profit, "Position Take Profit"),
+        (position.margin_used, "Position margin"),
+    ):
+        _require_positive_decimal(value, label)
+    if not _protection_contains_entry(
+        position.side, position.entry_price, position.stop_loss, position.take_profit
+    ):
+        raise PaperTradingError("Scalp position protection is invalid for its direction.")
+
+
+def _protection_matches_side(side: str, stop_loss: Decimal, take_profit: Decimal) -> bool:
+    if side == "buy":
+        return stop_loss < take_profit
+    if side == "sell":
+        return take_profit < stop_loss
+    return False
+
+
+def _protection_contains_entry(
+    side: str, entry_price: Decimal, stop_loss: Decimal, take_profit: Decimal
+) -> bool:
+    if side == "buy":
+        return stop_loss < entry_price < take_profit
+    if side == "sell":
+        return take_profit < entry_price < stop_loss
+    return False
+
+
+def _weighted_entry(positions: Sequence[sqlite3.Row | dict[str, str]]) -> Decimal:
+    total_volume = sum((Decimal(position["volume"]) for position in positions), Decimal("0"))
+    if total_volume <= 0:
+        raise PaperTradingError("Scalp cycle has no valid open volume.")
+    return sum(
+        (
+            Decimal(position["entry_price"]) * Decimal(position["volume"])
+            for position in positions
+        ),
+        Decimal("0"),
+    ) / total_volume
+
+
+def _validate_cycle_trade(
+    trade: PaperTrade, position: PaperPosition, closed_at_msc: int
+) -> None:
+    if not isinstance(trade, PaperTrade) or trade.position != position:
+        raise PaperTradingError("Cycle close trade does not match its stored position.")
+    if (
+        isinstance(trade.closed_at_msc, bool)
+        or not isinstance(trade.closed_at_msc, int)
+        or trade.closed_at_msc != closed_at_msc
+    ):
+        raise PaperTradingError("Cycle close timestamp does not match every trade.")
+    if closed_at_msc < position.opened_at_msc:
+        raise PaperTradingError("Cycle close cannot predate an open fill.")
+    if trade.reason not in ("manual", "stop_loss", "take_profit"):
+        raise PaperTradingError(f"Unsupported trade close reason: {trade.reason!r}.")
+    _require_positive_decimal(trade.exit_price, "Trade exit price")
+    if not isinstance(trade.realized_pnl, Decimal) or not trade.realized_pnl.is_finite():
+        raise PaperTradingError("Realized P&L must be a finite decimal value.")
+
+
+def _require_initialized_account(connection: sqlite3.Connection) -> None:
+    if connection.execute("SELECT 1 FROM paper_account WHERE id = 1").fetchone() is None:
+        raise PaperTradingError("Paper trading account has not been initialized.")
+
+
+def _ensure_position_id_available(connection: sqlite3.Connection, position_id: str) -> None:
+    existing = connection.execute(
+        """
+        SELECT 1 FROM open_positions WHERE position_id = ?
+        UNION ALL
+        SELECT 1 FROM closed_trades WHERE position_id = ?
+        LIMIT 1
+        """,
+        (position_id, position_id),
+    ).fetchone()
+    if existing is not None:
+        raise PaperTradingError("Position ID has already been used.")
+
+
+def _insert_open_position(connection: sqlite3.Connection, position: PaperPosition) -> None:
+    connection.execute(
+        f"INSERT INTO open_positions ({_POSITION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        _position_values(position),
+    )
+
+
+def _save_cursor(
+    connection: sqlite3.Connection, symbol: str, cursor: str | None
+) -> None:
+    if cursor is None:
+        return
+    connection.execute(
+        """
+        INSERT INTO tick_cursors (symbol, cursor) VALUES (?, ?)
+        ON CONFLICT(symbol) DO UPDATE SET cursor = excluded.cursor
+        """,
+        (symbol, cursor),
+    )
+
+
+def _validate_cursor(symbol: str, cursor: str) -> None:
+    if (
+        not isinstance(symbol, str)
+        or not symbol.strip()
+        or not isinstance(cursor, str)
+        or not cursor.strip()
+    ):
+        raise PaperTradingError("Scalp fill requires a symbol and tick cursor.")
+
+
+def _has_active_scalp_cycle(
+    connection: sqlite3.Connection, except_cycle_id: str | None = None
+) -> bool:
+    if except_cycle_id is None:
+        row = connection.execute(
+            "SELECT 1 FROM paper_auto_cycles WHERE status = 'active' LIMIT 1"
+        ).fetchone()
+    else:
+        row = connection.execute(
+            "SELECT 1 FROM paper_auto_cycles WHERE status = 'active' AND cycle_id != ? LIMIT 1",
+            (except_cycle_id,),
+        ).fetchone()
+    return row is not None
+
+
+def _ensure_scalp_can_coexist(connection: sqlite3.Connection) -> None:
+    rows = connection.execute(
+        """
+        SELECT owners.origin
+        FROM open_positions AS positions
+        LEFT JOIN paper_position_owners AS owners USING (position_id)
+        """
+    ).fetchall()
+    if any(row["origin"] != "manual" for row in rows):
+        raise PaperTradingError(
+            "A scalp cycle may coexist only with explicitly tagged manual positions."
+        )
+    if len(rows) > 1:
+        raise PaperTradingError("Only one independent manual position is allowed.")
+
+
+def _scalp_can_coexist_for_cycle(
+    connection: sqlite3.Connection, cycle_id: str
+) -> bool:
+    rows = connection.execute(
+        """
+        SELECT owners.origin, owners.cycle_id
+        FROM open_positions AS positions
+        LEFT JOIN paper_position_owners AS owners USING (position_id)
+        """
+    ).fetchall()
+    manual_count = 0
+    for row in rows:
+        if row["origin"] == "manual":
+            manual_count += 1
+        elif row["origin"] != "auto_scalp" or row["cycle_id"] != cycle_id:
+            return False
+    if manual_count > 1:
+        return False
+    member_count = connection.execute(
+        """
+        SELECT COUNT(*) AS count
+        FROM paper_position_owners AS owners
+        JOIN open_positions AS positions USING (position_id)
+        WHERE owners.cycle_id = ? AND owners.origin = 'auto_scalp'
+        """,
+        (cycle_id,),
+    ).fetchone()["count"]
+    cycle_row = connection.execute(
+        "SELECT fill_count FROM paper_auto_cycles WHERE cycle_id = ? AND status = 'active'",
+        (cycle_id,),
+    ).fetchone()
+    return cycle_row is not None and member_count == cycle_row["fill_count"]
+
+
+def _insert_scalp_cycle(connection: sqlite3.Connection, cycle: PaperScalpCycle) -> None:
+    connection.execute(
+        """
+        INSERT INTO paper_auto_cycles (
+            cycle_id, symbol, side, stop_loss, frozen_atr, initial_equity,
+            risk_budget, take_profit, fill_count, opened_at_msc, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+        """,
+        (
+            cycle.cycle_id,
+            cycle.symbol,
+            cycle.side,
+            str(cycle.stop_loss),
+            str(cycle.frozen_atr),
+            str(cycle.initial_equity),
+            str(cycle.risk_budget),
+            str(cycle.take_profit),
+            cycle.fill_count,
+            cycle.opened_at_msc,
+        ),
+    )
 
 def _position_values(position: PaperPosition) -> tuple[str | int, ...]:
     return (

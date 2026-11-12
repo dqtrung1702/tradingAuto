@@ -3,56 +3,64 @@ from __future__ import annotations
 from typing import List, Tuple, Optional, Dict
 
 # ===========================================================================
-# WEEKLY PLAN XAUUSD: 26/10/2026 - 31/10/2026
+# WEEKLY PLAN XAUUSD: 09/11/2026 - 13/11/2026
 # Cập nhật file này mỗi tuần theo plan mới.
+# (Cập nhật giữa tuần, sau phiên CPI 10/11/2026.)
 #
-# Bối cảnh (tính đến 27-28/10/2026):
-# - Vàng giảm mạnh tuần trước (19-23/10): thủng MA100/200 H1 vùng 4153 (19/10),
-#   thủng đáy đầu tháng 4065.94 (22/10), quét xuống đáy 3974 (23/10) rồi bật.
-# - 27/10: hồi lên test MA100 H1 ~4043 (barometer ngắn hạn).
-# - Bias: SELL-ON-RALLY khi còn dưới 4043-4065 / 4096-4117; chỉ đổi sang buy
-#   khi giữ được 4000 + lấy lại 4065.94 (đáy cũ bị phá).
-# - Macro: Fed họp 27-28/10 (quyết định ~01:00 sáng 29/10 giờ VN), lợi suất
-#   10Y quanh/trên 5%, căng thẳng Mỹ-Iran. Né vào lệnh sát giờ tin.
+# Diễn biến:
+# - Tuần 2-6/11: bật từ đáy năm 3870 (30/10), đỉnh 4146 (5/11); NFP mạnh 6/11
+#   kéo kỳ vọng Fed tăng lãi suất 9/12, đóng tuần ~4070.
+# - T2 9/11: +1.5-2%, chạm 4149 (đỉnh 3 tuần) rồi bị bán chặn (USD yếu, dầu giảm
+#   vì kỳ vọng thỏa thuận Mỹ-Iran, PBoC mua thêm vàng).
+# - T3 10/11: CPI tháng 10 nóng (+0.4% m/m vs 0.3%; core +0.3% vs 0.2%), lợi suất
+#   10Y >5%, Waller/Logan ủng hộ thắt chặt (có nhắc khả năng 50bp). Vàng giảm
+#   ~3% từ 4146 xuống ~4020.
+# - Kỹ thuật: dưới MA50/100/200 D1 (~4201/4191/~4455); 4056-4070 (MA20 D1/
+#   Bollinger giữa) đã bị thủng; hỗ trợ 4000-4020, tiếp theo 3910-3886.
+# - Bias: SELL-ON-RALLY dưới 4100 khi chưa lấy lại 4056-4070. Chỉ buy khi có
+#   sweep + trigger rõ ở 4000-4020 / vùng sâu, không bắt dao rơi.
+# - Lịch: dữ liệu 12-13/11 (PPI, bán lẻ, Fed speakers) mình CHƯA xác nhận lịch,
+#   hãy kiểm tra. Fed họp 8-9/12 vẫn là trục chính của thị trường.
 #
-# LƯU Ý: các vùng dưới đây dựng từ level kỹ thuật công khai (swing, MA H1/D1,
-# số tròn). Hãy đối chiếu/chỉnh lại theo key map & liquidity map của bạn.
+# LƯU Ý: các vùng dựng từ level kỹ thuật công khai (swing, MA, Fib, số tròn).
+# Hãy đối chiếu với key map và liquidity map của bạn.
 # ===========================================================================
 
 # Vùng gốc đọc từ key map (trên xuống)
 BASE_SELL_ZONES: List[Tuple[float, float, str]] = [
     (
-        4220, 4235,
-        "KHÁNG CỰ LỚN 4235-4220: vùng bị bán chặn nhiều lần từ đầu tháng 10 + MA100 D1 ~4232; "
-        "bị chặn thì quay về 4150/4100; phá và giữ được thì map 4300",
+        4140, 4150,
+        "KHÁNG CỰ LỚN 4150-4140: đỉnh 3 tuần (4146 ngày 5/11, 4149 ngày 9/11) bị từ chối 2 lần; "
+        "bị chặn lại thì quay về 4100/4060; phá và giữ trên 4150 thì map 4191-4201 (MA50/100 D1)",
     ),
     (
-        4096, 4117,
-        "Thanh khoản BÁN 4117-4096: MA200 H1 ~4096 + vùng hỗ trợ 4100-4117 cũ đã bị phá (đảo vai trò); "
-        "từ chối ở đây ưu tiên short về 4065/4043; phá được thì lên 4153",
+        4085, 4100,
+        "Thanh khoản BÁN 4100-4085: mốc tròn 4100 + hỗ trợ 4088 trước CPI vừa bị thủng (đảo vai trò); "
+        "hồi lên bị từ chối ưu tiên short về 4056/4020",
     ),
     (
-        4060, 4066,
-        "Thanh khoản BÁN 4066-4060: đáy đầu tháng 4065.94 bị thủng -> thành kháng cự; "
-        "hồi lên bị từ chối rồi thì về 4043/4023; reclaim và giữ được mới tính đảo bias",
+        4056, 4070,
+        "Kháng cự gần 4070-4056: MA20 D1/Bollinger giữa ~4061 + đóng tuần 6/11 ~4070 bị thủng sau CPI; "
+        "hồi yếu không lấy lại được là tiếp diễn giảm; lấy lại và giữ được thì nghiêng sang hồi kỹ thuật",
     ),
 ]
 
 BASE_BUY_ZONES: List[Tuple[float, float, str]] = [
     (
-        3974, 4000,
-        "Pivot 4000: vùng chú ý 4000-3974 (đáy 3974 ngày 23/10, bật từ 3986); "
-        "quét 3974 rồi đóng lại trên 4000 ưu tiên buy hồi; cần trigger rõ vì xu hướng vẫn giảm",
+        4000, 4020,
+        "Vùng chú ý 4020-4000: hỗ trợ ngay sau CPI + mốc tâm lý 4000; "
+        "giữ được và đóng lại trên 4020 mới tính buy hồi về 4056; "
+        "đóng H4/D1 dưới 4000 thì bỏ kịch bản buy, chuyển sang bán hồi",
     ),
     (
-        3942, 3960,
-        "Hỗ trợ lớn 3960-3942: swing low tháng 6-7 (đáy tháng 7 ~3960); "
-        "quét không thấp hơn 3942 thì giữ buy; thủng và giữ dưới -> mở đường về sâu hơn",
+        3886, 3910,
+        "Hỗ trợ lớn 3910-3886: vùng hỗ trợ kế tiếp nếu thủng 4000 + đáy 28/10/2025 (3886.46); "
+        "quét không sâu hơn 3886 rồi đóng lại thì buy bật; cần trigger",
     ),
     (
-        3885, 3900,
-        "Buy sâu 3900-3885 (mốc tâm lý 3900, KHÔNG có nguồn kỹ thuật cụ thể, tự cân nhắc): "
-        "chỉ canh nếu 3942 thủng; cần sweep + đóng lại mới vào",
+        3860, 3872,
+        "Buy sâu 3872-3860: đáy năm 3870 (30/10); thủng và giữ dưới thì mở đường về 3708; "
+        "chỉ canh sweep + đóng lại, không bắt đáy",
     ),
 ]
 
@@ -61,15 +69,13 @@ BASE_AVOID_ZONES: List[Tuple[float, float, str]] = []
 # Key levels plan tuần, chia theo nhóm: buy/sell/avoid
 PLAN_KEYS: Dict[str, List[Tuple[float, str]]] = {
     "sell": [
-        (4300, "TP mở rộng/mục tiêu nếu phá và giữ KHÁNG CỰ LỚN 4235-4220"),
-        (4200, "Kháng cự tâm lý 4200 (bị từ chối nhiều lần đầu tháng); hồi lên đây thiên về short nếu chưa phá"),
-        (4153, "Vùng MA100/200 H1 bị thủng 19/10; hồi về đây bị từ chối là canh short"),
-        (4043, "MA100 H1 (barometer): hồi lên rồi đóng lại dưới = failed break -> short về 4000/3974; Limit SELL 4043 SL 4048"),
-        (4023, "Kháng cự nhỏ 4023 (swing 4018.79-4023.48); buy hồi mà không vượt được thì chuyển sang bán"),
+        (4220, "Biên trên Bollinger D1 ~4220: trần hồi mở rộng nếu phá 4150; chưa phá thì vẫn canh bán hồi"),
+        (4201, "Hợp lưu MA50/100 D1 (~4191-4201): đóng D1 trên đây mới đổi cấu trúc sang hồi mạnh"),
     ],
     "buy": [
-        (4019, "Giữ trên 4018.79 mới xây nền hồi; thủng lại thì quay về 4000/3974"),
-        (3850, "Kịch bản thủng sâu 3942-3960/3900: canh sweep 3850 (mốc tâm lý, tự xác nhận)"),
+        (3975, "Mốc 3975 (swing đã thủng, đáy 23/10): thủng 4000 thì canh phản ứng; cần trigger rõ"),
+        (3942, "Swing 3942.10: hỗ trợ giữa 3975 và 3910, thủng thì về 3886"),
+        (3708, "Fib 61.8% dài hạn ~3707.8: mục tiêu sâu nếu thủng đáy 3870; chỉ theo dõi, không bắt đáy"),
     ],
     "avoid": [],
 }

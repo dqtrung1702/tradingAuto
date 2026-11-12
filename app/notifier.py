@@ -442,7 +442,7 @@ async def periodic_notify(settings: Settings) -> None:
     logger.info("Bật watcher Telegram mỗi %s (chỉ gửi khi có thay đổi tín hiệu/plan)", interval_txt)
     while True:
         try:
-            snap = snapshot_from_store(settings)
+            snap = await asyncio.to_thread(snapshot_from_store, settings)
             if snap:
                 msg = build_message(snap)
                 if msg:

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from _thread import LockType
 import os
+import shutil
 import tempfile
 import threading
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -47,7 +49,15 @@ class ParquetOHLCVStore:
             os.close(fd)
             try:
                 df.to_parquet(tmp, index=False)
-                os.replace(tmp, path)
+                for attempt in range(5):
+                    try:
+                        os.replace(tmp, path)
+                        break
+                    except (PermissionError, OSError):
+                        if attempt == 4:
+                            shutil.copyfile(tmp, path)
+                            break
+                        time.sleep(0.05)
             finally:
                 try:
                     os.unlink(tmp)
@@ -56,12 +66,13 @@ class ParquetOHLCVStore:
 
     def load_frame(self, timeframe: str, symbol: str) -> pd.DataFrame:
         path = self._file_path(timeframe, symbol)
-        if not os.path.exists(path):
-            return pd.DataFrame()
-        try:
-            return pd.read_parquet(path)
-        except Exception:
-            return pd.DataFrame()
+        with self._write_lock_for(path):
+            if not os.path.exists(path):
+                return pd.DataFrame()
+            try:
+                return pd.read_parquet(path)
+            except Exception:
+                return pd.DataFrame()
 
     def latest_datetime(self, timeframe: str, symbol: str) -> Optional[datetime]:
         df = self.load_frame(timeframe, symbol)
