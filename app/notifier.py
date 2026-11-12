@@ -4,9 +4,10 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import time
 from datetime import datetime, timezone
-from typing import Optional, Dict
+from typing import Optional, Dict, Any
 from urllib import parse, request
 
 from .analyzer import snapshot_from_store
@@ -392,19 +393,177 @@ def _format_multi_tf_trigger(snap: AnalysisSnapshot) -> Optional[str]:
     return "\n".join(lines)
 
 
-async def send_telegram(settings: Settings, text: str) -> None:
+async def send_telegram(settings: Settings, text: str, parse_mode: str | None = None) -> None:
     token = getattr(settings, "telegram_bot_token", None)
     chat_id = getattr(settings, "telegram_chat_id", None)
     if not token or not chat_id:
         return
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {"chat_id": chat_id, "text": text}
+    payload = {"chat_id": str(chat_id), "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
     data = parse.urlencode(payload).encode()
     try:
         await asyncio.to_thread(request.urlopen, request.Request(url, data=data, method="POST"))
         logger.info("Đã gửi thông báo Telegram.")
     except Exception as exc:  # pragma: no cover - best effort
         logger.warning("Gửi Telegram thất bại: %s", exc)
+
+
+def send_telegram_sync(settings: Settings, text: str, parse_mode: str | None = "HTML") -> None:
+    """Gửi tin nhắn Telegram đồng bộ (dùng trong background thread để không chặn tick loop)."""
+    token = getattr(settings, "telegram_bot_token", None)
+    chat_id = getattr(settings, "telegram_chat_id", None)
+    if not token or not chat_id:
+        return
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    payload = {"chat_id": str(chat_id), "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    data = parse.urlencode(payload).encode()
+    try:
+        req = request.Request(url, data=data, method="POST")
+        with request.urlopen(req, timeout=10):
+            pass
+        logger.info("Đã gửi thông báo Telegram thành công.")
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.warning("Gửi Telegram thất bại: %s", exc)
+
+
+def dispatch_telegram_notify(settings: Settings, text: str, parse_mode: str | None = "HTML") -> None:
+    """Gửi tin nhắn Telegram bất đồng bộ qua daemon thread."""
+    token = getattr(settings, "telegram_bot_token", None)
+    chat_id = getattr(settings, "telegram_chat_id", None)
+    if not token or not chat_id:
+        return
+    threading.Thread(
+        target=send_telegram_sync,
+        args=(settings, text, parse_mode),
+        name="telegram-notify-worker",
+        daemon=True,
+    ).start()
+
+
+def format_position_opened_message(position: Any, origin: str = "manual") -> str:
+    """Định dạng tin nhắn Telegram khi vị thế được mở."""
+    side = str(getattr(position, "side", "")).upper()
+    side_icon = "🟢" if side == "BUY" else "🔴"
+    symbol = getattr(position, "symbol", "N/A")
+    volume = getattr(position, "volume", 0)
+    entry_price = getattr(position, "entry_price", 0)
+    stop_loss = getattr(position, "stop_loss", 0)
+    take_profit = getattr(position, "take_profit", 0)
+    opened_at_msc = getattr(position, "opened_at_msc", 0)
+
+    try:
+        dt = datetime.fromtimestamp(opened_at_msc / 1000).astimezone()
+        time_str = dt.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    origin_label = (
+        "🤖 SMC Auto Trading"
+        if str(origin).startswith("auto")
+        else "👤 Thủ công (Manual)"
+    )
+
+    try:
+        risk = abs(float(entry_price) - float(stop_loss))
+        reward = abs(float(take_profit) - float(entry_price))
+        rr_str = f"1 : {reward / risk:.2f}" if risk > 0 else "N/A"
+    except Exception:
+        rr_str = "N/A"
+
+    lines = [
+        f"🔔 <b>MỞ VỊ THẾ MỚI</b> ({origin_label})",
+        "",
+        f"• <b>Cặp tiền:</b> <code>{symbol}</code>",
+        f"• <b>Lệnh:</b> {side_icon} <b>{side}</b>",
+        f"• <b>Khối lượng:</b> <code>{volume} lot</code>",
+        f"• <b>Giá vào (Entry):</b> <code>{entry_price}</code>",
+        f"• <b>Cắt lỗ (SL):</b> <code>{stop_loss}</code>",
+        f"• <b>Chốt lời (TP):</b> <code>{take_profit}</code>",
+        f"• <b>Tỷ lệ R:R:</b> <code>{rr_str}</code>",
+        f"• <b>Thời gian:</b> {time_str}",
+    ]
+    return "\n".join(lines)
+
+
+def format_position_closed_message(trade: Any) -> str:
+    """Định dạng tin nhắn Telegram khi vị thế được đóng."""
+    pos = getattr(trade, "position", None)
+    symbol = getattr(pos, "symbol", "N/A") if pos else "N/A"
+    side = str(getattr(pos, "side", "")).upper() if pos else ""
+    side_icon = "🟢" if side == "BUY" else "🔴"
+    volume = getattr(pos, "volume", 0) if pos else 0
+    entry_price = getattr(pos, "entry_price", 0) if pos else 0
+    exit_price = getattr(trade, "exit_price", 0)
+    pnl = getattr(trade, "realized_pnl", 0)
+    reason = str(getattr(trade, "reason", "manual"))
+    closed_at_msc = getattr(trade, "closed_at_msc", 0)
+
+    try:
+        dt = datetime.fromtimestamp(closed_at_msc / 1000).astimezone()
+        time_str = dt.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    reasons = {
+        "take_profit": "🎯 Chốt lời (Take Profit)",
+        "stop_loss": "🛑 Cắt lỗ (Stop Loss)",
+        "manual": "✋ Đóng thủ công (Manual Close)",
+    }
+    reason_label = reasons.get(reason, reason)
+
+    try:
+        pnl_val = float(pnl)
+    except Exception:
+        pnl_val = 0.0
+
+    if pnl_val > 0:
+        header_icon = "🎯"
+        pnl_icon = "🟢"
+        pnl_str = f"+${pnl_val:.2f}"
+    elif pnl_val < 0:
+        header_icon = "🛑"
+        pnl_icon = "🔴"
+        pnl_str = f"-${abs(pnl_val):.2f}"
+    else:
+        header_icon = "🏁"
+        pnl_icon = "⚪"
+        pnl_str = "$0.00"
+
+    lines = [
+        f"{header_icon} <b>ĐÓNG VỊ THẾ</b> ({reason_label})",
+        "",
+        f"• <b>Cặp tiền:</b> <code>{symbol}</code>",
+        f"• <b>Lệnh:</b> {side_icon} <b>{side}</b>",
+        f"• <b>Khối lượng:</b> <code>{volume} lot</code>",
+        f"• <b>Giá vào (Entry):</b> <code>{entry_price}</code>",
+        f"• <b>Giá đóng (Exit):</b> <code>{exit_price}</code>",
+        f"• <b>Lợi nhuận (P&L):</b> {pnl_icon} <b>{pnl_str}</b>",
+        f"• <b>Lý do đóng:</b> {reason_label}",
+        f"• <b>Thời gian đóng:</b> {time_str}",
+    ]
+    return "\n".join(lines)
+
+
+def notify_position_opened(settings: Settings, position: Any, origin: str = "manual") -> None:
+    """Gửi thông báo Telegram khi mở vị thế."""
+    try:
+        text = format_position_opened_message(position, origin)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML")
+    except Exception as exc:
+        logger.warning("Lỗi tạo thông báo mở vị thế Telegram: %s", exc)
+
+
+def notify_position_closed(settings: Settings, trade: Any) -> None:
+    """Gửi thông báo Telegram khi đóng vị thế."""
+    try:
+        text = format_position_closed_message(trade)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML")
+    except Exception as exc:
+        logger.warning("Lỗi tạo thông báo đóng vị thế Telegram: %s", exc)
 
 
 def _score_lines(zone: Optional[ReactionInfo]) -> list[str]:

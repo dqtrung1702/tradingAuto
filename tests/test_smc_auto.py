@@ -464,7 +464,7 @@ class SetupStateMachineTests(SMCAutoTestCase):
         self.assertEqual(stop, D("98.2"))
 
     def test_stop_does_not_fall_back_when_3m_atr_is_unavailable(self) -> None:
-        with self.assertRaisesRegex(ValueError, "3m ATR\\(14\\)"):
+        with self.assertRaisesRegex(ValueError, r"(3m|3min) ATR\(14\)"):
             self.engine._stop_price(self.zone, pd.DataFrame())
 
     def test_zone_invalidation_or_h4_bias_change_clears_setup(self) -> None:
@@ -625,6 +625,29 @@ class SetupStateMachineTests(SMCAutoTestCase):
             self.assertEqual(self.engine.status().bias, "buy")
             self.assertEqual(self.engine.status().local_bias, "buy")
             self.assertEqual(self.engine.status().setup_stage, "candidate")
+
+    def test_smc_mode_locks_primary_bias_to_macro_even_when_setup_opposes(self) -> None:
+        with (
+            patch("app.smc_auto.determine_h1_bias", return_value="sell"),
+            patch("app.smc_auto.determine_h4_bias", return_value="sell"),
+            patch("app.smc_auto.determine_structure_bias", return_value="buy"),
+        ):
+            self.setup_candidate()
+            self.assertEqual(self.engine.status().bias, "sell")
+            self.assertEqual(self.engine.status().local_bias, "buy")
+            self.assertEqual(self.engine.status().advisory_h1_bias, "sell")
+
+    def test_displacement_mult_config_and_persistence(self) -> None:
+        self.assertEqual(self.engine.status().displacement_mult, 0.5)
+        self.engine.set_custom_timeframes(
+            trigger_tf="1min",
+            setup_tf="5min",
+            macro_tf="30min",
+            displacement_mult=0.75,
+        )
+        self.assertEqual(self.engine.status().displacement_mult, 0.75)
+        saved = self.store.get_auto_state()
+        self.assertEqual(saved.displacement_mult, 0.75)
 
     def test_candidate_setup_updates_to_newer_eligible_9m_zone(self) -> None:
         self.setup_candidate()

@@ -9,7 +9,12 @@ from typing import Literal
 import pandas as pd
 
 
-StrategyTimeframe = Literal["3min", "9min", "4h", "1h"]
+StrategyTimeframe = Literal[
+    "1min", "3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "4h", "1d"
+]
+VALID_STRATEGY_TIMEFRAMES = {
+    "1min", "3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "4h", "1d"
+}
 _MINIMUM_CLEAN_BARS = 20
 _BASELINE_WINDOW = 20
 _DISCONTINUITY_MULTIPLIER = 10.0
@@ -42,7 +47,7 @@ def filter_strategy_bars(
     history warms up; the 2% price floor remains available from the first
     bar with a previous-close reference.
     """
-    if timeframe not in ("3min", "9min", "4h", "1h"):
+    if timeframe not in VALID_STRATEGY_TIMEFRAMES:
         raise ValueError(f"Unsupported strategy timeframe: {timeframe}")
 
     clean_positions: list[int] = []

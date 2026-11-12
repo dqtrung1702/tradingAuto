@@ -163,28 +163,20 @@ def run_full_backfill(symbol_arg: str | None, days: int) -> None:
     ohlcv_store.save_frame("4h", storage_sym, df_h4)
     ohlcv_store.save_frame("1d", storage_sym, df_d1)
 
-    # 2. KÉO NẾN M1 ĐỂ RESAMPLE CÁC KHUNG ĐẶC THÙ (3min, 9min, 20min, 45min)
-    print("\n2️⃣  Đang kéo nến M1 (1 phút) để resample các khung 3m, 9m, 20m, 45m...")
+    # 2. KÉO NẾN M1 ĐỂ RESAMPLE CÁC KHUNG CHI TIẾT
+    print("\n2️⃣  Đang kéo nến M1 (1 phút) để resample các khung 1m, 3m, 5m, 9m, 15m, 20m, 30m, 45m...")
     m1_bars_needed = min(50000, max(14400, days * 1440))
     rates_m1 = mt5.copy_rates_from_pos(canonical_symbol, mt5.TIMEFRAME_M1, 0, m1_bars_needed)
     df_m1 = rates_to_dataframe(rates_m1)
     print(f"   ✓ Đã lấy {len(df_m1):,} nến M1 từ MT5.")
 
     if not df_m1.empty:
-        df_3m = resample_m1_frame(df_m1, "3min")
-        df_9m = resample_m1_frame(df_m1, "9min")
-        df_20m = resample_m1_frame(df_m1, "20min")
-        df_45m = resample_m1_frame(df_m1, "45min")
-
-        ohlcv_store.save_frame("3min", storage_sym, df_3m)
-        ohlcv_store.save_frame("9min", storage_sym, df_9m)
-        ohlcv_store.save_frame("20min", storage_sym, df_20m)
-        ohlcv_store.save_frame("45min", storage_sym, df_45m)
-
-        print(f"   ✓ Đã tạo nến 3min:  {len(df_3m):,} nến")
-        print(f"   ✓ Đã tạo nến 9min:  {len(df_9m):,} nến")
-        print(f"   ✓ Đã tạo nến 20min: {len(df_20m):,} nến")
-        print(f"   ✓ Đã tạo nến 45min: {len(df_45m):,} nến")
+        ohlcv_store.save_frame("1min", storage_sym, df_m1)
+        print(f"   ✓ Đã lưu nến 1min:  {len(df_m1):,} nến")
+        for tf_name in ("3min", "5min", "9min", "15min", "20min", "30min", "45min"):
+            df_res = resample_m1_frame(df_m1, tf_name)
+            ohlcv_store.save_frame(tf_name, storage_sym, df_res)
+            print(f"   ✓ Đã tạo nến {tf_name:<6}: {len(df_res):,} nến")
 
     # 3. KÉO REAL TICKS TỪ BROKER (CHO 5-7 NGÀY GẦN NHẤT)
     print("\n3️⃣  Đang kéo Real Ticks từ MT5 cho 7 ngày gần nhất...")

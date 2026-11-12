@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 import json
+import math
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
@@ -44,6 +45,9 @@ TIMEFRAMES = {
     "5min": pd.Timedelta(minutes=5),
     "9min": pd.Timedelta(minutes=9),
     "15min": pd.Timedelta(minutes=15),
+    "20min": pd.Timedelta(minutes=20),
+    "30min": pd.Timedelta(minutes=30),
+    "45min": pd.Timedelta(minutes=45),
     "1h": pd.Timedelta(hours=1),
     "4h": pd.Timedelta(hours=4),
     "1d": pd.Timedelta(days=1),
@@ -68,11 +72,23 @@ TIMEFRAME_PRESETS: dict[str, dict[str, str]] = {
         "setup": "15min",
         "macro": "4h",
     },
+    "9m_20m_4h": {
+        "label": "9m - 20m - 4h (Swing Scalp)",
+        "trigger": "9min",
+        "setup": "20min",
+        "macro": "4h",
+    },
     "15m_1h_4h": {
         "label": "15m - 1h - 4h (Swing Trend)",
         "trigger": "15min",
         "setup": "1h",
         "macro": "4h",
+    },
+    "custom": {
+        "label": "Tùy chỉnh (Custom)",
+        "trigger": "3min",
+        "setup": "9min",
+        "macro": "1h",
     },
 }
 
@@ -102,7 +118,12 @@ class AutoTradingStatus:
     diagnostics: tuple[dict[str, object], ...] = ()
     timeframe_preset: str = "3m_9m_1h"
     timeframe_preset_label: str = "3m - 9m - 1h (Medium Scalp - Mặc định)"
+    trigger_tf: str = "3min"
+    setup_tf: str = "9min"
+    macro_tf: str = "1h"
     available_timeframe_presets: dict[str, str] | None = None
+    available_timeframes: tuple[str, ...] = ()
+    displacement_mult: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -185,6 +206,7 @@ class SMCAutoEngine:
         self._entry_block_reason: str | None = None
         self._ready_to_open: tuple[Bias, Decimal, Decimal] | None = None
         self._strategy_mode: AutoStrategyMode = "smc"
+        self._displacement_mult: float = 0.5
         self._local_bias: Bias | None = None
         self._advisory_h4_bias: Bias | None = None
         self._advisory_h1_bias: Bias | None = None
@@ -211,21 +233,21 @@ class SMCAutoEngine:
         self._ready_scalp_action: tuple[Bias, Decimal, Decimal] | None = None
         self._observed_cycle_id: str | None = None
         self._timeframe_preset: str = "3m_9m_1h"
+        self._trigger_timeframe: str = "3min"
+        self._setup_timeframe: str = "9min"
+        self._macro_timeframe: str = "1h"
 
     @property
     def _trigger_tf(self) -> str:
-        preset = TIMEFRAME_PRESETS.get(self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"])
-        return preset["trigger"]
+        return self._trigger_timeframe
 
     @property
     def _setup_tf(self) -> str:
-        preset = TIMEFRAME_PRESETS.get(self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"])
-        return preset["setup"]
+        return self._setup_timeframe
 
     @property
     def _macro_tf(self) -> str:
-        preset = TIMEFRAME_PRESETS.get(self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"])
-        return preset["macro"]
+        return self._macro_timeframe
 
     def initialize(self) -> None:
         auto_state = self.store.get_auto_state()
@@ -235,7 +257,17 @@ class SMCAutoEngine:
         self._strategy_mode = auto_state.strategy_mode
         self._timeframe_preset = getattr(auto_state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h"
         if self._timeframe_preset not in TIMEFRAME_PRESETS:
-            self._timeframe_preset = "3m_9m_1h"
+            self._timeframe_preset = "custom"
+        self._trigger_timeframe = getattr(auto_state, "trigger_tf", "3min") or "3min"
+        self._setup_timeframe = getattr(auto_state, "setup_tf", "9min") or "9min"
+        self._macro_timeframe = getattr(auto_state, "macro_tf", "1h") or "1h"
+        if self._trigger_timeframe not in TIMEFRAMES:
+            self._trigger_timeframe = "3min"
+        if self._setup_timeframe not in TIMEFRAMES:
+            self._setup_timeframe = "9min"
+        if self._macro_timeframe not in TIMEFRAMES:
+            self._macro_timeframe = "1h"
+        self._displacement_mult = float(getattr(auto_state, "displacement_mult", 0.5) or 0.5)
         active_cycle = self.store.get_active_scalp_cycle()
         self._observed_cycle_id = None if active_cycle is None else active_cycle.cycle_id
         self._restore_setup(auto_state.setup_json)
@@ -382,25 +414,83 @@ class SMCAutoEngine:
         self._persist_state()
         return self.status()
 
-    def set_timeframe_preset(self, preset: str) -> AutoTradingStatus:
-        if preset not in TIMEFRAME_PRESETS:
-            raise ValueError(
-                f"Unsupported timeframe preset: {preset!r}. Supported: {', '.join(TIMEFRAME_PRESETS.keys())}."
-            )
-        if preset != self._timeframe_preset and self.store.get_active_scalp_cycle() is not None:
-            raise ValueError("Cannot change timeframe preset while an active scalp cycle is open.")
+    def set_displacement_mult(self, mult: float) -> AutoTradingStatus:
+        if mult <= 0 or not math.isfinite(mult):
+            raise ValueError("Displacement ATR multiplier phải là số dương lớn hơn 0.")
+        self._displacement_mult = round(float(mult), 2)
+        self._persist_state()
+        return self.status()
+
+    def set_custom_timeframes(
+        self,
+        trigger_tf: str,
+        setup_tf: str,
+        macro_tf: str,
+        preset: str | None = None,
+        displacement_mult: float | None = None,
+    ) -> AutoTradingStatus:
+        disp_changed = False
+        if displacement_mult is not None:
+            if displacement_mult <= 0 or not math.isfinite(displacement_mult):
+                raise ValueError("Displacement ATR multiplier phải là số dương lớn hơn 0.")
+            new_disp = round(float(displacement_mult), 2)
+            if new_disp != self._displacement_mult:
+                self._displacement_mult = new_disp
+                disp_changed = True
+
+        if trigger_tf not in TIMEFRAMES:
+            raise ValueError(f"Unsupported trigger timeframe: {trigger_tf!r}. Supported: {', '.join(TIMEFRAMES.keys())}.")
+        if setup_tf not in TIMEFRAMES:
+            raise ValueError(f"Unsupported setup timeframe: {setup_tf!r}. Supported: {', '.join(TIMEFRAMES.keys())}.")
+        if macro_tf not in TIMEFRAMES:
+            raise ValueError(f"Unsupported macro timeframe: {macro_tf!r}. Supported: {', '.join(TIMEFRAMES.keys())}.")
+
+        if TIMEFRAMES[trigger_tf] >= TIMEFRAMES[setup_tf]:
+            raise ValueError(f"Trigger timeframe ({trigger_tf}) phải nhỏ hơn Setup timeframe ({setup_tf}).")
+        if TIMEFRAMES[setup_tf] > TIMEFRAMES[macro_tf]:
+            raise ValueError(f"Setup timeframe ({setup_tf}) phải nhỏ hơn hoặc bằng Macro timeframe ({macro_tf}).")
+
+        changed = (
+            trigger_tf != self._trigger_timeframe
+            or setup_tf != self._setup_timeframe
+            or macro_tf != self._macro_timeframe
+        )
+        if changed and self.store.get_active_scalp_cycle() is not None:
+            raise ValueError("Không thể đổi khung thời gian khi đang có chu kỳ Scalp Cycle hoạt động.")
         open_positions = self.store.get_open_positions()
-        if any(self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp") for p in open_positions):
-            raise ValueError("Cannot change timeframe preset while an auto position is open.")
-        if preset == self._timeframe_preset:
+        if changed and any(self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp") for p in open_positions):
+            raise ValueError("Không thể đổi khung thời gian khi đang có vị thế Auto mở.")
+
+        matched_preset = "custom"
+        for p_name, p_cfg in TIMEFRAME_PRESETS.items():
+            if p_name != "custom" and p_cfg["trigger"] == trigger_tf and p_cfg["setup"] == setup_tf and p_cfg["macro"] == macro_tf:
+                matched_preset = p_name
+                break
+        if preset and preset in TIMEFRAME_PRESETS and preset != "custom":
+            matched_preset = preset
+
+        if not changed and not disp_changed and matched_preset == self._timeframe_preset:
             return self.status()
-        self._timeframe_preset = preset
+
+        if not changed and disp_changed:
+            self._persist_state()
+            return self.status()
+
+        self._timeframe_preset = matched_preset
+        self._trigger_timeframe = trigger_tf
+        self._setup_timeframe = setup_tf
+        self._macro_timeframe = macro_tf
         self._setup = None
         self._ready_to_open = None
         self._ready_scalp_action = None
         self._entry_block_reason = None
         self._last_closed_at.clear()
         self._persist_state()
+        needed = {self._trigger_timeframe, self._setup_timeframe, self._macro_timeframe, "1h", "4h"}
+        if not self._ticks.empty:
+            for tf in needed:
+                if tf not in self._frames or self._frames[tf].empty:
+                    self._frames[tf] = resample_ticks(self._ticks, tf)
         now_msc = (
             self._last_quote.time_msc
             if self._last_quote is not None
@@ -408,6 +498,19 @@ class SMCAutoEngine:
         )
         self._warm_up_closed_frames(now_msc)
         return self.status()
+
+    def set_timeframe_preset(self, preset: str) -> AutoTradingStatus:
+        if preset not in TIMEFRAME_PRESETS:
+            raise ValueError(
+                f"Unsupported timeframe preset: {preset!r}. Supported: {', '.join(TIMEFRAME_PRESETS.keys())}."
+            )
+        cfg = TIMEFRAME_PRESETS[preset]
+        return self.set_custom_timeframes(
+            trigger_tf=cfg["trigger"],
+            setup_tf=cfg["setup"],
+            macro_tf=cfg["macro"],
+            preset=preset,
+        )
 
     def pause(self) -> AutoTradingStatus:
         self._paused = True
@@ -467,11 +570,16 @@ class SMCAutoEngine:
             ),
             timeframe_preset=self._timeframe_preset,
             timeframe_preset_label=TIMEFRAME_PRESETS.get(
-                self._timeframe_preset, TIMEFRAME_PRESETS["3m_9m_1h"]
+                self._timeframe_preset, TIMEFRAME_PRESETS.get("custom", {"label": "Tùy chỉnh (Custom)"})
             )["label"],
+            trigger_tf=self._trigger_tf,
+            setup_tf=self._setup_tf,
+            macro_tf=self._macro_tf,
             available_timeframe_presets={
                 k: v["label"] for k, v in TIMEFRAME_PRESETS.items()
             },
+            available_timeframes=tuple(TIMEFRAMES.keys()),
+            displacement_mult=self._displacement_mult,
         )
 
     def schedule_history_warmup(self, symbol: str) -> None:
@@ -663,7 +771,7 @@ class SMCAutoEngine:
         return await asyncio.to_thread(
             tick_store.load_recent_sync,
             symbol,
-            hours=max(24, int(self.settings.snapshot_days * 24)),
+            hours=min(168, max(48, int(self.settings.snapshot_days * 24))),
         )
 
     def _install_symbol_history(self, ticks: pd.DataFrame) -> None:
@@ -672,6 +780,8 @@ class SMCAutoEngine:
         self._last_resample_time_msc = None
         self._last_closed_at.clear()
         if ticks is not None and not ticks.empty:
+            if len(ticks) > 100_000:
+                ticks = ticks.tail(100_000).reset_index(drop=True)
             self._ticks = ticks.copy()
             self._refresh_frames()
             self._last_resample_time_msc = int(self._ticks["time_msc"].max())
@@ -740,36 +850,45 @@ class SMCAutoEngine:
             "datetime": pd.to_datetime(quote.time_msc, unit="ms", utc=True),
         }
         self._ticks = pd.concat([self._ticks, pd.DataFrame([row])], ignore_index=True)
-        if len(self._ticks) > 250_000:
-            self._ticks = self._ticks.tail(250_000).reset_index(drop=True)
+        if len(self._ticks) > 100_000:
+            self._ticks = self._ticks.tail(100_000).reset_index(drop=True)
+
+    @property
+    def _active_timeframes(self) -> set[str]:
+        return {self._trigger_tf, self._setup_tf, self._macro_tf, "1h", "4h"}
 
     def _refresh_frames(self) -> None:
         if self._ticks.empty:
             return
+        active = self._active_timeframes
         self._frames = {
             timeframe: resample_ticks(self._ticks, timeframe)
-            for timeframe in TIMEFRAMES
+            for timeframe in active
         }
 
     def _should_refresh_frames(self, now_msc: int) -> bool:
         if self._last_resample_time_msc is None:
             return True
         last = self._last_resample_time_msc
+        active = self._active_timeframes
         return any(
-            last // int(duration.total_seconds() * 1000)
-            != now_msc // int(duration.total_seconds() * 1000)
-            for duration in TIMEFRAMES.values()
+            last // int(TIMEFRAMES[duration].total_seconds() * 1000)
+            != now_msc // int(TIMEFRAMES[duration].total_seconds() * 1000)
+            for duration in active
+            if duration in TIMEFRAMES
         )
 
     def _load_symbol_history(self, symbol: str) -> None:
         ticks = ParquetTickStore(self.settings.parquet_dir).load_recent_sync(
             symbol,
-            hours=max(24, int(self.settings.snapshot_days * 24)),
+            hours=min(168, max(48, int(self.settings.snapshot_days * 24))),
         )
         self._ticks = pd.DataFrame()
         self._frames = {}
         self._last_resample_time_msc = None
         if ticks is not None and not ticks.empty:
+            if len(ticks) > 100_000:
+                ticks = ticks.tail(100_000).reset_index(drop=True)
             self._ticks = ticks.copy()
             self._refresh_frames()
             self._last_resample_time_msc = int(self._ticks["time_msc"].max())
@@ -841,7 +960,8 @@ class SMCAutoEngine:
         self._advisory_h1_bias = macro_bias
         self._advisory_h4_bias = macro_bias
         self._local_bias = determine_structure_bias(frame_setup) if not frame_setup.empty else None
-        self._bias = self._local_bias if self._local_bias is not None else macro_bias
+        # Phương án 1 (SMC Chuẩn): Macro TF quyết định xu hướng chính, Setup TF tìm vùng thuận trend
+        self._bias = macro_bias if macro_bias is not None else self._local_bias
         if self._bias is None and self._setup is not None:
             self._bias = self._setup.zone.side
         if self._strategy_mode == "scalp_9m_3m":
@@ -883,8 +1003,15 @@ class SMCAutoEngine:
             timeframe: self._closed_frame(timeframe, quote.time_msc)
             for timeframe in TIMEFRAMES
         }
-        macro_tf = "1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h"
-        quality_timeframes = [tf for tf in ("3min", "9min", macro_tf) if tf in raw_closed]
+        macro_tf = (
+            self._macro_tf
+            if self._macro_tf in raw_closed and not raw_closed[self._macro_tf].empty
+            else ("1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h")
+        )
+        quality_timeframes = [
+            tf for tf in (self._trigger_tf, self._setup_tf, macro_tf)
+            if tf in raw_closed
+        ]
         quality = {
             timeframe: filter_strategy_bars(raw_closed[timeframe], timeframe)
             for timeframe in quality_timeframes
@@ -911,10 +1038,10 @@ class SMCAutoEngine:
                 )
 
         new_bar = (
-            raw_latest.get("3min") is not None
-            and self._last_closed_at.get("3min") != raw_latest.get("3min")
+            raw_latest.get(self._trigger_tf) is not None
+            and self._last_closed_at.get(self._trigger_tf) != raw_latest.get(self._trigger_tf)
         )
-        latest_3m = raw_latest.get("3min")
+        latest_trigger = raw_latest.get(self._trigger_tf)
         if not all(result.ready for result in quality.values()):
             if new_bar:
                 reasons = [
@@ -933,7 +1060,7 @@ class SMCAutoEngine:
                         "The latest closed strategy bar is a discontinuity and was excluded."
                         if latest_is_outlier else "; ".join(reasons)
                     ),
-                    latest_3m,
+                    latest_trigger,
                     {
                         "readiness": {key: result.ready for key, result in quality.items()},
                         "clean_bars": {key: len(result.frame) for key, result in quality.items()},
@@ -944,8 +1071,8 @@ class SMCAutoEngine:
                     },
                 )
                 self._funnel_counts["closed_bar_decisions"] += 1
-                if latest_3m is not None:
-                    self._last_closed_at["3min"] = latest_3m
+                if latest_trigger is not None:
+                    self._last_closed_at[self._trigger_tf] = latest_trigger
             return
 
         latest_flagged = any(
@@ -959,7 +1086,7 @@ class SMCAutoEngine:
                 self._record_gate(
                     "outlier",
                     "The latest closed strategy bar is a discontinuity and was excluded.",
-                    latest_3m,
+                    latest_trigger,
                     {
                         "flagged_timestamps": [
                             stamp.isoformat()
@@ -972,8 +1099,8 @@ class SMCAutoEngine:
                         },
                     },
                 )
-                if latest_3m is not None:
-                    self._last_closed_at["3min"] = latest_3m
+                if latest_trigger is not None:
+                    self._last_closed_at[self._trigger_tf] = latest_trigger
             return
 
         macro_frame = closed.get(macro_tf, pd.DataFrame())
@@ -983,7 +1110,7 @@ class SMCAutoEngine:
             self._advisory_h4_bias = new_macro_bias
             if self._strategy_mode == "smc":
                 effective_bias = (
-                    self._local_bias if self._local_bias is not None else new_macro_bias
+                    new_macro_bias if new_macro_bias is not None else self._local_bias
                 )
                 if effective_bias != self._bias:
                     self._bias = effective_bias
@@ -991,9 +1118,9 @@ class SMCAutoEngine:
                     self._persist_state()
             self._mark_latest(macro_tf, macro_frame)
 
-        frame9 = closed.get("9min", pd.DataFrame())
-        if self._has_new_closed_bar("9min", frame9):
-            previous = self._last_closed_at.get("9min")
+        frame9 = closed.get(self._setup_tf, pd.DataFrame())
+        if self._has_new_closed_bar(self._setup_tf, frame9):
+            previous = self._last_closed_at.get(self._setup_tf)
             starts = pd.to_datetime(frame9["datetime"], utc=True, errors="coerce")
             new_indexes = [
                 index for index, timestamp in starts.items()
@@ -1004,9 +1131,9 @@ class SMCAutoEngine:
                 if self._strategy_mode == "smc":
                     self._local_bias = determine_structure_bias(prefix)
                     effective_bias = (
-                        self._local_bias
-                        if self._local_bias is not None
-                        else self._advisory_h1_bias
+                        self._advisory_h1_bias
+                        if self._advisory_h1_bias is not None
+                        else self._local_bias
                     )
                     if effective_bias is None and self._setup is not None:
                         effective_bias = self._setup.zone.side
@@ -1018,11 +1145,11 @@ class SMCAutoEngine:
                     self._advance_scalp_setup(prefix)
                 else:
                     self._advance_setup(prefix)
-            self._mark_latest("9min", frame9)
+            self._mark_latest(self._setup_tf, frame9)
 
-        frame3 = closed.get("3min", pd.DataFrame())
-        if self._has_new_closed_bar("3min", frame3):
-            previous = self._last_closed_at.get("3min")
+        frame3 = closed.get(self._trigger_tf, pd.DataFrame())
+        if self._has_new_closed_bar(self._trigger_tf, frame3):
+            previous = self._last_closed_at.get(self._trigger_tf)
             starts = pd.to_datetime(frame3["datetime"], utc=True, errors="coerce")
             new_indexes = [
                 index for index, timestamp in starts.items()
@@ -1042,7 +1169,7 @@ class SMCAutoEngine:
                         frame9,
                         macro_frame,
                     )
-            self._mark_latest("3min", frame3)
+            self._mark_latest(self._trigger_tf, frame3)
 
     def _advance_scalp_setup(self, frame9: pd.DataFrame) -> None:
         if frame9.empty:
@@ -1123,8 +1250,8 @@ class SMCAutoEngine:
             return
         last3 = frame3.iloc[-1]
         last3_time = pd.Timestamp(last3["datetime"])
-        last9_time = self._last_closed_at.get("9min")
-        if last9_time is not None and last3_time < last9_time + TIMEFRAMES["9min"]:
+        last_setup_time = self._last_closed_at.get(self._setup_tf)
+        if last_setup_time is not None and last3_time < last_setup_time + TIMEFRAMES[self._setup_tf]:
             return
         zone = self._setup.zone
         if last3_time <= pd.Timestamp(zone.formed_at):
@@ -1167,19 +1294,19 @@ class SMCAutoEngine:
                 decision_at, {"zone": [setup.zone.lower, setup.zone.upper]},
             )
             return
-        confirmation_close = pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES["3min"]
+        confirmation_close = pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES[self._trigger_tf]
         if confirmation_close <= setup.retest_at:
             self._record_gate(
                 "retest", "3m confirmation must close after the retest starts.",
                 decision_at, {"retest_at": setup.retest_at.isoformat()},
             )
             return
-        if not has_mss_displacement(frame3, setup.zone.side):
+        if not has_mss_displacement(frame3, setup.zone.side, displacement_atr=self._displacement_mult):
             self._record_gate(
                 "mss_displacement",
-                "No same-side 3m MSS/displacement at the 0.5 x ATR(14) threshold.",
+                f"No same-side {self._trigger_tf} MSS/displacement at the {self._displacement_mult:.2f} x ATR(14) threshold.",
                 decision_at,
-                {"confirmation_at": confirmation_close.isoformat()},
+                {"confirmation_at": confirmation_close.isoformat(), "displacement_mult": self._displacement_mult},
             )
             return
         if len(frame3) < 14:
@@ -1278,9 +1405,9 @@ class SMCAutoEngine:
         if self._bias is None:
             self._record_gate(
                 "local_bias",
-                "SMC requires a confirmed 9m structure bias.",
+                f"SMC requires a confirmed {self._macro_tf} macro structure bias.",
                 last_time,
-                {"advisory_9m_bias": self._local_bias, "clean_9m_bars": len(frame9)},
+                {"macro_bias": self._advisory_h1_bias, "local_bias": self._local_bias, "clean_bars": len(frame9)},
             )
             return
         last_time = pd.Timestamp(last["datetime"])
@@ -1297,9 +1424,9 @@ class SMCAutoEngine:
                 if self._bias is None:
                     self._record_gate(
                         "local_bias",
-                        "SMC requires a confirmed 9m structure bias.",
+                        f"SMC requires a confirmed {self._macro_tf} macro structure bias.",
                         last_time,
-                        {"advisory_9m_bias": self._local_bias, "clean_9m_bars": len(frame9)},
+                        {"macro_bias": self._advisory_h1_bias, "local_bias": self._local_bias, "clean_bars": len(frame9)},
                     )
                     return
             elif self._setup.stage == "candidate" and last_time > zone.formed_at:
@@ -1375,15 +1502,19 @@ class SMCAutoEngine:
             None if frame3.empty
             else pd.Timestamp(frame3.iloc[-1]["datetime"])
         )
-        macro_label = "H1" if "1h" in self._frames and not self._frames["1h"].empty else "H4"
+        macro_label = (
+            self._macro_tf.upper()
+            if self._macro_tf in self._frames and not self._frames[self._macro_tf].empty
+            else "H1"
+        )
         if setup is None:
             gate = "local_bias" if self._bias is None else "zone"
             reason = (
-                "SMC requires a confirmed 9m structure bias."
+                f"SMC requires a confirmed {self._macro_tf} macro structure bias."
                 if gate == "local_bias"
-                else "No valid 9m setup is active."
+                else f"No valid {self._setup_tf} setup is active."
             )
-            self._record_gate(gate, reason, decision_at, {"local_bias": self._local_bias})
+            self._record_gate(gate, reason, decision_at, {"macro_bias": self._bias, "local_bias": self._local_bias})
             return
         if setup.stage != "retest" or self._bias != setup.zone.side:
             self._record_gate(
@@ -1399,7 +1530,7 @@ class SMCAutoEngine:
             return
         retest_start = setup.retest_at
         confirmation_close = (
-            pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES["3min"]
+            pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES[self._trigger_tf]
         )
         if confirmation_close <= retest_start:
             self._record_gate(
@@ -1407,11 +1538,11 @@ class SMCAutoEngine:
                 confirmation_close, {"retest_at": retest_start.isoformat()},
             )
             return
-        if not has_mss_displacement(frame3, setup.zone.side):
+        if not has_mss_displacement(frame3, setup.zone.side, displacement_atr=self._displacement_mult):
             self._record_gate(
                 "mss_displacement",
-                "No same-side 3m MSS/displacement at the 0.5 x ATR(14) threshold.",
-                confirmation_close, {"side": setup.zone.side},
+                f"No same-side {self._trigger_tf} MSS/displacement at the {self._displacement_mult:.2f} x ATR(14) threshold.",
+                confirmation_close, {"side": setup.zone.side, "displacement_mult": self._displacement_mult},
             )
             return
         entry = entry_price(setup.zone.side, quote)
@@ -1835,10 +1966,10 @@ class SMCAutoEngine:
     def _stop_price(self, zone: SMCZone, frame3: pd.DataFrame) -> Decimal:
         zone_edge = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
         if len(frame3) < 14:
-            raise ValueError("3m ATR(14) requires 14 closed candles.")
+            raise ValueError(f"{self._trigger_tf} ATR(14) requires 14 closed candles.")
         current_atr = float(atr(frame3, period=14).iloc[-1])
         if pd.isna(current_atr) or current_atr <= 0:
-            raise ValueError("3m ATR(14) is unavailable.")
+            raise ValueError(f"{self._trigger_tf} ATR(14) is unavailable.")
         buffer = Decimal(str(current_atr)) * Decimal("0.2")
         return zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
 
@@ -1938,6 +2069,10 @@ class SMCAutoEngine:
                 baseline_equity=self._baseline_equity,
                 strategy_mode=self._strategy_mode,
                 timeframe_preset=self._timeframe_preset,
+                trigger_tf=self._trigger_tf,
+                setup_tf=self._setup_tf,
+                macro_tf=self._macro_tf,
+                displacement_mult=self._displacement_mult,
             )
         )
 

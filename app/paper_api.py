@@ -104,6 +104,16 @@ class AutoStrategyRequest(BaseModel):
     strategy_mode: Literal["smc", "scalp_9m_3m"]
 
 
+class AutoTimeframeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timeframe_preset: str | None = None
+    trigger_tf: str | None = None
+    setup_tf: str | None = None
+    macro_tf: str | None = None
+    displacement_mult: float | None = None
+
+
 class PaperTradingService:
     def __init__(self, store: PaperStore, market_data: MT5MarketDataService) -> None:
         self.store = store
@@ -746,6 +756,7 @@ class PaperTradingService:
             )
             self.store.open_position(position, cursor=quote.cursor, origin=origin)
             self._update_watchlist()
+            self._notify_position_opened(position, origin)
             return position
 
     def close_scalp_cycle(
@@ -789,6 +800,8 @@ class PaperTradingService:
             self.store.close_scalp_cycle(cycle_id, trades, quote.time_msc)
             self.store.set_tick_cursor(cycle.symbol, quote.cursor)
             self._update_watchlist()
+            for trade in trades:
+                self._notify_position_closed(trade)
             return trades
 
     def close_position(self, position_id: str) -> PaperTrade:
@@ -837,6 +850,7 @@ class PaperTradingService:
             self.store.close_position(position_id, trade)
             self.store.set_tick_cursor(position.symbol, quote.cursor)
             self._update_watchlist()
+            self._notify_position_closed(trade)
             return trade
 
     def process_tick(self, quote: Quote) -> None:
@@ -876,6 +890,7 @@ class PaperTradingService:
                         realized_pnl=pnl,
                     )
                     self.store.close_position(position.position_id, trade)
+                    self._notify_position_closed(trade)
                 self.store.set_tick_cursor(quote.symbol, quote.cursor)
             except (PaperTradingError, TradingUnavailableError) as exc:
                 self.recovery_complete = False
@@ -1200,6 +1215,24 @@ class PaperTradingService:
                 continue
         self.market_data.set_watchlist(symbols)
 
+    def _notify_position_opened(self, position: PaperPosition, origin: str = "manual") -> None:
+        try:
+            settings = getattr(self.market_data, "settings", None)
+            if settings is not None:
+                from .notifier import notify_position_opened
+                notify_position_opened(settings, position, origin)
+        except Exception as exc:
+            logger.warning("Không thể gửi thông báo mở vị thế qua Telegram: %s", exc)
+
+    def _notify_position_closed(self, trade: PaperTrade) -> None:
+        try:
+            settings = getattr(self.market_data, "settings", None)
+            if settings is not None:
+                from .notifier import notify_position_closed
+                notify_position_closed(settings, trade)
+        except Exception as exc:
+            logger.warning("Không thể gửi thông báo đóng vị thế qua Telegram: %s", exc)
+
     @staticmethod
     def _cursor_time_msc(cursor: str) -> int:
         try:
@@ -1310,6 +1343,34 @@ def set_auto_strategy(payload: AutoStrategyRequest, request: Request) -> Any:
         if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
             raise _http_error(exc) from exc
         logger.exception("SMC auto strategy selection failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/auto/timeframes")
+def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -> Any:
+    try:
+        engine = _auto_engine(request)
+        if payload.trigger_tf and payload.setup_tf and payload.macro_tf:
+            return engine.set_custom_timeframes(
+                trigger_tf=payload.trigger_tf,
+                setup_tf=payload.setup_tf,
+                macro_tf=payload.macro_tf,
+                preset=payload.timeframe_preset,
+                displacement_mult=payload.displacement_mult,
+            )
+        if payload.displacement_mult is not None and hasattr(engine, "set_displacement_mult"):
+            return engine.set_displacement_mult(payload.displacement_mult)
+        if payload.timeframe_preset:
+            return engine.set_timeframe_preset(payload.timeframe_preset)
+        raise ValueError("Yêu cầu cung cấp timeframe_preset hoặc đầy đủ bộ 3 (trigger_tf, setup_tf, macro_tf).")
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
+            raise _http_error(exc) from exc
+        logger.exception("SMC auto timeframe selection failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 

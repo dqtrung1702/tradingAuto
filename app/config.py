@@ -55,8 +55,9 @@ if _HAS_PYDANTIC:
         web_port: int = Field(default=8000)
         notify_minutes: int = Field(default=45, description="Chu kỳ gửi thông báo Telegram (phút, dùng nếu notify_seconds không set).")
         notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
-        telegram_bot_token: Optional[str] = Field(default=None, description="Token bot Telegram (tùy chọn).")
-        telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo.")
+        #Mở ứng dụng Telegram, vào khung chat với @BotFather (bot có tích xanh chính chủ). Gửi lệnh:/mybots
+        telegram_bot_token: Optional[str] = Field(default="AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram (tùy chọn).")
+        telegram_chat_id: Optional[str | int] = Field(default=8283186591, description="Chat ID nhận thông báo.")
         paper_db_path: str = Field(default="data/paper_trading.sqlite3", description="Đường dẫn SQLite cho giao dịch giả lập.")
 
         # Tuỳ chọn MT5

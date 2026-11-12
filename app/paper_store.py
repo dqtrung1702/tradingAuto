@@ -49,6 +49,10 @@ class PaperAutoState:
     baseline_equity: Decimal | None
     strategy_mode: Literal["smc", "scalp_9m_3m"] = "smc"
     timeframe_preset: str = "3m_9m_1h"
+    trigger_tf: str = "3min"
+    setup_tf: str = "9min"
+    macro_tf: str = "1h"
+    displacement_mult: float = 0.5
 
 
 class PaperStore:
@@ -156,6 +160,22 @@ class PaperStore:
                 if "timeframe_preset" not in auto_state_columns:
                     connection.execute(
                         "ALTER TABLE paper_auto_state ADD COLUMN timeframe_preset TEXT NOT NULL DEFAULT '3m_9m_1h'"
+                    )
+                if "trigger_tf" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN trigger_tf TEXT NOT NULL DEFAULT '3min'"
+                    )
+                if "setup_tf" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN setup_tf TEXT NOT NULL DEFAULT '9min'"
+                    )
+                if "macro_tf" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN macro_tf TEXT NOT NULL DEFAULT '1h'"
+                    )
+                if "displacement_mult" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN displacement_mult REAL NOT NULL DEFAULT 0.5"
                     )
                 connection.execute(
                     """
@@ -391,6 +411,10 @@ class PaperStore:
             baseline_equity=None if equity is None else Decimal(equity),
             strategy_mode=row["strategy_mode"] if "strategy_mode" in cols else "smc",
             timeframe_preset=row["timeframe_preset"] if "timeframe_preset" in cols and row["timeframe_preset"] else "3m_9m_1h",
+            trigger_tf=row["trigger_tf"] if "trigger_tf" in cols and row["trigger_tf"] else "3min",
+            setup_tf=row["setup_tf"] if "setup_tf" in cols and row["setup_tf"] else "9min",
+            macro_tf=row["macro_tf"] if "macro_tf" in cols and row["macro_tf"] else "1h",
+            displacement_mult=float(row["displacement_mult"]) if "displacement_mult" in cols and row["displacement_mult"] is not None else 0.5,
         )
 
     def get_selected_symbol(self) -> str | None:
@@ -433,15 +457,19 @@ class PaperStore:
                 """
                 INSERT INTO paper_auto_state (
                     id, enabled, setup_json, baseline_date, baseline_equity,
-                    strategy_mode, timeframe_preset
-                ) VALUES (1, ?, ?, ?, ?, ?, ?)
+                    strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     enabled = excluded.enabled,
                     setup_json = excluded.setup_json,
                     baseline_date = excluded.baseline_date,
                     baseline_equity = excluded.baseline_equity,
                     strategy_mode = excluded.strategy_mode,
-                    timeframe_preset = excluded.timeframe_preset
+                    timeframe_preset = excluded.timeframe_preset,
+                    trigger_tf = excluded.trigger_tf,
+                    setup_tf = excluded.setup_tf,
+                    macro_tf = excluded.macro_tf,
+                    displacement_mult = excluded.displacement_mult
                 """,
                 (
                     int(state.enabled),
@@ -450,6 +478,10 @@ class PaperStore:
                     None if state.baseline_equity is None else str(state.baseline_equity),
                     state.strategy_mode,
                     getattr(state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h",
+                    getattr(state, "trigger_tf", "3min") or "3min",
+                    getattr(state, "setup_tf", "9min") or "9min",
+                    getattr(state, "macro_tf", "1h") or "1h",
+                    float(getattr(state, "displacement_mult", 0.5) or 0.5),
                 ),
             )
 

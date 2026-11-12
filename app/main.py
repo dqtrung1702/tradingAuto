@@ -430,21 +430,65 @@ HTML_PAGE = r"""<!doctype html>
     <div class="paper-auto">
       <div class="paper-actions">
         <div class="section-title" style="margin-right:auto;">SMC auto paper</div>
-        <label class="paper-field">Strategy
-          <select id="autoStrategyMode" aria-label="SMC auto strategy">
-            <option value="smc" selected>SMC</option>
-            <option value="scalp_9m_3m">Scalp 9m / 3m</option>
+        <label class="paper-field" title="Khung nến vào lệnh (MSS &amp; Displacement)">Trigger
+          <select id="autoTriggerTf" aria-label="Trigger timeframe">
+            <option value="1min">1m</option>
+            <option value="3min" selected>3m</option>
+            <option value="5min">5m</option>
+            <option value="9min">9m</option>
+            <option value="15min">15m</option>
+            <option value="20min">20m</option>
+            <option value="30min">30m</option>
+            <option value="45min">45m</option>
+            <option value="1h">1h</option>
+            <option value="4h">4h</option>
+            <option value="1d">1d</option>
           </select>
         </label>
-        <button class="paper-button primary" id="autoEnable" type="button" disabled>Enable auto</button>
-        <button class="paper-button" id="autoPause" type="button" disabled>Pause auto</button>
+        <label class="paper-field" title="Khung nến tìm vùng OB/FVG">Setup
+          <select id="autoSetupTf" aria-label="Setup timeframe">
+            <option value="1min">1m</option>
+            <option value="3min">3m</option>
+            <option value="5min">5m</option>
+            <option value="9min" selected>9m</option>
+            <option value="15min">15m</option>
+            <option value="20min">20m</option>
+            <option value="30min">30m</option>
+            <option value="45min">45m</option>
+            <option value="1h">1h</option>
+            <option value="4h">4h</option>
+            <option value="1d">1d</option>
+          </select>
+        </label>
+        <label class="paper-field" title="Khung nến lọc xu hướng lớn">Macro
+          <select id="autoMacroTf" aria-label="Macro timeframe">
+            <option value="1min">1m</option>
+            <option value="3min">3m</option>
+            <option value="5min">5m</option>
+            <option value="9min">9m</option>
+            <option value="15min">15m</option>
+            <option value="20min">20m</option>
+            <option value="30min">30m</option>
+            <option value="45min">45m</option>
+            <option value="1h" selected>1h</option>
+            <option value="4h">4h</option>
+            <option value="1d">1d</option>
+          </select>
+        </label>
+        <label class="paper-field" title="Hệ số nhân ATR nến xung lực Displacement (mặc định 0.5)">Displacement
+          <input type="number" id="autoDisplacementMult" min="0.1" max="3.0" step="0.05" value="0.5" style="width:75px;" />
+        </label>
+        <button class="paper-button" id="applyCustomTfBtn" type="button" style="align-self:flex-end;">Áp dụng</button>
+        <button class="paper-button primary" id="autoEnable" type="button" disabled style="align-self:flex-end;">Enable auto</button>
+        <button class="paper-button" id="autoPause" type="button" disabled style="align-self:flex-end;">Pause auto</button>
       </div>
       <div class="paper-stats" id="autoStatus" role="status" aria-live="polite">
         <span class="stat"><strong>Mode:</strong> <span id="auto-mode">-</span></span>
+        <span class="stat"><strong>Timeframes:</strong> <span id="auto-timeframe_preset">-</span></span>
         <span class="stat"><strong>Symbol:</strong> <span id="auto-symbol">-</span></span>
-        <span class="stat"><strong>H1 bias:</strong> <span id="auto-bias">-</span></span>
-        <span class="stat"><strong>Local bias:</strong> <span id="auto-local_bias">-</span></span>
-        <span class="stat"><strong>Advisory H1 bias:</strong> <span id="auto-advisory_h4_bias">-</span></span>
+        <span class="stat"><strong>Xu hướng chính (Macro):</strong> <span id="auto-bias">-</span></span>
+        <span class="stat"><strong>Setup bias:</strong> <span id="auto-local_bias">-</span></span>
+        <span class="stat"><strong>Displacement ATR:</strong> <span id="auto-displacement_mult">0.5</span></span>
         <span class="stat"><strong>Setup stage:</strong> <span id="auto-setup_stage">-</span></span>
         <span class="stat"><strong>Day P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
         <span class="stat"><strong>Daily loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
@@ -1700,10 +1744,10 @@ HTML_PAGE = r"""<!doctype html>
           }
         }
         if (latestAutoStatus) {
-          const bias = latestAutoStatus.local_bias || latestAutoStatus.bias || '-';
-          const h1Bias = latestAutoStatus.advisory_h4_bias || latestAutoStatus.bias || '-';
-          document.getElementById('biasBadge').textContent = `Xu hướng ưu tiên: ${bias}`;
-          document.getElementById('trendBadge').textContent = `M9/H1: ${bias} / ${h1Bias}`;
+          const bias = latestAutoStatus.bias || '-';
+          const localBias = latestAutoStatus.local_bias || '-';
+          document.getElementById('biasBadge').textContent = `Xu hướng chính: ${bias}`;
+          document.getElementById('trendBadge').textContent = `Setup/Macro: ${localBias} / ${bias}`;
         }
       }
     }
@@ -1862,6 +1906,7 @@ HTML_PAGE = r"""<!doctype html>
         ['history_progress', status.history_progress],
         ['history_error', status.history_error],
         ['local_bias', status.local_bias],
+        ['displacement_mult', status.displacement_mult],
         ['advisory_h4_bias', status.advisory_h4_bias],
         ['cycle_snapshot', status.cycle_snapshot],
         ['latest_gate', status.latest_gate],
@@ -1892,12 +1937,39 @@ HTML_PAGE = r"""<!doctype html>
             value === null || value === undefined || value === '' ? '-' : String(value);
         }
       });
-      const strategySelect = document.getElementById('autoStrategyMode');
-      if (strategySelect) {
-        if (status.strategy_mode) strategySelect.value = status.strategy_mode;
-        strategySelect.disabled = Boolean(
-          status.cycle_snapshot && status.cycle_snapshot.status === 'active'
-        );
+      const isCycleActive = Boolean(
+        status.cycle_snapshot && status.cycle_snapshot.status === 'active'
+      );
+      const dispInput = document.getElementById('autoDisplacementMult');
+      if (dispInput && status.displacement_mult !== undefined && !dispInput.matches(':focus')) {
+        dispInput.value = status.displacement_mult;
+        dispInput.disabled = isCycleActive;
+      }
+      const triggerSelect = document.getElementById('autoTriggerTf');
+      const setupSelect = document.getElementById('autoSetupTf');
+      const macroSelect = document.getElementById('autoMacroTf');
+      const applyTfBtn = document.getElementById('applyCustomTfBtn');
+      if (triggerSelect && status.trigger_tf) {
+        triggerSelect.value = status.trigger_tf;
+        triggerSelect.disabled = isCycleActive;
+      }
+      if (setupSelect && status.setup_tf) {
+        setupSelect.value = status.setup_tf;
+        setupSelect.disabled = isCycleActive;
+      }
+      if (macroSelect && status.macro_tf) {
+        macroSelect.value = status.macro_tf;
+        macroSelect.disabled = isCycleActive;
+      }
+      if (applyTfBtn) {
+        applyTfBtn.disabled = isCycleActive;
+      }
+      const tfStatEl = document.getElementById('auto-timeframe_preset');
+      if (tfStatEl) {
+        const tr = status.trigger_tf || '3min';
+        const st = status.setup_tf || '9min';
+        const mc = status.macro_tf || '1h';
+        tfStatEl.textContent = `${tr} / ${st} / ${mc}`;
       }
       const historyLabels = {
         checking: 'Đang kiểm tra',
@@ -2162,18 +2234,34 @@ HTML_PAGE = r"""<!doctype html>
       'click',
       () => controlAuto('pause')
     );
-    document.getElementById('autoStrategyMode').addEventListener('change', async event => {
-      const mode = event.target.value;
+    document.getElementById('applyCustomTfBtn').addEventListener('click', async () => {
+      const applyBtn = document.getElementById('applyCustomTfBtn');
+      const trigger = document.getElementById('autoTriggerTf').value;
+      const setup = document.getElementById('autoSetupTf').value;
+      const macro = document.getElementById('autoMacroTf').value;
+      const dispInput = document.getElementById('autoDisplacementMult');
+      const dispVal = dispInput ? parseFloat(dispInput.value) : 0.5;
+      const origText = applyBtn.textContent;
+      applyBtn.textContent = 'Đang lưu...';
+      applyBtn.disabled = true;
       try {
-        const status = await paperRequest('/api/paper/auto/strategy', {
+        const status = await paperRequest('/api/paper/auto/timeframes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ strategy_mode: mode }),
+          body: JSON.stringify({
+            trigger_tf: trigger,
+            setup_tf: setup,
+            macro_tf: macro,
+            displacement_mult: Number.isFinite(dispVal) && dispVal > 0 ? dispVal : 0.5,
+          }),
         });
         renderAutoStatus(status);
         document.getElementById('autoError').textContent = '';
       } catch (err) {
-        document.getElementById('autoError').textContent = `Không thể đổi chiến lược: ${err.message}`;
+        document.getElementById('autoError').textContent = `Không thể áp dụng cấu hình: ${err.message}`;
+      } finally {
+        applyBtn.textContent = origText;
+        applyBtn.disabled = false;
       }
     });
 
