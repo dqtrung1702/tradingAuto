@@ -9,6 +9,8 @@ from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
 from typing import Any, AsyncIterator, Callable
 
+import pandas as pd
+
 from .config import Settings
 from .ingestion import MT5Feed
 from .paper_trading import Quote, SymbolSpec
@@ -182,6 +184,30 @@ class MT5MarketDataService:
             raise HistoryUnavailableError(
                 f"Lịch sử tick {symbol} không khả dụng: {exc}"
             ) from exc
+
+    async def fetch_rates(
+        self, symbol: str, timeframe: str, count: int = 100
+    ) -> pd.DataFrame:
+        try:
+            canonical_symbol = await asyncio.to_thread(
+                self.feed.resolve_symbol, symbol
+            )
+            return await asyncio.to_thread(
+                self.feed.fetch_rates, canonical_symbol, timeframe, count
+            )
+        except Exception as exc:
+            logger.warning("Không thể lấy nến OHLCV từ MT5 cho %s (%s): %s", symbol, timeframe, exc)
+            return pd.DataFrame()
+
+    def fetch_rates_sync(
+        self, symbol: str, timeframe: str, count: int = 100
+    ) -> pd.DataFrame:
+        try:
+            canonical_symbol = self.feed.resolve_symbol(symbol)
+            return self.feed.fetch_rates(canonical_symbol, timeframe, count)
+        except Exception as exc:
+            logger.warning("Không thể lấy nến OHLCV từ MT5 cho %s (%s): %s", symbol, timeframe, exc)
+            return pd.DataFrame()
 
     async def run(self, on_tick: Callable[[Quote], Any]) -> None:
         reconnect_delay = 0.25

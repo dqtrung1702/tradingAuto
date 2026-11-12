@@ -150,6 +150,35 @@ class StrategyBarQualityTests(unittest.TestCase):
         self.assertEqual(len(quality.frame), len(frame))
         pd.testing.assert_frame_equal(frame, original)
 
+    def test_session_break_preserves_historical_bars_across_market_closure(self) -> None:
+        # 14 nến trước khi thị trường đóng cửa (từ 04:00 đến 04:39)
+        pre_times = pd.date_range("2026-01-01 04:00:00", periods=14, freq="3min", tz="UTC")
+        pre_bars = [(3900.0, 3901.0, 3899.0, 3900.0) for _ in range(14)]
+
+        # Thị trường đóng cửa hơn 1 tiếng và mở lại lúc 06:00 với khoảng gap giá và giãn spread
+        post_times = pd.date_range("2026-01-01 06:00:00", periods=5, freq="3min", tz="UTC")
+        # Nến mở phiên lúc 06:00 nhảy giá lớn (gap = 100 điểm, vượt ngưỡng 78)
+        post_bars = [(4100.0, 4150.0, 4050.0, 4100.0)] + [(4100.0, 4101.0, 4099.0, 4100.0) for _ in range(4)]
+
+        all_times = pre_times.append(post_times)
+        all_bars = pre_bars + post_bars
+        frame = pd.DataFrame(
+            {
+                "datetime": all_times,
+                "open": [b[0] for b in all_bars],
+                "high": [b[1] for b in all_bars],
+                "low": [b[2] for b in all_bars],
+                "close": [b[3] for b in all_bars],
+            }
+        )
+
+        quality = filter_strategy_bars(frame, "3min", min_clean_bars=14)
+
+        # Gap phiên nghỉ không bị đánh dấu là lỗi làm xoá mất 14 nến lịch sử trước phiên nghỉ
+        self.assertEqual(quality.flagged_timestamps, ())
+        self.assertEqual(len(quality.frame), 19)
+        self.assertTrue(quality.ready)
+
 
 if __name__ == "__main__":
     unittest.main()

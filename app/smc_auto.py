@@ -19,6 +19,7 @@ from .models import LiquidityPool, Zone
 from .paper_store import PaperAutoState, PaperScalpCycle, PaperStore
 from .paper_trading import PaperPosition, Quote, Side, entry_price
 from .parquet_store import ParquetTickStore, downsample_per_second_extremes
+from .ohlcv_store import ParquetOHLCVStore
 from .smc_risk import daily_loss_reached
 from .smc_data_quality import filter_strategy_bars
 from .smc_strategy import (
@@ -634,6 +635,9 @@ class SMCAutoEngine:
         if key == self.executor.selected_symbol.casefold():
             self._history_ready = False
         try:
+            # 1. Ưu tiên đồng bộ nến OHLCV trực tiếp từ MT5 trước (nếu có kết nối MT5)
+            await asyncio.to_thread(self._sync_rates_from_mt5_or_store, symbol)
+
             ticks = await self._read_symbol_history(symbol)
             if not self._is_current_warmup_symbol(key):
                 return
@@ -648,7 +652,7 @@ class SMCAutoEngine:
                 self._finish_history_warmup(
                     symbol,
                     "ready",
-                    progress="Saved tick history contains all required closed bars.",
+                    progress="OHLCV rates synced; all required closed bars are ready.",
                 )
                 return
 
@@ -776,15 +780,14 @@ class SMCAutoEngine:
 
     def _install_symbol_history(self, ticks: pd.DataFrame) -> None:
         self._ticks = pd.DataFrame()
-        self._frames = {}
         self._last_resample_time_msc = None
         self._last_closed_at.clear()
         if ticks is not None and not ticks.empty:
-            if len(ticks) > 100_000:
-                ticks = ticks.tail(100_000).reset_index(drop=True)
+            if len(ticks) > 300_000:
+                ticks = ticks.tail(300_000).reset_index(drop=True)
             self._ticks = ticks.copy()
-            self._refresh_frames()
             self._last_resample_time_msc = int(self._ticks["time_msc"].max())
+        self._refresh_frames()
 
     def _is_current_warmup_symbol(self, key: str) -> bool:
         return key == self.executor.selected_symbol.casefold()
@@ -857,14 +860,50 @@ class SMCAutoEngine:
     def _active_timeframes(self) -> set[str]:
         return {self._trigger_tf, self._setup_tf, self._macro_tf, "1h", "4h"}
 
+    def _sync_rates_from_mt5_or_store(self, symbol: str) -> bool:
+        """Ưu tiên sync trực tiếp OHLCV từ MT5 cho các active timeframes, fallback sang ParquetOHLCVStore."""
+        active = self._active_timeframes
+        ohlcv_store = ParquetOHLCVStore(self.settings.ohlcv_dir)
+        synced_count = 0
+        for tf in active:
+            frame = pd.DataFrame()
+            try:
+                fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
+                if callable(fetch_sync):
+                    frame = fetch_sync(symbol, tf, count=100)
+                    if frame is not None and not frame.empty:
+                        ohlcv_store.save_frame(tf, symbol, frame)
+            except Exception as exc:
+                logger.debug("Không thể fetch rates %s cho %s từ MT5: %s", tf, symbol, exc)
+
+            if frame is None or frame.empty:
+                try:
+                    frame = ohlcv_store.load_frame(tf, symbol)
+                except Exception:
+                    frame = pd.DataFrame()
+
+            if frame is not None and not frame.empty:
+                self._frames[tf] = frame
+                synced_count += 1
+
+        return synced_count == len(active)
+
     def _refresh_frames(self) -> None:
         if self._ticks.empty:
             return
         active = self._active_timeframes
-        self._frames = {
-            timeframe: resample_ticks(self._ticks, timeframe)
-            for timeframe in active
-        }
+        for timeframe in active:
+            resampled = resample_ticks(self._ticks, timeframe)
+            if resampled.empty:
+                continue
+            existing = self._frames.get(timeframe)
+            if existing is None or existing.empty:
+                self._frames[timeframe] = resampled
+            else:
+                combined = pd.concat([existing, resampled], ignore_index=True)
+                combined = combined.drop_duplicates(subset=["datetime"], keep="last")
+                combined = combined.sort_values("datetime").reset_index(drop=True)
+                self._frames[timeframe] = combined
 
     def _should_refresh_frames(self, now_msc: int) -> bool:
         if self._last_resample_time_msc is None:
@@ -879,19 +918,21 @@ class SMCAutoEngine:
         )
 
     def _load_symbol_history(self, symbol: str) -> None:
+        self._frames = {}
+        self._last_resample_time_msc = None
+        self._sync_rates_from_mt5_or_store(symbol)
+
         ticks = ParquetTickStore(self.settings.parquet_dir).load_recent_sync(
             symbol,
             hours=min(168, max(48, int(self.settings.snapshot_days * 24))),
         )
         self._ticks = pd.DataFrame()
-        self._frames = {}
-        self._last_resample_time_msc = None
         if ticks is not None and not ticks.empty:
-            if len(ticks) > 100_000:
-                ticks = ticks.tail(100_000).reset_index(drop=True)
+            if len(ticks) > 300_000:
+                ticks = ticks.tail(300_000).reset_index(drop=True)
             self._ticks = ticks.copy()
-            self._refresh_frames()
             self._last_resample_time_msc = int(self._ticks["time_msc"].max())
+        self._refresh_frames()
 
     def _verify_warmup_history(self) -> None:
         macro_tf = self._macro_tf if self._macro_tf in self._frames and not self._frames[self._macro_tf].empty else ("1h" if "1h" in self._frames and not self._frames["1h"].empty else "4h")
@@ -928,8 +969,13 @@ class SMCAutoEngine:
         trigger_tf = self._trigger_tf
         setup_tf = self._setup_tf
         quality_timeframes = [tf for tf in (trigger_tf, setup_tf, macro_tf) if tf in raw_closed]
+        required_bars = {trigger_tf: 14, setup_tf: 5, macro_tf: 9}
         quality = {
-            timeframe: filter_strategy_bars(raw_closed[timeframe], timeframe)
+            timeframe: filter_strategy_bars(
+                raw_closed[timeframe],
+                timeframe,
+                min_clean_bars=required_bars.get(timeframe),
+            )
             for timeframe in quality_timeframes
         }
         self._quality_results = quality
@@ -1012,8 +1058,13 @@ class SMCAutoEngine:
             tf for tf in (self._trigger_tf, self._setup_tf, macro_tf)
             if tf in raw_closed
         ]
+        required_bars = {self._trigger_tf: 14, self._setup_tf: 5, macro_tf: 9}
         quality = {
-            timeframe: filter_strategy_bars(raw_closed[timeframe], timeframe)
+            timeframe: filter_strategy_bars(
+                raw_closed[timeframe],
+                timeframe,
+                min_clean_bars=required_bars.get(timeframe),
+            )
             for timeframe in quality_timeframes
         }
         self._quality_results = quality

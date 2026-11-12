@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+import pandas as pd
+
 try:  # MetaTrader5 là dependency tuỳ chọn
     import MetaTrader5 as mt5  # type: ignore
 except Exception:  # pragma: no cover - optional
@@ -50,6 +52,52 @@ class IngestStats:
     fetched: int
     newest_msc: Optional[int]
     purge_files: int
+
+
+_MT5_TIMEFRAME_MAP: dict[str, int] = {
+    "1min": 1,        # mt5.TIMEFRAME_M1
+    "3min": 3,        # mt5.TIMEFRAME_M3
+    "5min": 5,        # mt5.TIMEFRAME_M5
+    "15min": 15,      # mt5.TIMEFRAME_M15
+    "20min": 20,      # mt5.TIMEFRAME_M20
+    "30min": 30,      # mt5.TIMEFRAME_M30
+    "1h": 16385,      # mt5.TIMEFRAME_H1
+    "4h": 16388,      # mt5.TIMEFRAME_H4
+    "1d": 16408,      # mt5.TIMEFRAME_D1
+}
+
+
+def _rates_to_dataframe(rates: Any) -> pd.DataFrame:
+    """Chuyển đổi mảng rates từ MT5 thành DataFrame chuẩn."""
+    if rates is None or len(rates) == 0:
+        return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
+    df = pd.DataFrame(rates)
+    df["datetime"] = pd.to_datetime(df["time"], unit="s", utc=True)
+    df["open"] = df["open"].astype(float)
+    df["high"] = df["high"].astype(float)
+    df["low"] = df["low"].astype(float)
+    df["close"] = df["close"].astype(float)
+    df["volume"] = df["tick_volume"].astype(float)
+    df["volume_real"] = df["real_volume"].astype(float) if "real_volume" in df.columns else 0.0
+    df["tick_count"] = df["tick_volume"].astype(int)
+    return df[["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"]].sort_values("datetime").reset_index(drop=True)
+
+
+def _resample_rates_frame(df_base: pd.DataFrame, target_tf: str) -> pd.DataFrame:
+    """Resample nến OHLCV sang khung thời gian mục tiêu (ví dụ 9min hoặc 45min)."""
+    if df_base.empty:
+        return df_base
+    df = df_base.copy().set_index("datetime")
+    agg = {
+        "open": "first",
+        "high": "max",
+        "low": "min",
+        "close": "last",
+        "volume": "sum",
+        "volume_real": "sum",
+        "tick_count": "sum",
+    }
+    return df.resample(target_tf).agg(agg).dropna(subset=["close"]).reset_index()
 
 
 class MT5Feed:
@@ -167,6 +215,38 @@ class MT5Feed:
                 code, message = api.last_error()
                 raise RuntimeError(f"Không lấy được lịch sử ticks MT5: {code} {message}")
             return [_parse_mt5_tick(tick) for tick in raw]
+
+    def fetch_rates(self, symbol: str, timeframe: str, count: int = 100) -> pd.DataFrame:
+        """Kéo nến OHLCV trực tiếp từ MT5 theo khung thời gian."""
+        with self._mt5_lock:
+            self.ensure_ready(symbol)
+            canonical = self.resolve_symbol(symbol)
+            api = self._require_mt5()
+
+            tf_norm = timeframe.strip().lower()
+            if tf_norm.endswith("m") and not tf_norm.endswith("min") and tf_norm not in ("1m", "1mo", "month"):
+                tf_norm = tf_norm[:-1] + "min"
+            elif tf_norm == "1m":
+                tf_norm = "1min"
+
+            if tf_norm in _MT5_TIMEFRAME_MAP:
+                mt5_code = _MT5_TIMEFRAME_MAP[tf_norm]
+                raw = api.copy_rates_from_pos(canonical, mt5_code, 0, count)
+                if raw is None or len(raw) == 0:
+                    return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
+                return _rates_to_dataframe(raw)
+
+            if tf_norm == "9min":
+                raw_m1 = api.copy_rates_from_pos(canonical, _MT5_TIMEFRAME_MAP["1min"], 0, max(count * 9 + 50, 1000))
+                df_m1 = _rates_to_dataframe(raw_m1)
+                return _resample_rates_frame(df_m1, "9min").tail(count).reset_index(drop=True)
+
+            if tf_norm == "45min":
+                raw_m15 = api.copy_rates_from_pos(canonical, _MT5_TIMEFRAME_MAP["15min"], 0, max(count * 3 + 20, 300))
+                df_m15 = _rates_to_dataframe(raw_m15)
+                return _resample_rates_frame(df_m15, "45min").tail(count).reset_index(drop=True)
+
+            return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
 
     def symbol_info(self, symbol: str) -> Any:
         with self._mt5_lock:
