@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import os
+import sqlite3
 from typing import List, Optional
 
 try:  # pydantic là tuỳ chọn để CLI vẫn chạy nếu thiếu dependency
@@ -18,6 +20,20 @@ except Exception:  # pragma: no cover - optional dependency
 DEFAULT_TIMEFRAMES = ["9min", "20min", "45min", "6h", "1d", "1w", "1M"]
 
 
+def resolve_default_symbol(db_path: Optional[str] = None, fallback: str = "XAUUSDm") -> str:
+    """Ưu tiên lấy symbol đã chọn từ paper_selected_symbol trong SQLite."""
+    path = db_path or os.getenv("PAPER_DB_PATH", "data/paper_trading.sqlite3")
+    try:
+        if os.path.exists(path):
+            with sqlite3.connect(path) as conn:
+                row = conn.execute("SELECT symbol FROM paper_selected_symbol WHERE id = 1").fetchone()
+                if row and row[0] and str(row[0]).strip():
+                    return str(row[0]).strip()
+    except Exception:
+        pass
+    return fallback
+
+
 if _HAS_PYDANTIC:
     class Settings(BaseSettings):
         """Cấu hình lõi cho pipeline thanh khoản/zone."""
@@ -25,7 +41,7 @@ if _HAS_PYDANTIC:
         model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
         # Dữ liệu & thu thập
-        symbol: str = Field(default="XAUUSDm", description="Symbol chính.")
+        symbol: str = Field(default_factory=resolve_default_symbol, description="Symbol chính (ưu tiên lấy theo paper_selected_symbol).")
         parquet_dir: str = Field(default="data/parquet_ticks", description="Thư mục lưu parquet ticks.")
         ohlcv_dir: str = Field(default="data/ohlcv", description="Thư mục lưu OHLCV resample.")
         retention_days: int = Field(default=90, description="Giữ dữ liệu tick bao nhiêu ngày (≈3 tháng).")
@@ -56,8 +72,8 @@ if _HAS_PYDANTIC:
         notify_minutes: int = Field(default=45, description="Chu kỳ gửi thông báo Telegram (phút, dùng nếu notify_seconds không set).")
         notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
         #Mở ứng dụng Telegram, vào khung chat với @BotFather (bot có tích xanh chính chủ). Gửi lệnh:/mybots
-        telegram_bot_token: Optional[str] = Field(default="AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram (tùy chọn).")
-        telegram_chat_id: Optional[str | int] = Field(default=8283186591, description="Chat ID nhận thông báo.")
+        telegram_bot_token: Optional[str] = Field(default="8283186591:AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram (tùy chọn).")
+        telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo.")
         paper_db_path: str = Field(default="data/paper_trading.sqlite3", description="Đường dẫn SQLite cho giao dịch giả lập.")
 
         # Tuỳ chọn MT5
@@ -71,7 +87,7 @@ else:
 
         def __init__(
             self,
-            symbol: str = "XAUUSDm",
+            symbol: Optional[str] = None,
             parquet_dir: str = "data/parquet_ticks",
             ohlcv_dir: str = "data/ohlcv",
             retention_days: int = 90,
@@ -105,7 +121,7 @@ else:
             mt5_server: Optional[str] = None,
             mt5_terminal_path: Optional[str] = None,
         ) -> None:
-            self.symbol = symbol
+            self.symbol = symbol if symbol is not None else resolve_default_symbol(paper_db_path)
             self.parquet_dir = parquet_dir
             self.ohlcv_dir = ohlcv_dir
             self.retention_days = retention_days

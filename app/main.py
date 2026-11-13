@@ -36,8 +36,6 @@ def _process_market_tick(
 
 
 def _setup_logging() -> None:
-    if logging.getLogger().handlers:
-        return
     log_file = "logs/app.log"
     try:
         import os
@@ -45,14 +43,33 @@ def _setup_logging() -> None:
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
     except Exception:
         pass
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[
-            logging.FileHandler(log_file, encoding="utf-8"),
-            logging.StreamHandler(),
-        ],
+
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    has_file = any(
+        isinstance(h, logging.FileHandler) and "app.log" in getattr(h, "baseFilename", "")
+        for h in root.handlers
     )
+    if not has_file:
+        try:
+            fh = logging.FileHandler(log_file, encoding="utf-8")
+            fh.setLevel(logging.INFO)
+            fh.setFormatter(formatter)
+            root.addHandler(fh)
+        except Exception:
+            pass
+
+    has_stream = any(isinstance(h, logging.StreamHandler) for h in root.handlers)
+    if not has_stream:
+        sh = logging.StreamHandler()
+        sh.setLevel(logging.INFO)
+        sh.setFormatter(formatter)
+        root.addHandler(sh)
+    else:
+        for h in root.handlers:
+            h.setLevel(logging.INFO)
 
 
 _setup_logging()
@@ -85,6 +102,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         await market_data.start()
         await paper_service.recover()
+        if hasattr(paper_service, "selected_symbol") and paper_service.selected_symbol:
+            settings.symbol = paper_service.selected_symbol
         auto_engine = SMCAutoEngine(store, market_data, settings, paper_service)
         auto_engine.initialize()
         auto_engine.schedule_history_warmup(paper_service.selected_symbol)
@@ -111,11 +130,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 paper_service.mark_runtime_error(str(error))
 
         runtime_task.add_done_callback(report_runtime_failure)
-        if settings.telegram_bot_token and settings.telegram_chat_id:
-            notifier_task = asyncio.create_task(
-                periodic_notify(settings),
-                name="telegram-notifier",
-            )
+        # Thông báo Telegram chuyển sang mô hình event-driven (tức thời khi pass L3->L4),
+        # không cần vòng lặp periodic_notify polling 5s nữa.
         try:
             yield
         except asyncio.CancelledError:
@@ -433,46 +449,82 @@ HTML_PAGE = r"""<!doctype html>
         <label class="paper-field" title="Khung nến vào lệnh (MSS &amp; Displacement)">Trigger
           <select id="autoTriggerTf" aria-label="Trigger timeframe">
             <option value="1min">1m</option>
+            <option value="2min">2m</option>
             <option value="3min" selected>3m</option>
+            <option value="4min">4m</option>
             <option value="5min">5m</option>
+            <option value="6min">6m</option>
             <option value="9min">9m</option>
+            <option value="10min">10m</option>
+            <option value="12min">12m</option>
             <option value="15min">15m</option>
             <option value="20min">20m</option>
             <option value="30min">30m</option>
             <option value="45min">45m</option>
             <option value="1h">1h</option>
+            <option value="2h">2h</option>
+            <option value="3h">3h</option>
             <option value="4h">4h</option>
+            <option value="6h">6h</option>
+            <option value="8h">8h</option>
+            <option value="12h">12h</option>
             <option value="1d">1d</option>
+            <option value="1w">1w</option>
+            <option value="1M">1M</option>
           </select>
         </label>
         <label class="paper-field" title="Khung nến tìm vùng OB/FVG">Setup
           <select id="autoSetupTf" aria-label="Setup timeframe">
             <option value="1min">1m</option>
+            <option value="2min">2m</option>
             <option value="3min">3m</option>
+            <option value="4min">4m</option>
             <option value="5min">5m</option>
+            <option value="6min">6m</option>
             <option value="9min" selected>9m</option>
+            <option value="10min">10m</option>
+            <option value="12min">12m</option>
             <option value="15min">15m</option>
             <option value="20min">20m</option>
             <option value="30min">30m</option>
             <option value="45min">45m</option>
             <option value="1h">1h</option>
+            <option value="2h">2h</option>
+            <option value="3h">3h</option>
             <option value="4h">4h</option>
+            <option value="6h">6h</option>
+            <option value="8h">8h</option>
+            <option value="12h">12h</option>
             <option value="1d">1d</option>
+            <option value="1w">1w</option>
+            <option value="1M">1M</option>
           </select>
         </label>
         <label class="paper-field" title="Khung nến lọc xu hướng lớn">Macro
           <select id="autoMacroTf" aria-label="Macro timeframe">
             <option value="1min">1m</option>
+            <option value="2min">2m</option>
             <option value="3min">3m</option>
+            <option value="4min">4m</option>
             <option value="5min">5m</option>
+            <option value="6min">6m</option>
             <option value="9min">9m</option>
+            <option value="10min">10m</option>
+            <option value="12min">12m</option>
             <option value="15min">15m</option>
             <option value="20min">20m</option>
             <option value="30min">30m</option>
             <option value="45min">45m</option>
             <option value="1h" selected>1h</option>
+            <option value="2h">2h</option>
+            <option value="3h">3h</option>
             <option value="4h">4h</option>
+            <option value="6h">6h</option>
+            <option value="8h">8h</option>
+            <option value="12h">12h</option>
             <option value="1d">1d</option>
+            <option value="1w">1w</option>
+            <option value="1M">1M</option>
           </select>
         </label>
         <label class="paper-field" title="Hệ số nhân ATR nến xung lực Displacement (mặc định 0.5)">Displacement
@@ -488,7 +540,10 @@ HTML_PAGE = r"""<!doctype html>
         <span class="stat"><strong>Symbol:</strong> <span id="auto-symbol">-</span></span>
         <span class="stat"><strong>Xu hướng chính (Macro):</strong> <span id="auto-bias">-</span></span>
         <span class="stat"><strong>Setup bias:</strong> <span id="auto-local_bias">-</span></span>
-        <span class="stat"><strong>Displacement ATR:</strong> <span id="auto-displacement_mult">0.5</span></span>
+        <span class="stat"><strong>Displacement mult:</strong> <span id="auto-displacement_mult">0.5</span></span>
+        <span class="stat"><strong>ATR(14) [Trigger]:</strong> <span id="auto-trigger_atr">-</span></span>
+        <span class="stat"><strong>Ngưỡng nến Displacement:</strong> <span id="auto-displacement_threshold">-</span></span>
+        <span class="stat"><strong>ATR(14) [Setup]:</strong> <span id="auto-setup_atr">-</span></span>
         <span class="stat"><strong>Setup stage:</strong> <span id="auto-setup_stage">-</span></span>
         <span class="stat"><strong>Day P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
         <span class="stat"><strong>Daily loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
@@ -1247,7 +1302,8 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     function updateBadges(snap) {
-      document.getElementById('biasBadge').textContent = `Xu hướng ưu tiên: ${snap.bias}`;
+      const liveBias = (latestAutoStatus && latestAutoStatus.bias) ? latestAutoStatus.bias : snap.bias;
+      document.getElementById('biasBadge').textContent = `Xu hướng chính: ${liveBias}`;
       document.getElementById('trendBadge').textContent = `H4/H1: ${snap.trend_h4} / ${snap.trend_h1}`;
       const price = snap.last_price ? Number(snap.last_price).toFixed(2) : '-';
       document.getElementById('priceBadge').textContent = `Giá hiện tại: ${price}`;
@@ -1697,6 +1753,7 @@ HTML_PAGE = r"""<!doctype html>
     let paperStatus = null;
     let sharedSymbolReady = false;
     let paperSymbolsReady = false;
+    let cachedSymbols = null;
     let paperPreviewRequest = null;
     let paperLoadPromise = null;
     let paperLoadRevision = null;
@@ -1732,23 +1789,21 @@ HTML_PAGE = r"""<!doctype html>
     }
 
     function updateHeaderFromRealtime() {
-      if (!snapshot) {
-        if (paperStatus) {
-          const bid = Number(paperStatus.bid);
-          const ask = Number(paperStatus.ask);
-          if (Number.isFinite(bid) && bid > 0) {
-            const txt = Number.isFinite(ask) && ask > 0
-              ? `${bid.toFixed(2)} / ${ask.toFixed(2)}`
-              : bid.toFixed(2);
-            document.getElementById('priceBadge').textContent = `Giá hiện tại: ${txt}`;
-          }
+      if (paperStatus) {
+        const bid = Number(paperStatus.bid);
+        const ask = Number(paperStatus.ask);
+        if (Number.isFinite(bid) && bid > 0) {
+          const txt = Number.isFinite(ask) && ask > 0
+            ? `${bid.toFixed(2)} / ${ask.toFixed(2)}`
+            : bid.toFixed(2);
+          document.getElementById('priceBadge').textContent = `Giá hiện tại: ${txt}`;
         }
-        if (latestAutoStatus) {
-          const bias = latestAutoStatus.bias || '-';
-          const localBias = latestAutoStatus.local_bias || '-';
-          document.getElementById('biasBadge').textContent = `Xu hướng chính: ${bias}`;
-          document.getElementById('trendBadge').textContent = `Setup/Macro: ${localBias} / ${bias}`;
-        }
+      }
+      if (latestAutoStatus) {
+        const bias = latestAutoStatus.bias || '-';
+        const localBias = latestAutoStatus.local_bias || '-';
+        document.getElementById('biasBadge').textContent = `Xu hướng chính: ${bias}`;
+        document.getElementById('trendBadge').textContent = `Setup/Macro: ${localBias} / ${bias}`;
       }
     }
 
@@ -1893,6 +1948,10 @@ HTML_PAGE = r"""<!doctype html>
 
     function renderAutoStatus(status) {
       latestAutoStatus = status;
+      if (status.bias) {
+        const biasBadge = document.getElementById('biasBadge');
+        if (biasBadge) biasBadge.textContent = `Xu hướng chính: ${status.bias}`;
+      }
       [
         ['mode', status.mode],
         ['symbol', status.symbol],
@@ -1907,6 +1966,9 @@ HTML_PAGE = r"""<!doctype html>
         ['history_error', status.history_error],
         ['local_bias', status.local_bias],
         ['displacement_mult', status.displacement_mult],
+        ['trigger_atr', status.trigger_atr !== null && status.trigger_atr !== undefined ? `${status.trigger_atr} (${status.trigger_tf || '3m'})` : '-'],
+        ['displacement_threshold', status.displacement_threshold !== null && status.displacement_threshold !== undefined ? `${status.displacement_threshold} giá (${status.displacement_mult}x ATR)` : '-'],
+        ['setup_atr', status.setup_atr !== null && status.setup_atr !== undefined ? `${status.setup_atr} (${status.setup_tf || '9m'})` : '-'],
         ['advisory_h4_bias', status.advisory_h4_bias],
         ['cycle_snapshot', status.cycle_snapshot],
         ['latest_gate', status.latest_gate],
@@ -1949,15 +2011,15 @@ HTML_PAGE = r"""<!doctype html>
       const setupSelect = document.getElementById('autoSetupTf');
       const macroSelect = document.getElementById('autoMacroTf');
       const applyTfBtn = document.getElementById('applyCustomTfBtn');
-      if (triggerSelect && status.trigger_tf) {
+      if (triggerSelect && status.trigger_tf && !triggerSelect.matches(':focus')) {
         triggerSelect.value = status.trigger_tf;
         triggerSelect.disabled = isCycleActive;
       }
-      if (setupSelect && status.setup_tf) {
+      if (setupSelect && status.setup_tf && !setupSelect.matches(':focus')) {
         setupSelect.value = status.setup_tf;
         setupSelect.disabled = isCycleActive;
       }
-      if (macroSelect && status.macro_tf) {
+      if (macroSelect && status.macro_tf && !macroSelect.matches(':focus')) {
         macroSelect.value = status.macro_tf;
         macroSelect.disabled = isCycleActive;
       }
@@ -2070,17 +2132,25 @@ HTML_PAGE = r"""<!doctype html>
         if (!status.can_open) clearPaperPreview();
 
         const errors = [];
-        try {
-          const symbols = await paperRequest('/api/paper/symbols');
-          if (revision !== paperSelectionRevision) return false;
-          renderPaperSymbols(symbols, status.selected_symbol);
-          paperSymbolsReady = symbols.some(
-            item => item.symbol === status.selected_symbol && item.supported
-          );
-        } catch (error) {
-          if (revision !== paperSelectionRevision) return false;
-          paperSymbolsReady = false;
-          errors.push(`Không tải được danh sách symbol: ${error.message}`);
+        let symbols = cachedSymbols;
+        if (!symbols) {
+          try {
+            symbols = await paperRequest('/api/paper/symbols');
+            if (revision !== paperSelectionRevision) return false;
+            cachedSymbols = symbols;
+            renderPaperSymbols(symbols, status.selected_symbol);
+          } catch (error) {
+            if (revision !== paperSelectionRevision) return false;
+            paperSymbolsReady = false;
+            errors.push(`Không tải được danh sách symbol: ${error.message}`);
+          }
+        }
+        paperSymbolsReady = Boolean(
+          symbols && symbols.some(item => item.symbol === status.selected_symbol && item.supported)
+        );
+        const select = document.getElementById('paperSymbol');
+        if (select && select.value !== status.selected_symbol && symbols?.some(s => s.symbol === status.selected_symbol)) {
+          select.value = status.selected_symbol;
         }
 
         const autoStatusRevision = autoControlRevision;
@@ -2242,8 +2312,10 @@ HTML_PAGE = r"""<!doctype html>
       const dispInput = document.getElementById('autoDisplacementMult');
       const dispVal = dispInput ? parseFloat(dispInput.value) : 0.5;
       const origText = applyBtn.textContent;
-      applyBtn.textContent = 'Đang lưu...';
+      applyBtn.textContent = 'Đang nạp nến & đồng bộ...';
       applyBtn.disabled = true;
+      const errBox = document.getElementById('autoError');
+      if (errBox) errBox.textContent = 'Đang tải nến và đồng bộ xu hướng cho bộ khung mới...';
       try {
         const status = await paperRequest('/api/paper/auto/timeframes', {
           method: 'POST',
@@ -2256,9 +2328,17 @@ HTML_PAGE = r"""<!doctype html>
           }),
         });
         renderAutoStatus(status);
-        document.getElementById('autoError').textContent = '';
+        if (errBox) {
+          errBox.textContent = `✓ Đã áp dụng thành công! Xu hướng chính: ${status.bias || '-'}`;
+          setTimeout(() => {
+            if (errBox && errBox.textContent.startsWith('✓')) errBox.textContent = '';
+          }, 4000);
+        }
+        if (activeScreen === 'analysis') {
+          loadSnapshot();
+        }
       } catch (err) {
-        document.getElementById('autoError').textContent = `Không thể áp dụng cấu hình: ${err.message}`;
+        if (errBox) errBox.textContent = `Không thể áp dụng cấu hình: ${err.message}`;
       } finally {
         applyBtn.textContent = origText;
         applyBtn.disabled = false;

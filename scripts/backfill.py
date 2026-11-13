@@ -1,9 +1,9 @@
 """Script kéo dữ liệu lịch sử từ MT5:
-1. Kéo nến Rates (H1, H4, D1, W1, M1) từ MT5 để đảm bảo có > 500 nến, đủ 100% cho EMA200 và cấu trúc H4.
-2. Từ nến M1, tự động tính toán (resample) ra các khung đặc thù của SMC: 3min, 9min, 20min, 45min.
-3. Sinh tick giả lập từ M1 cho các ngày cũ để lưu vào ParquetTickStore (giúp SMC Auto Engine có đủ lịch sử khởi động).
-4. Kéo tick thật (Real Ticks) cho 5-7 ngày gần nhất để đảm bảo độ chính xác micro-structure.
-5. Cập nhật và làm mới toàn bộ cache OHLCV.
+1. Kéo đầy đủ 23 khung nến OHLCV (21 khung MT5 gốc + 9m & 45m tự động resample).
+2. Lưu vào ParquetOHLCVStore với đầy đủ lịch sử cho mọi khung thời gian.
+3. Kéo Real Ticks cho 5-7 ngày gần nhất để lưu vào ParquetTickStore.
+4. Bổ sung ticks từ M1 cho các ngày cũ để SMC Auto Engine có đủ lịch sử khởi động.
+5. Cập nhật và làm mới toàn bộ cache Snapshot.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 from datetime import datetime, timezone, timedelta
-import glob
 import logging
 import os
 import sys
@@ -26,7 +25,13 @@ from app.config import get_settings
 from app.parquet_store import ParquetTickStore
 from app.ohlcv_store import ParquetOHLCVStore
 from app.analyzer import snapshot_from_store
-from app.indicators import resample_ticks
+from app.ingestion import (
+    ALL_23_TIMEFRAMES,
+    _MT5_TIMEFRAME_MAP,
+    _CUSTOM_RESAMPLE_MAP,
+    _rates_to_dataframe,
+    _resample_rates_frame,
+)
 
 try:
     import MetaTrader5 as mt5
@@ -49,22 +54,10 @@ def resolve_symbol(symbol_name: str) -> str:
     return symbol_name
 
 
-def rates_to_dataframe(rates: np.ndarray | list) -> pd.DataFrame:
-    """Chuyển đổi mảng rates từ MT5 thành DataFrame chuẩn."""
-    if rates is None or len(rates) == 0:
-        return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
-    df = pd.DataFrame(rates)
-    df["datetime"] = pd.to_datetime(df["time"], unit="s", utc=True)
-    df["volume"] = df["tick_volume"].astype(float)
-    df["volume_real"] = df["real_volume"].astype(float) if "real_volume" in df.columns else 0.0
-    df["tick_count"] = df["tick_volume"].astype(int)
-    return df[["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"]].sort_values("datetime").reset_index(drop=True)
-
-
 def m1_to_ticks(df_m1: pd.DataFrame, symbol: str) -> list[dict]:
     """Chuyển đổi nến M1 thành 4 ticks (Open, Low/High, High/Low, Close) để lưu vào TickStore."""
     ticks = []
-    spread_est = 0.20  # ước tính spread mặc định nếu không có tick
+    spread_est = 0.20
     for _, row in df_m1.iterrows():
         base_ms = int(row["datetime"].timestamp() * 1000)
         open_p = float(row["open"])
@@ -73,7 +66,6 @@ def m1_to_ticks(df_m1: pd.DataFrame, symbol: str) -> list[dict]:
         close_p = float(row["close"])
         vol = max(1.0, float(row["volume"]) / 4.0)
 
-        # 4 điểm giá mỗi phút
         if close_p >= open_p:
             points = [(0, open_p), (15000, low_p), (30000, high_p), (45000, close_p)]
         else:
@@ -93,32 +85,44 @@ def m1_to_ticks(df_m1: pd.DataFrame, symbol: str) -> list[dict]:
     return ticks
 
 
-def resample_m1_frame(df_m1: pd.DataFrame, tf_pandas: str) -> pd.DataFrame:
-    """Resample nến M1 thành khung thời gian bất kỳ (ví dụ 3min, 9min, 20min, 45min)."""
-    if df_m1.empty:
-        return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
-    df = df_m1.copy().set_index("datetime")
-    agg = {
-        "open": "first",
-        "high": "max",
-        "low": "min",
-        "close": "last",
-        "volume": "sum",
-        "volume_real": "sum",
-        "tick_count": "sum",
-    }
-    res = df.resample(tf_pandas).agg(agg).dropna(subset=["close"]).reset_index()
-    return res
+def _calc_target_bars(tf: str, days: int, user_count: int | None = None) -> int:
+    """Tính số lượng nến hợp lý cần lấy dựa trên khung thời gian và số ngày yêu cầu."""
+    if user_count is not None and user_count > 0:
+        return user_count
+
+    # Minute frames
+    if tf == "1min":
+        return min(50000, max(14400, days * 1440))
+    if tf in ("2min", "3min", "4min", "5min"):
+        return min(30000, max(5000, days * 300))
+    if tf in ("6min", "9min", "10min", "12min", "15min"):
+        return min(20000, max(2000, days * 100))
+    if tf in ("20min", "30min", "45min"):
+        return min(10000, max(1000, days * 40))
+
+    # Hour frames
+    if tf in ("1h", "2h", "3h"):
+        return min(10000, max(500, days * 24))
+    if tf in ("4h", "6h", "8h", "12h"):
+        return min(5000, max(300, days * 6))
+
+    # Day / Week / Month
+    if tf == "1d":
+        return min(2000, max(200, days))
+    if tf in ("1w", "1M"):
+        return 300
+
+    return 500
 
 
-def run_full_backfill(symbol_arg: str | None, days: int) -> None:
+def run_full_backfill(symbol_arg: str | None, days: int, count_arg: int | None = None) -> None:
     if mt5 is None:
         print("❌ Lỗi: Thư viện MetaTrader5 chưa được cài đặt!")
         return
 
     if not mt5.initialize():
         print(f"❌ Không thể kết nối MT5: {mt5.last_error()}")
-        print("💡 Hãy đảm bảo phần mềm MetaTrader 5 trên máy tính đang mở và đã đăng nhập tài khoản.")
+        print("💡 Hãy đảm bảo phần mềm MetaTrader 5 trên máy tính đang mở và đã đăng nhập tài khoản demo.")
         return
 
     settings = get_settings()
@@ -127,59 +131,64 @@ def run_full_backfill(symbol_arg: str | None, days: int) -> None:
     mt5.symbol_select(canonical_symbol, True)
 
     storage_sym = canonical_symbol.upper()
-    print("=" * 65)
-    print(f"🚀 BẮT ĐẦU NẠP DỮ LIỆU MT5 (RATES + TICKS) CHO {canonical_symbol}")
-    print(f"📅 Mục tiêu: Tối thiểu {days} ngày lịch sử để đủ điều kiện EMA200")
-    print("=" * 65)
+    print("=" * 70)
+    print(f"🚀 BẮT ĐẦU NẠP ĐẦY ĐỦ 23 KHUNG NẾN CHO {canonical_symbol}")
+    print(f"📅 Mục tiêu: {days} ngày lịch sử (21 khung MT5 native + 2 khung 9m, 45m)")
+    print("=" * 70)
 
     ohlcv_store = ParquetOHLCVStore(settings.ohlcv_dir)
     tick_store = ParquetTickStore(settings.parquet_dir)
 
-    # 1. KÉO NẾN H1, H4, D1 TRỰC TIẾP TỪ MT5
-    print("\n1️⃣  Đang kéo lịch sử nến H1, H4, D1 trực tiếp từ MT5...")
-    h1_count = max(500, days * 24)
-    h4_count = max(300, days * 6)
-    d1_count = max(100, days)
+    # 1. KÉO ĐỦ TẤT CẢ 23 KHUNG THỜI GIAN
+    print("\n1️⃣  Đang kéo lịch sử nến cho toàn bộ 23 timeframes...")
+    frames_cache: dict[str, pd.DataFrame] = {}
+    synced_counts: dict[str, int] = {}
 
-    rates_h1 = mt5.copy_rates_from_pos(canonical_symbol, mt5.TIMEFRAME_H1, 0, h1_count)
-    rates_h4 = mt5.copy_rates_from_pos(canonical_symbol, mt5.TIMEFRAME_H4, 0, h4_count)
-    rates_d1 = mt5.copy_rates_from_pos(canonical_symbol, mt5.TIMEFRAME_D1, 0, d1_count)
+    for idx, tf in enumerate(ALL_23_TIMEFRAMES, 1):
+        target_bars = _calc_target_bars(tf, days, count_arg)
+        df_frame = pd.DataFrame()
 
-    df_h1 = rates_to_dataframe(rates_h1)
-    df_h4 = rates_to_dataframe(rates_h4)
-    df_d1 = rates_to_dataframe(rates_d1)
+        if tf in _MT5_TIMEFRAME_MAP:
+            mt5_tf_code = _MT5_TIMEFRAME_MAP[tf]
+            raw_rates = mt5.copy_rates_from_pos(canonical_symbol, mt5_tf_code, 0, target_bars)
+            df_frame = _rates_to_dataframe(raw_rates)
+            frames_cache[tf] = df_frame
+            method_desc = "MT5 native"
+        elif tf in _CUSTOM_RESAMPLE_MAP:
+            base_tf, target_rule, mult = _CUSTOM_RESAMPLE_MAP[tf]
+            # Sử dụng nến cơ sở đã kéo nếu có, hoặc kéo bổ sung từ MT5
+            if base_tf in frames_cache and not frames_cache[base_tf].empty:
+                df_base = frames_cache[base_tf]
+            else:
+                mt5_base_code = _MT5_TIMEFRAME_MAP[base_tf]
+                raw_base = mt5.copy_rates_from_pos(canonical_symbol, mt5_base_code, 0, target_bars * mult + 100)
+                df_base = _rates_to_dataframe(raw_base)
+                frames_cache[base_tf] = df_base
+            df_frame = _resample_rates_frame(df_base, target_rule).tail(target_bars).reset_index(drop=True)
+            frames_cache[tf] = df_frame
+            method_desc = f"Resample từ {base_tf}"
+        else:
+            method_desc = "N/A"
 
-    print(f"   ✓ Nến H1: {len(df_h1)} nến (Từ {df_h1['datetime'].min().strftime('%Y-%m-%d') if not df_h1.empty else 'N/A'} -> nay)")
-    print(f"   ✓ Nến H4: {len(df_h4)} nến (Từ {df_h4['datetime'].min().strftime('%Y-%m-%d') if not df_h4.empty else 'N/A'} -> nay)")
-    print(f"   ✓ Nến D1: {len(df_d1)} nến")
+        if not df_frame.empty:
+            ohlcv_store.save_frame(tf, storage_sym, df_frame)
+            synced_counts[tf] = len(df_frame)
+            date_range_txt = f"{df_frame['datetime'].min().strftime('%Y-%m-%d')} -> nay"
+            print(f"   ✓ [{idx:02d}/23] {tf:<6}: {len(df_frame):>6,} nến ({method_desc:<16} | {date_range_txt})")
+        else:
+            synced_counts[tf] = 0
+            print(f"   ⚠️ [{idx:02d}/23] {tf:<6}: Không có dữ liệu ({method_desc})")
 
+    # Kiểm tra điều kiện EMA200 cho H1 và H4
+    df_h1 = frames_cache.get("1h", pd.DataFrame())
+    df_h4 = frames_cache.get("4h", pd.DataFrame())
     if len(df_h1) >= 200:
         print("   👉 ĐÃ ĐỦ ĐIỀU KIỆN CHO EMA200 KHUNG H1! (yêu cầu 200 nến)")
     if len(df_h4) >= 200:
         print("   👉 ĐÃ ĐỦ ĐIỀU KIỆN CHO EMA200 KHUNG H4! (yêu cầu 200 nến)")
 
-    # Lưu H1, H4, D1
-    ohlcv_store.save_frame("1h", storage_sym, df_h1)
-    ohlcv_store.save_frame("4h", storage_sym, df_h4)
-    ohlcv_store.save_frame("1d", storage_sym, df_d1)
-
-    # 2. KÉO NẾN M1 ĐỂ RESAMPLE CÁC KHUNG CHI TIẾT
-    print("\n2️⃣  Đang kéo nến M1 (1 phút) để resample các khung 1m, 3m, 5m, 9m, 15m, 20m, 30m, 45m...")
-    m1_bars_needed = min(50000, max(14400, days * 1440))
-    rates_m1 = mt5.copy_rates_from_pos(canonical_symbol, mt5.TIMEFRAME_M1, 0, m1_bars_needed)
-    df_m1 = rates_to_dataframe(rates_m1)
-    print(f"   ✓ Đã lấy {len(df_m1):,} nến M1 từ MT5.")
-
-    if not df_m1.empty:
-        ohlcv_store.save_frame("1min", storage_sym, df_m1)
-        print(f"   ✓ Đã lưu nến 1min:  {len(df_m1):,} nến")
-        for tf_name in ("3min", "5min", "9min", "15min", "20min", "30min", "45min"):
-            df_res = resample_m1_frame(df_m1, tf_name)
-            ohlcv_store.save_frame(tf_name, storage_sym, df_res)
-            print(f"   ✓ Đã tạo nến {tf_name:<6}: {len(df_res):,} nến")
-
-    # 3. KÉO REAL TICKS TỪ BROKER (CHO 5-7 NGÀY GẦN NHẤT)
-    print("\n3️⃣  Đang kéo Real Ticks từ MT5 cho 7 ngày gần nhất...")
+    # 2. KÉO REAL TICKS TỪ BROKER (CHO 5-7 NGÀY GẦN NHẤT)
+    print("\n2️⃣  Đang kéo Real Ticks từ MT5 cho 7 ngày gần nhất...")
     now = datetime.now(timezone.utc)
     t7 = now - timedelta(days=7)
     real_ticks_raw = mt5.copy_ticks_range(canonical_symbol, int(t7.timestamp()), int(now.timestamp()), mt5.COPY_TICKS_ALL)
@@ -203,9 +212,10 @@ def run_full_backfill(symbol_arg: str | None, days: int) -> None:
         written_real = tick_store.append_ticks_sync(parsed_real_ticks)
         print(f"   ✓ Đã ghi {written_real:,} real ticks vào ParquetTickStore.")
 
-    # 4. BỔ SUNG TICKS TỪ M1 CHO CÁC NGÀY TRƯỚC ĐÓ (NẾU THIẾU)
+    # 3. BỔ SUNG TICKS TỪ M1 CHO CÁC NGÀY TRƯỚC ĐÓ (NẾU THIẾU)
+    df_m1 = frames_cache.get("1min", pd.DataFrame())
     if not df_m1.empty:
-        print("\n4️⃣  Tạo ticks lịch sử từ M1 cho các ngày cũ để SMC Auto Engine không bị thiếu lịch sử...")
+        print("\n3️⃣  Tạo ticks lịch sử từ M1 cho các ngày cũ để SMC Auto Engine không bị thiếu lịch sử...")
         cutoff_msc = int(t7.timestamp() * 1000)
         older_m1 = df_m1[df_m1["datetime"] < t7]
         if not older_m1.empty:
@@ -215,31 +225,33 @@ def run_full_backfill(symbol_arg: str | None, days: int) -> None:
 
     mt5.shutdown()
 
-    # 5. CẬP NHẬT SNAPSHOT VÀ IN KẾT QUẢ PHÂN TÍCH
-    print("\n5️⃣  Đang cập nhật phân tích Snapshot...")
+    # 4. CẬP NHẬT SNAPSHOT VÀ IN TỔNG KẾT
+    print("\n4️⃣  Đang cập nhật phân tích Snapshot...")
     try:
         snap = snapshot_from_store(settings, symbol=storage_sym)
         if snap:
-            print("=" * 65)
-            print(f"🎉 NẠP DỮ LIỆU THÀNH CÔNG!")
-            print(f"   📌 Symbol:   {snap.symbol}")
-            print(f"   📌 Giá cuối: {snap.last_price}")
-            print(f"   📌 Trend H1: {snap.trend_h1}")
-            print(f"   📌 Trend H4: {snap.trend_h4}")
-            print(f"   📌 Bias:     {snap.bias}")
+            print("=" * 70)
+            print("🎉 NẠP DỮ LIỆU ĐỦ 23 KHUNG THÀNH CÔNG!")
+            print(f"   📌 Symbol:      {snap.symbol}")
+            print(f"   📌 Giá hiện tại: {snap.last_price}")
+            print(f"   📌 Trend H1:    {snap.trend_h1}")
+            print(f"   📌 Trend H4:    {snap.trend_h4}")
+            print(f"   📌 Bias:        {snap.bias}")
+            print(f"   📌 Số khung đã nạp thành công: {sum(1 for c in synced_counts.values() if c > 0)}/23")
             print(f"   📌 Số vùng thanh khoản (Zones): {len(snap.zones)}")
-            print("=" * 65)
+            print("=" * 70)
     except Exception as exc:
         print(f"⚠️ Lưu ý: Snapshot update warning: {exc}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Kéo đầy đủ nến Rates (H1, H4) và Ticks từ MT5 để đủ EMA200")
+    parser = argparse.ArgumentParser(description="Kéo đầy đủ 23 khung nến Rates (21 MT5 + 9m, 45m) và Ticks từ MT5")
     parser.add_argument("--symbol", default=None, help="Tên symbol (ví dụ: XAUUSDc, XAUUSDM)")
-    parser.add_argument("--days", type=int, default=45, help="Số ngày nến cần lấy (mặc định: 45 ngày để có >500 nến H1, >250 nến H4)")
+    parser.add_argument("--days", type=int, default=45, help="Số ngày lịch sử (mặc định: 45 ngày)")
+    parser.add_argument("--count", type=int, default=None, help="Số nến cố định mỗi khung (tùy chọn)")
     args = parser.parse_args()
 
-    run_full_backfill(args.symbol, args.days)
+    run_full_backfill(args.symbol, args.days, args.count)
 
 
 if __name__ == "__main__":

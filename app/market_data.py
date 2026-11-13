@@ -209,6 +209,14 @@ class MT5MarketDataService:
             logger.warning("Không thể lấy nến OHLCV từ MT5 cho %s (%s): %s", symbol, timeframe, exc)
             return pd.DataFrame()
 
+    def sync_all_ohlcv(self, symbol: str, count: int = 500) -> dict[str, int]:
+        try:
+            canonical_symbol = self.feed.resolve_symbol(symbol)
+            return self.feed.sync_all_ohlcv(canonical_symbol, self.settings.ohlcv_dir, count=count)
+        except Exception as exc:
+            logger.warning("Không thể đồng bộ tất cả nến OHLCV từ MT5 cho %s: %s", symbol, exc)
+            return {}
+
     async def run(self, on_tick: Callable[[Quote], Any]) -> None:
         reconnect_delay = 0.25
         while not self._stop_event.is_set():

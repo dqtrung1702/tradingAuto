@@ -118,7 +118,16 @@ class PaperTradingService:
     def __init__(self, store: PaperStore, market_data: MT5MarketDataService) -> None:
         self.store = store
         self.market_data = market_data
-        self._selected_symbol = (market_data.settings.symbol or "").strip()
+        saved_symbol = None
+        try:
+            if hasattr(store, "get_selected_symbol"):
+                saved_symbol = store.get_selected_symbol()
+        except Exception:
+            pass
+        if saved_symbol and str(saved_symbol).strip():
+            self._selected_symbol = str(saved_symbol).strip()
+        else:
+            self._selected_symbol = (market_data.settings.symbol or "").strip()
         self.recovery_complete = False
         self.recovery_error: str | None = None
         self._specs: dict[str, SymbolSpec] = {}
@@ -163,6 +172,8 @@ class PaperTradingService:
             return
         self.store.save_selected_symbol(selected.symbol)
         self._selected_symbol = selected.symbol
+        if hasattr(self.market_data, "settings") and self.market_data.settings is not None:
+            self.market_data.settings.symbol = selected.symbol
 
         self._update_watchlist(positions)
         if not positions:
@@ -233,6 +244,8 @@ class PaperTradingService:
         spec = self._get_supported_spec(requested)
         self.store.save_selected_symbol(spec.symbol)
         self._selected_symbol = spec.symbol
+        if hasattr(self.market_data, "settings") and self.market_data.settings is not None:
+            self.market_data.settings.symbol = spec.symbol
         self._update_watchlist()
 
     def current_equity(self, quote_override: Quote | None = None) -> Decimal:
@@ -1349,6 +1362,10 @@ def set_auto_strategy(payload: AutoStrategyRequest, request: Request) -> Any:
 @router.post("/auto/timeframes")
 def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -> Any:
     try:
+        logger.info(
+            "API /auto/timeframes: trigger=%s, setup=%s, macro=%s, preset=%s, disp=%s",
+            payload.trigger_tf, payload.setup_tf, payload.macro_tf, payload.timeframe_preset, payload.displacement_mult,
+        )
         engine = _auto_engine(request)
         if payload.trigger_tf and payload.setup_tf and payload.macro_tf:
             return engine.set_custom_timeframes(
@@ -1371,6 +1388,24 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
         if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
             raise _http_error(exc) from exc
         logger.exception("SMC auto timeframe selection failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/auto/sync-ohlcv")
+def sync_all_ohlcv_endpoint(request: Request) -> Any:
+    """Đồng bộ đầy đủ 23 timeframes (21 khung MT5 + 9m & 45m) từ MT5 về OHLCV store."""
+    try:
+        service = _service(request)
+        symbol = service.selected_symbol
+        results = service.market_data.sync_all_ohlcv(symbol)
+        return {
+            "symbol": symbol,
+            "synced_timeframes": results,
+            "total_synced": sum(1 for count in results.values() if count > 0),
+            "total_timeframes": len(results),
+        }
+    except Exception as exc:
+        logger.exception("Đồng bộ toàn bộ OHLCV thất bại: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 

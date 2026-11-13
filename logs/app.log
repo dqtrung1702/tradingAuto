@@ -1,0 +1,131 @@
+2026-11-13 21:26:49,510 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 21:30:19,019 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 21:36:30,636 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 21:51:14,856 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 21:55:05,171 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 21:55:49,740 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 21:56:45,603 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:00:48,926 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:01:53,118 [INFO] app.paper_api: API /auto/timeframes: trigger=3min, setup=9min, macro=1h, preset=None, disp=0.5
+2026-11-13 22:02:00,565 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=9min, macro=1h, preset=None, disp=0.5
+2026-11-13 22:02:00,573 [INFO] app.smc_auto: Đang đổi bộ Timeframe cho XAUUSDc: Trigger=4min, Setup=9min, Macro=1h (Disp=0.50x)
+2026-11-13 22:02:00,601 [INFO] app.smc_auto: Khung nến 4h: sẵn sàng 100 nến
+2026-11-13 22:02:00,601 [INFO] app.smc_auto: Khung nến 9min: sẵn sàng 300 nến
+2026-11-13 22:02:00,601 [INFO] app.smc_auto: Khung nến 1h: sẵn sàng 100 nến
+2026-11-13 22:02:00,601 [INFO] app.smc_auto: Khung nến 4min: sẵn sàng 100 nến
+2026-11-13 22:02:01,038 [INFO] app.smc_auto: Cập nhật thành công bộ Timeframe mới! Bias=sell, Local Bias=None, Stage=candidate
+2026-11-13 22:02:04,586 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=6min, macro=1h, preset=None, disp=0.5
+2026-11-13 22:02:04,607 [INFO] app.smc_auto: Đang đổi bộ Timeframe cho XAUUSDc: Trigger=4min, Setup=6min, Macro=1h (Disp=0.50x)
+2026-11-13 22:02:04,631 [INFO] app.smc_auto: Khung nến 6min: sẵn sàng 100 nến
+2026-11-13 22:02:04,631 [INFO] app.smc_auto: Khung nến 4h: sẵn sàng 100 nến
+2026-11-13 22:02:04,631 [INFO] app.smc_auto: Khung nến 1h: sẵn sàng 100 nến
+2026-11-13 22:02:04,631 [INFO] app.smc_auto: Khung nến 4min: sẵn sàng 100 nến
+2026-11-13 22:02:04,730 [INFO] app.smc_auto: Cập nhật thành công bộ Timeframe mới! Bias=sell, Local Bias=None, Stage=candidate
+2026-11-13 22:02:06,837 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=6min, macro=1h, preset=None, disp=0.5
+2026-11-13 22:02:07,472 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=6min, macro=1h, preset=None, disp=0.5
+2026-11-13 22:02:14,582 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=6min, macro=20min, preset=None, disp=0.5
+2026-11-13 22:02:14,591 [INFO] app.smc_auto: Đang đổi bộ Timeframe cho XAUUSDc: Trigger=4min, Setup=6min, Macro=20min (Disp=0.50x)
+2026-11-13 22:02:14,620 [INFO] app.smc_auto: Khung nến 6min: sẵn sàng 100 nến
+2026-11-13 22:02:14,620 [INFO] app.smc_auto: Khung nến 4min: sẵn sàng 100 nến
+2026-11-13 22:02:14,620 [INFO] app.smc_auto: Khung nến 1h: sẵn sàng 100 nến
+2026-11-13 22:02:14,620 [INFO] app.smc_auto: Khung nến 4h: sẵn sàng 100 nến
+2026-11-13 22:02:14,620 [INFO] app.smc_auto: Khung nến 20min: sẵn sàng 300 nến
+2026-11-13 22:02:14,656 [INFO] app.smc_auto: Cập nhật thành công bộ Timeframe mới! Bias=None, Local Bias=None, Stage=idle
+2026-11-13 22:03:35,507 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=6min, macro=20min, preset=None, disp=0.5
+2026-11-13 22:09:51,432 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:10:02,647 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:10:06,397 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
+2026-11-13 22:10:10,382 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:10:18,117 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:10:40,499 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:11:24,689 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:12:01,945 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
+2026-11-13 22:15:11,473 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:18:28,849 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:18:52,852 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:20:05,187 [INFO] app.paper_api: API /auto/timeframes: trigger=2min, setup=6min, macro=20min, preset=None, disp=0.5
+2026-11-13 22:20:05,207 [INFO] app.smc_auto: Đang đổi bộ Timeframe cho XAUUSDc: Trigger=2min, Setup=6min, Macro=20min (Disp=0.50x)
+2026-11-13 22:20:05,232 [INFO] app.smc_auto: Khung nến 4h: sẵn sàng 100 nến
+2026-11-13 22:20:05,233 [INFO] app.smc_auto: Khung nến 20min: sẵn sàng 300 nến
+2026-11-13 22:20:05,233 [INFO] app.smc_auto: Khung nến 1h: sẵn sàng 100 nến
+2026-11-13 22:20:05,233 [INFO] app.smc_auto: Khung nến 2min: sẵn sàng 300 nến
+2026-11-13 22:20:05,233 [INFO] app.smc_auto: Khung nến 6min: sẵn sàng 100 nến
+2026-11-13 22:20:05,371 [INFO] app.smc_auto: Cập nhật thành công bộ Timeframe mới! Bias=sell, Local Bias=sell, Stage=candidate
+2026-11-13 22:20:09,328 [INFO] app.paper_api: API /auto/timeframes: trigger=2min, setup=6min, macro=20min, preset=None, disp=0.55
+2026-11-13 22:22:03,077 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
+2026-11-13 22:26:57,743 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:33:46,499 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:33:53,671 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:34:11,105 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:34:40,892 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:34:49,181 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:36:15,064 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:36:27,219 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:36:40,770 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:42:49,928 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:52:31,110 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:52:38,795 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:57:10,318 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:57:15,807 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 22:59:04,836 [INFO] app.paper_api: API /auto/timeframes: trigger=3min, setup=6min, macro=20min, preset=None, disp=0.55
+2026-11-13 22:59:04,852 [INFO] app.smc_auto: Đang đổi bộ Timeframe cho XAUUSDc: Trigger=3min, Setup=6min, Macro=20min (Disp=0.55x)
+2026-11-13 22:59:04,942 [INFO] app.smc_auto: Khung nến 6min: sẵn sàng 100 nến
+2026-11-13 22:59:04,942 [INFO] app.smc_auto: Khung nến 3min: sẵn sàng 300 nến
+2026-11-13 22:59:04,942 [INFO] app.smc_auto: Khung nến 1h: sẵn sàng 100 nến
+2026-11-13 22:59:04,942 [INFO] app.smc_auto: Khung nến 4h: sẵn sàng 100 nến
+2026-11-13 22:59:04,942 [INFO] app.smc_auto: Khung nến 20min: sẵn sàng 300 nến
+2026-11-13 22:59:05,126 [INFO] app.smc_auto: Cập nhật thành công bộ Timeframe mới! Bias=sell, Local Bias=sell, Stage=candidate
+2026-11-13 22:59:16,496 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=6min, macro=20min, preset=None, disp=0.55
+2026-11-13 22:59:16,505 [INFO] app.smc_auto: Đang đổi bộ Timeframe cho XAUUSDc: Trigger=4min, Setup=6min, Macro=20min (Disp=0.55x)
+2026-11-13 22:59:16,538 [INFO] app.smc_auto: Khung nến 6min: sẵn sàng 100 nến
+2026-11-13 22:59:16,539 [INFO] app.smc_auto: Khung nến 1h: sẵn sàng 100 nến
+2026-11-13 22:59:16,539 [INFO] app.smc_auto: Khung nến 4min: sẵn sàng 100 nến
+2026-11-13 22:59:16,539 [INFO] app.smc_auto: Khung nến 4h: sẵn sàng 100 nến
+2026-11-13 22:59:16,539 [INFO] app.smc_auto: Khung nến 20min: sẵn sàng 300 nến
+2026-11-13 22:59:16,682 [INFO] app.smc_auto: Cập nhật thành công bộ Timeframe mới! Bias=sell, Local Bias=sell, Stage=candidate
+2026-11-13 22:59:18,831 [INFO] app.paper_api: API /auto/timeframes: trigger=4min, setup=6min, macro=20min, preset=None, disp=0.55
+2026-11-13 23:00:02,170 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
+2026-11-13 23:04:00,400 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:05:44,799 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:06:01,052 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:06:30,995 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:06:48,191 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:07:41,907 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:08:12,836 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:08:24,930 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:08:38,246 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:08:39,892 [INFO] app.main: Lifespan nhận tín hiệu dừng (reload/shutdown).
+2026-11-13 23:08:42,562 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:08:57,852 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:10:15,594 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:10:39,869 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:16:31,761 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:16:35,319 [INFO] app.main: Lifespan nhận tín hiệu dừng (reload/shutdown).
+2026-11-13 23:16:40,794 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:19:07,962 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:21:36,614 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:22:22,812 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:22:24,355 [INFO] app.main: Lifespan nhận tín hiệu dừng (reload/shutdown).
+2026-11-13 23:22:26,749 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:23:22,116 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:24:01,411 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:24:48,963 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:25:05,946 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:25:40,403 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:27:04,928 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:27:14,143 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:27:22,443 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:27:26,404 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:34:05,521 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:34:15,537 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-13 23:36:01,256 [INFO] app.paper_api: API /auto/timeframes: trigger=1min, setup=6min, macro=20min, preset=None, disp=0.55
+2026-11-13 23:36:01,273 [INFO] app.smc_auto: Đang đổi bộ Timeframe cho XAUUSDc: Trigger=1min, Setup=6min, Macro=20min (Disp=0.55x)
+2026-11-13 23:36:01,312 [INFO] app.smc_auto: Khung nến 4h: sẵn sàng 100 nến
+2026-11-13 23:36:01,312 [INFO] app.smc_auto: Khung nến 1min: sẵn sàng 300 nến
+2026-11-13 23:36:01,312 [INFO] app.smc_auto: Khung nến 20min: sẵn sàng 300 nến
+2026-11-13 23:36:01,312 [INFO] app.smc_auto: Khung nến 1h: sẵn sàng 100 nến
+2026-11-13 23:36:01,312 [INFO] app.smc_auto: Khung nến 6min: sẵn sàng 100 nến
+2026-11-13 23:36:01,404 [INFO] app.smc_auto: Cập nhật thành công bộ Timeframe mới! Bias=sell, Local Bias=sell, Stage=candidate
+2026-11-13 23:36:03,522 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
+2026-11-13 23:36:03,984 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
+2026-11-13 23:50:02,776 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.

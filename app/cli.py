@@ -14,7 +14,7 @@ import uvicorn
 from .analyzer import snapshot_from_store
 from .config import Settings, get_settings
 
-logging.basicConfig(level=logging.WARNING, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 
@@ -55,7 +55,7 @@ def cmd_serve(args, settings: Settings) -> None:
         host=host,
         port=port,
         reload=args.reload,
-        log_level="warning",
+        log_level="info",
         access_log=False,
     )
 

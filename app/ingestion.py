@@ -55,16 +55,42 @@ class IngestStats:
 
 
 _MT5_TIMEFRAME_MAP: dict[str, int] = {
+    # 11 khung phút chuẩn MT5
     "1min": 1,        # mt5.TIMEFRAME_M1
+    "2min": 2,        # mt5.TIMEFRAME_M2
     "3min": 3,        # mt5.TIMEFRAME_M3
+    "4min": 4,        # mt5.TIMEFRAME_M4
     "5min": 5,        # mt5.TIMEFRAME_M5
+    "6min": 6,        # mt5.TIMEFRAME_M6
+    "10min": 10,      # mt5.TIMEFRAME_M10
+    "12min": 12,      # mt5.TIMEFRAME_M12
     "15min": 15,      # mt5.TIMEFRAME_M15
     "20min": 20,      # mt5.TIMEFRAME_M20
     "30min": 30,      # mt5.TIMEFRAME_M30
+    # 7 khung giờ chuẩn MT5
     "1h": 16385,      # mt5.TIMEFRAME_H1
+    "2h": 16386,      # mt5.TIMEFRAME_H2
+    "3h": 16387,      # mt5.TIMEFRAME_H3
     "4h": 16388,      # mt5.TIMEFRAME_H4
+    "6h": 16390,      # mt5.TIMEFRAME_H6
+    "8h": 16392,      # mt5.TIMEFRAME_H8
+    "12h": 16396,     # mt5.TIMEFRAME_H12
+    # 3 khung ngày / tuần / tháng chuẩn MT5
     "1d": 16408,      # mt5.TIMEFRAME_D1
+    "1w": 32769,      # mt5.TIMEFRAME_W1
+    "1M": 49153,      # mt5.TIMEFRAME_MN1
 }
+
+# 2 khung nến tùy chỉnh (resample từ nến MT5 nhỏ hơn)
+_CUSTOM_RESAMPLE_MAP: dict[str, tuple[str, str, int]] = {
+    "9min": ("1min", "9min", 9),     # Resample 9 nến 1m thành 1 nến 9m
+    "45min": ("15min", "45min", 3),  # Resample 3 nến 15m thành 1 nến 45m
+}
+
+ALL_23_TIMEFRAMES: list[str] = [
+    "1min", "2min", "3min", "4min", "5min", "6min", "9min", "10min", "12min", "15min",
+    "20min", "30min", "45min", "1h", "2h", "3h", "4h", "6h", "8h", "12h", "1d", "1w", "1M"
+]
 
 
 def _rates_to_dataframe(rates: Any) -> pd.DataFrame:
@@ -217,14 +243,21 @@ class MT5Feed:
             return [_parse_mt5_tick(tick) for tick in raw]
 
     def fetch_rates(self, symbol: str, timeframe: str, count: int = 100) -> pd.DataFrame:
-        """Kéo nến OHLCV trực tiếp từ MT5 theo khung thời gian."""
+        """Kéo nến OHLCV trực tiếp từ MT5 theo khung thời gian (hỗ trợ cả 21 khung MT5 + 9m & 45m)."""
         with self._mt5_lock:
             self.ensure_ready(symbol)
             canonical = self.resolve_symbol(symbol)
             api = self._require_mt5()
 
-            tf_norm = timeframe.strip().lower()
-            if tf_norm.endswith("m") and not tf_norm.endswith("min") and tf_norm not in ("1m", "1mo", "month"):
+            tf_raw = (timeframe or "1min").strip()
+            tf_norm = tf_raw.lower()
+            if tf_raw == "1M" or tf_norm in ("1month", "1mo", "1mon", "mn1", "month"):
+                tf_norm = "1M"
+            elif tf_norm in ("1w", "w1", "1week", "week"):
+                tf_norm = "1w"
+            elif tf_norm in ("1d", "d1", "1day", "day"):
+                tf_norm = "1d"
+            elif tf_norm.endswith("m") and not tf_norm.endswith("min") and tf_norm not in ("1m", "1M"):
                 tf_norm = tf_norm[:-1] + "min"
             elif tf_norm == "1m":
                 tf_norm = "1min"
@@ -236,17 +269,38 @@ class MT5Feed:
                     return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
                 return _rates_to_dataframe(raw)
 
-            if tf_norm == "9min":
-                raw_m1 = api.copy_rates_from_pos(canonical, _MT5_TIMEFRAME_MAP["1min"], 0, max(count * 9 + 50, 1000))
-                df_m1 = _rates_to_dataframe(raw_m1)
-                return _resample_rates_frame(df_m1, "9min").tail(count).reset_index(drop=True)
-
-            if tf_norm == "45min":
-                raw_m15 = api.copy_rates_from_pos(canonical, _MT5_TIMEFRAME_MAP["15min"], 0, max(count * 3 + 20, 300))
-                df_m15 = _rates_to_dataframe(raw_m15)
-                return _resample_rates_frame(df_m15, "45min").tail(count).reset_index(drop=True)
+            if tf_norm in _CUSTOM_RESAMPLE_MAP:
+                base_tf, target_rule, mult = _CUSTOM_RESAMPLE_MAP[tf_norm]
+                mt5_code = _MT5_TIMEFRAME_MAP[base_tf]
+                raw_base = api.copy_rates_from_pos(canonical, mt5_code, 0, max(count * mult + 50, 500))
+                df_base = _rates_to_dataframe(raw_base)
+                return _resample_rates_frame(df_base, target_rule).tail(count).reset_index(drop=True)
 
             return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
+
+    def sync_all_ohlcv(
+        self,
+        symbol: str,
+        ohlcv_dir: str = "data/ohlcv",
+        count: int = 500,
+    ) -> dict[str, int]:
+        """Kéo đủ cả 23 timeframes (21 khung MT5 + 9m & 45m) và lưu vào ParquetOHLCVStore."""
+        from .ohlcv_store import ParquetOHLCVStore
+
+        store = ParquetOHLCVStore(ohlcv_dir)
+        results: dict[str, int] = {}
+        for tf in ALL_23_TIMEFRAMES:
+            try:
+                frame = self.fetch_rates(symbol, tf, count=count)
+                if frame is not None and not frame.empty:
+                    store.save_frame(tf, symbol, frame)
+                    results[tf] = len(frame)
+                else:
+                    results[tf] = 0
+            except Exception as exc:
+                logger.warning("Lỗi kéo OHLCV %s cho %s: %s", tf, symbol, exc)
+                results[tf] = 0
+        return results
 
     def symbol_info(self, symbol: str) -> Any:
         with self._mt5_lock:

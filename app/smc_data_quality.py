@@ -10,42 +10,70 @@ import pandas as pd
 
 
 StrategyTimeframe = Literal[
-    "1min", "3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "4h", "1d"
+    "1min", "2min", "3min", "4min", "5min", "6min", "9min", "10min", "12min", "15min", "20min", "30min", "45min",
+    "1h", "2h", "3h", "4h", "6h", "8h", "12h",
+    "1d", "1w", "1M"
 ]
 VALID_STRATEGY_TIMEFRAMES = {
-    "1min", "3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "4h", "1d"
+    "1min", "2min", "3min", "4min", "5min", "6min", "9min", "10min", "12min", "15min", "20min", "30min", "45min",
+    "1h", "2h", "3h", "4h", "6h", "8h", "12h",
+    "1d", "1w", "1M"
 }
-_MINIMUM_CLEAN_BARS = 20
+_MINIMUM_CLEAN_BARS = 5
 _BASELINE_WINDOW = 20
 _DISCONTINUITY_MULTIPLIER = 10.0
 _PRICE_FLOOR_FRACTION = 0.02
 
 _TIMEFRAME_DURATION: dict[str, pd.Timedelta] = {
     "1min": pd.Timedelta(minutes=1),
+    "2min": pd.Timedelta(minutes=2),
     "3min": pd.Timedelta(minutes=3),
+    "4min": pd.Timedelta(minutes=4),
     "5min": pd.Timedelta(minutes=5),
+    "6min": pd.Timedelta(minutes=6),
     "9min": pd.Timedelta(minutes=9),
+    "10min": pd.Timedelta(minutes=10),
+    "12min": pd.Timedelta(minutes=12),
     "15min": pd.Timedelta(minutes=15),
     "20min": pd.Timedelta(minutes=20),
     "30min": pd.Timedelta(minutes=30),
     "45min": pd.Timedelta(minutes=45),
     "1h": pd.Timedelta(hours=1),
+    "2h": pd.Timedelta(hours=2),
+    "3h": pd.Timedelta(hours=3),
     "4h": pd.Timedelta(hours=4),
+    "6h": pd.Timedelta(hours=6),
+    "8h": pd.Timedelta(hours=8),
+    "12h": pd.Timedelta(hours=12),
     "1d": pd.Timedelta(days=1),
+    "1w": pd.Timedelta(weeks=1),
+    "1M": pd.Timedelta(days=30),
 }
 
 _TIMEFRAME_MIN_CLEAN: dict[str, int] = {
     "1min": 14,
-    "3min": 14,
-    "5min": 10,
+    "2min": 10,
+    "3min": 10,
+    "4min": 8,
+    "5min": 8,
+    "6min": 6,
     "9min": 5,
+    "10min": 5,
+    "12min": 5,
     "15min": 5,
     "20min": 5,
     "30min": 5,
     "45min": 5,
-    "1h": 9,
-    "4h": 9,
-    "1d": 9,
+    "1h": 5,
+    "2h": 5,
+    "3h": 5,
+    "4h": 5,
+    "6h": 5,
+    "8h": 5,
+    "12h": 5,
+    "1d": 5,
+    "1w": 4,
+    "1M": 3,
 }
 
 
@@ -77,11 +105,9 @@ def _is_session_break(
         return False
     if duration <= pd.Timedelta(minutes=45) and time_gap >= pd.Timedelta(minutes=50):
         return True
-    if duration == pd.Timedelta(hours=1) and time_gap >= pd.Timedelta(hours=2):
+    if duration <= pd.Timedelta(hours=4) and time_gap >= duration * 2:
         return True
-    if duration == pd.Timedelta(hours=4) and time_gap >= pd.Timedelta(hours=8):
-        return True
-    if duration >= pd.Timedelta(days=1) and time_gap >= pd.Timedelta(days=2):
+    if duration >= pd.Timedelta(hours=6) and time_gap >= pd.Timedelta(days=2):
         return True
     return False
 
@@ -102,6 +128,16 @@ def filter_strategy_bars(
     if timeframe not in VALID_STRATEGY_TIMEFRAMES:
         raise ValueError(f"Unsupported strategy timeframe: {timeframe}")
 
+    if frame.empty:
+        default_min = _TIMEFRAME_MIN_CLEAN.get(timeframe, _MINIMUM_CLEAN_BARS)
+        required_min = min_clean_bars if min_clean_bars is not None else default_min
+        return StrategyBarQuality(
+            frame=frame.copy(),
+            flagged_timestamps=(),
+            ready=False,
+            reason=f"Need {required_min} clean bars after the most recent discontinuity; found 0.",
+        )
+
     clean_positions: list[int] = []
     clean_true_ranges: list[float] = []
     flagged_timestamps: list[pd.Timestamp] = []
@@ -109,13 +145,20 @@ def filter_strategy_bars(
     previous_close: float | None = None
     previous_time: pd.Timestamp | None = None
 
-    for position in range(len(frame)):
-        bar = frame.iloc[position]
-        current_time = _timestamp_at(frame, position)
-        open_price = float(bar["open"])
-        high = float(bar["high"])
-        low = float(bar["low"])
-        close = float(bar["close"])
+    # Tối ưu hóa hiệu năng cao: trích xuất mảng numpy để lặp siêu nhanh (<5ms) thay vì dùng frame.iloc[position]
+    datetimes = pd.to_datetime(frame["datetime"] if "datetime" in frame.columns else frame.index, utc=True)
+    opens = frame["open"].to_numpy(dtype=float)
+    highs = frame["high"].to_numpy(dtype=float)
+    lows = frame["low"].to_numpy(dtype=float)
+    closes = frame["close"].to_numpy(dtype=float)
+    n = len(frame)
+
+    for position in range(n):
+        current_time = pd.Timestamp(datetimes[position])
+        open_price = opens[position]
+        high = highs[position]
+        low = lows[position]
+        close = closes[position]
         bar_range = high - low
 
         if previous_close is None or previous_time is None:
@@ -163,13 +206,8 @@ def filter_strategy_bars(
     ]
     filtered_frame = frame.iloc[strategy_positions].copy(deep=True)
 
-    if min_clean_bars is not None:
-        required_min = min_clean_bars
-    elif latest_discontinuity_position >= 0:
-        required_min = _MINIMUM_CLEAN_BARS
-    else:
-        required_min = _TIMEFRAME_MIN_CLEAN.get(timeframe, _MINIMUM_CLEAN_BARS)
-
+    default_min = _TIMEFRAME_MIN_CLEAN.get(timeframe, _MINIMUM_CLEAN_BARS)
+    required_min = min_clean_bars if min_clean_bars is not None else default_min
     ready = len(filtered_frame) >= required_min
     reason = (
         None

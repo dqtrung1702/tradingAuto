@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 import sqlite3
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -208,6 +208,7 @@ class SMCAutoTestCase(unittest.TestCase):
         self.settings = Settings(
             symbol=SYMBOL,
             parquet_dir=f"data/.test-smc-auto-ticks-{uuid4().hex}",
+            ohlcv_dir=f"data/.test-smc-auto-ohlcv-{uuid4().hex}",
             snapshot_days=90,
         )
         self.store = PaperStore(self.db_path)
@@ -221,6 +222,8 @@ class SMCAutoTestCase(unittest.TestCase):
         self.engine.initialize()
         # These state-machine tests inject deterministic closed-bar frames below.
         self.engine._history_ready = True
+        self.engine._last_closed_at.clear()
+        self.engine._frames.clear()
         self.frames: dict[str, pd.DataFrame] = {
             "3min": candle_frame([BASE_TIME - pd.Timedelta(minutes=3)]),
             "9min": candle_frame([BASE_TIME]),
@@ -288,6 +291,14 @@ class SMCAutoTestCase(unittest.TestCase):
                 elif path.is_dir():
                     path.rmdir()
             tick_dir.rmdir()
+        ohlcv_dir = Path(self.settings.ohlcv_dir)
+        if ohlcv_dir.exists():
+            for path in sorted(ohlcv_dir.rglob("*"), reverse=True):
+                if path.is_file():
+                    path.unlink()
+                elif path.is_dir():
+                    path.rmdir()
+            ohlcv_dir.rmdir()
 
     def _resample(self, ticks: pd.DataFrame, timeframe: str) -> pd.DataFrame:
         if timeframe not in self.frames:
@@ -1190,7 +1201,7 @@ class DecisionTelemetryTests(SMCAutoTestCase):
                     status.latest_gate["timestamp"],
                     (BASE_TIME - pd.Timedelta(minutes=3)).isoformat(),
                 )
-                self.assertIn("20 clean bars", status.latest_gate["reason"])
+                self.assertIn("clean bars", status.latest_gate["reason"])
                 self.assertEqual(status.diagnostics[-1]["event"], "decision_transition")
                 diagnostic_count = len(status.diagnostics)
                 self.assertEqual(
@@ -1499,6 +1510,61 @@ class ScalpModeEngineTests(SMCAutoTestCase):
         self.assertEqual(self.engine.status().latest_gate["gate"], "risk_budget")
         self.assertIn("maximum of four", self.engine.status().latest_gate["reason"])
 
+
+class RatesSyncTests(unittest.TestCase):
+    def test_mt5_rates_sync_prioritized_and_satisfies_warmup(self) -> None:
+        db_path = Path("data") / f".test-smc-auto-{uuid4().hex}.sqlite3"
+        settings = Settings(
+            symbol=SYMBOL,
+            parquet_dir=f"data/.test-smc-auto-ticks-{uuid4().hex}",
+            ohlcv_dir=f"data/.test-smc-auto-ohlcv-{uuid4().hex}",
+            snapshot_days=90,
+        )
+        store = PaperStore(db_path)
+        store.initialize()
+        market = MagicMock()
+
+        def mock_rates(_symbol: str, tf: str, count: int = 100) -> pd.DataFrame:
+            times = pd.date_range("2026-11-01", periods=count, freq="4h" if tf == "4h" else "1h" if tf == "1h" else "9min" if tf == "9min" else "3min", tz="UTC")
+            return pd.DataFrame({
+                "datetime": times,
+                "open": [100.0] * count,
+                "high": [101.0] * count,
+                "low": [99.0] * count,
+                "close": [100.5] * count,
+                "volume": [100.0] * count,
+                "volume_real": [100.0] * count,
+                "tick_count": [100] * count,
+            })
+
+        market.fetch_rates_sync = mock_rates
+        market.connected = True
+        market.get_quote_age_seconds.return_value = 0.0
+        executor = FakeExecutor()
+        executor.store = store
+        engine = SMCAutoEngine(store, market, settings, executor)
+        engine.initialize()
+
+        status = engine.status()
+        self.assertEqual(status.history_state, "ready")
+        self.assertIsNone(status.history_error)
+        self.assertGreaterEqual(len(engine._frames.get("4h", pd.DataFrame())), 9)
+        self.assertGreaterEqual(len(engine._frames.get("9min", pd.DataFrame())), 5)
+        self.assertGreaterEqual(len(engine._frames.get("3min", pd.DataFrame())), 14)
+
+        # Cleanup
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(db_path) + suffix)
+            if p.exists():
+                p.unlink()
+        p_dir = Path(settings.parquet_dir)
+        if p_dir.exists():
+            import shutil
+            shutil.rmtree(p_dir, ignore_errors=True)
+        o_dir = Path(settings.ohlcv_dir)
+        if o_dir.exists():
+            import shutil
+            shutil.rmtree(o_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

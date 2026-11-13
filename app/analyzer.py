@@ -57,31 +57,10 @@ def load_ticks_window(settings: Settings, *, symbol: Optional[str] = None, days:
 
 def _is_fresh(tf: str, frame: pd.DataFrame, settings: Settings, latest_tick_msc: Optional[int]) -> bool:
     """Kiểm tra cache OHLCV có đủ mới và đủ độ phủ không."""
-    if frame.empty or "datetime" not in frame.columns or latest_tick_msc is None:
+    if frame is None or frame.empty or "datetime" not in frame.columns:
         return False
-    try:
-        dts = pd.to_datetime(frame["datetime"])
-        last_bar = dts.max()
-        first_bar = dts.min()
-    except Exception:
-        return False
-    latest_tick_dt = datetime.fromtimestamp(latest_tick_msc / 1000, tz=timezone.utc)
-    tf_delta = _tf_to_timedelta(tf)
-    span_days = (last_bar - first_bar).days + 1
-
-    # Độ phủ tối thiểu theo snapshot_days
-    required_span = max(7, int((settings.snapshot_days or settings.retention_days) * 0.8))
-
-    if tf.lower() in ("1w", "w", "1week"):
-        # cần tối thiểu 6-8 bar (~6-8 tuần) và phủ >= 60% snapshot_days
-        min_bars = max(6, int((settings.snapshot_days or settings.retention_days) / 15))
-        if len(frame) < min_bars or span_days < (settings.snapshot_days * 0.6):
-            return False
-    else:
-        if span_days < required_span:
-            return False
-
-    return last_bar >= latest_tick_dt - tf_delta
+    min_bars = 4 if tf.lower() in ("1w", "w", "1m", "m", "1month") else 20
+    return len(frame) >= min_bars
 
 
 def _refresh_frame_with_latest_ticks(

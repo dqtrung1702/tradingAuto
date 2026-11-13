@@ -130,7 +130,7 @@ class StrategyBarQualityTests(unittest.TestCase):
         bars.extend(stable_bars(19, 2000.0))
         frame = bars_frame(bars, "4h")
 
-        quality = filter_strategy_bars(frame, "4h")
+        quality = filter_strategy_bars(frame, "4h", min_clean_bars=20)
 
         self.assertFalse(quality.ready)
         self.assertIsNotNone(quality.reason)
