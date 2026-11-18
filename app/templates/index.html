@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RadarTrading</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
+  <!-- {{STYLES}} -->
+</head>
+<body>
+  <header>
+    <div class="title">RadarTrading • Auto Trading / Vùng giá / Thanh khoản</div>
+    <div class="badge-row">
+      <span class="pill" id="biasBadge">Xu hướng ưu tiên: -</span>
+      <span class="pill" id="trendBadge">H4/H1: -</span>
+      <span class="pill" id="priceBadge">Giá hiện tại: -</span>
+    </div>
+  </header>
+
+  <nav class="screen-nav" id="screenNav" aria-label="Chuyển màn hình chức năng">
+    <button type="button" class="screen-tab active" id="tab-trading" data-screen="trading">
+      <span>⚡ Auto &amp; Paper Trading</span>
+      <span class="screen-tab-badge">Mặc định • Nhẹ</span>
+    </button>
+    <button type="button" class="screen-tab" id="tab-analysis" data-screen="analysis">
+      <span>📈 Biểu đồ &amp; Phân tích (SMC / Fibo)</span>
+    </button>
+    <button type="button" class="screen-tab" id="tab-pools" data-screen="pools">
+      <span>🌊 Pool Thanh khoản &amp; Dòng tiền</span>
+    </button>
+  </nav>
+
+  <!-- {{TRADING_PANEL}} -->
+
+  <!-- {{ANALYSIS_PANEL}} -->
+
+  <!-- {{POOLS_PANEL}} -->
+
+  <!-- {{SCRIPTS}} -->
+</body>
+</html>

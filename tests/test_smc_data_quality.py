@@ -179,6 +179,34 @@ class StrategyBarQualityTests(unittest.TestCase):
         self.assertEqual(len(quality.frame), 19)
         self.assertTrue(quality.ready)
 
+    def test_all_23_timeframes_supported_in_quality_filter(self) -> None:
+        from app.smc_auto import TIMEFRAMES
+        from app.smc_data_quality import VALID_STRATEGY_TIMEFRAMES
+        self.assertEqual(len(VALID_STRATEGY_TIMEFRAMES), 23)
+        self.assertEqual(len(TIMEFRAMES), 23)
+        for tf in TIMEFRAMES:
+            self.assertIn(tf, VALID_STRATEGY_TIMEFRAMES)
+            dates = pd.date_range("2026-01-01", periods=10, freq="1min")
+            df = pd.DataFrame({
+                "datetime": dates,
+                "open": [100.0] * 10,
+                "high": [101.0] * 10,
+                "low": [99.0] * 10,
+                "close": [100.0] * 10,
+            })
+            res = filter_strategy_bars(df, tf)
+            self.assertIsNotNone(res)
+
+    def test_all_23_timeframes_strictly_increasing(self) -> None:
+        from app.ingestion import ALL_23_TIMEFRAMES, _MT5_TIMEFRAME_MAP, _CUSTOM_RESAMPLE_MAP
+        from app.smc_auto import TIMEFRAMES
+        self.assertEqual(len(ALL_23_TIMEFRAMES), 23)
+        self.assertEqual(len(_MT5_TIMEFRAME_MAP), 21)
+        self.assertEqual(len(_CUSTOM_RESAMPLE_MAP), 2)
+        durations = [TIMEFRAMES[tf] for tf in ALL_23_TIMEFRAMES]
+        for i in range(len(durations) - 1):
+            self.assertLess(durations[i], durations[i + 1])
+
 
 if __name__ == "__main__":
     unittest.main()

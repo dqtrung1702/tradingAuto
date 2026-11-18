@@ -7,7 +7,7 @@ from typing import Optional, Dict
 
 import pandas as pd
 
-from .config import Settings
+from .config import DEFAULT_TIMEFRAMES, Settings
 from .ohlcv_store import ParquetOHLCVStore
 from .indicators import resample_ticks
 from .liquidity import (
@@ -107,13 +107,23 @@ def _refresh_frame_with_latest_ticks(
     return updated
 
 
+ANALYSIS_TIMEFRAMES = [
+    "1min", "2min", "3min", "5min", "6min",
+    "9min", "15min", "20min", "30min",
+    "45min", "1h", "2h", "4h", "6h",
+    "1d", "1w", "1M",
+]
+
+
 def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> Optional[object]:
     t0 = time.perf_counter()
     sym = (symbol or settings.symbol).upper()
     ohlcv_store = ParquetOHLCVStore(settings.ohlcv_dir)
     tick_store = ParquetTickStore(settings.parquet_dir)
-    tf_set = set(settings.resample_timeframes)
-    tf_set.update({"1h", "4h", "1M"})
+    tf_set = set(ANALYSIS_TIMEFRAMES)
+    custom_resample = getattr(settings, "resample_timeframes", None)
+    if custom_resample:
+        tf_set.update(custom_resample)
     frames: Dict[str, pd.DataFrame] = {}
     latest_tick_msc = tick_store.latest_time_msc_sync(sym)
 
@@ -140,11 +150,12 @@ def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> 
         # vẫn cần tick để vol forecast nhưng có thể đọc cửa sổ nhỏ
         df_ticks = load_ticks_window(settings, symbol=sym, days=min(getattr(settings, "snapshot_days", 15), 7))
 
-    # Cập nhật nến cuối cùng bằng ticks mới nhất để tránh bị "đóng băng" giá
+    # Cập nhật nến cuối cùng bằng ticks mới nhất (giới hạn 1000 nến cho phân tích để tối ưu hiệu năng)
     refreshed_frames: Dict[str, pd.DataFrame] = {}
     for tf, frame in frames.items():
+        capped_frame = frame.tail(1000).reset_index(drop=True) if len(frame) > 1000 else frame
         refreshed_frames[tf] = _refresh_frame_with_latest_ticks(
-            tf, frame, settings, sym, latest_tick_msc, tick_store, ohlcv_store
+            tf, capped_frame, settings, sym, latest_tick_msc, tick_store, ohlcv_store
         )
 
     snap = build_snapshot(df_ticks, settings, symbol=sym, frames_override=refreshed_frames)
@@ -165,7 +176,7 @@ def liquidity_pools(settings: Settings, *, symbol: Optional[str] = None, timefra
 
     order = ["9min", "20min", "45min", "1h", "4h", "6h", "1d", "1day", "1D", "D", "1w", "W", "1M"]
     candidate_tfs = sorted(
-        set(settings.resample_timeframes) | {"1h", "4h", "6h", "1d"},
+        set(getattr(settings, "resample_timeframes", DEFAULT_TIMEFRAMES)) | {"1h", "4h", "6h", "1d"},
         key=lambda x: order.index(x) if x in order else 999,
     )
     df_ticks_cache: Optional[pd.DataFrame] = None

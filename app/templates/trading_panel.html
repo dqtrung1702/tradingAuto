@@ -1,0 +1,184 @@
+  <div class="screen-panel active" id="screen-trading" data-screen="trading">
+  <section class="card paper-card" aria-labelledby="paperTitle">
+    <div class="paper-toolbar">
+      <div class="section-title" id="paperTitle" style="margin-right:auto;">⚡ SMC Auto Trading · Hai Bot chạy song song</div>
+      <span class="pill" id="paperConnection">Kết nối: đang kiểm tra</span>
+      <span class="pill" id="paperQuoteAge">Báo giá: -</span>
+    </div>
+    <div class="symbol-subnav" id="symbolSubNav">
+      <button type="button" class="paper-subtab active" id="subtab-btcusdc" data-symbol="BTCUSDc">
+        <span class="subtab-dot" style="background:#f59e0b;"></span>
+        <strong>🟡 BTCUSDc Panel</strong> <span class="subtab-note">(Bot 1 · Group BTC)</span>
+      </button>
+      <button type="button" class="paper-subtab" id="subtab-xauusdc" data-symbol="XAUUSDc">
+        <span class="subtab-dot" style="background:#eab308;"></span>
+        <strong>🪙 XAUUSDc Panel</strong> <span class="subtab-note">(Bot 2 · Group Vàng)</span>
+      </button>
+    </div>
+    <div class="muted" id="paperStatusMessage" aria-live="polite"></div>
+    <div class="paper-error" id="paperError" role="alert"></div>
+    <div class="paper-auto">
+      <div class="paper-actions">
+        <div class="section-title" style="margin-right:auto;">SMC auto paper</div>
+        <label class="paper-field" title="Khung nến vào lệnh (MSS &amp; Displacement)">Trigger
+          <select id="autoTriggerTf" aria-label="Trigger timeframe">
+            <option value="1min">1m</option>
+            <option value="2min">2m</option>
+            <option value="3min" selected>3m</option>
+            <option value="4min">4m</option>
+            <option value="5min">5m</option>
+            <option value="6min">6m</option>
+            <option value="9min">9m</option>
+            <option value="10min">10m</option>
+            <option value="12min">12m</option>
+            <option value="15min">15m</option>
+            <option value="20min">20m</option>
+            <option value="30min">30m</option>
+            <option value="45min">45m</option>
+            <option value="1h">1h</option>
+            <option value="2h">2h</option>
+            <option value="3h">3h</option>
+            <option value="4h">4h</option>
+            <option value="6h">6h</option>
+            <option value="8h">8h</option>
+            <option value="12h">12h</option>
+            <option value="1d">1d</option>
+            <option value="1w">1w</option>
+            <option value="1M">1M</option>
+          </select>
+        </label>
+        <label class="paper-field" title="Khung nến tìm vùng OB/FVG">Setup
+          <select id="autoSetupTf" aria-label="Setup timeframe">
+            <option value="1min">1m</option>
+            <option value="2min">2m</option>
+            <option value="3min">3m</option>
+            <option value="4min">4m</option>
+            <option value="5min">5m</option>
+            <option value="6min">6m</option>
+            <option value="9min" selected>9m</option>
+            <option value="10min">10m</option>
+            <option value="12min">12m</option>
+            <option value="15min">15m</option>
+            <option value="20min">20m</option>
+            <option value="30min">30m</option>
+            <option value="45min">45m</option>
+            <option value="1h">1h</option>
+            <option value="2h">2h</option>
+            <option value="3h">3h</option>
+            <option value="4h">4h</option>
+            <option value="6h">6h</option>
+            <option value="8h">8h</option>
+            <option value="12h">12h</option>
+            <option value="1d">1d</option>
+            <option value="1w">1w</option>
+            <option value="1M">1M</option>
+          </select>
+        </label>
+        <label class="paper-field" title="Khung nến lọc xu hướng lớn">Macro
+          <select id="autoMacroTf" aria-label="Macro timeframe">
+            <option value="1min">1m</option>
+            <option value="2min">2m</option>
+            <option value="3min">3m</option>
+            <option value="4min">4m</option>
+            <option value="5min">5m</option>
+            <option value="6min">6m</option>
+            <option value="9min">9m</option>
+            <option value="10min">10m</option>
+            <option value="12min">12m</option>
+            <option value="15min">15m</option>
+            <option value="20min">20m</option>
+            <option value="30min">30m</option>
+            <option value="45min">45m</option>
+            <option value="1h" selected>1h</option>
+            <option value="2h">2h</option>
+            <option value="3h">3h</option>
+            <option value="4h">4h</option>
+            <option value="6h">6h</option>
+            <option value="8h">8h</option>
+            <option value="12h">12h</option>
+            <option value="1d">1d</option>
+            <option value="1w">1w</option>
+            <option value="1M">1M</option>
+          </select>
+        </label>
+        <label class="paper-field" title="Hệ số nhân ATR nến xung lực Displacement (mặc định 0.5)">Displacement
+          <input type="number" id="autoDisplacementMult" min="0.1" max="3.0" step="0.05" value="0.5" style="width:75px;" />
+        </label>
+        <button class="paper-button" id="applyCustomTfBtn" type="button" style="align-self:flex-end;">Áp dụng</button>
+        <button class="paper-button primary" id="autoEnable" type="button" disabled style="align-self:flex-end;">Enable auto</button>
+        <button class="paper-button" id="autoPause" type="button" disabled style="align-self:flex-end;">Pause auto</button>
+        <label class="paper-toggle" id="bypassDailyLossWrapper" title="Bật để bỏ qua Daily Loss Limit và đặt lại vốn tài khoản về 500 USD để tiếp tục giao dịch">
+          <input type="checkbox" id="bypassDailyLossToggle" />
+          <span class="paper-switch-track"><span class="paper-switch-thumb"></span></span>
+          <span class="paper-toggle-label">Bypass Daily Loss ($500)</span>
+        </label>
+      </div>
+      <div class="paper-stats" id="autoStatus" role="status" aria-live="polite">
+        <span class="stat"><strong>Mode:</strong> <span id="auto-mode">-</span></span>
+        <span class="stat"><strong>Timeframes:</strong> <span id="auto-timeframe_preset">-</span></span>
+        <span class="stat"><strong>Symbol:</strong> <span id="auto-symbol">-</span></span>
+        <span class="stat"><strong>Xu hướng chính (Macro):</strong> <span id="auto-bias">-</span></span>
+        <span class="stat"><strong>Setup bias:</strong> <span id="auto-local_bias">-</span></span>
+        <span class="stat"><strong>Displacement mult:</strong> <span id="auto-displacement_mult">0.5</span></span>
+        <span class="stat"><strong>ATR(14) [Trigger]:</strong> <span id="auto-trigger_atr">-</span></span>
+        <span class="stat"><strong>Ngưỡng nến Displacement:</strong> <span id="auto-displacement_threshold">-</span></span>
+        <span class="stat"><strong>ATR(14) [Setup]:</strong> <span id="auto-setup_atr">-</span></span>
+        <span class="stat"><strong>Setup stage:</strong> <span id="auto-setup_stage">-</span></span>
+        <span class="stat"><strong>Day P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
+        <span class="stat"><strong>Daily loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
+        <span class="stat"><strong>Bypass Daily Loss:</strong> <span id="auto-bypass_daily_loss">Tắt</span></span>
+        <span class="stat"><strong>Entry-block reason:</strong> <span id="auto-entry_block_reason">-</span></span>
+        <span class="stat"><strong>History:</strong> <span id="auto-history_state">-</span></span>
+        <span class="stat"><strong>Backfill attempt:</strong> <span id="auto-history_attempt">-</span></span>
+        <span class="stat"><strong>History progress:</strong> <span id="auto-history_progress">-</span></span>
+        <span class="stat"><strong>History error:</strong> <span id="auto-history_error">-</span></span>
+        <span class="stat"><strong>Last decision:</strong> <span id="auto-latest_gate">-</span></span>
+        <span class="stat"><strong>Fills/hour:</strong> <span id="auto-fills_per_hour">-</span></span>
+        <span class="stat"><strong>Decision funnel:</strong> <span id="auto-funnel_counts">-</span></span>
+        <span class="stat"><strong>History / data quality diagnostics:</strong> <span id="auto-diagnostics">-</span></span>
+      </div>
+      <div class="paper-error" id="autoStatusError" role="alert"></div>
+      <div class="paper-error" id="autoError" role="alert"></div>
+    </div>
+    <div class="paper-form">
+      <label class="paper-field">Symbol
+        <select id="paperSymbol" aria-label="Symbol giao dịch"></select>
+      </label>
+      <label class="paper-field">Chiều lệnh
+        <select id="paperSide">
+          <option value="buy">Mua (Buy)</option>
+          <option value="sell">Bán (Sell)</option>
+        </select>
+      </label>
+      <label class="paper-field">Khối lượng (lot)
+        <input id="paperVolume" type="number" min="0.01" step="0.01" value="0.01">
+      </label>
+      <label class="paper-field">Stop Loss
+        <input id="paperStopLoss" type="number" min="0" step="any" placeholder="Tự động ±10 giá">
+      </label>
+      <label class="paper-field">Take Profit
+        <input id="paperTakeProfit" type="number" min="0" step="any" placeholder="Tự động ±10 giá">
+      </label>
+    </div>
+    <div class="paper-actions" style="margin-top:10px;">
+      <button class="paper-button" id="paperPreview" type="button">Kiểm tra lệnh</button>
+      <button class="paper-button primary" id="paperOpen" type="button" disabled>Xác nhận mở paper trade</button>
+      <span class="muted" id="paperPreviewResult" aria-live="polite"></span>
+    </div>
+    <div class="paper-stats" id="paperAccount"></div>
+    <div class="section-title">Vị thế paper đang mở</div>
+    <div class="paper-table-wrap">
+      <table class="paper-table">
+        <thead><tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>SL</th><th>TP</th><th>P&amp;L chưa chốt</th><th></th></tr></thead>
+        <tbody id="paperPositions"></tbody>
+      </table>
+    </div>
+    <div class="section-title" style="margin-top:12px;">Lịch sử giao dịch</div>
+    <div class="paper-table-wrap">
+      <table class="paper-table">
+        <thead><tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>Giá thoát</th><th>Lý do</th><th>P&amp;L đã chốt</th></tr></thead>
+        <tbody id="paperHistory"></tbody>
+      </table>
+    </div>
+  </section>
+  </div>

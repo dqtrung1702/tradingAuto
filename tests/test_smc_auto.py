@@ -1066,6 +1066,30 @@ class RecoveryGateTests(SMCAutoTestCase):
         self.assertIn("No saved quote", restarted.status().entry_block_reason or "")
         self.assertEqual(restarted.status().mode, "blocked")
 
+    def test_set_bypass_daily_loss_unblocks_engine(self) -> None:
+        self.market.connected = True
+        self.market.quote_age = 0.0
+        self.executor.equity = Decimal("450")
+        self.engine._history_ready = True
+        self.engine._last_quote = quote(BASE_TIME)
+        self.engine._baseline_equity = Decimal("500")
+        self.engine.set_enabled(True)
+
+        # Before bypass: should be blocked by daily loss
+        st = self.engine.status()
+        self.assertEqual(st.mode, "blocked")
+        self.assertIn("Daily loss", st.entry_block_reason or "")
+
+        # Enable bypass
+        new_st = self.engine.set_bypass_daily_loss(True, reset_capital=True)
+        self.assertTrue(new_st.bypass_daily_loss)
+        self.assertEqual(new_st.mode, "running")
+        self.assertIsNone(new_st.entry_block_reason)
+
+        # Store should have saved bypass_daily_loss
+        saved_state = self.store.get_auto_state()
+        self.assertTrue(saved_state.bypass_daily_loss)
+
 
 class StrategyModeTests(SMCAutoTestCase):
     def test_strategy_mode_defaults_to_smc_and_persists_without_enabling_auto(self) -> None:

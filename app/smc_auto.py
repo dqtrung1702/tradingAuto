@@ -143,6 +143,7 @@ class AutoTradingStatus:
     trigger_atr: float | None = None
     setup_atr: float | None = None
     displacement_threshold: float | None = None
+    bypass_daily_loss: bool = False
 
 
 @dataclass(frozen=True)
@@ -200,11 +201,13 @@ class SMCAutoEngine:
         market_data: MT5MarketDataService,
         settings: Settings,
         executor: AutoPaperExecutor,
+        symbol: str | None = None,
     ) -> None:
         self.store = store
         self.market_data = market_data
         self.settings = settings
         self.executor = executor
+        self.symbol = (symbol or getattr(executor, "selected_symbol", "BTCUSDc")).strip()
         self._ticks = pd.DataFrame()
         self._last_resample_time_msc: int | None = None
         self._frames: dict[str, pd.DataFrame] = {}
@@ -257,6 +260,7 @@ class SMCAutoEngine:
         self._setup_timeframe: str = "9min"
         self._macro_timeframe: str = "1h"
         self._tick_buffer: list[dict[str, Any]] = []
+        self._bypass_daily_loss: bool = False
 
     @property
     def _trigger_tf(self) -> str:
@@ -271,11 +275,12 @@ class SMCAutoEngine:
         return self._macro_timeframe
 
     def initialize(self) -> None:
-        auto_state = self.store.get_auto_state()
+        auto_state = self.store.get_auto_state(self.symbol)
         self._enabled = auto_state.enabled
         self._baseline_date = auto_state.baseline_date
         self._baseline_equity = auto_state.baseline_equity
         self._strategy_mode = auto_state.strategy_mode
+        self._bypass_daily_loss = getattr(auto_state, "bypass_daily_loss", False) or False
         self._timeframe_preset = getattr(auto_state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h"
         if self._timeframe_preset not in TIMEFRAME_PRESETS:
             self._timeframe_preset = "custom"
@@ -290,16 +295,22 @@ class SMCAutoEngine:
             self._macro_timeframe = "1h"
         self._displacement_mult = float(getattr(auto_state, "displacement_mult", 0.5) or 0.5)
         active_cycle = self.store.get_active_scalp_cycle()
-        self._observed_cycle_id = None if active_cycle is None else active_cycle.cycle_id
+        if (
+            active_cycle is not None
+            and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold()
+        ):
+            self._observed_cycle_id = active_cycle.cycle_id
+        else:
+            self._observed_cycle_id = None
         self._restore_setup(auto_state.setup_json)
 
         now_msc = int(datetime.now(timezone.utc).timestamp() * 1000)
         try:
-            self._load_symbol_history(self.executor.selected_symbol)
+            self._load_symbol_history(self.symbol)
             self._warm_up_closed_frames(now_msc)
             self._verify_warmup_history()
             self._set_history_status(
-                self.executor.selected_symbol,
+                self.symbol,
                 "ready",
                 progress="Local closed-bar history is ready.",
             )
@@ -307,7 +318,7 @@ class SMCAutoEngine:
             self._history_ready = False
             self._history_error = f"Tick history unavailable: {exc}"
             self._set_history_status(
-                self.executor.selected_symbol,
+                self.symbol,
                 "checking",
                 progress="Checking saved tick history.",
                 error=self._history_error,
@@ -328,7 +339,7 @@ class SMCAutoEngine:
     def process_tick(self, quote: Quote) -> None:
         if not self._initialized:
             self.initialize()
-        if quote.symbol.casefold() != self.executor.selected_symbol.casefold():
+        if quote.symbol.casefold() != self.symbol.casefold():
             return
 
         self._last_quote = quote
@@ -359,6 +370,10 @@ class SMCAutoEngine:
             self._try_entry(quote)
 
     def on_symbol_changed(self, symbol: str) -> None:
+        sym_clean = symbol.strip()
+        if sym_clean.casefold() == self.symbol.strip().casefold():
+            # Engine này vốn đã được gán cho chính symbol này, không reset state của bot
+            return
         self._setup = None
         self._bias = None
         self._local_bias = None
@@ -367,6 +382,7 @@ class SMCAutoEngine:
         self._quality_results.clear()
         self._latest_gate = None
         self._last_gate_signature = None
+        self.symbol = symbol.strip()
         self._last_quote = None
         self._ready_to_open = None
         self._ticks = pd.DataFrame()
@@ -377,9 +393,7 @@ class SMCAutoEngine:
         self._history_error = None
         self._entry_block_reason = None
         try:
-            self._load_symbol_history(symbol)
-            if self._ticks.empty:
-                self._load_symbol_history(self.executor.selected_symbol)
+            self._load_symbol_history(self.symbol)
             self._warm_up_closed_frames(
                 int(datetime.now(timezone.utc).timestamp() * 1000)
             )
@@ -427,8 +441,13 @@ class SMCAutoEngine:
     def set_strategy_mode(self, mode: AutoStrategyMode) -> AutoTradingStatus:
         if mode not in ("smc", "scalp_9m_3m"):
             raise ValueError(f"Unsupported auto strategy mode: {mode!r}.")
-        if mode != self._strategy_mode and self.store.get_active_scalp_cycle() is not None:
-            raise ValueError("Cannot change strategy mode while an active scalp cycle is open.")
+        active_cycle = self.store.get_active_scalp_cycle()
+        if (
+            mode != self._strategy_mode
+            and active_cycle is not None
+            and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold()
+        ):
+            raise ValueError(f"Cannot change strategy mode while an active scalp cycle is open for {self.symbol}.")
         if mode == self._strategy_mode:
             return self.status()
         self._strategy_mode = mode
@@ -480,11 +499,26 @@ class SMCAutoEngine:
             or setup_tf != self._setup_timeframe
             or macro_tf != self._macro_timeframe
         )
-        if changed and self.store.get_active_scalp_cycle() is not None:
-            raise ValueError("Không thể đổi khung thời gian khi đang có chu kỳ Scalp Cycle hoạt động.")
-        open_positions = self.store.get_open_positions()
-        if changed and any(self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp") for p in open_positions):
-            raise ValueError("Không thể đổi khung thời gian khi đang có vị thế Auto mở.")
+        active_cycle = self.store.get_active_scalp_cycle()
+        if (
+            changed
+            and active_cycle is not None
+            and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold()
+        ):
+            raise ValueError(
+                f"Không thể đổi khung thời gian khi đang có chu kỳ Scalp Cycle hoạt động ({self.symbol})."
+            )
+        open_positions = [
+            p for p in self.store.get_open_positions()
+            if p.symbol.strip().casefold() == self.symbol.strip().casefold()
+        ]
+        if changed and any(
+            self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp")
+            for p in open_positions
+        ):
+            raise ValueError(
+                f"Không thể đổi khung thời gian khi đang có vị thế Auto mở ({self.symbol})."
+            )
 
         matched_preset = "custom"
         for p_name, p_cfg in TIMEFRAME_PRESETS.items():
@@ -522,7 +556,7 @@ class SMCAutoEngine:
         self._last_closed_at.clear()
         self._persist_state()
 
-        symbol = self.executor.selected_symbol
+        symbol = self.symbol
         logger.info(
             "Đang đổi bộ Timeframe cho %s: Trigger=%s, Setup=%s, Macro=%s (Disp=%.2fx)",
             symbol, trigger_tf, setup_tf, macro_tf, self._displacement_mult,
@@ -588,7 +622,11 @@ class SMCAutoEngine:
             except Exception:
                 pass
 
+        if self._bypass_daily_loss and self._entry_block_reason and "daily loss" in self._entry_block_reason.casefold():
+            self._entry_block_reason = None
         reason = self._entry_block_reason or self._recovery_block_reason()
+        if self._bypass_daily_loss and reason and "daily loss" in reason.casefold():
+            reason = None
         if not self._enabled:
             mode: Literal["off", "running", "paused", "blocked"] = (
                 "blocked" if reason else "off"
@@ -629,7 +667,7 @@ class SMCAutoEngine:
 
         return AutoTradingStatus(
             mode=mode,
-            symbol=self.executor.selected_symbol,
+            symbol=self.symbol,
             bias=self._bias,
             setup_stage="idle" if self._setup is None else self._setup.stage,
             day_pnl=day_pnl,
@@ -667,12 +705,25 @@ class SMCAutoEngine:
             trigger_atr=trigger_atr,
             setup_atr=setup_atr,
             displacement_threshold=disp_thresh,
+            bypass_daily_loss=self._bypass_daily_loss,
         )
+
+    def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = True) -> AutoTradingStatus:
+        self._bypass_daily_loss = bool(bypass)
+        if hasattr(self.executor, "set_bypass_daily_loss"):
+            self.executor.set_bypass_daily_loss(bypass=bypass, reset_capital=reset_capital)
+        if bypass and reset_capital:
+            self._baseline_equity = Decimal("500")
+            self._baseline_date = datetime.now(timezone.utc).astimezone(HCM).date().isoformat()
+        if bypass and self._entry_block_reason and "daily loss" in self._entry_block_reason.casefold():
+            self._entry_block_reason = None
+        self._persist_state()
+        return self.status()
 
     def schedule_history_warmup(self, symbol: str) -> None:
         key = symbol.casefold()
         state = self._history_status.get(key)
-        if self._history_ready and key == self.executor.selected_symbol.casefold():
+        if self._history_ready and key == self.symbol.casefold():
             return
         existing = self._history_tasks.get(key)
         if existing is not None and not existing.done():
@@ -689,7 +740,7 @@ class SMCAutoEngine:
                     progress="History warm-up could not be scheduled.",
                     error="No active application event loop is available.",
                 )
-                if key == self.executor.selected_symbol.casefold():
+                if key == self.symbol.casefold():
                     self._history_ready = False
                     self._history_error = "No active application event loop is available."
                 return
@@ -718,7 +769,7 @@ class SMCAutoEngine:
 
     async def _warmup_history(self, symbol: str) -> None:
         key = symbol.casefold()
-        if key == self.executor.selected_symbol.casefold():
+        if key == self.symbol.casefold():
             self._history_ready = False
         try:
             # 1. Ưu tiên đồng bộ nến OHLCV trực tiếp từ MT5 trước (nếu có kết nối MT5)
@@ -878,7 +929,7 @@ class SMCAutoEngine:
         self._refresh_frames()
 
     def _is_current_warmup_symbol(self, key: str) -> bool:
-        return key == self.executor.selected_symbol.casefold()
+        return key == self.symbol.casefold()
 
     def _finish_history_warmup(
         self,
@@ -920,7 +971,7 @@ class SMCAutoEngine:
         )
 
     def _current_history_status(self) -> _HistoryWarmupStatus:
-        state = self._history_status.get(self.executor.selected_symbol.casefold())
+        state = self._history_status.get(self.symbol.casefold())
         if state is not None:
             return state
         return _HistoryWarmupStatus(
@@ -1409,7 +1460,7 @@ class SMCAutoEngine:
             from .notifier import check_and_dispatch_l4_plan_alert
             last_price = float(self._last_quote.bid) if self._last_quote else None
             setup_dict = {
-                "symbol": self.executor.selected_symbol,
+                "symbol": self.symbol,
                 "stage": self._setup.stage,
                 "retest_at": self._setup.retest_at.isoformat() if self._setup.retest_at else None,
                 "trigger_tf": self._trigger_tf,
@@ -1648,7 +1699,7 @@ class SMCAutoEngine:
             return
         self._diagnostics.append({
             "event": event,
-            "symbol": self.executor.selected_symbol,
+            "symbol": self.symbol,
             "timestamp": None if timestamp is None else pd.Timestamp(timestamp).isoformat(),
             "measurements": measurements,
             "key": key,
@@ -1860,7 +1911,7 @@ class SMCAutoEngine:
             return
         try:
             position = self.executor.open_position_with_risk(
-                self.executor.selected_symbol,
+                self.symbol,
                 side,
                 stop,
                 target,
@@ -1893,10 +1944,12 @@ class SMCAutoEngine:
             )
             return
         cycle = self.store.get_active_scalp_cycle()
+        if cycle is not None and cycle.symbol.strip().casefold() != self.symbol.strip().casefold():
+            cycle = None
         try:
             if cycle is None:
                 created, position = self.executor.open_scalp_cycle_with_risk(
-                    self.executor.selected_symbol, side, stop, current_atr
+                    self.symbol, side, stop, current_atr
                 )
                 self._observed_cycle_id = created.cycle_id
                 self._funnel_counts["cycles"] += 1
@@ -1993,7 +2046,7 @@ class SMCAutoEngine:
         )
 
     def _scalp_entry_gate(self, quote: Quote) -> tuple[str, str] | None:
-        if quote.symbol.casefold() != self.executor.selected_symbol.casefold():
+        if quote.symbol.casefold() != self.symbol.casefold():
             return "quote_freshness", "Quote does not match the selected symbol."
         age_method = getattr(self.market_data, "get_quote_age_seconds", None)
         age = age_method(quote.symbol) if callable(age_method) else None
@@ -2005,19 +2058,27 @@ class SMCAutoEngine:
             or getattr(self.market_data, "connected", True) is False
         ):
             return "recovery", self._recovery_block_reason() or "Paper recovery is incomplete."
-        if self._baseline_equity is None:
+        if not self._bypass_daily_loss and self._baseline_equity is None:
             return "daily_loss", "Daily baseline is unavailable."
-        try:
-            if daily_loss_reached(self._baseline_equity, self.executor.current_equity()):
-                return "daily_loss", "Daily loss limit reached."
-        except Exception as exc:
-            return "recovery", f"Current equity unavailable: {exc}"
+        if not self._bypass_daily_loss:
+            try:
+                if daily_loss_reached(self._baseline_equity, self.executor.current_equity()):
+                    return "daily_loss", "Daily loss limit reached."
+            except Exception as exc:
+                return "recovery", f"Current equity unavailable: {exc}"
         if quote.ask <= quote.bid:
             return "spread_floor", "A positive current spread is required."
-        if self.store.get_active_scalp_cycle() is None:
+        active_cycle = self.store.get_active_scalp_cycle()
+        sym_cycle = (
+            active_cycle
+            if (active_cycle is not None and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold())
+            else None
+        )
+        if sym_cycle is None:
             for position in self.store.get_open_positions():
-                if self.store.get_position_origin(position.position_id) not in ("manual",):
-                    return "recovery", "Another auto-managed position blocks a new scalp cycle."
+                if position.symbol.strip().casefold() == self.symbol.strip().casefold():
+                    if self.store.get_position_origin(position.position_id) not in ("manual",):
+                        return "recovery", f"Another auto-managed position blocks a new scalp cycle for {self.symbol}."
         return None
 
     def _latest_gate_timestamp(self) -> pd.Timestamp | None:
@@ -2047,6 +2108,8 @@ class SMCAutoEngine:
 
     def _sync_cycle_transition(self) -> None:
         active = self.store.get_active_scalp_cycle()
+        if active is not None and active.symbol.strip().casefold() != self.symbol.strip().casefold():
+            active = None
         active_id = None if active is None else active.cycle_id
         if self._observed_cycle_id is not None and active_id != self._observed_cycle_id:
             closed = self.store.get_latest_scalp_cycle()
@@ -2072,7 +2135,19 @@ class SMCAutoEngine:
         self._observed_cycle_id = active_id
 
     def _cycle_snapshot(self) -> dict[str, object] | None:
-        cycle = self.store.get_active_scalp_cycle() or self.store.get_latest_scalp_cycle()
+        active = self.store.get_active_scalp_cycle()
+        latest = self.store.get_latest_scalp_cycle()
+        cycle = (
+            active
+            if (active is not None and active.symbol.strip().casefold() == self.symbol.strip().casefold())
+            else None
+        )
+        if (
+            cycle is None
+            and latest is not None
+            and latest.symbol.strip().casefold() == self.symbol.strip().casefold()
+        ):
+            cycle = latest
         if cycle is None:
             return None
         status_method = getattr(self.executor, "scalp_cycle_status", None)
@@ -2129,29 +2204,38 @@ class SMCAutoEngine:
         if callable(method):
             return method(now_msc - 60 * 60 * 1000)
         cycle = self.store.get_active_scalp_cycle()
+        if cycle is not None and cycle.symbol.strip().casefold() != self.symbol.strip().casefold():
+            cycle = None
         return int(cycle is not None and cycle.opened_at_msc >= now_msc - 60 * 60 * 1000)
 
     def _entry_gate_reason(self, quote: Quote) -> str | None:
         reason = self._recovery_block_reason()
         if reason:
             return reason
-        if quote.symbol.casefold() != self.executor.selected_symbol.casefold():
+        if quote.symbol.casefold() != self.symbol.casefold():
             return "Quote does not match the selected symbol."
         age_method = getattr(self.market_data, "get_quote_age_seconds", None)
         age = age_method(quote.symbol) if callable(age_method) else None
         if age is None or age > MAX_QUOTE_AGE_SECONDS:
             return "A fresh quote is required."
-        positions = self.store.get_open_positions()
+        positions = [
+            p for p in self.store.get_open_positions()
+            if p.symbol.casefold() == self.symbol.casefold()
+        ]
         if positions:
-            return "An account-wide paper position is already open."
-        if self._baseline_equity is None:
+            return f"A paper position for {self.symbol} is already open."
+        all_positions = self.store.get_open_positions()
+        if len(all_positions) >= 2:
+            return "Risk budget reached: Maximum concurrent positions open across active symbols."
+        if not self._bypass_daily_loss and self._baseline_equity is None:
             return "Daily baseline is unavailable."
-        try:
-            equity = self.executor.current_equity()
-            if daily_loss_reached(self._baseline_equity, equity):
-                return "Daily loss limit reached."
-        except Exception as exc:
-            return f"Current equity unavailable: {exc}"
+        if not self._bypass_daily_loss:
+            try:
+                equity = self.executor.current_equity()
+                if daily_loss_reached(self._baseline_equity, equity):
+                    return "Daily loss limit reached."
+            except Exception as exc:
+                return f"Current equity unavailable: {exc}"
         return None
 
     def _select_target(
@@ -2234,10 +2318,14 @@ class SMCAutoEngine:
         current_atr = float(atr(frame3, period=14).iloc[-1])
         if pd.isna(current_atr) or current_atr <= 0:
             raise ValueError(f"{self._trigger_tf} ATR(14) is unavailable.")
-        buffer = Decimal(str(current_atr)) * Decimal("0.2")
+        buffer = Decimal(str(current_atr)) * Decimal("0.8")
         return zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
 
     def _ensure_baseline(self, reference_msc: int) -> None:
+        if self._bypass_daily_loss:
+            if self._baseline_equity is None:
+                self._baseline_equity = Decimal("500")
+            return
         reference = datetime.fromtimestamp(reference_msc / 1000, timezone.utc).astimezone(HCM)
         baseline_date = reference.date().isoformat()
         if self._baseline_date == baseline_date and self._baseline_equity is not None:
@@ -2280,9 +2368,9 @@ class SMCAutoEngine:
             age = age_method(self._last_quote.symbol) if callable(age_method) else None
             if age is None or age > MAX_QUOTE_AGE_SECONDS:
                 return "A fresh quote is required."
-        if self._enabled and self._baseline_equity is None:
+        if self._enabled and not self._bypass_daily_loss and self._baseline_equity is None:
             return "Daily baseline is unavailable."
-        if self._enabled and self._baseline_equity is not None:
+        if self._enabled and not self._bypass_daily_loss and self._baseline_equity is not None:
             try:
                 if daily_loss_reached(
                     self._baseline_equity,
@@ -2309,7 +2397,7 @@ class SMCAutoEngine:
         if self._setup is not None:
             setup_json = json.dumps(
                 {
-                    "symbol": self.executor.selected_symbol,
+                    "symbol": self.symbol,
                     "zone": {
                         "lower": self._setup.zone.lower,
                         "upper": self._setup.zone.upper,
@@ -2337,7 +2425,9 @@ class SMCAutoEngine:
                 setup_tf=self._setup_tf,
                 macro_tf=self._macro_tf,
                 displacement_mult=self._displacement_mult,
-            )
+                bypass_daily_loss=self._bypass_daily_loss,
+            ),
+            symbol=self.symbol,
         )
 
     def _restore_setup(self, value: str | None) -> None:
@@ -2346,8 +2436,8 @@ class SMCAutoEngine:
             return
         try:
             data = json.loads(value)
-            if data.get("symbol", self.executor.selected_symbol).casefold() != (
-                self.executor.selected_symbol.casefold()
+            if data.get("symbol", self.symbol).casefold() != (
+                self.symbol.casefold()
             ):
                 self._setup = None
                 return
@@ -2380,3 +2470,140 @@ def _weighted_average_entry(positions: list[PaperPosition]) -> Decimal:
         (position.entry_price * position.volume for position in positions),
         Decimal("0"),
     ) / total_volume
+
+
+class SMCAutoManager:
+    """Quản lý và điều phối các worker SMCAutoEngine độc lập cho từng mã active."""
+
+    def __init__(
+        self,
+        store: PaperStore,
+        market_data: MT5MarketDataService,
+        settings: Settings,
+        executor: AutoPaperExecutor,
+        active_symbols: list[str] | None = None,
+    ) -> None:
+        self.store = store
+        self.market_data = market_data
+        self.settings = settings
+        self.executor = executor
+        self.active_symbols = active_symbols or ["BTCUSDc", "XAUUSDc"]
+        self.engines: dict[str, SMCAutoEngine] = {}
+        for sym in self.active_symbols:
+            key = sym.strip()
+            self.engines[key.casefold()] = SMCAutoEngine(
+                store, market_data, settings, executor, symbol=key
+            )
+
+    @property
+    def _history_tasks(self) -> dict[str, asyncio.Task[None]]:
+        combined: dict[str, asyncio.Task[None]] = {}
+        for eng in self.engines.values():
+            combined.update(eng._history_tasks)
+        return combined
+
+    def get_engine(self, symbol: str) -> SMCAutoEngine | None:
+        key = symbol.strip().casefold()
+        if key in self.engines:
+            return self.engines[key]
+        for sym_key, eng in self.engines.items():
+            if sym_key in key or key in sym_key:
+                return eng
+        return next(iter(self.engines.values())) if self.engines else None
+
+    def initialize(self) -> None:
+        for engine in self.engines.values():
+            engine.initialize()
+
+    def schedule_history_warmup(self, symbol: str | None = None) -> None:
+        if symbol:
+            engine = self.get_engine(symbol)
+            if engine:
+                engine.schedule_history_warmup(symbol)
+        else:
+            for eng in self.engines.values():
+                eng.schedule_history_warmup(eng.symbol)
+
+    def process_tick(self, quote: Quote) -> None:
+        key = quote.symbol.strip().casefold()
+        engine = self.engines.get(key)
+        if engine is not None:
+            engine.process_tick(quote)
+
+    def on_symbol_changed(self, symbol: str) -> None:
+        engine = self.get_engine(symbol)
+        if engine is not None:
+            engine.on_symbol_changed(symbol)
+
+    def status(self, symbol: str | None = None) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.status() if engine else None
+
+    def set_enabled(self, enabled: bool, symbol: str | None = None) -> Any:
+        if symbol:
+            engine = self.get_engine(symbol)
+            return engine.set_enabled(enabled) if engine else None
+        res = None
+        for eng in self.engines.values():
+            res = eng.set_enabled(enabled)
+        return res
+
+    def pause(self, symbol: str | None = None) -> Any:
+        if symbol:
+            engine = self.get_engine(symbol)
+            return engine.pause() if engine else None
+        res = None
+        for eng in self.engines.values():
+            res = eng.pause()
+        return res
+
+    def resume(self, symbol: str | None = None) -> Any:
+        if symbol:
+            engine = self.get_engine(symbol)
+            return engine.resume() if engine else None
+        res = None
+        for eng in self.engines.values():
+            res = eng.resume()
+        return res
+
+    def set_strategy_mode(self, mode: AutoStrategyMode, symbol: str | None = None) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.set_strategy_mode(mode) if engine else None
+
+    def set_custom_timeframes(
+        self,
+        trigger_tf: str,
+        setup_tf: str,
+        macro_tf: str,
+        preset: str | None = None,
+        displacement_mult: float | None = None,
+        symbol: str | None = None,
+    ) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.set_custom_timeframes(
+            trigger_tf=trigger_tf,
+            setup_tf=setup_tf,
+            macro_tf=macro_tf,
+            preset=preset,
+            displacement_mult=displacement_mult,
+        ) if engine else None
+
+    def set_displacement_mult(self, mult: float, symbol: str | None = None) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.set_displacement_mult(mult) if engine else None
+
+    def set_timeframe_preset(self, preset: str, symbol: str | None = None) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.set_timeframe_preset(preset) if engine else None
+
+    def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = False, symbol: str | None = None) -> Any:
+        res = None
+        for eng in self.engines.values():
+            res = eng.set_bypass_daily_loss(bypass, reset_capital=reset_capital)
+        return res
+

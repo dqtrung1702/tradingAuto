@@ -60,9 +60,16 @@ def _tick_cursor(tick: dict[str, Any]) -> str:
 class MT5MarketDataService:
     """Owns one MT5 session and distributes raw market ticks to app consumers."""
 
-    def __init__(self, settings: Settings, feed: MT5Feed | None = None) -> None:
+    def __init__(self, settings: Settings, feed: Any | None = None) -> None:
         self.settings = settings
-        self.feed = feed or MT5Feed(settings)
+        if feed is None:
+            provider = getattr(settings, "data_provider", "mt5") or "mt5"
+            if str(provider).strip().lower() == "binance":
+                from .binance_feed import BinanceFeed
+                feed = BinanceFeed(settings)
+            else:
+                feed = MT5Feed(settings)
+        self.feed = feed
         self._watchlist = {(settings.symbol or "XAUUSDm").strip()}
         self._latest_quotes: dict[str, Quote] = {}
         self._quote_age: dict[str, tuple[float, float]] = {}
@@ -86,6 +93,13 @@ class MT5MarketDataService:
 
     async def start(self) -> None:
         self._stop_event.clear()
+        if hasattr(self.feed, "start"):
+            try:
+                res = self.feed.start()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as exc:
+                logger.warning("Không thể khởi động feed: %s", exc)
         try:
             symbols = self.feed.list_symbols()
             if not symbols:

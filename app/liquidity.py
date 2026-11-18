@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from .config import Settings
+from .config import DEFAULT_TIMEFRAMES, Settings
 from .indicators import (
     atr,
     ema,
@@ -38,19 +38,32 @@ logger = logging.getLogger(__name__)
 # Giới hạn số nến gửi ra payload; đặt rất cao để không chặn hiển thị
 PAYLOAD_CANDLE_LIMIT = 1_000_000
 
+DEFAULT_FRACTAL_WINDOW = 2
+DEFAULT_ZIGZAG_DEPTH = 12
+DEFAULT_ZIGZAG_DEVIATION = 0.0015
+DEFAULT_ATR_PERIOD = 14
+DEFAULT_ATR_BUFFER_MULT = 0.3
+DEFAULT_ATR_PERCENTILE = 0.3
+DEFAULT_EMA_FAST = 50
+DEFAULT_EMA_SLOW = 200
+DEFAULT_FIB_RETRACEMENTS = [0.382, 0.5, 0.618, 0.786]
+DEFAULT_FIB_EXTENSIONS = [1.272, 1.414, 1.618, 2.0]
+DEFAULT_SWEEP_BUFFER_ATR = 0.3
+DEFAULT_TOUCH_TOLERANCE_RATIO = 0.001
+
 
 def _prepare_timeframes(df_ticks: pd.DataFrame, settings: Settings) -> Dict[str, pd.DataFrame]:
     frames: Dict[str, pd.DataFrame] = {}
-    tf_set = set(settings.resample_timeframes)
+    tf_set = set(getattr(settings, "resample_timeframes", DEFAULT_TIMEFRAMES))
     tf_set.update({"1h", "4h", "1M"})  # bắt buộc để xác định bias H1/H4 + monthly trend
     for tf in sorted(tf_set, key=_tf_sort_key):
         res = resample_ticks(df_ticks, tf)
         if res.empty:
             frames[tf] = res
             continue
-        res["atr"] = atr(res[["high", "low", "close"]], settings.atr_period)
-        res["ema_fast"] = ema(res["close"], settings.ema_fast)
-        res["ema_slow"] = ema(res["close"], settings.ema_slow)
+        res["atr"] = atr(res[["high", "low", "close"]], getattr(settings, "atr_period", DEFAULT_ATR_PERIOD))
+        res["ema_fast"] = ema(res["close"], getattr(settings, "ema_fast", DEFAULT_EMA_FAST))
+        res["ema_slow"] = ema(res["close"], getattr(settings, "ema_slow", DEFAULT_EMA_SLOW))
         res["rsi"] = rsi(res["close"])
         macd_line, macd_signal, macd_hist = macd(res["close"])
         res["macd"] = macd_line
@@ -72,9 +85,9 @@ def _enrich_frames(raw_frames: Dict[str, pd.DataFrame], settings: Settings) -> D
             res["datetime"] = pd.to_datetime(res["datetime"], utc=True, errors="coerce")
         res = res.dropna(subset=["datetime"])
         res = res.sort_values("datetime")
-        res["atr"] = atr(res[["high", "low", "close"]], settings.atr_period)
-        res["ema_fast"] = ema(res["close"], settings.ema_fast)
-        res["ema_slow"] = ema(res["close"], settings.ema_slow)
+        res["atr"] = atr(res[["high", "low", "close"]], getattr(settings, "atr_period", DEFAULT_ATR_PERIOD))
+        res["ema_fast"] = ema(res["close"], getattr(settings, "ema_fast", DEFAULT_EMA_FAST))
+        res["ema_slow"] = ema(res["close"], getattr(settings, "ema_slow", DEFAULT_EMA_SLOW))
         res["rsi"] = rsi(res["close"])
         macd_line, macd_signal, macd_hist = macd(res["close"])
         res["macd"] = macd_line
@@ -93,7 +106,9 @@ def _tf_sort_key(tf: str) -> int:
 
 
 def _detect_trend(df: pd.DataFrame, settings: Settings) -> str:
-    if df.empty or len(df) < max(settings.ema_fast, settings.ema_slow):
+    ema_fast = getattr(settings, "ema_fast", DEFAULT_EMA_FAST)
+    ema_slow = getattr(settings, "ema_slow", DEFAULT_EMA_SLOW)
+    if df.empty or len(df) < max(ema_fast, ema_slow):
         return "neutral"
     ema_fast_last = df["ema_fast"].iloc[-1]
     ema_slow_last = df["ema_slow"].iloc[-1]
@@ -125,7 +140,7 @@ def _structure_bias(swings: List[Tuple[int, float, str]]) -> str:
 def _compute_swings(df: pd.DataFrame, settings: Settings) -> List[Tuple[int, float, str]]:
     if df.empty:
         return []
-    fr = fractals(df, window=settings.fractal_window)
+    fr = fractals(df, window=getattr(settings, "fractal_window", DEFAULT_FRACTAL_WINDOW))
     swings: List[Tuple[int, float, str]] = []
     for idx, flag in fr[fr["fractal_high"]].iterrows():
         price = df.loc[idx, "high"]
@@ -133,7 +148,11 @@ def _compute_swings(df: pd.DataFrame, settings: Settings) -> List[Tuple[int, flo
     for idx, flag in fr[fr["fractal_low"]].iterrows():
         price = df.loc[idx, "low"]
         swings.append((idx, float(price), "low"))
-    zz = zigzag(df, depth=settings.zigzag_depth, deviation=settings.zigzag_deviation)
+    zz = zigzag(
+        df,
+        depth=getattr(settings, "zigzag_depth", DEFAULT_ZIGZAG_DEPTH),
+        deviation=getattr(settings, "zigzag_deviation", DEFAULT_ZIGZAG_DEVIATION),
+    )
     swings.extend(zz)
     # dedup theo index, ưu tiên zigzag
     swings = sorted(swings, key=lambda x: (x[0], 0 if x in zz else 1))
@@ -145,7 +164,9 @@ def _compute_swings(df: pd.DataFrame, settings: Settings) -> List[Tuple[int, flo
 
 
 def _swing_zone(price: float, side: str, atr_val: float, settings: Settings, *, timeframe: str) -> Zone:
-    buffer = max(atr_val, price * settings.touch_tolerance_ratio) * settings.atr_buffer_mult
+    touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
+    atr_mult = getattr(settings, "atr_buffer_mult", DEFAULT_ATR_BUFFER_MULT)
+    buffer = max(atr_val, price * touch_tol) * atr_mult
     lower = price - buffer
     upper = price + buffer
     bias = "sell" if side == "high" else "buy"
@@ -158,7 +179,7 @@ def _swing_zone(price: float, side: str, atr_val: float, settings: Settings, *, 
         trend="neutral",
         timeframe=timeframe,
         label=label,
-        reason=f"Swing {('đỉnh' if side == 'high' else 'đáy')} ± {settings.atr_buffer_mult:.2f} ATR",
+        reason=f"Swing {('đỉnh' if side == 'high' else 'đáy')} ± {atr_mult:.2f} ATR",
         strength=1.0,
     )
 
@@ -169,7 +190,9 @@ def _accumulation_zones(df: pd.DataFrame, settings: Settings, timeframe: str) ->
     window = df.tail(120).reset_index(drop=True)
     if len(window) < 10:
         return []
-    atr_threshold = rolling_percentile(window["atr"], settings.atr_percentile)
+    atr_threshold = rolling_percentile(
+        window["atr"], getattr(settings, "atr_percentile", DEFAULT_ATR_PERCENTILE)
+    )
     tick_threshold = window["tick_count"].median() if "tick_count" in window.columns else 0
     mask = (window["atr"] <= atr_threshold) & (window.get("tick_count", 0) >= tick_threshold)
     ranges = _mask_to_ranges(mask)
@@ -228,9 +251,11 @@ def _sweep_zones(swings: List[Tuple[int, float, str]], df: pd.DataFrame, setting
     zones: List[Zone] = []
     high_swings = [s for s in swings if s[2] == "high"]
     low_swings = [s for s in swings if s[2] == "low"]
+    touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
+    sweep_mult = getattr(settings, "sweep_buffer_atr", DEFAULT_SWEEP_BUFFER_ATR)
     if high_swings:
         idx, price, _ = high_swings[-1]
-        buffer = max(last_atr, price * settings.touch_tolerance_ratio) * settings.sweep_buffer_atr
+        buffer = max(last_atr, price * touch_tol) * sweep_mult
         zones.append(
             Zone(
                 lower=price - buffer,
@@ -246,7 +271,7 @@ def _sweep_zones(swings: List[Tuple[int, float, str]], df: pd.DataFrame, setting
         )
     if low_swings:
         idx, price, _ = low_swings[-1]
-        buffer = max(last_atr, price * settings.touch_tolerance_ratio) * settings.sweep_buffer_atr
+        buffer = max(last_atr, price * touch_tol) * sweep_mult
         zones.append(
             Zone(
                 lower=price - buffer,
@@ -275,14 +300,14 @@ def _fib_levels(df: pd.DataFrame, swings: List[Tuple[int, float, str]], settings
     end_price = last_high[1] if direction == "up" else last_low[1]
     leg = end_price - start_price
     fibs: List[FibLevel] = []
-    for r in settings.fib_retracements:
+    for r in getattr(settings, "fib_retracements", DEFAULT_FIB_RETRACEMENTS):
         if direction == "up":
             price = end_price - leg * r
         else:
             price = end_price + abs(leg) * r
         reason = _fib_reason("Hồi quy", float(price), direction)
         fibs.append(FibLevel(label=f"{r*100:.1f}%", level=r, price=float(price), kind="Hồi quy", reason=reason))
-    for ext in settings.fib_extensions:
+    for ext in getattr(settings, "fib_extensions", DEFAULT_FIB_EXTENSIONS):
         if direction == "up":
             price = start_price + leg * ext
         else:
@@ -720,10 +745,11 @@ def _zones_for_tf(df_tf: pd.DataFrame, settings: Settings, tf: str) -> Tuple[Lis
     zones_tf.extend(_sweep_zones(swings_tf, df_tf, settings, timeframe=tf))
     zones_tf.extend(_pivot_zones(swings_tf, settings, timeframe=tf))
     zones_tf.extend(_impulse_zones(df_tf, timeframe=tf))
+    touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
     fib_zones = [
         Zone(
-            lower=f.price * (1 - settings.touch_tolerance_ratio),
-            upper=f.price * (1 + settings.touch_tolerance_ratio),
+            lower=f.price * (1 - touch_tol),
+            upper=f.price * (1 + touch_tol),
             kind="fib",
             bias="buy" if swing_range_tf and swing_range_tf[2] == "up" else "sell" if swing_range_tf else "neutral",
             trend="neutral",
@@ -735,7 +761,7 @@ def _zones_for_tf(df_tf: pd.DataFrame, settings: Settings, tf: str) -> Tuple[Lis
         for f in fib_tf
     ]
     zones_tf.extend(fib_zones)
-    zones_tf = _merge_zones(zones_tf, tolerance_ratio=settings.touch_tolerance_ratio * 2)
+    zones_tf = _merge_zones(zones_tf, tolerance_ratio=touch_tol * 2)
     divergence_tf = _divergence_notes(df_tf, swings_tf, fib_tf, settings)
     return zones_tf, fib_tf, divergence_tf
 
@@ -772,7 +798,7 @@ def _divergence_notes(df: pd.DataFrame, swings: List[Tuple[int, float, str]], fi
     notes: List[str] = []
     highs = [s for s in swings if s[2] == "high"]
     lows = [s for s in swings if s[2] == "low"]
-    tol = settings.touch_tolerance_ratio
+    tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
     if len(highs) >= 2:
         h1, h2 = highs[-2], highs[-1]
         if h2[1] > h1[1] and osc.iloc[h2[0]] < osc.iloc[h1[0]]:
@@ -805,8 +831,9 @@ def _detect_sweep(df: pd.DataFrame, swings: List[Tuple[int, float, str]], settin
     if df.empty or len(swings) < 2:
         return None
     last_close = df["close"].iloc[-1]
-    recent_high = df["high"].tail(settings.zigzag_depth).max()
-    recent_low = df["low"].tail(settings.zigzag_depth).min()
+    zz_depth = getattr(settings, "zigzag_depth", DEFAULT_ZIGZAG_DEPTH)
+    recent_high = df["high"].tail(zz_depth).max()
+    recent_low = df["low"].tail(zz_depth).min()
     last_high = max((s for s in swings if s[2] == "high"), key=lambda x: x[0], default=None)
     last_low = max((s for s in swings if s[2] == "low"), key=lambda x: x[0], default=None)
     if last_high and recent_high > last_high[1] and last_close < last_high[1]:
@@ -826,8 +853,9 @@ def _zones_from_swings(df: pd.DataFrame, swings: List[Tuple[int, float, str]], s
 
 def _pivot_zones(swings: List[Tuple[int, float, str]], settings: Settings, timeframe: str) -> List[Zone]:
     zones: List[Zone] = []
+    touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
     for idx, price, side in swings[-30:]:
-        buffer = price * settings.touch_tolerance_ratio
+        buffer = price * touch_tol
         bias = "sell" if side == "high" else "buy"
         zones.append(
             Zone(
@@ -935,9 +963,10 @@ def build_snapshot(
     ref_time = pd.to_datetime(df_main["datetime"].iloc[-1]) if (not df_main.empty and "datetime" in df_main.columns) else None
     weekly_fibs = _weekly_fib_levels(frames, settings, last_price=last_price)
     reaction_flags, reaction_zone = _reaction_flags(df_main, zones, settings, timeframe=tf_main, last_reversals=last_reversals)
-    plan_alerts = compute_plan_alerts(price=last_price, reaction_flags=reaction_flags)
-    plan_keys = [PlanKey(**item) for item in get_plan_keys()]
-    plan_alerts_all = compute_plan_alerts_all()
+    target_sym = symbol or settings.symbol
+    plan_alerts = compute_plan_alerts(price=last_price, reaction_flags=reaction_flags, symbol=target_sym)
+    plan_keys = [PlanKey(**item) for item in get_plan_keys(symbol=target_sym)]
+    plan_alerts_all = compute_plan_alerts_all(symbol=target_sym)
 
     return AnalysisSnapshot(
         symbol=symbol or settings.symbol,

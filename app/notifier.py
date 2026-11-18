@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import threading
@@ -25,9 +26,17 @@ def build_message(snap: AnalysisSnapshot) -> str:
 # NHÓM 2: KẾ HOẠCH GIÁ (SMC AUTO PASS LAYER 3 -> LAYER 4 & KHỚP PLAN)
 # ===========================================================================
 _last_sent_smc_plan_key: Optional[tuple] = None
+_last_sent_smc_plan_keys: dict[str, tuple] = {}
+_last_sent_smc_plan_times: dict[str, float] = {}
+def reset_smc_plan_alert_cache() -> None:
+    """Xóa bộ đệm chống spam (phục vụ test hoặc khi người dùng reset)."""
+    global _last_sent_smc_plan_key
+    _last_sent_smc_plan_key = None
+    _last_sent_smc_plan_keys.clear()
+    _last_sent_smc_plan_times.clear()
 
 
-def _get_active_retest_setup(settings: Settings) -> Optional[dict[str, Any]]:
+def _get_active_retest_setup(settings: Settings, symbol: Optional[str] = None) -> Optional[dict[str, Any]]:
     """Kiểm tra trạng thái Auto Trading trong PaperStore.
 
     Chỉ trả về dict setup nếu bộ lọc SMC Auto đã pass Layer 3 (Retest)
@@ -38,7 +47,7 @@ def _get_active_retest_setup(settings: Settings) -> Optional[dict[str, Any]]:
 
         db_path = getattr(settings, "paper_db_path", "data/paper_trading.sqlite3")
         store = PaperStore(Path(db_path))
-        auto_state = store.get_auto_state()
+        auto_state = store.get_auto_state(symbol=symbol)
         if not auto_state or not auto_state.setup_json:
             return None
 
@@ -66,19 +75,25 @@ def _find_matching_plan_items(
     price: Optional[float],
     setup_zone: Optional[dict[str, Any]] = None,
     buffer: float = 1.0,
+    symbol: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     """Kiểm tra xem giá hiện tại (hoặc vùng setup) có:
 
     1. Chạm mốc key level trong plan (PLAN_KEYS).
     2. Nằm trong vùng zone của plan (BUY_ZONES, SELL_ZONES, AVOID_ZONES).
-    Trả về danh sách các mục kế hoạch khớp.
+    Trả về danh sách các mục kế hoạch khớp theo đúng symbol (BTC hoặc XAU).
     """
     if price is None and not setup_zone:
         return []
 
-    from .weekly_plan import BUY_ZONES, SELL_ZONES, AVOID_ZONES, PLAN_KEYS, PLAN_KEY_BUFFER
+    from .weekly_plan import get_plan_zones, get_plan_keys_dict, get_plan_module, PLAN_KEY_BUFFER
 
-    eff_buffer = max(buffer, PLAN_KEY_BUFFER)
+    mod = get_plan_module(symbol)
+    plan_buffer = getattr(mod, "PLAN_KEY_BUFFER", PLAN_KEY_BUFFER)
+    eff_buffer = max(buffer, plan_buffer)
+    buy_zones, sell_zones, avoid_zones = get_plan_zones(symbol)
+    plan_keys = get_plan_keys_dict(symbol)
+
     matches: list[dict[str, Any]] = []
 
     prices_to_check: list[float] = []
@@ -96,9 +111,9 @@ def _find_matching_plan_items(
 
     # 1. Kiểm tra nằm trong Zone ở Plan
     all_plan_zones = [
-        ("buy", BUY_ZONES),
-        ("sell", SELL_ZONES),
-        ("avoid", AVOID_ZONES),
+        ("buy", buy_zones),
+        ("sell", sell_zones),
+        ("avoid", avoid_zones),
     ]
     for zone_type, z_list in all_plan_zones:
         for lower, upper, label in z_list:
@@ -120,7 +135,7 @@ def _find_matching_plan_items(
                 })
 
     # 2. Kiểm tra chạm mốc Key ở Plan
-    for key_type, key_list in PLAN_KEYS.items():
+    for key_type, key_list in plan_keys.items():
         for lvl, note in key_list:
             matched = False
             for p in prices_to_check:
@@ -200,11 +215,13 @@ def format_smc_plan_alert_message(
             r = item["range"]
             lines.append(f"  ▫️ <b>Zone {item['zone_type'].upper()}:</b> [{r[0]:.2f} – {r[1]:.2f}]")
             if item.get("label"):
-                lines.append(f"     <i>{item['label'][:150]}</i>")
+                text = html.escape(str(item["label"]).strip())
+                lines.append(f"     <i>{text}</i>")
         elif item["type"] == "key":
             lines.append(f"  ▫️ <b>Mốc Key {item['key_type'].upper()}:</b> <code>{item['level']:.2f}</code>")
             if item.get("note"):
-                lines.append(f"     <i>{item['note'][:150]}</i>")
+                text = html.escape(str(item["note"]).strip())
+                lines.append(f"     <i>{text}</i>")
 
     lines.extend([
         "",
@@ -215,14 +232,14 @@ def format_smc_plan_alert_message(
     return "\n".join(lines)
 
 
-def _get_latest_price_fast(settings: Settings) -> Optional[float]:
-    """Lấy giá thị trường gần nhất nhanh chóng từ tick store."""
+def _get_latest_price_fast(settings: Settings, symbol: Optional[str] = None) -> Optional[float]:
+    """Lấy giá thị trường gần nhất nhanh chóng từ tick store theo symbol."""
     try:
         from .parquet_store import ParquetTickStore
 
-        symbol = getattr(settings, "symbol", "XAUUSD")
+        sym = symbol or getattr(settings, "symbol", "XAUUSD")
         store = ParquetTickStore(Path(settings.parquet_dir))
-        ticks = store.load_recent_sync(symbol, 1)
+        ticks = store.load_recent_sync(sym, 1)
         if not ticks.empty:
             last = ticks.iloc[-1]
             bid = last.get("bid")
@@ -247,39 +264,57 @@ def _check_and_format_smc_plan_alert(
     """Kiểm tra điều kiện:
 
     1. Filter ở auto trade pass L3 bắt đầu L4 (stage == 'retest').
-    2. Giá chạm mốc key hoặc nằm trong zone ở plan.
+    2. Giá chạm mốc key hoặc nằm trong zone ở plan theo từng symbol riêng (BTC / XAU).
     Chống spam: chỉ gửi 1 lần cho mỗi sự kiện retest setup.
     """
-    global _last_sent_smc_plan_key
+    global _last_sent_smc_plan_key, _last_sent_smc_plan_keys, _last_sent_smc_plan_times
 
     if setup is None:
         setup = _get_active_retest_setup(settings)
     if not setup:
         return None
 
+    sym_name = str(setup.get("symbol") or (getattr(snap, "symbol", "") if snap else "") or getattr(settings, "symbol", "") or "DEFAULT").strip().upper()
+
     if last_price is None:
         last_price = getattr(snap, "last_price", None) if snap else None
     if last_price is None:
-        last_price = _get_latest_price_fast(settings)
+        last_price = _get_latest_price_fast(settings, symbol=sym_name)
 
     zone_data = setup.get("zone") or {}
-    matched_plans = _find_matching_plan_items(last_price, zone_data)
+    matched_plans = _find_matching_plan_items(last_price, zone_data, symbol=sym_name)
     if not matched_plans:
         return None
-
     z_low = zone_data.get("lower") if zone_data.get("lower") is not None else zone_data.get("bottom")
     z_high = zone_data.get("upper") if zone_data.get("upper") is not None else zone_data.get("top")
     retest_sig = (
-        setup.get("symbol"),
+        sym_name,
         zone_data.get("side"),
         z_low,
         z_high,
         setup.get("retest_at"),
     )
 
-    if _last_sent_smc_plan_key == retest_sig:
-        return None
+    # Nếu biến toàn cục bị reset về None (ví dụ qua test case), đồng bộ xóa cache per-symbol
+    if _last_sent_smc_plan_key is None:
+        _last_sent_smc_plan_keys.clear()
+        _last_sent_smc_plan_times.clear()
 
+    now_ts = datetime.now().timestamp()
+    last_sent_for_sym = _last_sent_smc_plan_keys.get(sym_name)
+    last_time_for_sym = _last_sent_smc_plan_times.get(sym_name, 0.0)
+
+    # Chống spam cho từng symbol:
+    # 1. Cùng một retest setup -> không gửi lại.
+    # 2. Setup mới nhưng chưa qua thời gian hồi (cooldown 300s) -> không gửi để tránh nhồi tin.
+    if last_sent_for_sym is not None:
+        if last_sent_for_sym == retest_sig:
+            return None
+        if (now_ts - last_time_for_sym) < 300.0:
+            return None
+
+    _last_sent_smc_plan_keys[sym_name] = retest_sig
+    _last_sent_smc_plan_times[sym_name] = now_ts
     _last_sent_smc_plan_key = retest_sig
     return format_smc_plan_alert_message(setup, snap, matched_plans, last_price=last_price)
 
@@ -292,20 +327,63 @@ def check_and_dispatch_l4_plan_alert(
     """Kiểm tra sự kiện L3 -> L4 (Retest) và gửi Telegram tức thời nếu khớp weekly plan."""
     plan_msg = _check_and_format_smc_plan_alert(settings, setup=setup, last_price=last_price)
     if plan_msg:
-        dispatch_telegram_notify(settings, plan_msg, parse_mode="HTML")
+        symbol = setup.get("symbol") if setup else None
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(settings, plan_msg, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
     return plan_msg
+
+
+def get_bot_token_for_symbol(settings: Settings, symbol: str | None = None) -> str | None:
+    """Xác định Bot Token tương ứng theo symbol (BTC, XAU/Gold) hoặc fallback về token mặc định."""
+    if symbol:
+        sym_clean = str(symbol).strip().upper()
+        if "BTC" in sym_clean:
+            tok = getattr(settings, "telegram_bot_token_btc", None)
+            if tok:
+                return tok
+        elif "XAU" in sym_clean or "GOLD" in sym_clean or "PAXG" in sym_clean:
+            tok = getattr(settings, "telegram_bot_token_xau", None)
+            if tok:
+                return tok
+    return getattr(settings, "telegram_bot_token", None)
+
+
+def get_chat_id_for_symbol(settings: Settings, symbol: str | None = None) -> str | int | None:
+    """Xác định Chat ID tương ứng theo symbol (BTC, ETH, XAU/Gold) hoặc fallback về chat_id mặc định."""
+    if symbol:
+        sym_clean = str(symbol).strip().upper()
+        if "BTC" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_btc", None)
+            if cid:
+                return cid
+        elif "ETH" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_eth", None)
+            if cid:
+                return cid
+        elif "XAU" in sym_clean or "GOLD" in sym_clean or "PAXG" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_xau", None)
+            if cid:
+                return cid
+    return getattr(settings, "telegram_chat_id", None)
 
 
 # ===========================================================================
 # NHÓM 1: THÔNG BÁO VỊ THẾ (MỞ / ĐÓNG VỊ THẾ)
 # ===========================================================================
-async def send_telegram(settings: Settings, text: str, parse_mode: str | None = None) -> None:
-    token = getattr(settings, "telegram_bot_token", None)
-    chat_id = getattr(settings, "telegram_chat_id", None)
-    if not token or not chat_id:
+async def send_telegram(
+    settings: Settings,
+    text: str,
+    parse_mode: str | None = None,
+    chat_id: str | int | None = None,
+    token: str | None = None,
+) -> None:
+    target_token = token or getattr(settings, "telegram_bot_token", None)
+    target_chat_id = chat_id or getattr(settings, "telegram_chat_id", None)
+    if not target_token or not target_chat_id:
         return
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {"chat_id": str(chat_id), "text": text}
+    url = f"https://api.telegram.org/bot{target_token}/sendMessage"
+    payload = {"chat_id": str(target_chat_id), "text": text}
     if parse_mode:
         payload["parse_mode"] = parse_mode
     data = parse.urlencode(payload).encode()
@@ -320,14 +398,20 @@ async def send_telegram(settings: Settings, text: str, parse_mode: str | None = 
         logger.warning("Gửi Telegram thất bại: %s", exc)
 
 
-def send_telegram_sync(settings: Settings, text: str, parse_mode: str | None = "HTML") -> None:
+def send_telegram_sync(
+    settings: Settings,
+    text: str,
+    parse_mode: str | None = "HTML",
+    chat_id: str | int | None = None,
+    token: str | None = None,
+) -> None:
     """Gửi tin nhắn Telegram đồng bộ (dùng trong background thread để không chặn tick loop)."""
-    token = getattr(settings, "telegram_bot_token", None)
-    chat_id = getattr(settings, "telegram_chat_id", None)
-    if not token or not chat_id:
+    target_token = token or getattr(settings, "telegram_bot_token", None)
+    target_chat_id = chat_id or getattr(settings, "telegram_chat_id", None)
+    if not target_token or not target_chat_id:
         return
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {"chat_id": str(chat_id), "text": text}
+    url = f"https://api.telegram.org/bot{target_token}/sendMessage"
+    payload = {"chat_id": str(target_chat_id), "text": text}
     if parse_mode:
         payload["parse_mode"] = parse_mode
     data = parse.urlencode(payload).encode()
@@ -340,15 +424,21 @@ def send_telegram_sync(settings: Settings, text: str, parse_mode: str | None = "
         logger.warning("Gửi Telegram thất bại: %s", exc)
 
 
-def dispatch_telegram_notify(settings: Settings, text: str, parse_mode: str | None = "HTML") -> None:
+def dispatch_telegram_notify(
+    settings: Settings,
+    text: str,
+    parse_mode: str | None = "HTML",
+    chat_id: str | int | None = None,
+    token: str | None = None,
+) -> None:
     """Gửi tin nhắn Telegram bất đồng bộ qua daemon thread."""
-    token = getattr(settings, "telegram_bot_token", None)
-    chat_id = getattr(settings, "telegram_chat_id", None)
-    if not token or not chat_id:
+    target_token = token or getattr(settings, "telegram_bot_token", None)
+    target_chat_id = chat_id or getattr(settings, "telegram_chat_id", None)
+    if not target_token or not target_chat_id:
         return
     threading.Thread(
         target=send_telegram_sync,
-        args=(settings, text, parse_mode),
+        args=(settings, text, parse_mode, target_chat_id, target_token),
         name="telegram-notify-worker",
         daemon=True,
     ).start()
@@ -462,7 +552,10 @@ def notify_position_opened(settings: Settings, position: Any, origin: str = "man
     """Gửi thông báo Telegram khi mở vị thế."""
     try:
         text = format_position_opened_message(position, origin)
-        dispatch_telegram_notify(settings, text, parse_mode="HTML")
+        symbol = getattr(position, "symbol", None)
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
     except Exception as exc:
         logger.warning("Lỗi tạo thông báo mở vị thế Telegram: %s", exc)
 
@@ -471,7 +564,11 @@ def notify_position_closed(settings: Settings, trade: Any) -> None:
     """Gửi thông báo Telegram khi đóng vị thế."""
     try:
         text = format_position_closed_message(trade)
-        dispatch_telegram_notify(settings, text, parse_mode="HTML")
+        pos = getattr(trade, "position", None)
+        symbol = getattr(pos, "symbol", None) if pos else None
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
     except Exception as exc:
         logger.warning("Lỗi tạo thông báo đóng vị thế Telegram: %s", exc)
 
@@ -479,19 +576,34 @@ def notify_position_closed(settings: Settings, trade: Any) -> None:
 # ===========================================================================
 # PERIODIC NOTIFY LOOP
 # ===========================================================================
-async def notify_cycle_step(settings: Settings) -> Optional[str]:
-    """Thực hiện một chu kỳ kiểm tra và gửi kế hoạch giá nếu đủ điều kiện."""
-    try:
-        # Kiểm tra nhanh setup trước trong 0.001s: nếu chưa pass L3 thì bỏ qua ngay lập tức
-        setup = await asyncio.to_thread(_get_active_retest_setup, settings)
-        if not setup:
-            return None
+def _get_active_symbols_list(settings: Settings) -> list[str]:
+    active_env = os.getenv("ACTIVE_SYMBOLS", "")
+    if active_env:
+        return [s.strip() for s in active_env.split(",") if s.strip()]
+    return ["BTCUSDc", "XAUUSDc"]
 
-        last_price = await asyncio.to_thread(_get_latest_price_fast, settings)
-        plan_msg = _check_and_format_smc_plan_alert(settings, setup=setup, last_price=last_price)
-        if plan_msg:
-            await send_telegram(settings, plan_msg, parse_mode="HTML")
-        return plan_msg
+
+async def notify_cycle_step(settings: Settings, symbol: Optional[str] = None) -> Optional[str]:
+    """Thực hiện một chu kỳ kiểm tra và gửi kế hoạch giá nếu đủ điều kiện cho từng symbol."""
+    try:
+        active_symbols = [symbol] if symbol else _get_active_symbols_list(settings)
+        messages: list[str] = []
+        for sym in active_symbols:
+            setup = await asyncio.to_thread(_get_active_retest_setup, settings, symbol=sym)
+            if not setup:
+                continue
+
+            last_price = await asyncio.to_thread(_get_latest_price_fast, settings, symbol=sym)
+            plan_msg = _check_and_format_smc_plan_alert(settings, setup=setup, last_price=last_price)
+            if plan_msg:
+                target_chat_id = get_chat_id_for_symbol(settings, sym)
+                target_token = get_bot_token_for_symbol(settings, sym)
+                if target_token and target_chat_id:
+                    await send_telegram(settings, plan_msg, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
+                else:
+                    await send_telegram(settings, plan_msg, parse_mode="HTML")
+                messages.append(plan_msg)
+        return "\n\n".join(messages) if messages else None
     except Exception:
         logger.exception("Telegram notification cycle failed.")
         return None
@@ -501,10 +613,15 @@ async def periodic_notify(settings: Settings) -> None:
     """Vòng lặp gửi thông báo Telegram định kỳ:
 
     Chỉ gửi kế hoạch giá khi bộ lọc SMC Auto pass L3 (Retest) bắt đầu L4
-    và giá chạm mốc key hoặc nằm trong zone ở weekly plan.
+    và giá chạm mốc key hoặc nằm trong zone ở weekly plan của symbol tương ứng.
     """
-    if not settings.telegram_bot_token or not settings.telegram_chat_id:
-        logger.info("Telegram token/chat_id chưa cấu hình, bỏ qua notify.")
+    has_any_token = bool(
+        getattr(settings, "telegram_bot_token", None)
+        or getattr(settings, "telegram_bot_token_btc", None)
+        or getattr(settings, "telegram_bot_token_xau", None)
+    )
+    if not has_any_token:
+        logger.info("Telegram token chưa cấu hình, bỏ qua notify.")
         return
     if getattr(settings, "notify_seconds", None) is not None:
         interval = max(5, int(settings.notify_seconds))

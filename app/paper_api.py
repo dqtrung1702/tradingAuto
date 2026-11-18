@@ -96,17 +96,20 @@ class AutoControlRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["enable", "pause", "resume", "disable"]
+    symbol: str | None = None
 
 
 class AutoStrategyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     strategy_mode: Literal["smc", "scalp_9m_3m"]
+    symbol: str | None = None
 
 
 class AutoTimeframeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    symbol: str | None = None
     timeframe_preset: str | None = None
     trigger_tf: str | None = None
     setup_tf: str | None = None
@@ -114,10 +117,23 @@ class AutoTimeframeRequest(BaseModel):
     displacement_mult: float | None = None
 
 
+class BypassDailyLossRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bypass: bool = True
+    reset_capital: bool = True
+    symbol: str | None = None
+
+
 class PaperTradingService:
     def __init__(self, store: PaperStore, market_data: MT5MarketDataService) -> None:
         self.store = store
         self.market_data = market_data
+        self._configured_symbol = (
+            (market_data.settings.symbol or "").strip()
+            if hasattr(market_data, "settings") and market_data.settings is not None
+            else "XAUUSDm"
+        )
         saved_symbol = None
         try:
             if hasattr(store, "get_selected_symbol"):
@@ -127,9 +143,11 @@ class PaperTradingService:
         if saved_symbol and str(saved_symbol).strip():
             self._selected_symbol = str(saved_symbol).strip()
         else:
-            self._selected_symbol = (market_data.settings.symbol or "").strip()
+            self._selected_symbol = self._configured_symbol
         self.recovery_complete = False
         self.recovery_error: str | None = None
+        self.bypass_daily_loss: bool = False
+        self._active_symbols: set[str] = {"BTCUSDc", "XAUUSDc"}
         self._specs: dict[str, SymbolSpec] = {}
         self._quotes: dict[str, Quote] = {}
         self._lock = threading.RLock()
@@ -138,10 +156,22 @@ class PaperTradingService:
     def selected_symbol(self) -> str:
         return self._selected_symbol
 
+    @property
+    def active_symbols(self) -> set[str]:
+        return set(self._active_symbols)
+
+    def is_symbol_active(self, symbol: str) -> bool:
+        canonical = symbol.strip().casefold()
+        if canonical in {s.casefold() for s in self._active_symbols}:
+            return True
+        return canonical == self.selected_symbol.casefold()
+
     async def recover(self) -> None:
         self.store.initialize()
+        auto_state = self.store.get_auto_state()
+        self.bypass_daily_loss = getattr(auto_state, "bypass_daily_loss", False)
         positions = self.store.get_open_positions()
-        configured_symbol = self.selected_symbol
+        configured_symbol = self._configured_symbol
         try:
             specs = self._refresh_specs()
         except Exception as exc:
@@ -310,9 +340,9 @@ class PaperTradingService:
         origin: Literal["manual", "auto_smc"] = "auto_smc",
     ) -> PaperPosition:
         requested = symbol.strip()
-        if requested.casefold() != self.selected_symbol.casefold():
+        if not self.is_symbol_active(requested):
             raise PaperTradingError(
-                f"Yêu cầu giao dịch phải khớp symbol đang được chọn ({self.selected_symbol})."
+                f"Yêu cầu giao dịch phải khớp symbol đang được chọn ({self.selected_symbol}) hoặc active ({self._active_symbols})."
             )
         spec = self._get_supported_spec(requested)
         quote = self._fresh_quote(spec.symbol)
@@ -351,9 +381,9 @@ class PaperTradingService:
     ) -> tuple[PaperScalpCycle, PaperPosition]:
         with self._lock:
             requested = symbol.strip()
-            if requested.casefold() != self.selected_symbol.casefold():
+            if not self.is_symbol_active(requested):
                 raise PaperTradingError(
-                    f"Requested trade must match the selected symbol ({self.selected_symbol})."
+                    f"Requested trade must match the selected symbol ({self.selected_symbol}) or active ({self._active_symbols})."
                 )
             if self.store.get_active_scalp_cycle() is not None:
                 raise PaperTradingError("An auto-managed cycle is already active.")
@@ -439,9 +469,9 @@ class PaperTradingService:
                 raise PaperTradingError("Active scalp cycle was not found.")
             if cycle.fill_count >= 4:
                 raise PaperTradingError("Scalp cycle already has the maximum of four fills.")
-            if cycle.symbol.casefold() != self.selected_symbol.casefold():
+            if not self.is_symbol_active(cycle.symbol):
                 raise PaperTradingError(
-                    f"Requested trade must match the selected symbol ({self.selected_symbol})."
+                    f"Requested trade must match the selected symbol ({self.selected_symbol}) or active ({self._active_symbols})."
                 )
             spec = self._get_supported_spec(cycle.symbol)
             quote = self._fresh_quote(cycle.symbol)
@@ -660,6 +690,8 @@ class PaperTradingService:
     def _require_daily_loss_allowed(
         self, reference_msc: int, *, quote: Quote | None = None
     ) -> None:
+        if getattr(self, "bypass_daily_loss", False):
+            return
         local_date = datetime.fromtimestamp(
             reference_msc / 1000,
             timezone.utc,
@@ -680,11 +712,43 @@ class PaperTradingService:
                     baseline_date=baseline_date,
                     baseline_equity=baseline,
                     strategy_mode=state.strategy_mode,
+                    timeframe_preset=state.timeframe_preset,
+                    trigger_tf=state.trigger_tf,
+                    setup_tf=state.setup_tf,
+                    macro_tf=state.macro_tf,
+                    displacement_mult=state.displacement_mult,
+                    bypass_daily_loss=state.bypass_daily_loss,
                 )
             )
         equity = self.current_equity(quote_override=quote)
         if daily_loss_reached(baseline, equity, DAILY_LOSS_FRACTION):
             raise PaperTradingError("Daily loss limit reached; new entries are blocked.")
+
+    def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = True) -> None:
+        with self._lock:
+            self.bypass_daily_loss = bool(bypass)
+            state = self.store.get_auto_state()
+            now_iso = datetime.now(timezone.utc).astimezone(HCM).date().isoformat()
+            if bypass and reset_capital:
+                self.store.reset_balance_and_baseline(
+                    new_balance=Decimal("500"),
+                    baseline_date=now_iso,
+                )
+            self.store.save_auto_state(
+                PaperAutoState(
+                    enabled=state.enabled,
+                    setup_json=state.setup_json,
+                    baseline_date=now_iso if (bypass and reset_capital) else state.baseline_date,
+                    baseline_equity=Decimal("500") if (bypass and reset_capital) else state.baseline_equity,
+                    strategy_mode=state.strategy_mode,
+                    timeframe_preset=state.timeframe_preset,
+                    trigger_tf=state.trigger_tf,
+                    setup_tf=state.setup_tf,
+                    macro_tf=state.macro_tf,
+                    displacement_mult=state.displacement_mult,
+                    bypass_daily_loss=bool(bypass),
+                )
+            )
 
     def preview_order(
         self,
@@ -696,10 +760,9 @@ class PaperTradingService:
     ) -> OrderPreview:
         self._require_ready_to_trade()
         requested = symbol.strip()
-        if requested.casefold() != self.selected_symbol.casefold():
+        if not self.is_symbol_active(requested):
             raise PaperTradingError(
-                f"Yêu cầu giao dịch phải khớp symbol đang được chọn "
-                f"({self.selected_symbol})."
+                f"Yêu cầu giao dịch phải khớp symbol đang được chọn ({self.selected_symbol}) hoặc active ({self._active_symbols})."
             )
         spec = self._get_supported_spec(requested)
         quote = self._fresh_quote(spec.symbol)
@@ -1207,7 +1270,7 @@ class PaperTradingService:
 
     def _update_watchlist(self, positions: list[PaperPosition] | None = None) -> None:
         open_positions = positions if positions is not None else self.store.get_open_positions()
-        symbols = {self.selected_symbol}
+        symbols = {self.selected_symbol} | set(getattr(self, "_active_symbols", set()))
         configured_symbol = (self.market_data.settings.symbol or "").strip().casefold()
         default_spec = self._specs.get(configured_symbol) if configured_symbol else None
         if default_spec is not None:
@@ -1265,10 +1328,19 @@ def _service(request: Request) -> PaperTradingService:
     return service
 
 
-def _auto_engine(request: Request) -> Any:
+def _auto_engine(request: Request, symbol: str | None = None) -> Any:
     engine = getattr(request.app.state, "smc_auto_engine", None)
     if engine is None:
         raise HTTPException(status_code=503, detail="SMC auto engine chưa sẵn sàng.")
+    if hasattr(engine, "get_engine"):
+        sym = symbol
+        if not sym:
+            service = getattr(request.app.state, "paper_service", None)
+            sym = getattr(service, "selected_symbol", None)
+        if sym:
+            sub = engine.get_engine(sym)
+            if sub is not None:
+                return sub
     return engine
 
 
@@ -1313,9 +1385,15 @@ def watch_symbol(payload: WatchRequest, request: Request) -> dict[str, str]:
 
 
 @router.get("/auto/status")
-def get_auto_status(request: Request) -> Any:
+def get_auto_status(request: Request, symbol: str | None = None) -> Any:
     try:
-        return _auto_engine(request).status()
+        engine = _auto_engine(request, symbol=symbol)
+        if hasattr(engine, "status"):
+            try:
+                return engine.status(symbol=symbol)
+            except TypeError:
+                return engine.status()
+        return engine.status()
     except HTTPException:
         raise
     except Exception as exc:
@@ -1325,7 +1403,7 @@ def get_auto_status(request: Request) -> Any:
 @router.post("/auto/control")
 def control_auto(payload: AutoControlRequest, request: Request) -> Any:
     try:
-        engine = _auto_engine(request)
+        engine = _auto_engine(request, symbol=payload.symbol)
         if payload.action == "enable":
             status = engine.set_enabled(True)
         elif payload.action == "disable":
@@ -1347,7 +1425,8 @@ def control_auto(payload: AutoControlRequest, request: Request) -> Any:
 @router.post("/auto/strategy")
 def set_auto_strategy(payload: AutoStrategyRequest, request: Request) -> Any:
     try:
-        return _auto_engine(request).set_strategy_mode(payload.strategy_mode)
+        engine = _auto_engine(request, symbol=payload.symbol)
+        return engine.set_strategy_mode(payload.strategy_mode)
     except HTTPException:
         raise
     except ValueError as exc:
@@ -1363,10 +1442,10 @@ def set_auto_strategy(payload: AutoStrategyRequest, request: Request) -> Any:
 def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -> Any:
     try:
         logger.info(
-            "API /auto/timeframes: trigger=%s, setup=%s, macro=%s, preset=%s, disp=%s",
-            payload.trigger_tf, payload.setup_tf, payload.macro_tf, payload.timeframe_preset, payload.displacement_mult,
+            "API /auto/timeframes: symbol=%s, trigger=%s, setup=%s, macro=%s, preset=%s, disp=%s",
+            payload.symbol, payload.trigger_tf, payload.setup_tf, payload.macro_tf, payload.timeframe_preset, payload.displacement_mult,
         )
-        engine = _auto_engine(request)
+        engine = _auto_engine(request, symbol=payload.symbol)
         if payload.trigger_tf and payload.setup_tf and payload.macro_tf:
             return engine.set_custom_timeframes(
                 trigger_tf=payload.trigger_tf,
@@ -1388,6 +1467,26 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
         if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
             raise _http_error(exc) from exc
         logger.exception("SMC auto timeframe selection failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/auto/bypass-daily-loss")
+def set_bypass_daily_loss_endpoint(payload: BypassDailyLossRequest, request: Request) -> Any:
+    try:
+        service = _service(request)
+        service.set_bypass_daily_loss(payload.bypass, reset_capital=payload.reset_capital)
+        engine = _auto_engine(request, symbol=payload.symbol)
+        if engine is not None and hasattr(engine, "set_bypass_daily_loss"):
+            return engine.set_bypass_daily_loss(payload.bypass, reset_capital=payload.reset_capital)
+        return {"status": "ok", "bypass_daily_loss": payload.bypass}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
+            raise _http_error(exc) from exc
+        logger.exception("Bypass daily loss failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 

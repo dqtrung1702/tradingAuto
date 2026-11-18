@@ -1,0 +1,37 @@
+  <div class="screen-panel" id="screen-pools" data-screen="pools">
+  <div class="grid">
+    <div class="card poolchart">
+      <div class="section-title" style="margin-bottom:8px;">Biểu đồ Pool Thanh khoản &amp; Trendline</div>
+      <div class="toolbar" style="margin-bottom:8px; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div id="poolChartTfSwitch" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <label for="poolCandleLimit" style="color: var(--muted); font-size:12px;">Số nến hiển thị:</label>
+          <input id="poolCandleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:90px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
+          <button id="applyPoolLimit" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid var(--border); background:rgba(124,231,172,0.18); color:var(--text); font-weight:600; cursor:pointer;">Áp dụng</button>
+        </div>
+      </div>
+      <div id="poolChart" style="height:760px;"></div>
+      <div id="poolTrendLegend" class="muted" style="margin-top:8px; font-size:12px; display:flex; gap:10px; flex-wrap:wrap;"></div>
+    </div>
+
+    <div class="card" id="poolDashboardCard">
+      <div class="toolbar" style="justify-content:space-between; margin-bottom:8px;">
+        <div class="section-title" style="margin:0;">Dashboard Pool thanh khoản &amp; dòng tiền</div>
+        <button id="refreshPoolsBtn" type="button" class="paper-button" style="padding:5px 10px;">Làm mới Pool</button>
+      </div>
+      <div class="toolbar" id="poolTfSwitch" style="margin-bottom:8px;"></div>
+      <div class="muted" id="poolState" style="margin-bottom:8px;"></div>
+      <div id="poolTableWrap" style="overflow-x:auto;">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Loại</th><th>Range</th><th>Bias</th><th>Khoảng cách</th><th>Độ lệch ATR</th><th>Chạm vùng</th><th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="poolBody"></tbody>
+        </table>
+      </div>
+      <div class="muted" id="poolError" style="color:#ff7e67; margin-top:6px;"></div>
+    </div>
+  </div>
+  </div>

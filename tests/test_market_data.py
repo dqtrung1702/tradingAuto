@@ -130,7 +130,7 @@ class StrictSymbolMT5(FakeMT5):
 class MarketDataTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.assertIsNotNone(market_data, "market data service module must exist")
-        self.settings = Settings(_env_file=None) if hasattr(Settings, "model_config") else Settings()
+        self.settings = Settings(_env_file=None, symbol="XAUUSDm") if hasattr(Settings, "model_config") else Settings(symbol="XAUUSDm")
         self.settings.poll_interval_seconds = 0.01
         self.fake_mt5 = FakeMT5()
         self.mt5_patch = patch.object(ingestion, "mt5", self.fake_mt5)

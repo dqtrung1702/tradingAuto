@@ -659,6 +659,43 @@ class PaperStoreTests(unittest.TestCase):
         )
         self.assertEqual(self.store.get_tick_cursor("XAUUSDm"), "cursor-2")
 
+    def test_per_symbol_auto_state_isolation(self) -> None:
+        btc_state = paper_store.PaperAutoState(
+            enabled=True,
+            setup_json='{"symbol": "BTCUSDc"}',
+            baseline_date="2026-11-16",
+            baseline_equity=D("500"),
+            trigger_tf="1min",
+            setup_tf="3min",
+            macro_tf="9min",
+            displacement_mult=0.4,
+        )
+        xau_state = paper_store.PaperAutoState(
+            enabled=True,
+            setup_json='{"symbol": "XAUUSDc"}',
+            baseline_date="2026-11-16",
+            baseline_equity=D("500"),
+            trigger_tf="3min",
+            setup_tf="9min",
+            macro_tf="45min",
+            displacement_mult=0.8,
+        )
+        self.store.save_auto_state(btc_state, symbol="BTCUSDc")
+        self.store.save_auto_state(xau_state, symbol="XAUUSDc")
+
+        saved_btc = self.store.get_auto_state(symbol="BTCUSDc")
+        saved_xau = self.store.get_auto_state(symbol="XAUUSDc")
+
+        self.assertEqual(saved_btc.trigger_tf, "1min")
+        self.assertEqual(saved_btc.setup_tf, "3min")
+        self.assertEqual(saved_btc.macro_tf, "9min")
+        self.assertEqual(saved_btc.displacement_mult, 0.4)
+
+        self.assertEqual(saved_xau.trigger_tf, "3min")
+        self.assertEqual(saved_xau.setup_tf, "9min")
+        self.assertEqual(saved_xau.macro_tf, "45min")
+        self.assertEqual(saved_xau.displacement_mult, 0.8)
+
 
 if __name__ == "__main__":
     unittest.main()

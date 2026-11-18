@@ -53,6 +53,9 @@ class PaperAutoState:
     setup_tf: str = "9min"
     macro_tf: str = "1h"
     displacement_mult: float = 0.5
+    bypass_daily_loss: bool = False
+    buffer_atr_mult: float = 0.8
+    swing_left: int = 2
 
 
 class PaperStore:
@@ -63,10 +66,12 @@ class PaperStore:
     def _connection(self) -> Iterator[sqlite3.Connection]:
         if self.db_path != Path(":memory:"):
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.db_path, timeout=5, isolation_level=None)
+        connection = sqlite3.connect(self.db_path, timeout=15, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys = ON")
+            if self.db_path != Path(":memory:"):
+                connection.execute("PRAGMA synchronous = NORMAL")
             yield connection
         finally:
             connection.close()
@@ -81,6 +86,8 @@ class PaperStore:
             raise PaperTradingError("Virtual leverage must be a positive integer.")
 
         with self._connection() as connection:
+            if self.db_path != Path(":memory:"):
+                connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("BEGIN IMMEDIATE")
             try:
                 connection.execute(
@@ -176,6 +183,62 @@ class PaperStore:
                 if "displacement_mult" not in auto_state_columns:
                     connection.execute(
                         "ALTER TABLE paper_auto_state ADD COLUMN displacement_mult REAL NOT NULL DEFAULT 0.5"
+                    )
+                if "bypass_daily_loss" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN bypass_daily_loss INTEGER NOT NULL DEFAULT 0"
+                    )
+                if "buffer_atr_mult" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN buffer_atr_mult REAL NOT NULL DEFAULT 0.8"
+                    )
+                if "swing_left" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN swing_left INTEGER NOT NULL DEFAULT 2"
+                    )
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO paper_auto_state (
+                        id, enabled, setup_json, baseline_date, baseline_equity,
+                        strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult, bypass_daily_loss,
+                        buffer_atr_mult, swing_left
+                    ) VALUES (1, 0, NULL, NULL, NULL, 'smc', '3m_9m_1h', '3min', '9min', '1h', 0.5, 0, 0.8, 2)
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS paper_symbol_auto_state (
+                        symbol TEXT PRIMARY KEY,
+                        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+                        setup_json TEXT,
+                        baseline_date TEXT,
+                        baseline_equity TEXT,
+                        strategy_mode TEXT NOT NULL DEFAULT 'smc'
+                            CHECK (strategy_mode IN ('smc', 'scalp_9m_3m')),
+                        timeframe_preset TEXT NOT NULL DEFAULT '3m_9m_1h',
+                        trigger_tf TEXT NOT NULL DEFAULT '3min',
+                        setup_tf TEXT NOT NULL DEFAULT '9min',
+                        macro_tf TEXT NOT NULL DEFAULT '1h',
+                        displacement_mult REAL NOT NULL DEFAULT 0.5,
+                        bypass_daily_loss INTEGER NOT NULL DEFAULT 0,
+                        buffer_atr_mult REAL NOT NULL DEFAULT 0.8,
+                        swing_left INTEGER NOT NULL DEFAULT 2
+                    )
+                    """
+                )
+                symbol_auto_columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(paper_symbol_auto_state)"
+                    ).fetchall()
+                }
+                if "buffer_atr_mult" not in symbol_auto_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_symbol_auto_state ADD COLUMN buffer_atr_mult REAL NOT NULL DEFAULT 0.8"
+                    )
+                if "swing_left" not in symbol_auto_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_symbol_auto_state ADD COLUMN swing_left INTEGER NOT NULL DEFAULT 2"
                     )
                 connection.execute(
                     """
@@ -395,11 +458,19 @@ class PaperStore:
             ).fetchall()
         return [_position_from_row(row) for row in rows]
 
-    def get_auto_state(self) -> PaperAutoState:
+    def get_auto_state(self, symbol: str | None = None) -> PaperAutoState:
         with self._connection() as connection:
-            row = connection.execute(
-                "SELECT * FROM paper_auto_state WHERE id = 1"
-            ).fetchone()
+            row = None
+            if symbol:
+                sym_clean = symbol.strip()
+                row = connection.execute(
+                    "SELECT * FROM paper_symbol_auto_state WHERE symbol = ?",
+                    (sym_clean,),
+                ).fetchone()
+            if row is None:
+                row = connection.execute(
+                    "SELECT * FROM paper_auto_state WHERE id = 1"
+                ).fetchone()
         if row is None:
             return PaperAutoState(False, None, None, None)
         equity = row["baseline_equity"]
@@ -415,6 +486,7 @@ class PaperStore:
             setup_tf=row["setup_tf"] if "setup_tf" in cols and row["setup_tf"] else "9min",
             macro_tf=row["macro_tf"] if "macro_tf" in cols and row["macro_tf"] else "1h",
             displacement_mult=float(row["displacement_mult"]) if "displacement_mult" in cols and row["displacement_mult"] is not None else 0.5,
+            bypass_daily_loss=bool(row["bypass_daily_loss"]) if "bypass_daily_loss" in cols and row["bypass_daily_loss"] is not None else False,
         )
 
     def get_selected_symbol(self) -> str | None:
@@ -434,7 +506,7 @@ class PaperStore:
                 (symbol,),
             )
 
-    def save_auto_state(self, state: PaperAutoState) -> None:
+    def save_auto_state(self, state: PaperAutoState, symbol: str | None = None) -> None:
         if not isinstance(state.enabled, bool):
             raise PaperTradingError("Auto trading enabled state must be a boolean.")
         if state.strategy_mode not in ("smc", "scalp_9m_3m"):
@@ -453,12 +525,48 @@ class PaperStore:
                 "Enabled auto trading requires a daily baseline date and equity."
             )
         with self._connection() as connection:
+            if symbol:
+                sym_clean = symbol.strip()
+                connection.execute(
+                    """
+                    INSERT INTO paper_symbol_auto_state (
+                        symbol, enabled, setup_json, baseline_date, baseline_equity,
+                        strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult, bypass_daily_loss
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(symbol) DO UPDATE SET
+                        enabled = excluded.enabled,
+                        setup_json = excluded.setup_json,
+                        baseline_date = excluded.baseline_date,
+                        baseline_equity = excluded.baseline_equity,
+                        strategy_mode = excluded.strategy_mode,
+                        timeframe_preset = excluded.timeframe_preset,
+                        trigger_tf = excluded.trigger_tf,
+                        setup_tf = excluded.setup_tf,
+                        macro_tf = excluded.macro_tf,
+                        displacement_mult = excluded.displacement_mult,
+                        bypass_daily_loss = excluded.bypass_daily_loss
+                    """,
+                    (
+                        sym_clean,
+                        int(state.enabled),
+                        state.setup_json,
+                        state.baseline_date,
+                        None if state.baseline_equity is None else str(state.baseline_equity),
+                        state.strategy_mode,
+                        getattr(state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h",
+                        getattr(state, "trigger_tf", "3min") or "3min",
+                        getattr(state, "setup_tf", "9min") or "9min",
+                        getattr(state, "macro_tf", "1h") or "1h",
+                        float(getattr(state, "displacement_mult", 0.5) or 0.5),
+                        int(getattr(state, "bypass_daily_loss", False) or False),
+                    ),
+                )
             connection.execute(
                 """
                 INSERT INTO paper_auto_state (
                     id, enabled, setup_json, baseline_date, baseline_equity,
-                    strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult
-                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult, bypass_daily_loss
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     enabled = excluded.enabled,
                     setup_json = excluded.setup_json,
@@ -469,7 +577,8 @@ class PaperStore:
                     trigger_tf = excluded.trigger_tf,
                     setup_tf = excluded.setup_tf,
                     macro_tf = excluded.macro_tf,
-                    displacement_mult = excluded.displacement_mult
+                    displacement_mult = excluded.displacement_mult,
+                    bypass_daily_loss = excluded.bypass_daily_loss
                 """,
                 (
                     int(state.enabled),
@@ -482,8 +591,39 @@ class PaperStore:
                     getattr(state, "setup_tf", "9min") or "9min",
                     getattr(state, "macro_tf", "1h") or "1h",
                     float(getattr(state, "displacement_mult", 0.5) or 0.5),
+                    int(getattr(state, "bypass_daily_loss", False) or False),
                 ),
             )
+
+    def reset_balance_and_baseline(
+        self,
+        new_balance: Decimal = Decimal("500"),
+        baseline_date: str | None = None,
+    ) -> None:
+        """Đặt lại số dư tài khoản về new_balance (500 USD) và cập nhật baseline_equity về new_balance."""
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE paper_account SET balance = ? WHERE id = 1",
+                (str(new_balance),),
+            )
+            if baseline_date:
+                connection.execute(
+                    "UPDATE paper_auto_state SET baseline_equity = ?, baseline_date = ? WHERE id = 1",
+                    (str(new_balance), baseline_date),
+                )
+                connection.execute(
+                    "UPDATE paper_symbol_auto_state SET baseline_equity = ?, baseline_date = ?",
+                    (str(new_balance), baseline_date),
+                )
+            else:
+                connection.execute(
+                    "UPDATE paper_auto_state SET baseline_equity = ? WHERE id = 1",
+                    (str(new_balance),),
+                )
+                connection.execute(
+                    "UPDATE paper_symbol_auto_state SET baseline_equity = ?",
+                    (str(new_balance),),
+                )
 
     def open_position(
         self,
@@ -504,16 +644,32 @@ class PaperStore:
                 _ensure_position_id_available(connection, position.position_id)
                 open_rows = connection.execute(
                     """
-                    SELECT owners.origin
+                    SELECT owners.origin, positions.symbol
                     FROM open_positions AS positions
                     LEFT JOIN paper_position_owners AS owners USING (position_id)
                     """
                 ).fetchall()
                 if origin == "auto_smc":
-                    if open_rows or _has_active_scalp_cycle(connection):
+                    same_sym = [
+                        r for r in open_rows
+                        if str(r["symbol"]).strip().casefold() == position.symbol.strip().casefold()
+                    ]
+                    if same_sym:
                         raise PaperTradingError(
-                            "Auto SMC positions require an otherwise empty account."
+                            f"Auto SMC position already exists for {position.symbol}."
                         )
+                    if any(r["origin"] == "manual" for r in open_rows):
+                        raise PaperTradingError(
+                            "Auto SMC positions cannot coexist with manual positions."
+                        )
+                    if _has_active_scalp_cycle(connection):
+                        active_sym_row = connection.execute(
+                            "SELECT symbol FROM paper_auto_cycles WHERE status = 'active'"
+                        ).fetchone()
+                        if active_sym_row and str(active_sym_row["symbol"]).strip().casefold() == position.symbol.strip().casefold():
+                            raise PaperTradingError(
+                                f"Auto SMC positions cannot coexist with active scalp cycle on {position.symbol}."
+                            )
                 else:
                     if any(
                         row["origin"] not in ("manual", "auto_scalp")

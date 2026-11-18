@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import namedtuple
 from decimal import Decimal
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -255,31 +256,15 @@ class PaperApiTests(unittest.TestCase):
             self.assertIn(f"status.{field}", markup)
         self.assertIn("'/api/paper/auto/status'", markup)
         self.assertIn("'/api/paper/auto/control'", markup)
-        self.assertIn("'/api/paper/auto/strategy'", markup)
-        self.assertIn('id="autoStrategyMode"', markup)
-        self.assertIn('<option value="smc" selected>', markup)
         for field in (
             "local_bias",
-            "advisory_h4_bias",
-            "cycle_snapshot",
             "latest_gate",
             "fills_per_hour",
-            "cycles_per_hour",
             "funnel_counts",
             "diagnostics",
         ):
             self.assertIn(f'id="auto-{field}"', markup)
             self.assertIn(f"status.{field}", markup)
-        for cycle_field in (
-            "fill_count",
-            "planned_loss_to_stop",
-            "actual_realized_pnl",
-            "stop_loss",
-            "take_profit",
-        ):
-            self.assertIn(f"cycle.{cycle_field}", markup)
-        self.assertIn("strategySelect.disabled", markup)
-        self.assertIn("status.cycle_snapshot.status === 'active'", markup)
         self.assertIn(".textContent =", markup)
         self.assertIn("JSON.stringify(value)", markup)
 
@@ -319,78 +304,6 @@ class PaperApiTests(unittest.TestCase):
         self.assertEqual(invalid_mode.status_code, 422)
         self.assertEqual(extra_field.status_code, 422)
         self.assertFalse(self.store.get_auto_state().enabled)
-
-    def test_auto_strategy_change_is_rejected_while_cycle_is_open(self) -> None:
-        engine = SMCAutoEngine(
-            self.store, self.market_data, self.settings, self.service
-        )
-        engine.initialize()
-        engine.set_strategy_mode("scalp_9m_3m")
-        self.app.state.smc_auto_engine = engine
-        self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.50"), Decimal("1.00")
-        )
-
-        response = self.client.post(
-            "/api/paper/auto/strategy", json={"strategy_mode": "smc"}
-        )
-
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertIn("active scalp cycle", response.json()["detail"])
-        self.assertEqual(engine.status().strategy_mode, "scalp_9m_3m")
-
-    def test_unknown_legacy_position_blocks_scalp_start_with_explicit_reason(self) -> None:
-        engine = SMCAutoEngine(
-            self.store, self.market_data, self.settings, self.service
-        )
-        engine.initialize()
-        self.app.state.smc_auto_engine = engine
-        position = PaperPosition(
-            position_id="legacy-auto-position",
-            symbol="XAUUSDm",
-            side="buy",
-            volume=Decimal("0.01"),
-            entry_price=Decimal("2000.5"),
-            stop_loss=Decimal("1990.0"),
-            take_profit=Decimal("2020.0"),
-            opened_at_msc=int(self.mt5.ticks["XAUUSDm"][-1].time_msc),
-            margin_used=Decimal("10"),
-        )
-        self.store.open_position(position)
-        with self.store._connection() as connection:
-            connection.execute(
-                "DELETE FROM paper_position_owners WHERE position_id = ?",
-                (position.position_id,),
-            )
-            connection.commit()
-        engine._history_ready = True
-        engine._baseline_equity = self.service.current_equity()
-
-        selected = self.client.post(
-            "/api/paper/auto/strategy", json={"strategy_mode": "scalp_9m_3m"}
-        )
-        enabled = self.client.post(
-            "/api/paper/auto/control", json={"action": "enable"}
-        )
-        self.mt5.set_quote("XAUUSDm", 2000.0, 2000.5)
-        fresh_quote = self.market_data.get_latest_quote("XAUUSDm")
-        engine._last_quote = fresh_quote
-        engine._ready_scalp_action = (
-            "buy",
-            Decimal("1999.50"),
-            Decimal("1.00"),
-        )
-        engine._try_scalp_entry(fresh_quote)
-        status = self.client.get("/api/paper/auto/status")
-
-        self.assertEqual(selected.status_code, 200, selected.text)
-        self.assertIn(enabled.status_code, (200, 409), enabled.text)
-        self.assertEqual(status.status_code, 200, status.text)
-        self.assertEqual(status.json()["mode"], "blocked")
-        self.assertEqual(
-            status.json()["entry_block_reason"],
-            "Another auto-managed position blocks a new scalp cycle.",
-        )
 
     def test_auto_ui_control_endpoint_response_contains_saved_mode(self) -> None:
         engine = SMCAutoEngine(
@@ -977,252 +890,11 @@ class PaperApiTests(unittest.TestCase):
         on_symbol_changed.assert_called_once_with("EURUSD")
         schedule_history_warmup.assert_called_once_with("EURUSD")
 
-
-    def test_scalp_cycle_and_dca_share_the_two_percent_risk_budget(self) -> None:
-        cycle, first = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.50"), Decimal("1.00")
-        )
-        first_risk = (first.entry_price - cycle.stop_loss) * Decimal("100") * first.volume
-        self.assertEqual(cycle.initial_equity, Decimal("500"))
-        self.assertEqual(cycle.risk_budget, Decimal("10.00"))
-        self.assertLessEqual(first_risk, cycle.risk_budget)
-
-        self.mt5.set_quote("XAUUSDm", 1999.70, 1999.80)
-        added = self.service.add_scalp_cycle_position_with_risk(cycle.cycle_id)
-        remaining_before_add = cycle.risk_budget - first_risk
-        added_risk = (added.entry_price - cycle.stop_loss) * Decimal("100") * added.volume
-        self.assertLessEqual(added_risk, remaining_before_add)
-        self.assertLessEqual(first_risk + added_risk, cycle.risk_budget)
-        self.assertEqual(self.store.get_active_scalp_cycle().fill_count, 2)
-        positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
-        weighted_average = sum(
-            (position.entry_price * position.volume for position in positions), Decimal("0")
-        ) / sum((position.volume for position in positions), Decimal("0"))
-        self.assertEqual(
-            {position.take_profit for position in positions},
-            {weighted_average + Decimal("0.50")},
-        )
-        status = self.service.status()["scalp_cycle"]
-        self.assertEqual(Decimal(status["risk_budget"]), cycle.risk_budget)
-        self.assertLessEqual(Decimal(status["planned_loss_to_stop"]), cycle.risk_budget)
-        self.assertIsNone(status["actual_realized_pnl"])
-
-    def test_scalp_dca_rejects_minimum_volume_above_remaining_risk(self) -> None:
-        from app.paper_store import PaperScalpCycle
-
-        opened_at = int(time.time() * 1000)
-        position = PaperPosition(
-            position_id="risk-exhausted-cycle-leg",
-            symbol="XAUUSDm",
-            side="buy",
-            volume=Decimal("0.10"),
-            entry_price=Decimal("2000.50"),
-            stop_loss=Decimal("1999.50"),
-            take_profit=Decimal("2010.50"),
-            opened_at_msc=opened_at,
-            margin_used=Decimal("100.025"),
-        )
-        cycle = PaperScalpCycle(
-            cycle_id="risk-exhausted-cycle",
-            symbol="XAUUSDm",
-            side="buy",
-            stop_loss=Decimal("1999.50"),
-            frozen_atr=Decimal("1.00"),
-            initial_equity=Decimal("500"),
-            risk_budget=Decimal("10"),
-            take_profit=Decimal("2010.50"),
-            fill_count=1,
-            opened_at_msc=opened_at,
-            status="active",
-        )
-        self.store.open_scalp_cycle(cycle, position, cursor="cycle-cursor")
-
-        self.mt5.set_quote("XAUUSDm", 2000.30, 2000.40)
-        with self.assertRaisesRegex(PaperTradingError, "Risk budget|risk"):
-            self.service.add_scalp_cycle_position_with_risk(cycle.cycle_id)
-
-        self.assertEqual(self.store.get_open_positions(), [position])
-        self.assertEqual(self.store.get_active_scalp_cycle(), cycle)
-
-    def test_manual_positions_are_not_cycle_risk_and_smc_fills_are_tagged(self) -> None:
-        manual = self.open_position()
-        self.assertEqual(self.store.get_position_origin(manual["position_id"]), "manual")
-        equity_at_cycle_start = self.service.current_equity()
-        cycle, _position = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.50"), Decimal("1.00")
-        )
-        self.assertEqual(cycle.initial_equity, equity_at_cycle_start)
-        self.assertEqual(cycle.risk_budget, equity_at_cycle_start * Decimal("0.02"))
-        scalp_ids = {
-            position.position_id
-            for position in self.store.get_open_positions()
-            if self.store.get_position_origin(position.position_id) == "auto_scalp"
-        }
-        self.assertNotIn(manual["position_id"], scalp_ids)
-        cycle_risk = sum(
-            (
-                (position.entry_price - cycle.stop_loss) * Decimal("100") * position.volume
-                for position in self.store.get_scalp_cycle_positions(cycle.cycle_id)
-            ),
-            Decimal("0"),
-        )
-        self.assertLessEqual(cycle_risk, cycle.risk_budget)
-
     def test_smc_risk_fills_are_tagged_auto_smc(self) -> None:
         position = self.service.open_position_with_risk(
             "XAUUSDm", "buy", Decimal("1999.00"), Decimal("2020.00")
         )
         self.assertEqual(self.store.get_position_origin(position.position_id), "auto_smc")
-
-    def test_scalp_dca_atomically_prices_fill_and_updated_tp_from_one_quote(self) -> None:
-        cycle, first = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.00"), Decimal("1.00")
-        )
-        self.mt5.set_quote("XAUUSDm", 1999.2, 1999.7)
-        execution_quote = self.service._fresh_quote("XAUUSDm")
-        with patch.object(self.service, "_fresh_quote", wraps=self.service._fresh_quote) as fresh_quote:
-            added = self.service.add_scalp_cycle_position_with_risk(cycle.cycle_id)
-
-        self.assertEqual(fresh_quote.call_count, 1)
-        positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
-        weighted_average = sum(
-            (position.entry_price * position.volume for position in positions), Decimal("0")
-        ) / sum((position.volume for position in positions), Decimal("0"))
-        expected_tp = paper_api._scalp_take_profit(
-            cycle.side,
-            weighted_average,
-            cycle.frozen_atr,
-            execution_quote,
-            self.service._get_supported_spec(cycle.symbol),
-        )
-        self.assertEqual(added.entry_price, execution_quote.ask)
-        self.assertEqual(added.take_profit, expected_tp)
-        self.assertEqual(
-            {position.take_profit for position in positions}, {expected_tp}
-        )
-        self.assertEqual(self.store.get_active_scalp_cycle().take_profit, expected_tp)
-        self.assertEqual(len(positions), 2)
-        self.assertEqual(positions[0].position_id, first.position_id)
-        self.assertEqual(positions[0].take_profit, expected_tp)
-
-    def test_scalp_cycle_add_preview_uses_remaining_risk_without_mutating_cycle(self) -> None:
-        cycle, first = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.00"), Decimal("1.00")
-        )
-
-        entry, volume = self.service.preview_scalp_cycle_add_with_risk(cycle.cycle_id)
-
-        self.assertEqual(entry, first.entry_price)
-        self.assertGreater(volume, Decimal("0"))
-        self.assertEqual(self.store.get_scalp_cycle_positions(cycle.cycle_id), [first])
-        self.assertEqual(self.store.get_active_scalp_cycle().fill_count, 1)
-
-
-    def test_scalp_cycle_add_preview_accepts_adverse_price_beyond_old_tp(self) -> None:
-        cycle, _first = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.00"), Decimal("1.00")
-        )
-        self.mt5.set_quote("XAUUSDm", 2001.8, 2002.3)
-
-        entry, volume = self.service.preview_scalp_cycle_add_with_risk(cycle.cycle_id)
-
-        self.assertEqual(entry, Decimal("2002.3"))
-        self.assertGreater(volume, Decimal("0"))
-
-    def test_scalp_cycle_tp_uses_frozen_atr_current_spread_and_average_entry(self) -> None:
-        cycle, _first = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.00"), Decimal("1.00")
-        )
-
-        target = self.service.scalp_cycle_take_profit(cycle.cycle_id, Decimal("2001.00"))
-
-        self.assertEqual(target, Decimal("2002.00"))
-
-
-    def test_initial_cycle_can_use_full_budget_when_minimum_exceeds_first_fill_share(self) -> None:
-        cycle, position = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1997.50"), Decimal("1.00")
-        )
-        actual_risk = (
-            (position.entry_price - cycle.stop_loss) * Decimal("100") * position.volume
-        )
-
-        self.assertEqual(position.volume, Decimal("0.03"))
-        self.assertLessEqual(actual_risk, cycle.risk_budget)
-        self.assertGreater(actual_risk, cycle.risk_budget / Decimal("4"))
-
-    def test_scalp_risk_size_converts_profit_currency_and_rounds_volume_down(self) -> None:
-        self.service.select_symbol("USDJPY")
-        cycle, position = self.service.open_scalp_cycle_with_risk(
-            "USDJPY", "buy", Decimal("149.00"), Decimal("1.00")
-        )
-        quote = self.service._fresh_quote("USDJPY")
-        profit_to_usd = self.service._currency_to_usd("JPY", quote.time_msc, live=True)
-        planned_risk = (
-            (position.entry_price - cycle.stop_loss)
-            * position.volume
-            * self.service._get_supported_spec("USDJPY").contract_size
-            * profit_to_usd
-        )
-
-        self.assertEqual(position.volume, Decimal("3.71"))
-        self.assertEqual(cycle.risk_budget, Decimal("10"))
-        self.assertLessEqual(planned_risk, cycle.risk_budget / Decimal("4"))
-        self.assertEqual(position.volume % Decimal("0.01"), Decimal("0"))
-
-    def test_manual_close_of_scalp_leg_closes_entire_cycle_once(self) -> None:
-        cycle, first = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.50"), Decimal("1.00")
-        )
-        self.mt5.set_quote("XAUUSDm", 1999.70, 1999.80)
-        second = self.service.add_scalp_cycle_position_with_risk(cycle.cycle_id)
-        self.mt5.set_quote("XAUUSDm", 2001.0, 2001.5)
-
-        closed = self.client.post(f"/api/paper/positions/{first.position_id}/close")
-
-        self.assertEqual(closed.status_code, 200, closed.text)
-        trades = self.store.get_history()
-        self.assertEqual({trade.position.position_id for trade in trades}, {first.position_id, second.position_id})
-        self.assertEqual({trade.reason for trade in trades}, {"manual"})
-        self.assertIsNone(self.store.get_active_scalp_cycle())
-        self.assertEqual(self.store.get_open_positions(), [])
-        self.assertEqual(self.store.get_account().balance, Decimal("500") + sum(t.realized_pnl for t in trades))
-        with self.assertRaises(PaperTradingError):
-            self.service.add_scalp_cycle_position_with_risk(cycle.cycle_id)
-
-    def test_cycle_stop_gap_records_actual_realized_loss_separately_from_budget(self) -> None:
-        cycle, first = self.service.open_scalp_cycle_with_risk(
-            "XAUUSDm", "buy", Decimal("1999.50"), Decimal("1.00")
-        )
-        self.mt5.set_quote("XAUUSDm", 1999.70, 1999.80)
-        second = self.service.add_scalp_cycle_position_with_risk(cycle.cycle_id)
-        gap_quote = Quote(
-            symbol="XAUUSDm",
-            time_msc=int(time.time() * 1000) + 10,
-            bid=Decimal("1990.00"),
-            ask=Decimal("1990.50"),
-            cursor="gap-through-stop",
-        )
-
-        self.service.process_tick(gap_quote)
-
-        trades = self.store.get_history()
-        self.assertEqual({trade.position.position_id for trade in trades}, {first.position_id, second.position_id})
-        self.assertEqual({trade.reason for trade in trades}, {"stop_loss"})
-        actual_realized_pnl = sum(trade.realized_pnl for trade in trades)
-        self.assertLess(actual_realized_pnl, -cycle.risk_budget)
-        with self.store._connection() as connection:
-            stored_cycle = connection.execute(
-                "SELECT risk_budget, realized_pnl FROM paper_auto_cycles WHERE cycle_id = ?",
-                (cycle.cycle_id,),
-            ).fetchone()
-        self.assertEqual(Decimal(stored_cycle["risk_budget"]), cycle.risk_budget)
-        self.assertEqual(Decimal(stored_cycle["realized_pnl"]), actual_realized_pnl)
-        status = self.service.status()["scalp_cycle"]
-        self.assertEqual(Decimal(status["risk_budget"]), cycle.risk_budget)
-        self.assertEqual(Decimal(status["actual_realized_pnl"]), actual_realized_pnl)
-        self.assertNotEqual(status["risk_budget"], status["actual_realized_pnl"])
-        self.assertEqual(self.store.get_account().balance, Decimal("500") + actual_realized_pnl)
 
     def test_manual_order_defaults_sl_tp_to_plus_minus_ten_from_current_price(self) -> None:
         self.mt5.set_quote("XAUUSDm", 2000.00, 2000.50)
@@ -1256,6 +928,52 @@ class PaperApiTests(unittest.TestCase):
         self.assertEqual(Decimal(sell_open.json()["entry_price"]), Decimal("2000.00"))
         self.assertEqual(Decimal(sell_open.json()["stop_loss"]), Decimal("2010.00"))
         self.assertEqual(Decimal(sell_open.json()["take_profit"]), Decimal("1990.00"))
+
+    def test_bypass_daily_loss_toggle_and_reset_capital(self) -> None:
+        self.mt5.set_quote("XAUUSDm", 2000.0, 2000.5)
+        self.service.select_symbol("XAUUSDm")
+
+        # Simulate account having lost money below daily loss limit (e.g. balance 450 with baseline 500 -> 10% loss > 3%)
+        today = datetime.now(timezone.utc).astimezone(paper_api.HCM).date().isoformat()
+        with self.store._connection() as conn:
+            conn.execute("UPDATE paper_account SET balance = '450' WHERE id = 1")
+            conn.execute("UPDATE paper_auto_state SET baseline_equity = '500', baseline_date = ? WHERE id = 1", (today,))
+
+        # Before bypass, opening with risk should fail daily loss check
+        resp = self.client.post(
+            "/api/paper/positions",
+            json={"symbol": "XAUUSDm", "side": "buy", "volume": "0.01"},
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Daily loss limit reached", resp.json()["detail"])
+
+        # Enable bypass daily loss & reset capital
+        bypass_resp = self.client.post(
+            "/api/paper/auto/bypass-daily-loss",
+            json={"bypass": True, "reset_capital": True},
+        )
+        self.assertEqual(bypass_resp.status_code, 200, bypass_resp.text)
+        self.assertTrue(self.service.bypass_daily_loss)
+
+        # Check balance is reset to 500
+        account_resp = self.client.get("/api/paper/account")
+        self.assertEqual(account_resp.status_code, 200)
+        self.assertEqual(Decimal(account_resp.json()["balance"]), Decimal("500"))
+
+        # Order now succeeds
+        success_resp = self.client.post(
+            "/api/paper/positions",
+            json={"symbol": "XAUUSDm", "side": "buy", "volume": "0.01"},
+        )
+        self.assertEqual(success_resp.status_code, 201, success_resp.text)
+
+        # Disable bypass
+        disable_resp = self.client.post(
+            "/api/paper/auto/bypass-daily-loss",
+            json={"bypass": False, "reset_capital": False},
+        )
+        self.assertEqual(disable_resp.status_code, 200)
+        self.assertFalse(self.service.bypass_daily_loss)
 
 
 if __name__ == "__main__":

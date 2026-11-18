@@ -41,6 +41,7 @@ if _HAS_PYDANTIC:
         model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
         # Dữ liệu & thu thập
+        data_provider: str = Field(default="mt5", description="Nguồn dữ liệu thị trường ('binance' hoặc 'mt5').")
         symbol: str = Field(default_factory=resolve_default_symbol, description="Symbol chính (ưu tiên lấy theo paper_selected_symbol).")
         parquet_dir: str = Field(default="data/parquet_ticks", description="Thư mục lưu parquet ticks.")
         ohlcv_dir: str = Field(default="data/ohlcv", description="Thư mục lưu OHLCV resample.")
@@ -72,8 +73,13 @@ if _HAS_PYDANTIC:
         notify_minutes: int = Field(default=45, description="Chu kỳ gửi thông báo Telegram (phút, dùng nếu notify_seconds không set).")
         notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
         #Mở ứng dụng Telegram, vào khung chat với @BotFather (bot có tích xanh chính chủ). Gửi lệnh:/mybots
-        telegram_bot_token: Optional[str] = Field(default="8283186591:AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram (tùy chọn).")
-        telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo.")
+        telegram_bot_token: Optional[str] = Field(default="8283186591:AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram mặc định.")
+        telegram_bot_token_btc: Optional[str] = Field(default=None, description="Token bot Telegram cho BTCUSDc.")
+        telegram_bot_token_xau: Optional[str] = Field(default=None, description="Token bot Telegram cho XAUUSDc.")
+        telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo mặc định.")
+        telegram_chat_id_btc: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho BTCUSDc.")
+        telegram_chat_id_eth: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho ETHUSDc.")
+        telegram_chat_id_xau: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho XAUUSDc.")
         paper_db_path: str = Field(default="data/paper_trading.sqlite3", description="Đường dẫn SQLite cho giao dịch giả lập.")
 
         # Tuỳ chọn MT5
@@ -87,6 +93,7 @@ else:
 
         def __init__(
             self,
+            data_provider: str = "mt5",
             symbol: Optional[str] = None,
             parquet_dir: str = "data/parquet_ticks",
             ohlcv_dir: str = "data/ohlcv",
@@ -114,13 +121,19 @@ else:
             notify_minutes: int = 45,
             notify_seconds: Optional[int] = 5,
             telegram_bot_token: Optional[str] = None,
+            telegram_bot_token_btc: Optional[str] = None,
+            telegram_bot_token_xau: Optional[str] = None,
             telegram_chat_id: Optional[str | int] = None,
+            telegram_chat_id_btc: Optional[str | int] = None,
+            telegram_chat_id_eth: Optional[str | int] = None,
+            telegram_chat_id_xau: Optional[str | int] = None,
             paper_db_path: str = "data/paper_trading.sqlite3",
             mt5_login: Optional[int] = None,
             mt5_password: Optional[str] = None,
             mt5_server: Optional[str] = None,
             mt5_terminal_path: Optional[str] = None,
         ) -> None:
+            self.data_provider = data_provider
             self.symbol = symbol if symbol is not None else resolve_default_symbol(paper_db_path)
             self.parquet_dir = parquet_dir
             self.ohlcv_dir = ohlcv_dir
@@ -148,7 +161,12 @@ else:
             self.notify_minutes = notify_minutes
             self.notify_seconds = notify_seconds
             self.telegram_bot_token = telegram_bot_token
+            self.telegram_bot_token_btc = telegram_bot_token_btc
+            self.telegram_bot_token_xau = telegram_bot_token_xau
             self.telegram_chat_id = telegram_chat_id
+            self.telegram_chat_id_btc = telegram_chat_id_btc
+            self.telegram_chat_id_eth = telegram_chat_id_eth
+            self.telegram_chat_id_xau = telegram_chat_id_xau
             self.paper_db_path = paper_db_path
             self.mt5_login = mt5_login
             self.mt5_password = mt5_password
