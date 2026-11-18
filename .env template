@@ -1,0 +1,13 @@
+DATA_PROVIDER=mt5
+
+# Bot 1: Dành riêng cho BTCUSDc
+TELEGRAM_BOT_TOKEN_BTC=xxxxxxxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+TELEGRAM_CHAT_ID_BTC=aaaaaaaaa
+
+# Bot 2: Dành riêng cho XAUUSDc (Vàng)
+TELEGRAM_BOT_TOKEN_XAU=xxxxxxxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+TELEGRAM_CHAT_ID_XAU=aaaaaaaaa
+
+# Cấu hình dự phòng (Fallback)
+TELEGRAM_BOT_TOKEN=xxxxxxxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+TELEGRAM_CHAT_ID=aaaaaaaaa

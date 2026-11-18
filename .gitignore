@@ -6,8 +6,10 @@ scripts/__pycache__/
 */__pycache__/*.pyc
 logs/*
 app.log
+logs/app.log
 *data*
 *logs*
+.env
 
 !app/smc_data_quality.py
 !tests/test_smc_data_quality.py
