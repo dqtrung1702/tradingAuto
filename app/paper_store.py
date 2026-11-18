@@ -487,6 +487,8 @@ class PaperStore:
             macro_tf=row["macro_tf"] if "macro_tf" in cols and row["macro_tf"] else "1h",
             displacement_mult=float(row["displacement_mult"]) if "displacement_mult" in cols and row["displacement_mult"] is not None else 0.5,
             bypass_daily_loss=bool(row["bypass_daily_loss"]) if "bypass_daily_loss" in cols and row["bypass_daily_loss"] is not None else False,
+            buffer_atr_mult=float(row["buffer_atr_mult"]) if "buffer_atr_mult" in cols and row["buffer_atr_mult"] is not None else 0.8,
+            swing_left=int(row["swing_left"]) if "swing_left" in cols and row["swing_left"] is not None else 2,
         )
 
     def get_selected_symbol(self) -> str | None:
@@ -531,8 +533,9 @@ class PaperStore:
                     """
                     INSERT INTO paper_symbol_auto_state (
                         symbol, enabled, setup_json, baseline_date, baseline_equity,
-                        strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult, bypass_daily_loss
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf,
+                        displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(symbol) DO UPDATE SET
                         enabled = excluded.enabled,
                         setup_json = excluded.setup_json,
@@ -544,7 +547,9 @@ class PaperStore:
                         setup_tf = excluded.setup_tf,
                         macro_tf = excluded.macro_tf,
                         displacement_mult = excluded.displacement_mult,
-                        bypass_daily_loss = excluded.bypass_daily_loss
+                        bypass_daily_loss = excluded.bypass_daily_loss,
+                        buffer_atr_mult = excluded.buffer_atr_mult,
+                        swing_left = excluded.swing_left
                     """,
                     (
                         sym_clean,
@@ -559,14 +564,17 @@ class PaperStore:
                         getattr(state, "macro_tf", "1h") or "1h",
                         float(getattr(state, "displacement_mult", 0.5) or 0.5),
                         int(getattr(state, "bypass_daily_loss", False) or False),
+                        float(getattr(state, "buffer_atr_mult", 0.8) or 0.8),
+                        int(getattr(state, "swing_left", 2) or 2),
                     ),
                 )
             connection.execute(
                 """
                 INSERT INTO paper_auto_state (
                     id, enabled, setup_json, baseline_date, baseline_equity,
-                    strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult, bypass_daily_loss
-                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf,
+                    displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     enabled = excluded.enabled,
                     setup_json = excluded.setup_json,
@@ -578,7 +586,9 @@ class PaperStore:
                     setup_tf = excluded.setup_tf,
                     macro_tf = excluded.macro_tf,
                     displacement_mult = excluded.displacement_mult,
-                    bypass_daily_loss = excluded.bypass_daily_loss
+                    bypass_daily_loss = excluded.bypass_daily_loss,
+                    buffer_atr_mult = excluded.buffer_atr_mult,
+                    swing_left = excluded.swing_left
                 """,
                 (
                     int(state.enabled),
@@ -592,6 +602,8 @@ class PaperStore:
                     getattr(state, "macro_tf", "1h") or "1h",
                     float(getattr(state, "displacement_mult", 0.5) or 0.5),
                     int(getattr(state, "bypass_daily_loss", False) or False),
+                    float(getattr(state, "buffer_atr_mult", 0.8) or 0.8),
+                    int(getattr(state, "swing_left", 2) or 2),
                 ),
             )
 

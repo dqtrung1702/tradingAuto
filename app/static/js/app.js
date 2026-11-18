@@ -1260,6 +1260,9 @@
         ['history_error', status.history_error],
         ['local_bias', status.local_bias],
         ['displacement_mult', status.displacement_mult],
+        ['buffer_atr_mult', status.buffer_atr_mult !== undefined ? `${status.buffer_atr_mult}x` : '0.8x'],
+        ['swing_left', status.swing_left !== undefined ? `${status.swing_left} nến` : '2 nến'],
+        ['target_rr', '1:1.3 - 1:2.0'],
         ['trigger_atr', status.trigger_atr !== null && status.trigger_atr !== undefined ? `${status.trigger_atr} (${status.trigger_tf || '3m'})` : '-'],
         ['displacement_threshold', status.displacement_threshold !== null && status.displacement_threshold !== undefined ? `${status.displacement_threshold} giá (${status.displacement_mult}x ATR)` : '-'],
         ['setup_atr', status.setup_atr !== null && status.setup_atr !== undefined ? `${status.setup_atr} (${status.setup_tf || '9m'})` : '-'],
@@ -1280,6 +1283,14 @@
       const dispInput = document.getElementById('autoDisplacementMult');
       if (dispInput && status.displacement_mult !== undefined && !dispInput.matches(':focus')) {
         dispInput.value = status.displacement_mult;
+      }
+      const bufferInput = document.getElementById('autoBufferAtrMult');
+      if (bufferInput && status.buffer_atr_mult !== undefined && !bufferInput.matches(':focus')) {
+        bufferInput.value = status.buffer_atr_mult;
+      }
+      const swingInput = document.getElementById('autoSwingLeft');
+      if (swingInput && status.swing_left !== undefined && !swingInput.matches(':focus')) {
+        swingInput.value = status.swing_left;
       }
       const bypassToggle = document.getElementById('bypassDailyLossToggle');
       if (bypassToggle && status.bypass_daily_loss !== undefined && !bypassToggle.matches(':focus')) {
@@ -1635,6 +1646,10 @@
       const macro = document.getElementById('autoMacroTf').value;
       const dispInput = document.getElementById('autoDisplacementMult');
       const dispVal = dispInput ? parseFloat(dispInput.value) : 0.5;
+      const bufferInput = document.getElementById('autoBufferAtrMult');
+      const bufferVal = bufferInput ? parseFloat(bufferInput.value) : 0.8;
+      const swingInput = document.getElementById('autoSwingLeft');
+      const swingVal = swingInput ? parseInt(swingInput.value, 10) : 2;
       const symbolSelect = document.getElementById('paperSymbol');
       const currentSymbol = symbolSelect ? symbolSelect.value : (paperStatus?.selected_symbol || 'BTCUSDc');
       const origText = applyBtn.textContent;
@@ -1652,6 +1667,8 @@
             setup_tf: setup,
             macro_tf: macro,
             displacement_mult: Number.isFinite(dispVal) && dispVal > 0 ? dispVal : 0.5,
+            buffer_atr_mult: Number.isFinite(bufferVal) && bufferVal > 0 ? bufferVal : 0.8,
+            swing_left: Number.isInteger(swingVal) && swingVal >= 1 ? swingVal : 2,
           }),
         });
         renderAutoStatus(status);

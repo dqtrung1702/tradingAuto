@@ -115,6 +115,8 @@ class AutoTimeframeRequest(BaseModel):
     setup_tf: str | None = None
     macro_tf: str | None = None
     displacement_mult: float | None = None
+    buffer_atr_mult: float | None = None
+    swing_left: int | None = None
 
 
 class BypassDailyLossRequest(BaseModel):
@@ -1442,8 +1444,9 @@ def set_auto_strategy(payload: AutoStrategyRequest, request: Request) -> Any:
 def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -> Any:
     try:
         logger.info(
-            "API /auto/timeframes: symbol=%s, trigger=%s, setup=%s, macro=%s, preset=%s, disp=%s",
+            "API /auto/timeframes: symbol=%s, trigger=%s, setup=%s, macro=%s, preset=%s, disp=%s, buffer_atr_mult=%s, swing_left=%s",
             payload.symbol, payload.trigger_tf, payload.setup_tf, payload.macro_tf, payload.timeframe_preset, payload.displacement_mult,
+            payload.buffer_atr_mult, payload.swing_left,
         )
         engine = _auto_engine(request, symbol=payload.symbol)
         if payload.trigger_tf and payload.setup_tf and payload.macro_tf:
@@ -1453,9 +1456,15 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
                 macro_tf=payload.macro_tf,
                 preset=payload.timeframe_preset,
                 displacement_mult=payload.displacement_mult,
+                buffer_atr_mult=payload.buffer_atr_mult,
+                swing_left=payload.swing_left,
             )
         if payload.displacement_mult is not None and hasattr(engine, "set_displacement_mult"):
             return engine.set_displacement_mult(payload.displacement_mult)
+        if payload.buffer_atr_mult is not None and hasattr(engine, "set_buffer_atr_mult"):
+            return engine.set_buffer_atr_mult(payload.buffer_atr_mult)
+        if payload.swing_left is not None and hasattr(engine, "set_swing_left"):
+            return engine.set_swing_left(payload.swing_left)
         if payload.timeframe_preset:
             return engine.set_timeframe_preset(payload.timeframe_preset)
         raise ValueError("Yêu cầu cung cấp timeframe_preset hoặc đầy đủ bộ 3 (trigger_tf, setup_tf, macro_tf).")

@@ -144,6 +144,8 @@ class AutoTradingStatus:
     setup_atr: float | None = None
     displacement_threshold: float | None = None
     bypass_daily_loss: bool = False
+    buffer_atr_mult: float = 0.8
+    swing_left: int = 2
 
 
 @dataclass(frozen=True)
@@ -261,6 +263,8 @@ class SMCAutoEngine:
         self._macro_timeframe: str = "1h"
         self._tick_buffer: list[dict[str, Any]] = []
         self._bypass_daily_loss: bool = False
+        self._buffer_atr_mult: float = 0.8
+        self._swing_left: int = 2
 
     @property
     def _trigger_tf(self) -> str:
@@ -294,6 +298,8 @@ class SMCAutoEngine:
         if self._macro_timeframe not in TIMEFRAMES:
             self._macro_timeframe = "1h"
         self._displacement_mult = float(getattr(auto_state, "displacement_mult", 0.5) or 0.5)
+        self._buffer_atr_mult = float(getattr(auto_state, "buffer_atr_mult", 0.8) or 0.8)
+        self._swing_left = int(getattr(auto_state, "swing_left", 2) or 2)
         active_cycle = self.store.get_active_scalp_cycle()
         if (
             active_cycle is not None
@@ -465,6 +471,20 @@ class SMCAutoEngine:
         self._persist_state()
         return self.status()
 
+    def set_buffer_atr_mult(self, mult: float) -> AutoTradingStatus:
+        if mult <= 0 or not math.isfinite(mult):
+            raise ValueError("Buffer ATR multiplier phải là số dương lớn hơn 0.")
+        self._buffer_atr_mult = round(float(mult), 2)
+        self._persist_state()
+        return self.status()
+
+    def set_swing_left(self, left: int) -> AutoTradingStatus:
+        if left < 1:
+            raise ValueError("Swing Left phải là số nguyên >= 1.")
+        self._swing_left = int(left)
+        self._persist_state()
+        return self.status()
+
     def set_custom_timeframes(
         self,
         trigger_tf: str,
@@ -472,15 +492,33 @@ class SMCAutoEngine:
         macro_tf: str,
         preset: str | None = None,
         displacement_mult: float | None = None,
+        buffer_atr_mult: float | None = None,
+        swing_left: int | None = None,
     ) -> AutoTradingStatus:
-        disp_changed = False
+        extra_changed = False
         if displacement_mult is not None:
             if displacement_mult <= 0 or not math.isfinite(displacement_mult):
                 raise ValueError("Displacement ATR multiplier phải là số dương lớn hơn 0.")
             new_disp = round(float(displacement_mult), 2)
             if new_disp != self._displacement_mult:
                 self._displacement_mult = new_disp
-                disp_changed = True
+                extra_changed = True
+
+        if buffer_atr_mult is not None:
+            if buffer_atr_mult <= 0 or not math.isfinite(buffer_atr_mult):
+                raise ValueError("Buffer ATR multiplier phải là số dương lớn hơn 0.")
+            new_buf = round(float(buffer_atr_mult), 2)
+            if new_buf != self._buffer_atr_mult:
+                self._buffer_atr_mult = new_buf
+                extra_changed = True
+
+        if swing_left is not None:
+            if int(swing_left) < 1:
+                raise ValueError("Swing Left phải là số nguyên >= 1.")
+            new_swing = int(swing_left)
+            if new_swing != self._swing_left:
+                self._swing_left = new_swing
+                extra_changed = True
 
         if trigger_tf not in TIMEFRAMES:
             raise ValueError(f"Unsupported trigger timeframe: {trigger_tf!r}. Supported: {', '.join(TIMEFRAMES.keys())}.")
@@ -534,14 +572,14 @@ class SMCAutoEngine:
         )
         if (
             not changed
-            and not disp_changed
+            and not extra_changed
             and matched_preset == self._timeframe_preset
             and all_frames_ready
             and self._bias is not None
         ):
             return self.status()
 
-        if not changed and disp_changed and all_frames_ready:
+        if not changed and extra_changed and all_frames_ready:
             self._persist_state()
             return self.status()
 
@@ -706,6 +744,8 @@ class SMCAutoEngine:
             setup_atr=setup_atr,
             displacement_threshold=disp_thresh,
             bypass_daily_loss=self._bypass_daily_loss,
+            buffer_atr_mult=self._buffer_atr_mult,
+            swing_left=self._swing_left,
         )
 
     def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = True) -> AutoTradingStatus:
@@ -1126,7 +1166,7 @@ class SMCAutoEngine:
         if frame.empty:
             return None
         # 1. Thử xác định xu hướng qua cấu trúc Swing HH/HL hoặc LH/LL chuẩn SMC
-        bias = determine_structure_bias(frame)
+        bias = determine_structure_bias(frame, left=self._swing_left)
         if bias is not None:
             return bias
         # 2. Nếu cấu trúc swing đang sideway / lưỡng lự (HH+LL hoặc LH+HL), xác định qua động lượng EMA(20, 50)
@@ -1143,19 +1183,19 @@ class SMCAutoEngine:
     def _determine_macro_bias(self, frame: pd.DataFrame, timeframe: str) -> Bias | None:
         # 1. Kiểm tra qua bộ nhận diện chuyên biệt theo timeframe
         if timeframe == "1h":
-            bias = determine_h1_bias(frame)
+            bias = determine_h1_bias(frame, left=self._swing_left)
             if bias is not None:
                 return bias
             h4_frame = self._frames.get("4h", frame)
-            bias = determine_h4_bias(h4_frame)
+            bias = determine_h4_bias(h4_frame, left=self._swing_left)
             if bias is not None:
                 return bias
         elif timeframe == "4h":
-            bias = determine_h4_bias(frame)
+            bias = determine_h4_bias(frame, left=self._swing_left)
             if bias is not None:
                 return bias
         else:
-            bias = determine_structure_bias(frame)
+            bias = determine_structure_bias(frame, left=self._swing_left)
             if bias is not None:
                 return bias
 
@@ -1171,11 +1211,11 @@ class SMCAutoEngine:
                 fb_frame = self._frames.get(fb_tf)
                 if fb_frame is not None and not fb_frame.empty:
                     if fb_tf == "1h":
-                        fb_bias = determine_h1_bias(fb_frame)
+                        fb_bias = determine_h1_bias(fb_frame, left=self._swing_left)
                     elif fb_tf == "4h":
-                        fb_bias = determine_h4_bias(fb_frame)
+                        fb_bias = determine_h4_bias(fb_frame, left=self._swing_left)
                     else:
-                        fb_bias = determine_structure_bias(fb_frame)
+                        fb_bias = determine_structure_bias(fb_frame, left=self._swing_left)
                     if fb_bias is None:
                         fb_bias = self._determine_frame_bias(fb_frame)
                     if fb_bias is not None:
@@ -1186,7 +1226,7 @@ class SMCAutoEngine:
     def _determine_local_bias(self, frame: pd.DataFrame) -> Bias | None:
         if frame.empty:
             return None
-        bias = determine_structure_bias(frame)
+        bias = determine_structure_bias(frame, left=self._swing_left)
         if bias is not None:
             return bias
         bias = self._determine_frame_bias(frame)
@@ -1513,7 +1553,7 @@ class SMCAutoEngine:
                     self._setup.retest_at = last_time
                     self._persist_state()
                     self._on_retest_promoted()
-        zones = find_order_blocks(frame9, self._local_bias) + find_fvgs(
+        zones = find_order_blocks(frame9, self._local_bias, left=self._swing_left) + find_fvgs(
             frame9, self._local_bias
         )
         eligible = [
@@ -1611,7 +1651,12 @@ class SMCAutoEngine:
                 decision_at, {"retest_at": setup.retest_at.isoformat()},
             )
             return
-        if not has_mss_displacement(frame3, setup.zone.side, displacement_atr=self._displacement_mult):
+        if not has_mss_displacement(
+            frame3,
+            setup.zone.side,
+            displacement_atr=self._displacement_mult,
+            swing_window=self._swing_left,
+        ):
             self._record_gate(
                 "mss_displacement",
                 f"No same-side {self._trigger_tf} MSS/displacement at the {self._displacement_mult:.2f} x ATR(14) threshold.",
@@ -1750,7 +1795,7 @@ class SMCAutoEngine:
                     self._persist_state()
                     self._on_retest_promoted()
 
-        zones = find_order_blocks(frame9, self._bias) + find_fvgs(frame9, self._bias)
+        zones = find_order_blocks(frame9, self._bias, left=self._swing_left) + find_fvgs(frame9, self._bias)
         eligible = [
             zone for zone in zones
             if zone.side == self._bias
@@ -1849,7 +1894,12 @@ class SMCAutoEngine:
                 confirmation_close, {"retest_at": retest_start.isoformat()},
             )
             return
-        if not has_mss_displacement(frame3, setup.zone.side, displacement_atr=self._displacement_mult):
+        if not has_mss_displacement(
+            frame3,
+            setup.zone.side,
+            displacement_atr=self._displacement_mult,
+            swing_window=self._swing_left,
+        ):
             self._record_gate(
                 "mss_displacement",
                 f"No same-side {self._trigger_tf} MSS/displacement at the {self._displacement_mult:.2f} x ATR(14) threshold.",
@@ -1873,7 +1923,8 @@ class SMCAutoEngine:
                 "risk_reward", self._entry_block_reason, confirmation_close, details
             )
             return
-        min_reward = risk
+        min_reward = risk * Decimal("1.3")
+        max_reward = risk * Decimal("2.0")
         target = self._select_target(
             setup.zone.side,
             entry,
@@ -1881,9 +1932,16 @@ class SMCAutoEngine:
             frame_macro,
             macro_label,
             min_reward=min_reward,
+            max_reward=max_reward,
         )
-        if target is None or abs(target - entry) < min_reward:
-            target = entry + risk if setup.zone.side == "buy" else entry - risk
+        if target is None:
+            target = entry + max_reward if setup.zone.side == "buy" else entry - max_reward
+        else:
+            reward = abs(target - entry)
+            if reward > max_reward:
+                target = entry + max_reward if setup.zone.side == "buy" else entry - max_reward
+            elif reward < min_reward:
+                target = entry + min_reward if setup.zone.side == "buy" else entry - min_reward
         reward = abs(target - entry)
         self._record_gate(
             "signal_ready",
@@ -2246,6 +2304,7 @@ class SMCAutoEngine:
         frame_macro: pd.DataFrame,
         macro_label: str = "H1",
         min_reward: Decimal | None = None,
+        max_reward: Decimal | None = None,
     ) -> Decimal | None:
         setup_label = "9m" if self._setup_tf == "9min" else self._setup_tf
         candidates = [(frame9, self._setup_tf)]
@@ -2276,12 +2335,18 @@ class SMCAutoEngine:
                 target for target in valid
                 if abs(target - entry) >= min_reward
             ]
+            if max_reward is not None:
+                qualifying_in_range = [
+                    t for t in qualifying
+                    if abs(t - entry) <= max_reward
+                ]
+                if qualifying_in_range:
+                    return min(qualifying_in_range, key=lambda value: abs(value - entry))
             if qualifying:
                 return min(qualifying, key=lambda value: abs(value - entry))
         return fallback
 
-    @staticmethod
-    def _liquidity_zones(frame: pd.DataFrame, side: Bias, timeframe: str) -> list[Zone]:
+    def _liquidity_zones(self, frame: pd.DataFrame, side: Bias, timeframe: str) -> list[Zone]:
         kind = "high" if side == "buy" else "low"
         target_bias = "sell" if side == "buy" else "buy"
         return [
@@ -2293,7 +2358,7 @@ class SMCAutoEngine:
                 timeframe=timeframe,
                 label=f"{timeframe} {kind} liquidity",
             )
-            for swing in confirmed_swings(frame)
+            for swing in confirmed_swings(frame, left=self._swing_left, right=self._swing_left)
             if swing.kind == kind
         ]
 
@@ -2318,7 +2383,7 @@ class SMCAutoEngine:
         current_atr = float(atr(frame3, period=14).iloc[-1])
         if pd.isna(current_atr) or current_atr <= 0:
             raise ValueError(f"{self._trigger_tf} ATR(14) is unavailable.")
-        buffer = Decimal(str(current_atr)) * Decimal("0.8")
+        buffer = Decimal(str(current_atr)) * Decimal(str(self._buffer_atr_mult))
         return zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
 
     def _ensure_baseline(self, reference_msc: int) -> None:
@@ -2426,6 +2491,8 @@ class SMCAutoEngine:
                 macro_tf=self._macro_tf,
                 displacement_mult=self._displacement_mult,
                 bypass_daily_loss=self._bypass_daily_loss,
+                buffer_atr_mult=self._buffer_atr_mult,
+                swing_left=self._swing_left,
             ),
             symbol=self.symbol,
         )
@@ -2579,6 +2646,8 @@ class SMCAutoManager:
         macro_tf: str,
         preset: str | None = None,
         displacement_mult: float | None = None,
+        buffer_atr_mult: float | None = None,
+        swing_left: int | None = None,
         symbol: str | None = None,
     ) -> Any:
         sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
@@ -2589,12 +2658,24 @@ class SMCAutoManager:
             macro_tf=macro_tf,
             preset=preset,
             displacement_mult=displacement_mult,
+            buffer_atr_mult=buffer_atr_mult,
+            swing_left=swing_left,
         ) if engine else None
 
     def set_displacement_mult(self, mult: float, symbol: str | None = None) -> Any:
         sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
         engine = self.get_engine(sym)
         return engine.set_displacement_mult(mult) if engine else None
+
+    def set_buffer_atr_mult(self, mult: float, symbol: str | None = None) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.set_buffer_atr_mult(mult) if engine else None
+
+    def set_swing_left(self, left: int, symbol: str | None = None) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.set_swing_left(left) if engine else None
 
     def set_timeframe_preset(self, preset: str, symbol: str | None = None) -> Any:
         sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")

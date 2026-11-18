@@ -669,6 +669,8 @@ class PaperStoreTests(unittest.TestCase):
             setup_tf="3min",
             macro_tf="9min",
             displacement_mult=0.4,
+            buffer_atr_mult=0.65,
+            swing_left=3,
         )
         xau_state = paper_store.PaperAutoState(
             enabled=True,
@@ -679,6 +681,8 @@ class PaperStoreTests(unittest.TestCase):
             setup_tf="9min",
             macro_tf="45min",
             displacement_mult=0.8,
+            buffer_atr_mult=1.2,
+            swing_left=4,
         )
         self.store.save_auto_state(btc_state, symbol="BTCUSDc")
         self.store.save_auto_state(xau_state, symbol="XAUUSDc")
@@ -690,11 +694,15 @@ class PaperStoreTests(unittest.TestCase):
         self.assertEqual(saved_btc.setup_tf, "3min")
         self.assertEqual(saved_btc.macro_tf, "9min")
         self.assertEqual(saved_btc.displacement_mult, 0.4)
+        self.assertEqual(saved_btc.buffer_atr_mult, 0.65)
+        self.assertEqual(saved_btc.swing_left, 3)
 
         self.assertEqual(saved_xau.trigger_tf, "3min")
         self.assertEqual(saved_xau.setup_tf, "9min")
         self.assertEqual(saved_xau.macro_tf, "45min")
         self.assertEqual(saved_xau.displacement_mult, 0.8)
+        self.assertEqual(saved_xau.buffer_atr_mult, 1.2)
+        self.assertEqual(saved_xau.swing_left, 4)
 
 
 if __name__ == "__main__":

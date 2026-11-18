@@ -63,8 +63,13 @@ def confirmed_swings(
     return swings
 
 
-def determine_structure_bias(frame: pd.DataFrame) -> Bias | None:
-    swings = confirmed_swings(frame)
+def determine_structure_bias(
+    frame: pd.DataFrame,
+    left: int = 2,
+    right: int | None = None,
+) -> Bias | None:
+    r = left if right is None else right
+    swings = confirmed_swings(frame, left=left, right=r)
     highs = [swing for swing in swings if swing.kind == "high"]
     lows = [swing for swing in swings if swing.kind == "low"]
     if len(highs) < 2 or len(lows) < 2:
@@ -81,14 +86,14 @@ def determine_structure_bias(frame: pd.DataFrame) -> Bias | None:
     return None
 
 
-def determine_h4_bias(frame: pd.DataFrame) -> Bias | None:
+def determine_h4_bias(frame: pd.DataFrame, **kwargs) -> Bias | None:
     """Keep the H4 API while sharing the confirmed-structure bias rule."""
-    return determine_structure_bias(frame)
+    return determine_structure_bias(frame, **kwargs)
 
 
-def determine_h1_bias(frame: pd.DataFrame) -> Bias | None:
+def determine_h1_bias(frame: pd.DataFrame, **kwargs) -> Bias | None:
     """Determine structure bias from H1 frame."""
-    return determine_structure_bias(frame)
+    return determine_structure_bias(frame, **kwargs)
 
 
 def find_fvgs(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
@@ -114,16 +119,22 @@ def find_fvgs(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
     return zones
 
 
-def find_order_blocks(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
+def find_order_blocks(
+    frame: pd.DataFrame,
+    side: Bias,
+    left: int = 2,
+    right: int | None = None,
+) -> list[SMCZone]:
     break_kind: SwingKind = "high" if side == "buy" else "low"
     zones: list[SMCZone] = []
     processed_swings: set[int] = set()
+    r = left if right is None else right
 
     for break_index in range(len(frame)):
         close = float(frame.iloc[break_index]["close"])
         swings = [
             swing
-            for swing in confirmed_swings(frame.iloc[: break_index + 1])
+            for swing in confirmed_swings(frame.iloc[: break_index + 1], left=left, right=r)
             if swing.kind == break_kind and swing.index < break_index
         ]
         if not swings:

@@ -840,3 +840,25 @@ RuntimeError: boom
 2026-11-18 22:48:02,891 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
 2026-11-18 23:40:55,088 [INFO] app.notifier: Đã gửi thông báo Telegram thành công.
 2026-11-18 23:49:47,452 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:49:57,190 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:50:55,074 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:51:09,081 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:51:47,700 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:52:07,505 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:55:36,173 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:55:40,812 [INFO] app.main: Lifespan nhận tín hiệu dừng (reload/shutdown).
+2026-11-18 23:55:44,065 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:56:03,471 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:56:11,805 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:56:42,612 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:57:00,679 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:57:07,056 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:57:10,220 [INFO] app.main: Lifespan nhận tín hiệu dừng (reload/shutdown).
+2026-11-18 23:57:12,647 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:57:20,223 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:57:45,587 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:57:58,667 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:58:12,098 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:58:22,247 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-18 23:58:33,008 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-19 00:00:56,393 [INFO] app.ingestion: Kết nối MT5 thành công.
