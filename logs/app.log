@@ -862,3 +862,16 @@ RuntimeError: boom
 2026-11-18 23:58:22,247 [INFO] app.ingestion: Kết nối MT5 thành công.
 2026-11-18 23:58:33,008 [INFO] app.ingestion: Kết nối MT5 thành công.
 2026-11-19 00:00:56,393 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-19 00:03:34,080 [INFO] app.ingestion: Kết nối MT5 thành công.
+2026-11-19 00:04:08,501 [INFO] app.paper_api: API /auto/timeframes: symbol=BTCUSDc, trigger=3min, setup=15min, macro=4h, preset=None, disp=0.5, buffer_atr_mult=0.8, swing_left=3
+2026-11-19 00:04:16,570 [INFO] app.paper_api: API /auto/timeframes: symbol=XAUUSDc, trigger=2min, setup=6min, macro=2h, preset=None, disp=0.6, buffer_atr_mult=0.8, swing_left=2
+2026-11-19 00:04:26,777 [INFO] app.paper_api: API /auto/timeframes: symbol=XAUUSDc, trigger=2min, setup=6min, macro=2h, preset=None, disp=0.6, buffer_atr_mult=0.8, swing_left=3
+2026-11-19 00:05:55,284 [INFO] app.analyzer: load_ticks_window done | symbol=XAUUSDC rows=610139 elapsed=0.650s
+2026-11-19 00:06:01,238 [INFO] app.analyzer: snapshot_from_store done | symbol=XAUUSDC ticks=610139 elapsed=6.846s
+2026-11-19 00:06:01,598 [INFO] app.main: api_snapshot success | elapsed=7.206s
+2026-11-19 00:06:02,891 [INFO] app.analyzer: load_ticks_window done | symbol=XAUUSDC rows=610139 elapsed=0.760s
+2026-11-19 00:06:08,607 [INFO] app.analyzer: snapshot_from_store done | symbol=XAUUSDC ticks=610139 elapsed=6.814s
+2026-11-19 00:06:09,478 [INFO] app.main: api_snapshot success | elapsed=7.686s
+2026-11-19 00:06:10,873 [INFO] app.analyzer: load_ticks_window done | symbol=XAUUSDC rows=610148 elapsed=0.660s
+2026-11-19 00:06:16,255 [INFO] app.analyzer: snapshot_from_store done | symbol=XAUUSDC ticks=610148 elapsed=6.610s
+2026-11-19 00:06:16,970 [INFO] app.main: api_snapshot success | elapsed=7.326s
