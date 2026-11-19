@@ -31,7 +31,7 @@ from .models import (
     StrongLevel,
     Zone,
 )
-from .weekly_plan import compute_plan_alerts, compute_plan_alerts_all, get_plan_keys
+from .daily_plan import compute_plan_alerts, compute_plan_alerts_all, get_plan_keys
 
 logger = logging.getLogger(__name__)
 

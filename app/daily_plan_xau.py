@@ -4,157 +4,124 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Tuple, Optional, Dict
 
 # ===========================================================================
-# WEEKLY PLAN BTCUSD (SMC) - BẢN CẬP NHẬT: 16/11/2026 - 20/11/2026
-# Cập nhật sau phiên ngày 17/11/2026. File này dành riêng cho BTCUSDc / Bitcoin.
-# Rà soát & chỉnh sửa ngày 18/11/2026 (xem GHI CHÚ RÀ SOÁT bên dưới).
-#
-# BỐI CẢNH THỊ TRƯỜNG & TIN TỨC VĨ MÔ (MACRO & NEWS):
-# - Xu hướng HTF: D1/H4 BEARISH / CONSOLIDATION Ở ĐÁY.
-#   + Bitcoin đã có 6 tuần giảm liên tiếp (-13% đến -14% trong tuần trước),
-#     bị bán tháo từ vùng đỉnh >$80,000 hồi đầu tháng 10 xuống mức thấp nhất
-#     vào cuối tuần (15-16/11) quanh $62,000.
-#   + Giá hiện đang tích lũy giằng co hẹp trong biên độ $64,000 - $65,000,
-#     gặp cản cứng tại mốc kháng cự tâm lý và Fib 78.6% hồi phục ($65,100).
-#   + Vốn hóa toàn thị trường crypto co hẹp về ~$1.3 nghìn tỷ.
-# - Dòng tiền & Tổ chức (Institutional Flows):
-#   + Quỹ US Spot Bitcoin ETF ghi nhận chuỗi rút ròng liên tiếp 7 phiên,
-#     tuần qua rút ròng kỷ lục ~$1.07 tỷ; tổng rút ròng trong tháng vượt $1.9 tỷ.
-#   + Đợt sập cuối tuần kích hoạt thanh lý đòn bẩy phái sinh (liquidations)
-#     hơn $2 tỷ, quét sạch phần lớn vị thế Long đòn bẩy cao.
-# - Áp lực Vĩ mô (Macro Pressure):
-#   + Lạm phát sản xuất Mỹ (PPI) nóng ở mức 6.5% YoY, dập tắt kỳ vọng nới lỏng
-#     tiền tệ của Fed.
-#   + Lợi suất trái phiếu kho bạc Mỹ 10Y vượt 5.15%, chỉ số DXY neo ở đỉnh cao.
-#   + Làn sóng bán tháo từ cổ phiếu công nghệ AI (Nvidia sụt giảm) lan sang crypto
-#     buộc các tổ chức phải bán thanh lý tài sản để bổ sung ký quỹ (cash call).
-# - LỊCH TIN ẢNH HƯỞNG (giờ VN, xác nhận lại trước phiên): BIÊN BẢN FOMC ~02:00 T5 19/11;
-#   Philly Fed ~20:30 T5 19/11; UMich ~22:00 T6 20/11. Quanh các mốc này né mở lệnh mới / giảm size
-#   (xem EVENT_RISK_WINDOWS).
-# - Kịch bản cơ sở tuần (Consensus):
-#   + Thị trường vận động chủ đạo trong biên độ $60,000 - $68,000.
-#   + Thiếu vắng dòng tiền lớn mua đuổi, ưu tiên canh bán hồi ở vùng OTE Premium
-#     và chỉ mua lướt ngắn (Scalp Buy) khi có tín hiệu quét thanh khoản đáy (SSL).
-#
-# KHUNG SMC (HTF DEALING RANGE 68,000 -> 62,000):
-# - Dealing range tuần: 68,000 (BSL cựu 200-week MA) -> 62,000 (SSL đáy tuần).
-#   Equilibrium (EQ) ~65,000; Premium > 65,300; Discount < 64,700.
-#   OTE Sell (62-79% Premium): ~65,720 - 66,740.
-#   OTE Buy (21-38% từ đáy): ~63,260 - 64,280; vùng đáy sâu hơn (61.8k-62.5k) xử lý riêng bằng SSL 62k.
-#   LƯU Ý NEO RANGE: 68,000 là vùng hợp lưu 200W MA (indicator), KHÔNG phải swing high cấu trúc;
-#   swing H4 gần nhất nằm cao hơn (BSL 72,500). Premium/Discount/OTE tính theo range thực dụng 62k-68k;
-#   nếu neo vào 72.5k thì EQ ~67,250 và toàn bộ vùng sell phải dịch lên -> cần xác nhận lại neo.
-# - CHoCH/BOS (để đổi bias):
-#     + Nội bộ (M15/H1): đóng nến trên 65,300 rồi 66,500 để mở nhịp hồi lên 68k.
-#     + Bear BOS: đóng nến H4/D1 dưới 62,000 -> mở rộng đà bán tháo về 60,000 / 58,500.
-#     + Đảo cấu trúc HTF: đóng nến D1 trên 68,000 mới thoát khỏi xu hướng giảm dài hạn.
-# GHI CHÚ RÀ SOÁT 18/11/2026 (so với bản 17/11):
-# - Key "target" (mục tiêu TP / mở rộng) tách khỏi "buy": không còn phát alert "ưu tiên mua" ở mốc target.
-# - Alert SMC có hướng: dùng flag choch_bull / choch_bear. CHoCH không rõ hướng chỉ cảnh báo, không gợi ý lệnh.
-# - Thêm EVENT_RISK_WINDOWS + get_active_event_risk(now); compute_plan_alerts nhận thêm tham số now=.
-# - Plan key nằm trong base zone vẫn có mặt ở get_plan_keys()/compute_plan_alerts_all() (không mất note).
-# - Hết alert trùng (key vừa là zone vừa là key_hit); mức giá giữ số thập phân (3975.65 không còn thành 3976).
+# DAILY PLAN XAUUSDc (SMC) - KẾ HOẠCH GIAO DỊCH HÀNG NGÀY
+# File này dành riêng cho cấu hình kế hoạch SMC của XAUUSDc (Vàng).
+# Cập nhật & rà soát tự động cho hệ thống RadarTrading.
 # ===========================================================================
 
 # ---- Dealing range (SMC) ----
-SMC_RANGE_HIGH = 68000.0  # Hợp lưu cựu 200W MA (indicator, không phải swing structure - xem LƯU Ý NEO RANGE)
-SMC_RANGE_LOW = 62000.0   # SSL đáy tuần (15-16/11)
+SMC_RANGE_HIGH = 4149.0   # BSL cụm 4147/4149 (5/11, 9/11, 10/11)
+SMC_RANGE_LOW = 3832.0    # Đáy 13 tháng lập ngày 16/11
 SMC_HTF_BIAS = "bearish"  # D1/H4
 
 _RANGE = SMC_RANGE_HIGH - SMC_RANGE_LOW
-SMC_EQUILIBRIUM = SMC_RANGE_LOW + 0.5 * _RANGE            # ~65000
-SMC_EQ_BAND = 0.05 * _RANGE                               # ~±300
-SMC_OTE_SELL = (SMC_RANGE_LOW + 0.62 * _RANGE, SMC_RANGE_LOW + 0.79 * _RANGE)  # ~65720 - 66740
-SMC_OTE_BUY = (SMC_RANGE_LOW + 0.21 * _RANGE, SMC_RANGE_LOW + 0.38 * _RANGE)   # ~63260 - 64280
+SMC_EQUILIBRIUM = SMC_RANGE_LOW + 0.5 * _RANGE            # ~3990
+SMC_EQ_BAND = 0.05 * _RANGE                               # ~±16
+SMC_OTE_SELL = (SMC_RANGE_LOW + 0.62 * _RANGE, SMC_RANGE_LOW + 0.79 * _RANGE)  # ~4029-4082
+SMC_OTE_BUY = (SMC_RANGE_LOW + 0.21 * _RANGE, SMC_RANGE_LOW + 0.38 * _RANGE)   # ~3899-3952
 
 # Vùng gốc đọc từ key map (trên xuống)
 BASE_SELL_ZONES: List[Tuple[float, float, str]] = [
     (
-        67500, 68500,
-        "SUPPLY HTF / CỰU 200W MA 68k (67.5k-68.5k): Mốc hỗ trợ chu kỳ nhiều năm vừa bị thủng, "
-        "nay chuyển thành kháng cự cực mạnh; nếu giá hồi về đây từ chối là cơ hội bán theo trend lớn; "
-        "đóng nến D1 trên 68,000 = Bullish CHoCH HTF, ngừng mọi lệnh bán",
+        4140, 4150,
+        "SUPPLY LỚN / BSL 4150-4140: Cụm đỉnh swing 4147/4149 (5-10/11, không phải ATH) - ứng viên Bearish OB D1/H4; "
+        "đóng nến D1 trên 4149 = phá đỉnh swing (Bullish CHoCH D1), hủy các vị thế bán theo nhịp giảm hiện tại",
     ),
     (
         round(SMC_OTE_SELL[0]), round(SMC_OTE_SELL[1]),
-        f"PREMIUM OTE 62-79% ({SMC_OTE_SELL[0]:.0f}-{SMC_OTE_SELL[1]:.0f}): Vùng bán hồi đẹp nhất tuần; "
-        "chứa khối Bearish OB và FVG khung H4 tạo ra sau cú sập cuối tuần; "
-        "cần quét thanh khoản BSL đỉnh phụ + Bearish CHoCH M5-M15 để vào lệnh Short",
+        f"PREMIUM OTE 62-79% ({SMC_OTE_SELL[0]:.0f}-{SMC_OTE_SELL[1]:.0f}): Vùng bán hồi đẹp nhất trong dealing range; "
+        "chứa khối Bearish OB/FVG của nhịp giảm 10/11; cần quét BSL đỉnh 4067 + CHoCH LTF để vào lệnh",
     ),
     (
-        64800, 65300,
-        f"EQUILIBRIUM ~{SMC_EQUILIBRIUM:.0f} (64.8k-65.3k): Vùng tranh chấp cân bằng và mốc cản Fib 78.6% hồi phục; "
-        "nơi tập trung khối lượng giao dịch giằng co giữa phe Short chốt lời và phe bắt đáy; "
-        "quét đỉnh 65.2k rồi rút râu là dấu hiệu tiếp diễn giảm",
+        3985, 4020,
+        f"EQUILIBRIUM ~{SMC_EQUILIBRIUM:.0f} + BREAKER 4020-3985 (+BSL 4000.67 đỉnh 12/11, số tròn 4000): "
+        "hỗ trợ cũ bị phá thủng nay chuyển thành kháng cự; quét BSL 4000 rồi từ chối là bán theo trend",
+    ),
+    (
+        3903, 3930,
+        "SUPPLY LTF 3930-3903 (+BSL đỉnh 13/11 3923, mốc bear 3903): POI bán gần; "
+        "quét đỉnh 3923 rồi displacement xuống là tiếp diễn giảm; đóng H1/H4 trên 3930 = CHoCH tăng nội bộ",
+    ),
+    (
+        3868, 3890,
+        "SUPPLY FLIP 3890-3868 (vùng 3870 là kháng cự đầu tiên + đáy 3886 vừa thủng, SSL đổi vai trò): "
+        "giá hồi lên vùng này bị từ chối là dấu hiệu bán ép xuống lại đáy 3832; đóng H1/H4 trên 3890 mới tính nhịp hồi mạnh",
     ),
 ]
 
 BASE_BUY_ZONES: List[Tuple[float, float, str]] = [
     (
-        round(SMC_OTE_BUY[0]), round(SMC_OTE_BUY[1]),
-        f"DISCOUNT DEMAND ({SMC_OTE_BUY[0]:.0f}-{SMC_OTE_BUY[1]:.0f}): Vùng cầu hồi ngắn hạn trong dealing range; "
-        "chỉ canh lướt ngắn (Scalp Buy) khi có tín hiệu phân kỳ hoặc rút chân mạnh",
+        3830, 3855,
+        "SSL 3855-3830 (đáy 12/11 3852 và đáy 16/11 3832): Đã quét thanh khoản và xuất hiện nhịp rút chân; "
+        "chỉ canh Buy hồi ngắn khi có Bullish CHoCH M5-M15 (đóng H1 trên 3870 rồi 3903) và giữ trên 3855; "
+        "đóng nến H4/D1 dưới 3830 = Bear BOS, hủy bỏ kịch bản Buy",
     ),
     (
-        61800, 62500,
-        "SSL ĐÁY TUẦN 62k (61.8k-62.5k): Vùng đáy thấp nhất tuần đã lập ngày 15-16/11; "
-        "nếu giá quay lại quét thanh khoản dưới 62k rồi bật tăng đóng cửa lại phía trên (reclaim) "
-        "kèm Bullish CHoCH M5/M15 -> Vào lệnh Buy hồi, TP về EQ 65k; SL ngoài râu quét; đóng H4 dưới 62k = Bear BOS, hủy kịch bản Buy",
+        3800, 3826,
+        "SSL KẾ TIẾP 3826-3800 (mốc 3823 theo kịch bản mở rộng + số tròn tâm lý 3800): "
+        "vùng đón thanh khoản nếu đáy 3832 bị phá vỡ; cần quét sâu rồi reclaim mới vào lệnh",
     ),
     (
-        59500, 60500,
-        "DISCOUNT SÂU / SỐ TRÒN TÂM LÝ 60k (59.5k-60.5k): Hỗ trợ cứng của chu kỳ; "
-        "vùng phòng thủ lớn của các tổ chức và mỏ đào (miners); "
-        "chỉ canh quét thanh khoản rồi reclaim, tuyệt đối không bắt dao rơi khi đang rơi tự do",
+        3704, 3730,
+        "DISCOUNT SÂU 3730-3704: Fib 61.8% chu kỳ dài hạn ~3708 + đáy biên độ tuần ước tính; "
+        "chỉ canh swing buy khi xuất hiện tín hiệu phân kỳ dương và rút râu mạnh",
     ),
 ]
 
 BASE_AVOID_ZONES: List[Tuple[float, float, str]] = [
     (
-        64300, 64700,
-        "VÙNG CHOPPY / NHIỄU GIỮA RANGE (64.3k-64.7k): Vùng không có lợi thế R:R; dễ bị quét 2 đầu",
-    )
+        3856, 3867,
+        "VÙNG NHIỄU GIỮA SSL 3855 VÀ SUPPLY FLIP 3868: Khoảng trống giữa hai POI, không có lợi thế R:R; "
+        "chờ giá chạm một trong hai POI rồi mới xét lệnh",
+    ),
 ]
 
-# Key levels plan tuần BTC, chia theo nhóm: buy/sell/avoid (vùng) và target (mục tiêu TP, không phải vùng vào lệnh)
+# Key levels plan tuần Vàng, chia theo nhóm: buy/sell/avoid (vùng) và target (mục tiêu TP, không phải vùng vào lệnh)
 PLAN_KEYS: Dict[str, List[Tuple[float, str]]] = {
     "sell": [
-        (68000, "BSL mốc 200W MA 68k: Kháng cự kỹ thuật lớn nhất; đóng D1 trên mới xác nhận đảo chiều"),
-        (66500, "BSL swing high 66.5k: Đỉnh FVG H4; quét râu rồi displacement xuống là cơ hội bán"),
-        (65200, "Kháng cự ngắn hạn 65.2k: Đỉnh hồi phục phiên Á; mốc kích hoạt bán tiếp diễn"),
+        (3975.65, "BSL swing 3975.65 + 3969 (test 12/11): Hồi quét đây rồi từ chối là bán theo bias giảm"),
+        (3942.1, "BSL swing 3942.10: Quét đỉnh phụ rồi displacement xuống dễ về 3890/3870"),
+        (3903, "Mốc Bear 3903: Ranh giới phe bán duy trì kiểm soát ngắn hạn"),
     ],
     "buy": [
-        (62000, "SSL đáy tuần 62k: Canh sweep + reclaim nến M15/H1 để mua hồi"),
-        (60000, "SSL mốc số tròn 60k: Chốt chặn tâm lý cực kỳ quan trọng của toàn thị trường"),
+        (3832, "SSL đáy tuần 3832: Mốc hỗ trợ kỹ thuật trọng yếu của tuần"),
     ],
-    "avoid": [
-        (64500, "Mốc giữa 64.5k: Biên độ hẹp, không vào lệnh mới"),
-    ],
+    "avoid": [],
     "target": [
-        (58500, "SSL mở rộng 58.5k: Mục tiêu TP nếu thủng 60k (Bear BOS); KHÔNG phải vùng mua"),
+        (3790, "SSL mốc 3790: Mục tiêu mở rộng của Bear BOS (thủng sâu có thể kích hoạt rơi tự do); TP cho lệnh sell, KHÔNG phải vùng mua"),
+        (3600, "SSL mục tiêu dài hạn 3600: Mốc TP/hỗ trợ lớn theo kịch bản vĩ mô; KHÔNG phải vùng mua"),
     ],
 }
 
 # Liquidity pools (SMC): (kind, level, note). BSL = buy-side (trên), SSL = sell-side (dưới)
 SMC_LIQUIDITY: List[Tuple[str, float, str]] = [
-    ("BSL", 72500, "Đỉnh swing H4 / Cản SuperTrend 72.5k"),
-    ("BSL", 68000, "Cựu 200-week MA 68k (đã thủng, đổi vai trò kháng cự mạnh)"),
-    ("BSL", 66500, "Đỉnh FVG H4 66.5k (vùng OTE Sell sâu)"),
-    ("BSL", 65200, "Đỉnh hồi phục ngắn hạn 65.2k"),
-    ("SSL", 64000, "Biên dưới vùng đi ngang 64k"),
-    ("SSL", 62000, "Đáy tuần 15-16/11 62k (thấp nhất nhiều tháng, tập trung nhiều Stop Loss)"),
-    ("SSL", 60000, "Số tròn tâm lý 60k (hỗ trợ cứng của chu kỳ 2026)"),
-    ("SSL", 58500, "Mốc Fib mở rộng 127.2% quanh 58.5k"),
+    ("BSL", 4149, "Cụm đỉnh swing 4147/4149 (5-10/11); đóng D1 trên = phá đỉnh swing, kết thúc nhịp giảm hiện tại"),
+    ("BSL", 4067.14, "Đỉnh 11/11 4067.14 (LH nội bộ sau dữ liệu PPI)"),
+    ("BSL", 4020, "Biên trên Equilibrium / Breaker block 4020"),
+    ("BSL", 4000.67, "Đỉnh 12/11 4000.67 + số tròn tâm lý 4000: đóng D1 trên = CHoCH trung hạn"),
+    ("BSL", 3975.65, "Swing high 3975.65"),
+    ("BSL", 3942.1, "Swing high 3942.10"),
+    ("BSL", 3923.35, "Đỉnh 13/11 3923.35 (LH gần nhất khung H1/H4)"),
+    ("BSL", 3903, "Mốc bear 3903 (bias giảm còn nguyên khi giá nằm dưới)"),
+    ("BSL", 3886, "Đáy cũ 3886 vừa thủng, chuyển thành kháng cự"),
+    ("BSL", 3870, "Kháng cự đầu tiên 3870"),
+    ("SSL", 3852.47, "Đáy 12/11 3852.47 (đã quét sáng 16/11)"),
+    ("SSL", 3832, "Đáy 13 tháng 16/11 ~3832 (thấp nhất hiện tại)"),
+    ("SSL", 3823, "Mục tiêu thanh khoản nếu nến đóng dưới 3832"),
+    ("SSL", 3800, "Số tròn tâm lý 3800"),
+    ("SSL", 3790, "Mốc kích hoạt rơi tự do 3790"),
+    ("SSL", 3708, "Fib thoái lui 61.8% ~3708"),
 ]
 
-# Kịch bản SMC cho BTC (Tuần 16/11 - 20/11)
+# Kịch bản SMC cho Vàng (Tuần 16/11 - 20/11)
 SMC_SCENARIOS: List[str] = [
-    "A) TIẾP DIỄN GIẢM THEO BIAS HTF: Giá hồi lên vùng Supply OTE (65.7k - 66.8k) hoặc quét BSL 65.2k rồi xuất hiện nến Displacement giảm mạnh để lại FVG + Bearish CHoCH M5-M15 -> Vào lệnh Short, mục tiêu TP tại SSL 64000 -> 62000 -> 60000.",
-    "B) BUY HỒI TỪ DISCOUNT / SWEEP SSL ĐÁY: Giá kiểm tra lại hoặc quét thủng đáy 62000 lấy thanh khoản SSL rồi rút chân nhanh chóng (reclaim) kèm Bullish CHoCH M5/M15 -> Vào lệnh Scalp Buy hồi ngắn hạn về vùng EQ 65000 -> 66500 (chốt lời sớm, không gồng ngược bias HTF); nếu H4 đóng dưới 62000 -> hủy kịch bản này, chuyển sang C.",
-    "C) THỦNG ĐÁY MỞ RỘNG (BEAR BOS SÂU): Đóng nến H4/D1 dứt khoát dưới 62000 và retest vùng breaker 62000-62500 thất bại -> Bán tiếp diễn theo cấu trúc giảm mới, hướng về vùng hỗ trợ số tròn 60000 và 58500.",
-    "QUY TRÌNH GIAO DỊCH: Chờ giá tiếp cận POI Premium/Discount -> Xác nhận Liquidity Sweep (quét râu) -> Chờ nến Displacement (≥ 0.5x ATR) kèm CHoCH -> Vào lệnh tại OB/FVG hồi quy -> SL ngoài râu quét -> TP theo các mốc pool đối diện.",
+    "A) TIẾP DIỄN GIẢM THEO BIAS HTF: Giá hồi phục vào các vùng Supply (3868-3890 -> 3903-3930 -> EQ 3985-4020), quét BSL (3870/3923/4000) rồi xuất hiện nến Displacement giảm mạnh + Bearish CHoCH M5-M15 -> Vào lệnh Short, mục tiêu TP tại SSL 3852/3832 -> 3823 -> 3800 -> 3790. LƯU Ý P/D: supply 3868-3890 và 3903-3930 nằm ở nửa discount của range nên đây là bán tiếp diễn; chỉ vào khi có sweep BSL + Bearish CHoCH rõ, giảm size, TP1 ngắn (3852/3832); cẩn trọng relief rally / short-squeeze quanh biên bản FOMC.",
+    "B) BUY HỒI NGẮN TỪ DISCOUNT / SWEEP SSL: Đã có nhịp quét đáy 3852 xuống 3832 và rút chân. Điểm vào chỉ hợp lệ khi giá quay lại vùng 3832-3860 và có Bullish CHoCH M5-M15 (giữ trên 3855) -> Scalp Buy, SL dưới râu quét (<3830), TP1 3870, TP2 3903 (dời SL về hòa vốn); TP3 3923 -> 3942 -> 3975 chỉ khi H1 đóng trên 3870 rồi 3903. KHÔNG dùng việc H1 đóng trên 3903 làm điểm vào: entry ~3903 với TP1 3923 (~20 điểm) so với SL ~50 điểm cho R:R < 0.5. Không bắt dao rơi khi chưa có xác nhận; nếu giá đang ở SUPPLY FLIP 3868-3890 thì chưa có entry buy hợp lệ.",
+    "C) THỦNG ĐÁY MỞ RỘNG (BEAR BOS SÂU): Đóng nến H4/D1 dưới 3832 và retest Breaker 3832-3855 thất bại -> Bán theo quán tính giảm, mục tiêu hướng tới 3823 -> 3800 -> 3790 -> 3708.",
+    "QUY TRÌNH GIAO DỊCH: Bám sát bias HTF Bearish -> Chờ giá test POI Supply/Demand -> Quét thanh khoản (BSL/SSL) -> Nến Displacement kèm CHoCH M5-M15 -> Vào lệnh ở OB/FVG -> SL ngoài đỉnh/đáy quét -> TP tại các pool thanh khoản đối diện.",
 ]
 
-PLAN_KEY_BUFFER = 20.0
+PLAN_KEY_BUFFER = 1.0
 
 # Loại key trong PLAN_KEYS:
 #   buy / sell / avoid = vùng vào lệnh hoặc vùng tránh (được sinh thành zone nếu chưa nằm trong base zone)
@@ -323,7 +290,7 @@ def compute_smc_alerts(
     flags = reaction_flags or {}
     if not any(flags.values()):
         return []
-    tol = max(price * 0.001, 15.0)
+    tol = max(price * 0.001, 0.5)
     swept = bool(flags.get("sweep_reject") or flags.get("liquidity_sweep"))
     choch_bull = bool(flags.get("choch_bull"))
     choch_bear = bool(flags.get("choch_bear"))
@@ -357,7 +324,7 @@ def compute_smc_alerts(
         return []
     ctx = get_smc_context(price)
     head = (
-        f"[SMC BTC] Giá {price:.2f} đang ở vùng {str(ctx['price_zone']).upper()} "
+        f"[SMC XAU] Giá {price:.2f} đang ở vùng {str(ctx['price_zone']).upper()} "
         f"(EQ ~{ctx['equilibrium']}), bias HTF {SMC_HTF_BIAS}."
     )
     return [head] + pool_alerts
@@ -378,7 +345,7 @@ def compute_plan_alerts(
 
     if price is None:
         return alerts
-    tol = max(price * 0.001, 15.0)
+    tol = max(price * 0.001, 0.5)
     sig_txt = _signal_text(reaction_flags or {})
 
     def _check(zones: List[Tuple[float, float, str]], kind: str, bias: str) -> None:

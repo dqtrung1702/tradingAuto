@@ -15,8 +15,8 @@ Sau khi chỉnh sửa hoặc sửa lỗi ở module nào, AI **chỉ được ph
 
 | File / Module vừa chỉnh sửa | File Unit Test DUY NHẤT được phép chạy |
 | :--- | :--- |
-| `app/notifier.py` (hoặc weekly plan notify) | `.venv\Scripts\python.exe -m unittest tests/test_notifier.py` |
-| `app/weekly_plan_btc.py`, `app/weekly_plan_xau.py` | `.venv\Scripts\python.exe -m unittest tests/test_notifier.py` |
+| `app/notifier.py` (hoặc daily plan notify) | `.venv\Scripts\python.exe -m unittest tests/test_notifier.py` |
+| `app/daily_plan_btc.py`, `app/daily_plan_xau.py`, `app/daily_plan.py` | `.venv\Scripts\python.exe -m unittest tests/test_notifier.py` |
 | `app/smc_strategy.py` | `.venv\Scripts\python.exe -m unittest tests/test_smc_strategy.py` |
 | `app/smc_risk.py` | `.venv\Scripts\python.exe -m unittest tests/test_smc_risk.py` |
 | `app/indicators.py` | `.venv\Scripts\python.exe -m unittest tests/test_indicators.py` |

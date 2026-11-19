@@ -98,7 +98,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.paper_service = paper_service
 
     runtime_task: asyncio.Task[None] | None = None
-    notifier_task: asyncio.Task[None] | None = None
     try:
         await market_data.start()
         await paper_service.recover()
@@ -142,7 +141,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         logger.exception("FastAPI startup or runtime failed.")
         raise
     finally:
-        tasks = [task for task in (runtime_task, notifier_task) if task is not None]
+        tasks = [task for task in (runtime_task,) if task is not None]
         auto_engine = getattr(application.state, "smc_auto_engine", None)
         if auto_engine is not None:
             tasks.extend(auto_engine._history_tasks.values())

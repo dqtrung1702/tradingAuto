@@ -86,7 +86,7 @@ def _find_matching_plan_items(
     if price is None and not setup_zone:
         return []
 
-    from .weekly_plan import get_plan_zones, get_plan_keys_dict, get_plan_module, PLAN_KEY_BUFFER
+    from .daily_plan import get_plan_zones, get_plan_keys_dict, get_plan_module, PLAN_KEY_BUFFER
 
     mod = get_plan_module(symbol)
     plan_buffer = getattr(mod, "PLAN_KEY_BUFFER", PLAN_KEY_BUFFER)
@@ -207,7 +207,7 @@ def format_smc_plan_alert_message(
         f"• <b>Thời điểm Retest:</b> {time_str}",
         f"• <b>Khung giao dịch:</b> Trigger {trigger_tf} | Setup {setup_tf} | Macro {macro_tf}",
         "",
-        "📌 <b>Khớp Kế Hoạch Tuần (Weekly Plan):</b>",
+        "📌 <b>Khớp Kế Hoạch Ngày (Daily Plan):</b>",
     ]
 
     for item in matched_plans[:4]:
@@ -324,7 +324,7 @@ def check_and_dispatch_l4_plan_alert(
     setup: Optional[dict[str, Any]] = None,
     last_price: Optional[float] = None,
 ) -> Optional[str]:
-    """Kiểm tra sự kiện L3 -> L4 (Retest) và gửi Telegram tức thời nếu khớp weekly plan."""
+    """Kiểm tra sự kiện L3 -> L4 (Retest) và gửi Telegram tức thời nếu khớp daily plan."""
     plan_msg = _check_and_format_smc_plan_alert(settings, setup=setup, last_price=last_price)
     if plan_msg:
         symbol = setup.get("symbol") if setup else None
@@ -613,7 +613,7 @@ async def periodic_notify(settings: Settings) -> None:
     """Vòng lặp gửi thông báo Telegram định kỳ:
 
     Chỉ gửi kế hoạch giá khi bộ lọc SMC Auto pass L3 (Retest) bắt đầu L4
-    và giá chạm mốc key hoặc nằm trong zone ở weekly plan của symbol tương ứng.
+    và giá chạm mốc key hoặc nằm trong zone ở daily plan của symbol tương ứng.
     """
     has_any_token = bool(
         getattr(settings, "telegram_bot_token", None)

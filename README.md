@@ -109,3 +109,43 @@ python -m unittest discover -v
 ## Yêu cầu môi trường
 - Python 3.10+
 - MetaTrader5 (chỉ khi cần ingest/backfill trực tiếp). Parquet được lưu tại `data/parquet_ticks/<SYMBOL>/YYYYMMDD.parquet`.
+
+## Báo cáo Tổng kết Giao dịch Cuối ngày & Phân tích AI (Antigravity Automation)
+
+Hệ thống kết hợp 2 quy trình làm việc tự động chuyên biệt giữa **Báo cáo Cuối ngày** và **Kế hoạch Đầu phiên**:
+
+### 1. Báo cáo Cuối ngày & Tinh chỉnh tham số (`prompts/daily_report_prompt.md`)
+- **Thời điểm chạy:** `22:00 (GMT+7)` mỗi ngày (thông qua Automation hoặc gọi trực tiếp trong chat).
+- **Quy trình:**
+  1. Trích xuất số liệu giao dịch trong ngày bằng `scripts/run_daily_report.py`.
+  2. Phân tích nguyên nhân các lệnh dính SL (lệch pha Macro, Displacement quá nhạy, SL Buffer quá mỏng...).
+  3. Lưu toàn bộ phân tích vào `reports/daily_report_<YYYY-MM-DD>.md` và `.txt` (không gửi Telegram).
+  4. **Tự động tinh chỉnh tham số trên app**: Chạy `scripts/update_smc_params.py` để cập nhật trực tiếp các thông số tối ưu (`Trigger TF`, `Setup TF`, `Macro TF`, `Displacement`, `SL Buffer`, `Swing Left`) vào SQLite DB và sync sang server live.
+
+### 2. Kế hoạch Giao dịch Đầu mỗi Phiên (`prompts/session_plan_prompt.md`)
+- **Thời điểm chạy:** Đầu các phiên giao dịch: **Phiên Á** (~06:00-07:00), **Phiên Âu** (~13:00-14:00), **Phiên Mỹ** (~19:00-20:00).
+- **Quy trình:**
+  1. Dùng `search_web` quét tin tức vĩ mô mới nhất: Fed, DXY, US10Y, dòng tiền Spot BTC ETF, thanh lý, đáo hạn quyền chọn, lịch kinh tế tác động cao trong phiên.
+  2. Xác định Dealing Range, Equilibrium, OTE Premium/Discount, BSL/SSL, FVG, Order Block.
+  3. **Điền trực tiếp kết quả vào code**: Cập nhật các vùng `BASE_SELL_ZONES`, `BASE_BUY_ZONES`, `PLAN_KEYS`, `SMC_LIQUIDITY`, `SMC_SCENARIOS` và `EVENT_RISK_WINDOWS` vào thẳng 2 file `app/daily_plan_xau.py` và `app/daily_plan_btc.py` để bot và cảnh báo Telegram áp dụng trong phiên.
+
+### 3. Lệnh CLI hỗ trợ
+```bash
+# Xuất số liệu giao dịch ngày hôm nay ra thư mục reports/
+.venv\Scripts\python.exe scripts/run_daily_report.py
+
+# Cập nhật nhanh tham số SMC cho BTCUSDc hoặc XAUUSDc
+.venv\Scripts\python.exe scripts/update_smc_params.py --symbol BTCUSDc --macro-tf 1h --displacement 0.65 --sl-buffer 0.85
+
+# Xem lại số liệu của một ngày cụ thể trong quá khứ
+.venv\Scripts\python.exe scripts/run_daily_report.py --date 2026-11-19
+```
+
+### 3. Khuyến nghị cấu hình tham số SMC tối ưu trên UI
+Dựa trên phân tích hành vi nến và cơ chế R:R mới (`1:1.3 - 1:2.0`):
+
+| Cặp giao dịch | Trigger TF | Setup TF | Macro TF | Displacement Mult | SL Buffer (ATR) | Swing Left |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **BTCUSDc** | `3min` | `15min` | **`1h`** | **`0.60`** | `0.80` | `2` |
+| **XAUUSDc** | `2min` | `6min` (hoặc `9min`) | **`1h`** | **`0.70`** | `0.80` | `3` |
+
