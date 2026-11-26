@@ -1,10 +1,18 @@
   <div class="screen-panel" id="screen-analysis" data-screen="analysis">
   <div class="grid">
     <div class="card chart" style="position:relative;">
-      <div class="toolbar">
-        <div style="font-weight:700; color: var(--muted);">Khung thời gian</div>
-        <div class="tf-switch" id="tfSwitch"></div>
+      <div class="toolbar" style="flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <div style="font-weight:700; color: var(--muted);">Khung thời gian</div>
+          <div class="tf-switch" id="tfSwitch"></div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="pill" id="analysisRegimeBadge" style="font-weight:600; padding:4px 10px; border-radius:6px; background:rgba(77,163,255,0.15); border:1px solid rgba(77,163,255,0.3); color:#4da3ff;">Trạng thái: -</span>
+          <span class="pill" id="analysisRsiBadge" style="font-weight:600; padding:4px 10px; border-radius:6px; background:rgba(255,209,102,0.15); border:1px solid rgba(255,209,102,0.3); color:#ffd166;">RSI(14): -</span>
+          <span class="pill" id="analysisDivBadge" style="display:none; font-weight:600; padding:4px 10px; border-radius:6px;"></span>
+        </div>
         <div style="display:flex; align-items:center; gap:6px; margin-left:auto; flex-wrap:wrap;">
+          <button id="toggleFibBtn" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid rgba(77,163,255,0.4); background:rgba(77,163,255,0.18); color:#4da3ff; font-weight:600; cursor:pointer;" title="Bật/Tắt hiển thị các đường Fibonacci trên biểu đồ">📐 Ẩn đường Fib</button>
           <label for="candleLimit" style="color: var(--muted); font-size:12px;">Số nến hiển thị:</label>
           <input id="candleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:90px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
           <button id="applyLimit" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid var(--border); background:rgba(124,231,172,0.18); color:var(--text); font-weight:600; cursor:pointer;">Áp dụng</button>

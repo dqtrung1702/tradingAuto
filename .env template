@@ -1,4 +1,9 @@
-DATA_PROVIDER=mt5
+DATA_PROVIDER=binance
+
+# Chế độ giao dịch: "paper" (Mô phỏng an toàn) hoặc "live" (Giao dịch tiền thật trên MT5 Exness)
+TRADING_MODE=paper
+# Magic Number nhận diện lệnh Live của bot trên MT5 (mặc định: 888999)
+LIVE_MAGIC_NUMBER=888999
 
 # Bot 1: Dành riêng cho BTCUSDc
 TELEGRAM_BOT_TOKEN_BTC=xxxxxxxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy

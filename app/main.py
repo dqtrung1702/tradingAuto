@@ -23,11 +23,14 @@ logger = logging.getLogger(__name__)
 
 
 def _process_market_tick(
-    paper_service: PaperTradingService,
+    trading_service: Any,
     auto_engine: SMCAutoEngine,
     quote: Any,
 ) -> None:
-    paper_service.process_tick(quote)
+    try:
+        trading_service.process_tick(quote)
+    except Exception as exc:
+        logger.exception("Trading service process_tick failed: %s", exc)
     try:
         auto_engine.process_tick(quote)
     except Exception as exc:
@@ -92,31 +95,69 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     store = PaperStore(Path(settings.paper_db_path))
     store.initialize()
     market_data = MT5MarketDataService(settings)
-    paper_service = PaperTradingService(store, market_data)
     application.state.paper_store = store
     application.state.market_data = market_data
-    application.state.paper_service = paper_service
 
     runtime_task: asyncio.Task[None] | None = None
-    notifier_task: asyncio.Task[None] | None = None
     try:
         await market_data.start()
-        await paper_service.recover()
-        if hasattr(paper_service, "selected_symbol") and paper_service.selected_symbol:
-            settings.symbol = paper_service.selected_symbol
+
+        trading_mode = getattr(settings, "trading_mode", "paper").strip().lower()
+        if trading_mode == "live":
+            from .live_trading import LiveMT5TradingService
+            live_service = LiveMT5TradingService(market_data, settings, store)
+            try:
+                live_service.initialize()
+                await live_service.recover()
+                trading_service = live_service
+                logger.warning("🚨 [TRADING MODE] CHẾ ĐỘ GIAO DỊCH THẬT (LIVE TRADING) ĐANG BẬT! Lệnh sẽ được gửi trực tiếp lên MT5 Exness!")
+            except Exception as live_err:
+                logger.error("Không thể khởi tạo Live Trading (%s) -> Chuyển về chế độ Paper Trading an toàn.", live_err)
+                paper_service = PaperTradingService(store, market_data)
+                await paper_service.recover()
+                trading_service = paper_service
+        else:
+            paper_service = PaperTradingService(store, market_data)
+            await paper_service.recover()
+            trading_service = paper_service
+            logger.info("ℹ️ [TRADING MODE] Chế độ Paper Trading (Mô phỏng an toàn).")
+
+        application.state.paper_service = trading_service
+        application.state.trading_service = trading_service
+        if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
+            settings.symbol = trading_service.selected_symbol
+
         auto_engine = SMCAutoManager(
-            store, market_data, settings, paper_service, active_symbols=["BTCUSDc", "XAUUSDc"]
+            store, market_data, settings, trading_service, active_symbols=["BTCUSDc", "XAUUSDc", "EURUSDc", "EURJPYc", "USDJPYc"]
         )
         auto_engine.initialize()
         auto_engine.schedule_history_warmup()
         application.state.smc_auto_engine = auto_engine
 
         def process_tick(quote: Any) -> None:
-            _process_market_tick(paper_service, auto_engine, quote)
+            _process_market_tick(trading_service, auto_engine, quote)
 
         runtime_task = asyncio.create_task(
             market_data.run(process_tick),
             name="paper-market-data",
+        )
+
+        async def sync_db_state_periodically() -> None:
+            while True:
+                try:
+                    await asyncio.sleep(5)
+                    if hasattr(auto_engine, "sync_from_db_if_changed"):
+                        auto_engine.sync_from_db_if_changed()
+                    if hasattr(trading_service, "sync_positions_with_mt5"):
+                        await asyncio.to_thread(trading_service.sync_positions_with_mt5)
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    logger.debug("Lỗi định kỳ sync cấu hình từ DB: %s", exc)
+
+        sync_task = asyncio.create_task(
+            sync_db_state_periodically(),
+            name="smc-db-sync",
         )
 
         def report_runtime_failure(task: asyncio.Task[None]) -> None:
@@ -129,11 +170,17 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     error,
                     exc_info=(type(error), error, error.__traceback__),
                 )
-                paper_service.mark_runtime_error(str(error))
+                if hasattr(trading_service, "mark_runtime_error"):
+                    trading_service.mark_runtime_error(str(error))
 
         runtime_task.add_done_callback(report_runtime_failure)
-        # Thông báo Telegram chuyển sang mô hình event-driven (tức thời khi pass L3->L4),
-        # không cần vòng lặp periodic_notify polling 5s nữa.
+        logger.info(
+            "RadarTrading đã khởi động hoàn tất! Web server sẵn sàng tại http://%s:%s | Symbol hiển thị: %s | Active engines: %s",
+            settings.web_host,
+            settings.web_port,
+            getattr(trading_service, "selected_symbol", "XAUUSDc"),
+            ", ".join(auto_engine.active_symbols),
+        )
         try:
             yield
         except asyncio.CancelledError:
@@ -142,7 +189,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         logger.exception("FastAPI startup or runtime failed.")
         raise
     finally:
-        tasks = [task for task in (runtime_task, notifier_task) if task is not None]
+        tasks = [task for task in (runtime_task, sync_task) if task is not None]
         auto_engine = getattr(application.state, "smc_auto_engine", None)
         if auto_engine is not None:
             tasks.extend(auto_engine._history_tasks.values())
@@ -159,11 +206,11 @@ app.include_router(paper_router)
 
 
 def _selected_symbol() -> str:
-    service = getattr(app.state, "paper_service", None)
+    service = getattr(app.state, "trading_service", None) or getattr(app.state, "paper_service", None)
     if not isinstance(service, PaperTradingService) or not service.selected_symbol.strip():
         raise HTTPException(
             status_code=503,
-            detail="Paper trading chưa xác định được symbol đang chọn.",
+            detail="Trading service chưa xác định được symbol đang chọn.",
         )
     return service.selected_symbol
 

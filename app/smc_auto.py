@@ -15,6 +15,8 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 from .config import Settings
+from . import liquidity_context
+from . import tuning_journal
 from .indicators import atr, resample_ticks
 from .liquidity import build_pools_for_frame
 from .market_data import HistoryUnavailableError, MT5MarketDataService
@@ -23,7 +25,7 @@ from .paper_store import PaperAutoState, PaperScalpCycle, PaperStore
 from .paper_trading import PaperPosition, Quote, Side, entry_price
 from .parquet_store import ParquetTickStore, downsample_per_second_extremes
 from .ohlcv_store import ParquetOHLCVStore
-from .smc_risk import daily_loss_reached
+from .smc_risk import check_consecutive_losses, daily_loss_reached, get_current_session_checkpoint
 from .smc_data_quality import filter_strategy_bars, _TIMEFRAME_MIN_CLEAN
 from .smc_strategy import (
     Bias,
@@ -35,13 +37,15 @@ from .smc_strategy import (
     find_fvgs,
     find_order_blocks,
     has_mss_displacement,
+    check_sfp_sweep_trigger,
+    find_standalone_sfp_sweep,
 )
 
 
 AutoStrategyMode = Literal["smc", "scalp_9m_3m"]
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
-DAILY_LOSS_FRACTION = Decimal("0.02")
+DAILY_LOSS_FRACTION = Decimal("0.08")
 MAX_QUOTE_AGE_SECONDS = 5.0
 TIMEFRAMES = {
     "1min": pd.Timedelta(minutes=1),
@@ -143,9 +147,14 @@ class AutoTradingStatus:
     trigger_atr: float | None = None
     setup_atr: float | None = None
     displacement_threshold: float | None = None
+    sfp_status: str | None = None
+    poi_status: str | None = None
     bypass_daily_loss: bool = False
     buffer_atr_mult: float = 0.8
     swing_left: int = 2
+    max_penetration_atr: float = 1.0
+    min_wick_body_ratio: float = 1.2
+    eqh_tolerance_atr: float = 0.12
 
 
 @dataclass(frozen=True)
@@ -247,6 +256,7 @@ class SMCAutoEngine:
             "zone": 0,
             "retest": 0,
             "mss_displacement": 0,
+            "sfp_sweep": 0,
             "outlier": 0,
             "spread_floor": 0,
             "risk_budget": 0,
@@ -255,6 +265,7 @@ class SMCAutoEngine:
             "recovery": 0,
             "data_quality": 0,
         }
+        self._latest_sfp_status: str = "Đang rình quét..."
         self._ready_scalp_action: tuple[Bias, Decimal, Decimal] | None = None
         self._observed_cycle_id: str | None = None
         self._timeframe_preset: str = "3m_9m_1h"
@@ -265,6 +276,9 @@ class SMCAutoEngine:
         self._bypass_daily_loss: bool = False
         self._buffer_atr_mult: float = 0.8
         self._swing_left: int = 2
+        self._max_penetration_atr: float = 1.0
+        self._min_wick_body_ratio: float = 1.2
+        self._eqh_tolerance_atr: float = 0.12
 
     @property
     def _trigger_tf(self) -> str:
@@ -300,6 +314,9 @@ class SMCAutoEngine:
         self._displacement_mult = float(getattr(auto_state, "displacement_mult", 0.5) or 0.5)
         self._buffer_atr_mult = float(getattr(auto_state, "buffer_atr_mult", 0.8) or 0.8)
         self._swing_left = int(getattr(auto_state, "swing_left", 2) or 2)
+        self._max_penetration_atr = float(getattr(auto_state, "max_penetration_atr", 1.0) or 1.0)
+        self._min_wick_body_ratio = float(getattr(auto_state, "min_wick_body_ratio", 1.2) or 1.2)
+        self._eqh_tolerance_atr = float(getattr(auto_state, "eqh_tolerance_atr", 0.12) or 0.12)
         active_cycle = self.store.get_active_scalp_cycle()
         if (
             active_cycle is not None
@@ -353,6 +370,13 @@ class SMCAutoEngine:
         self._ready_to_open = None
         self._ready_scalp_action = None
         self._sync_cycle_transition()
+
+        now_msc = quote.time_msc
+        last_sync = getattr(self, "_last_db_sync_msc", 0)
+        if now_msc - last_sync >= 5000:
+            self._last_db_sync_msc = now_msc
+            self.sync_from_db_if_changed()
+
         self._append_tick(quote)
         should_refresh = self._should_refresh_frames(quote.time_msc)
         if should_refresh:
@@ -494,6 +518,9 @@ class SMCAutoEngine:
         displacement_mult: float | None = None,
         buffer_atr_mult: float | None = None,
         swing_left: int | None = None,
+        max_penetration_atr: float | None = None,
+        min_wick_body_ratio: float | None = None,
+        eqh_tolerance_atr: float | None = None,
     ) -> AutoTradingStatus:
         extra_changed = False
         if displacement_mult is not None:
@@ -518,6 +545,30 @@ class SMCAutoEngine:
             new_swing = int(swing_left)
             if new_swing != self._swing_left:
                 self._swing_left = new_swing
+                extra_changed = True
+
+        if max_penetration_atr is not None:
+            if max_penetration_atr <= 0 or not math.isfinite(max_penetration_atr):
+                raise ValueError("Max Penetration ATR multiplier phải là số dương lớn hơn 0.")
+            new_pen = round(float(max_penetration_atr), 2)
+            if new_pen != self._max_penetration_atr:
+                self._max_penetration_atr = new_pen
+                extra_changed = True
+
+        if min_wick_body_ratio is not None:
+            if min_wick_body_ratio <= 0 or not math.isfinite(min_wick_body_ratio):
+                raise ValueError("Min Wick/Body Ratio phải là số dương lớn hơn 0.")
+            new_wick = round(float(min_wick_body_ratio), 2)
+            if new_wick != self._min_wick_body_ratio:
+                self._min_wick_body_ratio = new_wick
+                extra_changed = True
+
+        if eqh_tolerance_atr is not None:
+            if eqh_tolerance_atr <= 0 or not math.isfinite(eqh_tolerance_atr):
+                raise ValueError("EQH Tolerance ATR phải là số dương lớn hơn 0.")
+            new_eqh = round(float(eqh_tolerance_atr), 3)
+            if new_eqh != self._eqh_tolerance_atr:
+                self._eqh_tolerance_atr = new_eqh
                 extra_changed = True
 
         if trigger_tf not in TIMEFRAMES:
@@ -641,6 +692,81 @@ class SMCAutoEngine:
             preset=preset,
         )
 
+    def sync_from_db_if_changed(self) -> bool:
+        """Kiểm tra SQLite DB và tự động nạp các tham số mới nếu có thay đổi từ script hoặc công cụ ngoài."""
+        try:
+            state = self.store.get_auto_state(self.symbol)
+            new_disp = round(float(getattr(state, "displacement_mult", 0.5) or 0.5), 2)
+            new_buf = round(float(getattr(state, "buffer_atr_mult", 0.8) or 0.8), 2)
+            new_swing = int(getattr(state, "swing_left", 2) or 2)
+            new_pen = round(float(getattr(state, "max_penetration_atr", 1.0) or 1.0), 2)
+            new_wick = round(float(getattr(state, "min_wick_body_ratio", 1.2) or 1.2), 2)
+            new_eqh = round(float(getattr(state, "eqh_tolerance_atr", 0.12) or 0.12), 3)
+            new_trig = str(getattr(state, "trigger_tf", "3min") or "3min").strip()
+            new_setup = str(getattr(state, "setup_tf", "9min") or "9min").strip()
+            new_macro = str(getattr(state, "macro_tf", "1h") or "1h").strip()
+
+            params_changed = (
+                new_disp != self._displacement_mult
+                or new_buf != self._buffer_atr_mult
+                or new_swing != self._swing_left
+                or new_pen != self._max_penetration_atr
+                or new_wick != self._min_wick_body_ratio
+                or new_eqh != self._eqh_tolerance_atr
+            )
+            tf_changed = (
+                new_trig != self._trigger_timeframe
+                or new_setup != self._setup_timeframe
+                or new_macro != self._macro_timeframe
+            )
+
+            if not params_changed and not tf_changed:
+                return False
+
+            open_positions = [
+                p for p in self.store.get_open_positions()
+                if p.symbol.strip().casefold() == self.symbol.strip().casefold()
+            ]
+            has_auto_pos = any(
+                self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp")
+                for p in open_positions
+            )
+
+            if has_auto_pos and tf_changed:
+                if params_changed:
+                    self._displacement_mult = new_disp
+                    self._buffer_atr_mult = new_buf
+                    self._swing_left = new_swing
+                    self._max_penetration_atr = new_pen
+                    self._min_wick_body_ratio = new_wick
+                    self._eqh_tolerance_atr = new_eqh
+                    logger.info(
+                        "[%s] Tự động hot-reload tham số từ DB (giữ nguyên TF vì có vị thế mở): Disp=%.2fx, SL_Buffer=%.2fx, Swing=%d, Pen=%.2fx, Wick=%.2fx, EQH=%.3fx",
+                        self.symbol, new_disp, new_buf, new_swing, new_pen, new_wick, new_eqh,
+                    )
+                    return True
+                return False
+
+            self.set_custom_timeframes(
+                trigger_tf=new_trig,
+                setup_tf=new_setup,
+                macro_tf=new_macro,
+                displacement_mult=new_disp,
+                buffer_atr_mult=new_buf,
+                swing_left=new_swing,
+                max_penetration_atr=new_pen,
+                min_wick_body_ratio=new_wick,
+                eqh_tolerance_atr=new_eqh,
+            )
+            logger.info(
+                "[%s] Tự động hot-reload cấu hình mới từ DB vào Live Engine: %s/%s/%s, Disp=%.2fx, SL_Buffer=%.2fx, Swing=%d, Pen=%.2fx, Wick=%.2fx, EQH=%.3fx",
+                self.symbol, new_trig, new_setup, new_macro, new_disp, new_buf, new_swing, new_pen, new_wick, new_eqh,
+            )
+            return True
+        except Exception as exc:
+            logger.debug("[%s] Không thể tự động đồng bộ từ DB: %s", self.symbol, exc)
+            return False
+
     def pause(self) -> AutoTradingStatus:
         self._paused = True
         return self.status()
@@ -703,11 +829,19 @@ class SMCAutoEngine:
             else None
         )
 
+        poi_status: str | None = None
+        if self._setup is not None:
+            zone = self._setup.zone
+            poi_status = f"{self._setup.stage.upper()}: {zone.kind.upper()} [{zone.lower:.2f} - {zone.upper:.2f}]"
+        else:
+            poi_status = "idle (Chưa có OB/FVG)"
+
         return AutoTradingStatus(
             mode=mode,
             symbol=self.symbol,
             bias=self._bias,
             setup_stage="idle" if self._setup is None else self._setup.stage,
+            poi_status=poi_status,
             day_pnl=day_pnl,
             daily_loss_limit=loss_limit,
             entry_block_reason=reason,
@@ -743,9 +877,13 @@ class SMCAutoEngine:
             trigger_atr=trigger_atr,
             setup_atr=setup_atr,
             displacement_threshold=disp_thresh,
+            sfp_status=self._latest_sfp_status,
             bypass_daily_loss=self._bypass_daily_loss,
             buffer_atr_mult=self._buffer_atr_mult,
             swing_left=self._swing_left,
+            max_penetration_atr=self._max_penetration_atr,
+            min_wick_body_ratio=self._min_wick_body_ratio,
+            eqh_tolerance_atr=self._eqh_tolerance_atr,
         )
 
     def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = True) -> AutoTradingStatus:
@@ -1232,7 +1370,7 @@ class SMCAutoEngine:
         bias = self._determine_frame_bias(frame)
         if bias is not None:
             return bias
-        return self._bias
+        return None
 
     def _warm_up_closed_frames(self, now_msc: int) -> None:
         if not self._frames:
@@ -1695,9 +1833,10 @@ class SMCAutoEngine:
                 "confirmation_at": confirmation_close.isoformat(),
             },
         )
+        scalp_entry = entry_price(setup.zone.side, quote)
         self._ready_scalp_action = (
             setup.zone.side,
-            self._stop_price(setup.zone, frame3),
+            self._stop_price(setup.zone, frame3, entry=scalp_entry),
             Decimal(str(current_atr)),
         )
 
@@ -1763,6 +1902,17 @@ class SMCAutoEngine:
                 f"SMC requires a confirmed {self._macro_tf} macro structure bias.",
                 last_time,
                 {"macro_bias": self._advisory_h1_bias, "local_bias": self._local_bias, "clean_bars": len(frame9)},
+            )
+            return
+        if self._local_bias is not None and self._local_bias != self._bias:
+            if self._setup is not None:
+                self._setup = None
+                self._persist_state()
+            self._record_gate(
+                "local_bias",
+                f"SMC requires {self._setup_tf} setup direction ({self._local_bias}) to align with {self._macro_tf} macro bias ({self._bias}).",
+                last_time,
+                {"macro_bias": self._bias, "local_bias": self._local_bias, "clean_bars": len(frame9)},
             )
             return
         last_time = pd.Timestamp(last["datetime"])
@@ -1863,57 +2013,162 @@ class SMCAutoEngine:
             if self._macro_tf in self._frames and not self._frames[self._macro_tf].empty
             else "H1"
         )
-        if setup is None:
-            gate = "local_bias" if self._bias is None else "zone"
-            reason = (
-                f"SMC requires a confirmed {self._macro_tf} macro structure bias."
-                if gate == "local_bias"
-                else f"No valid {self._setup_tf} setup is active."
-            )
-            self._record_gate(gate, reason, decision_at, {"macro_bias": self._bias, "local_bias": self._local_bias})
-            return
-        if setup.stage != "retest" or self._bias != setup.zone.side:
+        if self._bias is None:
             self._record_gate(
-                "retest", f"Waiting for a closed {self._setup_tf}/{self._trigger_tf} retest of the setup zone.",
-                decision_at, {"stage": setup.stage, "bias": self._bias},
+                "local_bias",
+                f"SMC requires a confirmed {self._macro_tf} macro structure bias.",
+                decision_at,
+                {"macro_bias": self._bias, "local_bias": self._local_bias},
             )
             return
-        if frame3.empty or setup.retest_at is None:
-            self._record_gate(
-                "data_quality", f"Closed {self._trigger_tf} confirmation history is unavailable.",
-                decision_at, {},
-            )
-            return
-        retest_start = setup.retest_at
+
         confirmation_close = (
             pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES[self._trigger_tf]
+            if not frame3.empty
+            else decision_at
         )
-        if confirmation_close <= retest_start:
-            self._record_gate(
-                "retest", f"{self._trigger_tf} confirmation must close after the retest starts.",
-                confirmation_close, {"retest_at": retest_start.isoformat()},
-            )
-            return
-        if not has_mss_displacement(
-            frame3,
-            setup.zone.side,
-            displacement_atr=self._displacement_mult,
-            swing_window=self._swing_left,
+
+        # =========================================================================
+        # LUỒNG 1: POI Retest Model (OB / FVG) -> Retest -> MSS / SFP Trigger
+        # =========================================================================
+        model_1_triggered = False
+        active_zone: SMCZone | None = None
+
+        if (
+            setup is not None
+            and setup.stage == "retest"
+            and self._bias == setup.zone.side
+            and not frame3.empty
+            and setup.retest_at is not None
         ):
+            retest_start = setup.retest_at
+            if confirmation_close and confirmation_close > retest_start:
+                has_mss = has_mss_displacement(
+                    frame3,
+                    setup.zone.side,
+                    displacement_atr=self._displacement_mult,
+                    swing_window=self._swing_left,
+                )
+                sfp_res = check_sfp_sweep_trigger(
+                    frame3,
+                    swing_left=self._swing_left,
+                    max_penetration_atr=1.0,
+                    min_wick_body_ratio=1.5,
+                )
+                has_sfp = sfp_res.is_sweep and sfp_res.side == setup.zone.side
+                if has_mss or has_sfp:
+                    model_1_triggered = True
+                    active_zone = setup.zone
+
+        # =========================================================================
+        # LUỒNG 2: Standalone SFP Liquidity Sweep Model (Key Liquidity & Confluence)
+        # =========================================================================
+        model_2_triggered = False
+        standalone_sfp = None
+        target_sfp_opposing: Decimal | None = None
+        if not frame3.empty:
+            c_last_price = float(frame3.iloc[-1]["close"])
+            ext_pools = liquidity_context.get_external_liquidity_pools(self.symbol)
+            req_pool_score, ctx_guard_note = liquidity_context.get_effective_min_pool_score(
+                self.symbol, c_last_price, confirmation_close, base_score=2.5
+            )
+            standalone_sfp = find_standalone_sfp_sweep(
+                frame_trigger=frame3,
+                bias=self._bias,
+                setup_frame=frame9,
+                macro_frame=frame_macro,
+                swing_left=self._swing_left,
+                max_penetration_atr=self._max_penetration_atr,
+                min_wick_body_ratio=self._min_wick_body_ratio,
+                eqh_tolerance_atr=self._eqh_tolerance_atr,
+                min_pool_score=req_pool_score,
+                external_pools=ext_pools,
+            )
+            tier_tag = (
+                f"[{standalone_sfp.liquidity_pool.tier.upper()} {standalone_sfp.liquidity_pool.score:.1f}đ] "
+                if standalone_sfp.liquidity_pool
+                else ""
+            )
+            pool_info = (
+                f"{tier_tag}{standalone_sfp.liquidity_pool.name}"
+                if standalone_sfp.liquidity_pool
+                else ("SSL (đáy)" if self._bias == "buy" else "BSL (đỉnh)")
+            )
+            target_kind = "SSL (đáy)" if self._bias == "buy" else "BSL (đỉnh)"
+            if standalone_sfp.is_sweep and standalone_sfp.swept_swing:
+                self._latest_sfp_status = (
+                    f"✅ ĐÃ QUÉT {pool_info} {standalone_sfp.swept_swing.price:.2f} "
+                    f"(Râu={standalone_sfp.rejection_wick:.2f}) -> Kích hoạt SFP!"
+                )
+                if not model_1_triggered and standalone_sfp.side == self._bias:
+                    model_2_triggered = True
+                    self._funnel_counts["sfp_sweep"] = self._funnel_counts.get("sfp_sweep", 0) + 1
+                    active_zone = SMCZone(
+                        lower=standalone_sfp.sweep_price if standalone_sfp.side == "buy" else standalone_sfp.swept_swing.price,
+                        upper=standalone_sfp.swept_swing.price if standalone_sfp.side == "buy" else standalone_sfp.sweep_price,
+                        side=standalone_sfp.side,
+                        kind="sfp_sweep",
+                        formed_at=decision_at or pd.Timestamp.now(tz="UTC"),
+                    )
+                    if standalone_sfp.target_swing is not None and standalone_sfp.target_swing.price > 0:
+                        target_sfp_opposing = Decimal(str(round(standalone_sfp.target_swing.price, 5)))
+            else:
+                guard_suffix = f" | Guard:{ctx_guard_note} (>={req_pool_score:.1f}đ)" if ctx_guard_note else ""
+                if standalone_sfp.target_swing is not None:
+                    dist = abs(c_last_price - standalone_sfp.target_swing.price)
+                    target_label = (
+                        f"{tier_tag}{standalone_sfp.liquidity_pool.name}"
+                        if standalone_sfp.liquidity_pool
+                        else target_kind
+                    )
+                    self._latest_sfp_status = (
+                        f"👀 Rình quét {target_label} {standalone_sfp.target_swing.price:.2f} "
+                        f"(cách {dist:.2f} giá){guard_suffix}"
+                    )
+                else:
+                    self._latest_sfp_status = (
+                        f"🔍 Rình quét {target_kind} khung {self._setup_tf}/{self._macro_tf}{guard_suffix}"
+                    )
+
+        # Nếu cả 2 luồng đều không kích hoạt: ghi log gate phù hợp và dừng
+        if not model_1_triggered and not model_2_triggered:
+            if setup is None:
+                gate_key = "zone"
+                l1_info = f"Chờ tạo {self._setup_tf} OB/FVG"
+            elif setup.stage != "retest" or self._bias != setup.zone.side:
+                gate_key = "retest"
+                l1_info = f"Chờ retest {setup.zone.kind.upper()} [{setup.zone.lower:.2f} - {setup.zone.upper:.2f}]"
+            else:
+                gate_key = "mss_displacement"
+                l1_info = f"Đang retest {setup.zone.kind.upper()}, chờ nến xác nhận"
+
+            l2_info = self._latest_sfp_status
+
             self._record_gate(
-                "mss_displacement",
-                f"No same-side {self._trigger_tf} MSS/displacement at the {self._displacement_mult:.2f} x ATR(14) threshold.",
-                confirmation_close, {"side": setup.zone.side, "displacement_mult": self._displacement_mult},
+                gate_key,
+                f"Song song: L1 ({l1_info}) | L2 ({l2_info})",
+                decision_at,
+                {
+                    "gate": gate_key,
+                    "luong_1": l1_info,
+                    "luong_2": l2_info,
+                    "setup_stage": setup.stage if setup else "none",
+                    "bias": self._bias,
+                },
             )
             return
-        entry = entry_price(setup.zone.side, quote)
+
+        assert active_zone is not None
+        trade_side = active_zone.side
+        entry = entry_price(trade_side, quote)
         try:
-            stop = self._stop_price(setup.zone, frame3)
+            stop = self._stop_price(active_zone, frame3, entry=entry)
         except ValueError as exc:
             self._entry_block_reason = str(exc)
             self._record_gate("data_quality", str(exc), confirmation_close, {})
             self._record_candidate_rejection("data_quality", str(exc), confirmation_close, {})
             return
+
         risk = abs(entry - stop)
         if risk <= 0:
             self._entry_block_reason = "Risk/reward is below 1:1."
@@ -1923,33 +2178,130 @@ class SMCAutoEngine:
                 "risk_reward", self._entry_block_reason, confirmation_close, details
             )
             return
-        min_reward = risk * Decimal("1.3")
-        max_reward = risk * Decimal("2.0")
+
+        min_reward = risk * Decimal("1.5")
+        max_reward = risk * Decimal("2.5")
         target = self._select_target(
-            setup.zone.side,
+            trade_side,
             entry,
             frame9,
             frame_macro,
             macro_label,
             min_reward=min_reward,
             max_reward=max_reward,
+            frame_trigger=frame3,
         )
-        if target is None:
-            target = entry + max_reward if setup.zone.side == "buy" else entry - max_reward
+        default_reward = risk * Decimal("1.8")
+        if target_sfp_opposing is not None and abs(target_sfp_opposing - entry) >= min_reward:
+            opp_reward = abs(target_sfp_opposing - entry)
+            if opp_reward > max_reward:
+                target = entry + max_reward if trade_side == "buy" else entry - max_reward
+            else:
+                target = target_sfp_opposing
+        elif target is None:
+            target = entry + default_reward if trade_side == "buy" else entry - default_reward
         else:
             reward = abs(target - entry)
             if reward > max_reward:
-                target = entry + max_reward if setup.zone.side == "buy" else entry - max_reward
+                target = entry + max_reward if trade_side == "buy" else entry - max_reward
             elif reward < min_reward:
-                target = entry + min_reward if setup.zone.side == "buy" else entry - min_reward
+                target = entry + min_reward if trade_side == "buy" else entry - min_reward
+
+        # Khống chế sàn/trần TP theo biên độ Swing Intraday (15m / 1h / 4h) của từng tài sản
+        sym_upper = self.symbol.strip().upper()
+        if "BTC" in sym_upper:
+            tp_ceiling = Decimal("1700.0")
+            tp_floor = Decimal("450.0")
+        elif "XAU" in sym_upper or "GOLD" in sym_upper:
+            tp_ceiling = Decimal("36.0")
+            tp_floor = Decimal("10.0")
+        elif "JPY" in sym_upper:
+            tp_ceiling = Decimal("0.900")   # Trần 90 pips cho cặp JPY (Swing Intraday)
+            tp_floor = Decimal("0.220")     # Sàn 22 pips cho cặp JPY
+        elif any(c in sym_upper for c in ("EUR", "GBP", "AUD", "NZD", "USD")):
+            tp_ceiling = Decimal("0.00550") # Trần 55 pips cho EUR/USD (Swing Intraday)
+            tp_floor = Decimal("0.00120")   # Sàn 12 pips cho EUR/USD
+        else:
+            tp_ceiling = risk * Decimal("3.0")
+            tp_floor = risk * Decimal("1.5")
+
         reward = abs(target - entry)
+        if reward > tp_ceiling:
+            target = entry + tp_ceiling if trade_side == "buy" else entry - tp_ceiling
+        elif reward < tp_floor:
+            target = entry + tp_floor if trade_side == "buy" else entry - tp_floor
+        reward = abs(target - entry)
+
+        model_name = "POI Retest Confirmation" if model_1_triggered else "Standalone SFP Liquidity Sweep"
         self._record_gate(
             "signal_ready",
-            f"Closed {self._setup_tf} setup/retest and same-side {self._trigger_tf} confirmation are ready.",
+            f"SMC {model_name} signal on {self._trigger_tf} is ready.",
             confirmation_close,
-            {"side": setup.zone.side, "entry": str(entry), "target": str(target)},
+            {
+                "side": trade_side,
+                "entry": str(entry),
+                "target": str(target),
+                "model": "poi_retest" if model_1_triggered else "standalone_sfp",
+            },
         )
-        self._ready_to_open = (setup.zone.side, stop, target)
+        self._ready_to_open = (trade_side, stop, target)
+        self._journal_signal(
+            "L1" if model_1_triggered else "L2", trade_side, entry, stop, target,
+            frame3, standalone_sfp, setup, confirmation_close,
+        )
+        self._setup = None
+
+    def _journal_signal(
+        self,
+        flow: str,
+        side: str,
+        entry: Decimal,
+        stop: Decimal,
+        target: Decimal,
+        frame3: pd.DataFrame,
+        standalone_sfp: object,
+        setup: object,
+        decision_at: pd.Timestamp | None,
+    ) -> None:
+        """Ghi đặc trưng tín hiệu + tham số đang chạy vào journal phục vụ tinh chỉnh (không bao giờ ném lỗi)."""
+        self._ready_ctx = None
+        try:
+            last = frame3.iloc[-1]
+            atr_val = float(atr(frame3, period=14).iloc[-1])
+            body = abs(float(last["close"]) - float(last["open"]))
+            ctx: dict[str, object] = {
+                "symbol": self.symbol, "flow": flow, "side": side,
+                "bar_time": None if decision_at is None else pd.Timestamp(decision_at).isoformat(),
+                "entry": entry, "stop": stop, "target": target, "sl_dist": abs(entry - stop),
+                "atr": atr_val, "body_atr": (body / atr_val) if atr_val > 0 else None,
+                "params": {
+                    "trigger_tf": self._trigger_tf, "setup_tf": self._setup_tf, "macro_tf": self._macro_tf,
+                    "displacement_mult": self._displacement_mult, "buffer_atr_mult": self._buffer_atr_mult,
+                    "swing_left": self._swing_left, "max_penetration_atr": self._max_penetration_atr,
+                    "min_wick_body_ratio": self._min_wick_body_ratio, "eqh_tolerance_atr": self._eqh_tolerance_atr,
+                },
+            }
+            if flow == "L2" and standalone_sfp is not None and atr_val > 0:
+                swept = getattr(standalone_sfp, "swept_swing", None)
+                pool = getattr(standalone_sfp, "liquidity_pool", None)
+                body_safe = max(float(getattr(standalone_sfp, "body", 0.0)), 1e-9)
+                ctx["pool_kind"] = None if pool is None else pool.kind
+                ctx["tier"] = None if pool is None else pool.tier
+                ctx["pool_score"] = None if pool is None else getattr(pool, "score", None)
+                ctx["confluence_tags"] = [] if pool is None else list(getattr(pool, "confluence_tags", ()))
+                if swept is not None:
+                    ctx["pool_price"] = swept.price
+                    ctx["pen_atr"] = abs(float(standalone_sfp.sweep_price) - float(swept.price)) / atr_val
+                ctx["wick_ratio"] = float(standalone_sfp.rejection_wick) / body_safe
+            if flow == "L1" and setup is not None:
+                zone = setup.zone
+                ctx["zone_kind"] = zone.kind
+                ctx["zone_lower"] = zone.lower
+                ctx["zone_upper"] = zone.upper
+            self._ready_ctx = ctx
+            tuning_journal.append_event("signal", ctx)
+        except Exception:
+            self._ready_ctx = None
 
     def _try_entry(self, quote: Quote) -> None:
         if self._strategy_mode == "scalp_9m_3m":
@@ -1966,6 +2318,11 @@ class SMCAutoEngine:
             gate_name = self._entry_gate_name(reason)
             self._record_gate(gate_name, reason, self._latest_gate_timestamp(), {})
             self._record_candidate_rejection(gate_name, reason, self._latest_gate_timestamp(), {})
+            ctx = getattr(self, "_ready_ctx", None) or {}
+            tuning_journal.append_event(
+                "blocked",
+                {"symbol": self.symbol, "gate": gate_name, "reason": reason, "flow": ctx.get("flow"), "side": ctx.get("side")},
+            )
             return
         try:
             position = self.executor.open_position_with_risk(
@@ -1981,6 +2338,14 @@ class SMCAutoEngine:
             )
             return
         self._record_fill(position, "auto_smc", None)
+        _ctx = getattr(self, "_ready_ctx", None) or {}
+        tuning_journal.append_event(
+            "filled",
+            {"symbol": self.symbol, "position_id": position.position_id, "flow": _ctx.get("flow"),
+             "side": _ctx.get("side"), "entry_price": position.entry_price,
+             "stop_loss": position.stop_loss, "take_profit": position.take_profit},
+        )
+        self._ready_ctx = None
         self._setup = None
         self._entry_block_reason = None
         self._persist_state()
@@ -2080,7 +2445,11 @@ class SMCAutoEngine:
 
     def _entry_gate_name(self, reason: str) -> str:
         text = reason.casefold()
-        if "daily loss" in text:
+        if "news blackout" in text:
+            return "news_blackout"
+        if "circuit breaker" in text or "cooldown" in text:
+            return "circuit_breaker"
+        if "session loss" in text or "daily loss" in text:
             return "daily_loss"
         if "fresh" in text or "quote" in text:
             return "quote_freshness"
@@ -2276,6 +2645,11 @@ class SMCAutoEngine:
         age = age_method(quote.symbol) if callable(age_method) else None
         if age is None or age > MAX_QUOTE_AGE_SECONDS:
             return "A fresh quote is required."
+        news_block = liquidity_context.check_news_blackout(
+            self.symbol, pd.to_datetime(quote.time_msc, unit="ms", utc=True)
+        )
+        if news_block:
+            return news_block
         positions = [
             p for p in self.store.get_open_positions()
             if p.symbol.casefold() == self.symbol.casefold()
@@ -2283,7 +2657,7 @@ class SMCAutoEngine:
         if positions:
             return f"A paper position for {self.symbol} is already open."
         all_positions = self.store.get_open_positions()
-        if len(all_positions) >= 2:
+        if len(all_positions) >= 3:
             return "Risk budget reached: Maximum concurrent positions open across active symbols."
         if not self._bypass_daily_loss and self._baseline_equity is None:
             return "Daily baseline is unavailable."
@@ -2291,9 +2665,29 @@ class SMCAutoEngine:
             try:
                 equity = self.executor.current_equity()
                 if daily_loss_reached(self._baseline_equity, equity):
-                    return "Daily loss limit reached."
+                    _, next_dt, _ = get_current_session_checkpoint(quote.time_msc)
+                    return f"Session loss limit reached. Paused until {next_dt.strftime('%H:%M')}."
             except Exception as exc:
                 return f"Current equity unavailable: {exc}"
+            try:
+                recent_trades = [
+                    t for t in self.store.get_history(limit=50)
+                    if t.position.symbol.strip().casefold() == self.symbol.strip().casefold()
+                ]
+                in_cooldown, count, remaining_ms = check_consecutive_losses(
+                    recent_trades,
+                    max_losses=2,
+                    cooldown_ms=2 * 3600 * 1000,
+                    current_time_msc=quote.time_msc,
+                )
+                if in_cooldown:
+                    remaining_min = max(1, int(remaining_ms / (60 * 1000)))
+                    return (
+                        f"Circuit breaker active: {count} consecutive stop losses for {self.symbol}. "
+                        f"Cooldown for {remaining_min}m."
+                    )
+            except Exception as exc:
+                logger.warning("Lỗi kiểm tra circuit breaker cho %s: %s", self.symbol, exc)
         return None
 
     def _select_target(
@@ -2305,9 +2699,16 @@ class SMCAutoEngine:
         macro_label: str = "H1",
         min_reward: Decimal | None = None,
         max_reward: Decimal | None = None,
+        frame_trigger: pd.DataFrame | None = None,
     ) -> Decimal | None:
         setup_label = "9m" if self._setup_tf == "9min" else self._setup_tf
-        candidates = [(frame9, self._setup_tf)]
+        candidates = []
+        if frame_trigger is not None and not frame_trigger.empty:
+            candidates.append((frame_trigger, self._trigger_tf))
+        elif self._trigger_tf in self._frames and not self._frames[self._trigger_tf].empty:
+            candidates.append((self._frames[self._trigger_tf], self._trigger_tf))
+
+        candidates.append((frame9, self._setup_tf))
         if setup_label != self._setup_tf:
             candidates.append((frame9, setup_label))
         candidates.append((frame_macro, macro_label))
@@ -2376,43 +2777,109 @@ class SMCAutoEngine:
         levels = [level for level in (lower, upper) if level < entry]
         return max(levels) if levels else None
 
-    def _stop_price(self, zone: SMCZone, frame3: pd.DataFrame) -> Decimal:
-        zone_edge = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
+    def _stop_price(
+        self,
+        zone: SMCZone,
+        frame3: pd.DataFrame,
+        entry: Decimal | None = None,
+    ) -> Decimal:
         if len(frame3) < 14:
             raise ValueError(f"{self._trigger_tf} ATR(14) requires 14 closed candles.")
         current_atr = float(atr(frame3, period=14).iloc[-1])
         if pd.isna(current_atr) or current_atr <= 0:
             raise ValueError(f"{self._trigger_tf} ATR(14) is unavailable.")
-        buffer = Decimal(str(current_atr)) * Decimal(str(self._buffer_atr_mult))
-        return zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
+        atr_dec = Decimal(str(round(current_atr, 4)))
+        buffer = atr_dec * Decimal(str(self._buffer_atr_mult))
+        zone_edge = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
+        zone_stop = zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
+
+        if entry is None:
+            return zone_stop
+
+        # 1. Tính SL theo cấu trúc nến quét cục bộ (Local Structure Swing) trên khung Trigger
+        retest_window = min(len(frame3), max(6, self._swing_left * 3))
+        recent = frame3.tail(retest_window)
+        local_buffer = min(buffer, atr_dec * Decimal("0.6"))
+
+        if zone.side == "buy":
+            local_lowest = Decimal(str(float(recent["low"].min())))
+            stop_candidate = local_lowest - local_buffer
+        else:
+            local_highest = Decimal(str(float(recent["high"].max())))
+            stop_candidate = local_highest + local_buffer
+
+        # 2. Xác định biên độ SL tối thiểu và tối đa cho chế độ Swing Intraday (15m / 1h / 4h)
+        sym_upper = self.symbol.strip().upper()
+        if "BTC" in sym_upper:
+            min_dist = Decimal("280.0")   # Sàn 280 USD (~0.9x ATR_15m)
+            max_dist = Decimal("850.0")   # Trần 850 USD (~2.6x ATR_15m, phiên Mỹ x1.25 = 1062.5 USD)
+        elif "XAU" in sym_upper or "GOLD" in sym_upper:
+            min_dist = Decimal("6.0")     # Sàn 6.0 USD (60 pips, ~0.5x ATR_15m)
+            max_dist = Decimal("18.0")    # Trần 18.0 USD (180 pips, phiên Mỹ x1.25 = 22.5 USD)
+        elif "JPY" in sym_upper:
+            min_dist = Decimal("0.150")   # Sàn 15 pips cho cặp JPY
+            max_dist = Decimal("0.450")   # Trần 45 pips cho cặp JPY (phiên Mỹ x1.25 = 56.25 pips)
+        elif any(c in sym_upper for c in ("EUR", "GBP", "AUD", "NZD", "USD")):
+            min_dist = Decimal("0.00080") # Sàn 8 pips cho EUR/USD
+            max_dist = Decimal("0.00250") # Trần 25 pips cho EUR/USD (phiên Mỹ x1.25 = 31.25 pips)
+        else:
+            min_dist = max(Decimal("0.00100"), atr_dec * Decimal("1.0"))
+            max_dist = max(min_dist * Decimal("2"), atr_dec * Decimal("3.5"))
+
+        # Hệ số đệm mở rộng biến động cho Phiên Mỹ (14:00 - 21:00 UTC = 21:00 - 04:00 GMT+7)
+        try:
+            curr_hour_utc = datetime.now(timezone.utc).hour
+            if 14 <= curr_hour_utc <= 21:
+                min_dist = min_dist * Decimal("1.25")
+                max_dist = max_dist * Decimal("1.25")
+        except Exception:
+            pass
+
+        # 3. Kẹp SL vào trong dải [min_dist, max_dist] trên phía an toàn của entry
+        if zone.side == "buy":
+            if stop_candidate >= entry:
+                stop_candidate = entry - min_dist
+            dist = entry - stop_candidate
+            if dist < min_dist:
+                stop_candidate = entry - min_dist
+            elif dist > max_dist:
+                stop_candidate = entry - max_dist
+        else:
+            if stop_candidate <= entry:
+                stop_candidate = entry + min_dist
+            dist = stop_candidate - entry
+            if dist < min_dist:
+                stop_candidate = entry + min_dist
+            elif dist > max_dist:
+                stop_candidate = entry + max_dist
+
+        return stop_candidate
 
     def _ensure_baseline(self, reference_msc: int) -> None:
         if self._bypass_daily_loss:
             if self._baseline_equity is None:
                 self._baseline_equity = Decimal("500")
             return
-        reference = datetime.fromtimestamp(reference_msc / 1000, timezone.utc).astimezone(HCM)
-        baseline_date = reference.date().isoformat()
-        if self._baseline_date == baseline_date and self._baseline_equity is not None:
+        start_dt, next_dt, checkpoint_key = get_current_session_checkpoint(reference_msc)
+        if self._baseline_date == checkpoint_key and self._baseline_equity is not None:
             return
-        local_midnight = datetime.combine(reference.date(), time.min, tzinfo=HCM)
-        boundary_msc = int(local_midnight.timestamp() * 1000)
+        boundary_msc = int(start_dt.timestamp() * 1000)
         active_positions = self.store.get_positions_active_at(boundary_msc)
-        if active_positions and not self._has_boundary_ticks(active_positions, local_midnight):
-            raise RuntimeError("No saved quote is available at or before the HCM day boundary.")
+        if active_positions and not self._has_boundary_ticks(active_positions, start_dt):
+            raise RuntimeError("No saved quote is available at or before the session boundary.")
         equity = self.executor.equity_at(boundary_msc)
         if not isinstance(equity, Decimal) or not equity.is_finite() or equity <= 0:
             raise RuntimeError("Historical baseline equity is invalid.")
-        self._baseline_date = baseline_date
+        self._baseline_date = checkpoint_key
         self._baseline_equity = equity
         self._persist_state()
 
-    def _has_boundary_ticks(self, positions: list[PaperPosition], midnight: datetime) -> bool:
+    def _has_boundary_ticks(self, positions: list[PaperPosition], boundary_dt: datetime) -> bool:
         tick_store = ParquetTickStore(self.settings.parquet_dir)
-        start = midnight - timedelta(days=7)
+        start = boundary_dt - timedelta(days=7)
         for position in positions:
-            frame = tick_store.load_range_sync(position.symbol, start, midnight)
-            if frame.empty or not (frame["time_msc"] <= int(midnight.timestamp() * 1000)).any():
+            frame = tick_store.load_range_sync(position.symbol, start, boundary_dt)
+            if frame.empty or not (frame["time_msc"] <= int(boundary_dt.timestamp() * 1000)).any():
                 return False
         return True
 
@@ -2493,6 +2960,9 @@ class SMCAutoEngine:
                 bypass_daily_loss=self._bypass_daily_loss,
                 buffer_atr_mult=self._buffer_atr_mult,
                 swing_left=self._swing_left,
+                max_penetration_atr=self._max_penetration_atr,
+                min_wick_body_ratio=self._min_wick_body_ratio,
+                eqh_tolerance_atr=self._eqh_tolerance_atr,
             ),
             symbol=self.symbol,
         )
@@ -2648,6 +3118,9 @@ class SMCAutoManager:
         displacement_mult: float | None = None,
         buffer_atr_mult: float | None = None,
         swing_left: int | None = None,
+        max_penetration_atr: float | None = None,
+        min_wick_body_ratio: float | None = None,
+        eqh_tolerance_atr: float | None = None,
         symbol: str | None = None,
     ) -> Any:
         sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
@@ -2660,6 +3133,9 @@ class SMCAutoManager:
             displacement_mult=displacement_mult,
             buffer_atr_mult=buffer_atr_mult,
             swing_left=swing_left,
+            max_penetration_atr=max_penetration_atr,
+            min_wick_body_ratio=min_wick_body_ratio,
+            eqh_tolerance_atr=eqh_tolerance_atr,
         ) if engine else None
 
     def set_displacement_mult(self, mult: float, symbol: str | None = None) -> Any:
@@ -2687,4 +3163,9 @@ class SMCAutoManager:
         for eng in self.engines.values():
             res = eng.set_bypass_daily_loss(bypass, reset_capital=reset_capital)
         return res
+
+    def sync_from_db_if_changed(self) -> None:
+        for engine in self.engines.values():
+            if engine is not None:
+                engine.sync_from_db_if_changed()
 

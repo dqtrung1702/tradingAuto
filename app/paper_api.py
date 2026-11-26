@@ -35,12 +35,17 @@ from .paper_trading import (
     validate_open_order,
 )
 from .parquet_store import ParquetTickStore
-from .smc_risk import daily_loss_reached, size_volume_for_risk
+from .smc_risk import (
+    check_break_even_trigger,
+    daily_loss_reached,
+    get_current_session_checkpoint,
+    size_volume_for_risk,
+)
 
 logger = logging.getLogger(__name__)
 MAX_QUOTE_AGE_SECONDS = 5.0
 USD_CURRENCY = "USD"
-DAILY_LOSS_FRACTION = Decimal("0.02")
+DAILY_LOSS_FRACTION = Decimal("0.08")
 MANUAL_SL_TP_OFFSET = Decimal("10")
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -117,6 +122,9 @@ class AutoTimeframeRequest(BaseModel):
     displacement_mult: float | None = None
     buffer_atr_mult: float | None = None
     swing_left: int | None = None
+    max_penetration_atr: float | None = None
+    min_wick_body_ratio: float | None = None
+    eqh_tolerance_atr: float | None = None
 
 
 class BypassDailyLossRequest(BaseModel):
@@ -149,7 +157,7 @@ class PaperTradingService:
         self.recovery_complete = False
         self.recovery_error: str | None = None
         self.bypass_daily_loss: bool = False
-        self._active_symbols: set[str] = {"BTCUSDc", "XAUUSDc"}
+        self._active_symbols: set[str] = {"BTCUSDc", "XAUUSDc", "EURUSDc", "EURJPYc", "USDJPYc"}
         self._specs: dict[str, SymbolSpec] = {}
         self._quotes: dict[str, Quote] = {}
         self._lock = threading.RLock()
@@ -202,6 +210,31 @@ class PaperTradingService:
             self.recovery_error = "Không có symbol MT5 nào được hỗ trợ để giao dịch."
             self._update_watchlist(positions)
             return
+
+        # Ưu tiên symbol có vị thế đang mở
+        if positions:
+            open_symbols = {p.symbol.casefold() for p in positions}
+            if selected.symbol.casefold() not in open_symbols:
+                first_open = next((p.symbol for p in positions if p.symbol.casefold() in self._specs), None)
+                if first_open:
+                    selected = self._specs[first_open.casefold()]
+        else:
+            # Nếu symbol được chọn đang đóng cửa (báo giá cũ >30s), tự động chọn symbol đang mở cửa có báo giá mới
+            quote = self.market_data.get_latest_quote(selected.symbol)
+            age = self.market_data.get_quote_age_seconds(selected.symbol) if quote else None
+            if age is None or age > 30.0:
+                for alt_sym in getattr(self, "_active_symbols", ()):
+                    if alt_sym.casefold() != selected.symbol.casefold() and alt_sym.casefold() in self._specs:
+                        alt_quote = self.market_data.get_latest_quote(alt_sym)
+                        alt_age = self.market_data.get_quote_age_seconds(alt_sym) if alt_quote else None
+                        if alt_age is not None and alt_age < 10.0:
+                            logger.info(
+                                "Symbol %s thị trường đóng cửa (báo giá cũ %.1fs). Tự động chuyển sang %s đang hoạt động.",
+                                selected.symbol, age or -1, alt_sym
+                            )
+                            selected = self._specs[alt_sym.casefold()]
+                            break
+
         self.store.save_selected_symbol(selected.symbol)
         self._selected_symbol = selected.symbol
         if hasattr(self.market_data, "settings") and self.market_data.settings is not None:
@@ -694,16 +727,11 @@ class PaperTradingService:
     ) -> None:
         if getattr(self, "bypass_daily_loss", False):
             return
-        local_date = datetime.fromtimestamp(
-            reference_msc / 1000,
-            timezone.utc,
-        ).astimezone(HCM).date()
-        baseline_date = local_date.isoformat()
+        start_dt, next_dt, checkpoint_key = get_current_session_checkpoint(reference_msc)
         state = self.store.get_auto_state()
         baseline = state.baseline_equity
-        if state.baseline_date != baseline_date or baseline is None:
-            midnight = datetime.combine(local_date, datetime.min.time(), tzinfo=HCM)
-            boundary_msc = int(midnight.timestamp() * 1000)
+        if state.baseline_date != checkpoint_key or baseline is None:
+            boundary_msc = int(start_dt.timestamp() * 1000)
             baseline = self.equity_at(boundary_msc)
             if not isinstance(baseline, Decimal) or not baseline.is_finite() or baseline <= 0:
                 raise TradingUnavailableError("Daily baseline equity is invalid.")
@@ -711,7 +739,7 @@ class PaperTradingService:
                 PaperAutoState(
                     enabled=state.enabled,
                     setup_json=state.setup_json,
-                    baseline_date=baseline_date,
+                    baseline_date=checkpoint_key,
                     baseline_equity=baseline,
                     strategy_mode=state.strategy_mode,
                     timeframe_preset=state.timeframe_preset,
@@ -720,11 +748,15 @@ class PaperTradingService:
                     macro_tf=state.macro_tf,
                     displacement_mult=state.displacement_mult,
                     bypass_daily_loss=state.bypass_daily_loss,
+                    buffer_atr_mult=getattr(state, "buffer_atr_mult", 0.8),
+                    swing_left=getattr(state, "swing_left", 2),
                 )
             )
         equity = self.current_equity(quote_override=quote)
         if daily_loss_reached(baseline, equity, DAILY_LOSS_FRACTION):
-            raise PaperTradingError("Daily loss limit reached; new entries are blocked.")
+            raise PaperTradingError(
+                f"Session loss limit reached; new entries blocked until {next_dt.strftime('%H:%M')}."
+            )
 
     def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = True) -> None:
         with self._lock:
@@ -950,25 +982,51 @@ class PaperTradingService:
                     if self.store.get_position_origin(position.position_id) == "auto_scalp":
                         continue
                     exit_result = protective_exit(position, quote)
-                    if exit_result is None:
+                    if exit_result is not None:
+                        exit_price, reason = exit_result
+                        spec = self._get_supported_spec(position.symbol)
+                        profit_to_usd = self._currency_to_usd(
+                            spec.currency_profit,
+                            quote.time_msc,
+                            live=False,
+                        )
+                        pnl = unrealized_pnl(position, quote, spec, profit_to_usd)
+                        trade = PaperTrade(
+                            position=position,
+                            exit_price=exit_price,
+                            closed_at_msc=quote.time_msc,
+                            reason=reason,
+                            realized_pnl=pnl,
+                        )
+                        self.store.close_position(position.position_id, trade)
+                        self._notify_position_closed(trade)
                         continue
-                    exit_price, reason = exit_result
-                    spec = self._get_supported_spec(position.symbol)
-                    profit_to_usd = self._currency_to_usd(
-                        spec.currency_profit,
-                        quote.time_msc,
-                        live=False,
-                    )
-                    pnl = unrealized_pnl(position, quote, spec, profit_to_usd)
-                    trade = PaperTrade(
-                        position=position,
-                        exit_price=exit_price,
-                        closed_at_msc=quote.time_msc,
-                        reason=reason,
-                        realized_pnl=pnl,
-                    )
-                    self.store.close_position(position.position_id, trade)
-                    self._notify_position_closed(trade)
+
+                    # Auto Break-Even Trailing: dời SL về hòa vốn khi giá chạy đạt 1.2R (Swing Intraday)
+                    try:
+                        spec = self._get_supported_spec(position.symbol)
+                        current_price = quote.bid if position.side == "buy" else quote.ask
+                        triggered, new_sl = check_break_even_trigger(
+                            position.side,
+                            position.entry_price,
+                            position.stop_loss,
+                            current_price,
+                            offset=spec.tick_size,
+                        )
+                        if triggered and new_sl is not None:
+                            self.store.update_position_stop_loss(position.position_id, new_sl)
+                            logger.info(
+                                "Auto Break-Even: Đã dời SL vị thế %s (%s %s) về hòa vốn %s (giá hiện tại %s).",
+                                position.position_id,
+                                position.side,
+                                position.symbol,
+                                new_sl,
+                                current_price,
+                            )
+                            self._notify_break_even(position, new_sl)
+                    except Exception as be_exc:
+                        logger.warning("Lỗi xử lý Break-Even cho vị thế %s: %s", position.position_id, be_exc)
+
                 self.store.set_tick_cursor(quote.symbol, quote.cursor)
             except (PaperTradingError, TradingUnavailableError) as exc:
                 self.recovery_complete = False
@@ -1047,6 +1105,7 @@ class PaperTradingService:
             and quote_age <= MAX_QUOTE_AGE_SECONDS
         )
         return {
+            "trading_mode": "paper",
             "connected": bool(self.market_data.connected),
             "recovery_complete": self.recovery_complete,
             "recovery_error": recovery_error,
@@ -1310,6 +1369,19 @@ class PaperTradingService:
                 notify_position_closed(settings, trade)
         except Exception as exc:
             logger.warning("Không thể gửi thông báo đóng vị thế qua Telegram: %s", exc)
+        try:
+            export_trade_history_md(self.store)
+        except Exception as exc:
+            logger.debug("Không thể cập nhật trade_history.md: %s", exc)
+
+    def _notify_break_even(self, position: PaperPosition, new_sl: Decimal) -> None:
+        try:
+            settings = getattr(self.market_data, "settings", None)
+            if settings is not None:
+                from .notifier import notify_break_even_triggered
+                notify_break_even_triggered(settings, position, new_sl)
+        except Exception as exc:
+            logger.warning("Không thể gửi thông báo Break-Even qua Telegram: %s", exc)
 
     @staticmethod
     def _cursor_time_msc(cursor: str) -> int:
@@ -1324,9 +1396,9 @@ router = APIRouter(prefix="/api/paper")
 
 
 def _service(request: Request) -> PaperTradingService:
-    service = getattr(request.app.state, "paper_service", None)
+    service = getattr(request.app.state, "trading_service", None) or getattr(request.app.state, "paper_service", None)
     if not isinstance(service, PaperTradingService):
-        raise HTTPException(status_code=503, detail="Paper trading service chưa sẵn sàng.")
+        raise HTTPException(status_code=503, detail="Trading service chưa sẵn sàng.")
     return service
 
 
@@ -1444,9 +1516,9 @@ def set_auto_strategy(payload: AutoStrategyRequest, request: Request) -> Any:
 def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -> Any:
     try:
         logger.info(
-            "API /auto/timeframes: symbol=%s, trigger=%s, setup=%s, macro=%s, preset=%s, disp=%s, buffer_atr_mult=%s, swing_left=%s",
+            "API /auto/timeframes: symbol=%s, trigger=%s, setup=%s, macro=%s, preset=%s, disp=%s, buffer_atr_mult=%s, swing_left=%s, max_pen=%s, min_wick=%s, eqh_tol=%s",
             payload.symbol, payload.trigger_tf, payload.setup_tf, payload.macro_tf, payload.timeframe_preset, payload.displacement_mult,
-            payload.buffer_atr_mult, payload.swing_left,
+            payload.buffer_atr_mult, payload.swing_left, payload.max_penetration_atr, payload.min_wick_body_ratio, payload.eqh_tolerance_atr,
         )
         engine = _auto_engine(request, symbol=payload.symbol)
         if payload.trigger_tf and payload.setup_tf and payload.macro_tf:
@@ -1458,6 +1530,9 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
                 displacement_mult=payload.displacement_mult,
                 buffer_atr_mult=payload.buffer_atr_mult,
                 swing_left=payload.swing_left,
+                max_penetration_atr=payload.max_penetration_atr,
+                min_wick_body_ratio=payload.min_wick_body_ratio,
+                eqh_tolerance_atr=payload.eqh_tolerance_atr,
             )
         if payload.displacement_mult is not None and hasattr(engine, "set_displacement_mult"):
             return engine.set_displacement_mult(payload.displacement_mult)
@@ -1580,10 +1655,91 @@ def get_positions(request: Request) -> list[dict[str, Any]]:
         raise _http_error(exc) from exc
 
 
+def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
+    """Xuất toàn bộ lịch sử giao dịch thành file markdown trong thư mục reports/."""
+    from pathlib import Path
+    target_dir = reports_dir or (Path(__file__).resolve().parent.parent / "reports")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    file_path = target_dir / "trade_history.md"
+
+    trades = store.get_history(limit=500)
+
+    total_trades = len(trades)
+    win_count = sum(1 for t in trades if t.realized_pnl > Decimal("0"))
+    loss_count = sum(1 for t in trades if t.realized_pnl < Decimal("0"))
+    breakeven_count = sum(1 for t in trades if t.realized_pnl == Decimal("0"))
+    total_pnl = sum((t.realized_pnl for t in trades), Decimal("0"))
+    winrate = round((win_count / (win_count + loss_count) * 100), 1) if (win_count + loss_count) > 0 else 0.0
+
+    lines = [
+        "# 📊 NHẬT KÝ LỊCH SỬ GIAO DỊCH (TRADE HISTORY)",
+        f"> Cập nhật tự động lúc: **{datetime.now(HCM).strftime('%Y-%m-%d %H:%M:%S')} (Giờ VN)**",
+        "",
+        "## 📈 Tổng quan hiệu suất",
+        f"- **Tổng số lệnh đã đóng:** {total_trades}",
+        f"- **Kết quả:** {win_count} Thắng (TP) | {loss_count} Thua (SL) | {breakeven_count} Hòa vốn",
+        f"- **Tỷ lệ thắng (Winrate):** {winrate}%",
+        f"- **Tổng P&L đã chốt:** {total_pnl:+.2f} USD",
+        "",
+        "## 📝 Danh sách chi tiết các lệnh",
+        "| # | Thời gian đóng (VN) | Symbol | Chiều | Lot | Giá vào | Giá thoát | SL | TP | Lý do | P&L (USD) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+
+    reasons = {
+        "take_profit": "Take Profit ✅",
+        "stop_loss": "Stop Loss ❌",
+        "manual": "Thủ công ✋",
+        "protective_exit": "Thoát bảo vệ 🛡️",
+    }
+
+    if trades:
+        for idx, t in enumerate(trades, 1):
+            closed_dt = datetime.fromtimestamp(t.closed_at_msc / 1000, tz=timezone.utc).astimezone(HCM)
+            closed_str = closed_dt.strftime("%Y-%m-%d %H:%M:%S")
+            side_str = "BUY" if t.position.side == "buy" else "SELL"
+            reason_str = reasons.get(t.reason, t.reason)
+            pnl_val = float(t.realized_pnl)
+            pnl_str = f"**{pnl_val:+.2f}**" if pnl_val >= 0 else f"{pnl_val:+.2f}"
+            sl_str = str(t.position.stop_loss) if t.position.stop_loss else "-"
+            tp_str = str(t.position.take_profit) if t.position.take_profit else "-"
+
+            lines.append(
+                f"| {idx} | {closed_str} | {t.position.symbol} | {side_str} | {t.position.volume} | "
+                f"{t.position.entry_price} | {t.exit_price} | {sl_str} | {tp_str} | {reason_str} | {pnl_str} |"
+            )
+    else:
+        lines.append("| - | Chưa có lệnh nào được đóng | - | - | - | - | - | - | - | - | - |")
+
+    lines.append("")
+    content = "\n".join(lines)
+    file_path.write_text(content, encoding="utf-8")
+
+    today_str = datetime.now(HCM).strftime("%Y-%m-%d")
+    daily_file = target_dir / f"trade_history_{today_str}.md"
+    daily_file.write_text(content, encoding="utf-8")
+
+    return file_path
+
+
 @router.get("/history")
 def get_history(request: Request, limit: int = 100) -> list[dict[str, Any]]:
     try:
-        return _service(request).history(limit)
+        trades = _service(request).history(limit)
+        try:
+            export_trade_history_md(_service(request).store)
+        except Exception as exc:
+            logger.debug("Lỗi cập nhật trade_history.md: %s", exc)
+        return trades
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/history/export")
+def export_history_endpoint(request: Request) -> dict[str, Any]:
+    try:
+        path = export_trade_history_md(_service(request).store)
+        return {"ok": True, "file_path": str(path)}
     except Exception as exc:
         raise _http_error(exc) from exc
 
