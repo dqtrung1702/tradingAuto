@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -21,6 +22,7 @@ from .models import (
     AnalysisSnapshot,
     BreakoutSignal,
     Candle,
+    DivergenceSignal,
     FibLevel,
     LiquidityPool,
     LiquidityState,
@@ -170,7 +172,7 @@ def _swing_zone(price: float, side: str, atr_val: float, settings: Settings, *, 
     lower = price - buffer
     upper = price + buffer
     bias = "sell" if side == "high" else "buy"
-    label = "Thanh khoản bán" if side == "high" else "Thanh khoản mua"
+    label = "Điểm xoay đỉnh" if side == "high" else "Điểm xoay đáy"
     return Zone(
         lower=lower,
         upper=upper,
@@ -179,7 +181,7 @@ def _swing_zone(price: float, side: str, atr_val: float, settings: Settings, *, 
         trend="neutral",
         timeframe=timeframe,
         label=label,
-        reason=f"Swing {('đỉnh' if side == 'high' else 'đáy')} ± {atr_mult:.2f} ATR",
+        reason=f"Điểm xoay {('đỉnh' if side == 'high' else 'đáy')} (thanh khoản) ± {atr_mult:.2f} ATR",
         strength=1.0,
     )
 
@@ -398,6 +400,7 @@ def _reaction_flags(
     *,
     timeframe: Optional[str] = None,
     last_reversals: Optional[List[ReversalSignal]] = None,
+    divergences: Optional[List[DivergenceSignal]] = None,
 ) -> Tuple[Dict[str, bool], Optional[ReactionInfo]]:
     """Đánh dấu các tín hiệu phản ứng vùng gần giá (dùng cho gợi ý quan sát)."""
     def _tf_to_minutes(tf: Optional[str]) -> Optional[int]:
@@ -449,6 +452,7 @@ def _reaction_flags(
         "confluence": False,
         "strong_close": False,
         "displacement": False,
+        "divergence_signal": False,
         "session_active": True,
     }
     if df.empty or not zones or "close" not in df.columns:
@@ -652,6 +656,12 @@ def _reaction_flags(
                     if rev_time >= pd.to_datetime(window["datetime"].iloc[-1]) - pd.to_timedelta("2h"):
                         flags["reversal_signal"] = True
                         break
+        # Tín hiệu phân kỳ RSI/MACD ủng hộ hướng vùng (VD: phân kỳ đỉnh cho vùng sell)
+        if divergences and target.bias in ("buy", "sell"):
+            for d in divergences:
+                if d.direction == target.bias:
+                    flags["divergence_signal"] = True
+                    break
         # nếu đã đủ nhiều cờ, dừng sớm
         if all(flags.values()):
             break
@@ -677,6 +687,7 @@ def _reaction_flags(
         "trend_counter": 0.8,
         "strong_close": 1.2,
         "displacement": 1.0,
+        "divergence_signal": 1.5,
         "session_active": 0.5,
     }
     score_total = sum(weights.get(k, 1.0) for k, v in flags.items() if v)
@@ -702,6 +713,7 @@ def _reaction_flags(
         "volume_reject",
         "strong_close",
         "displacement",
+        "divergence_signal",
     }
     penalty_keys = {"failed_break", "retest_fail", "trend_counter"}
     total_positive = sum(weights[k] for k in positive_keys)
@@ -709,7 +721,7 @@ def _reaction_flags(
     penalty = sum(weights[k] for k in penalty_keys if flags.get(k))
     readiness_raw = max(pos_score - penalty, 0.0)
     readiness_pct = round((readiness_raw / total_positive) * 100, 1) if total_positive > 0 else None
-    strong_keys = {"sweep_reject", "wick_touch", "reversal_signal", "retest_success", "bos_volume", "strong_close", "displacement"}
+    strong_keys = {"sweep_reject", "wick_touch", "reversal_signal", "retest_success", "bos_volume", "strong_close", "displacement", "divergence_signal"}
     strong_count = sum(1 for k in strong_keys if flags.get(k))
     score_min = 2.5
     strong_needed = 3 if bias == "neutral" else 2
@@ -736,14 +748,13 @@ def _reaction_flags(
     return flags, info
 
 
-def _zones_for_tf(df_tf: pd.DataFrame, settings: Settings, tf: str) -> Tuple[List[Zone], List[FibLevel], List[str]]:
+def _zones_for_tf(df_tf: pd.DataFrame, settings: Settings, tf: str) -> Tuple[List[Zone], List[FibLevel], List[str], List[DivergenceSignal]]:
     swings_tf = _compute_swings(df_tf, settings)
     fib_tf, swing_range_tf = _fib_levels(df_tf, swings_tf, settings)
     zones_tf: List[Zone] = []
     zones_tf.extend(_zones_from_swings(df_tf, swings_tf, settings, timeframe=tf))
     zones_tf.extend(_accumulation_zones(df_tf, settings, timeframe=tf))
     zones_tf.extend(_sweep_zones(swings_tf, df_tf, settings, timeframe=tf))
-    zones_tf.extend(_pivot_zones(swings_tf, settings, timeframe=tf))
     zones_tf.extend(_impulse_zones(df_tf, timeframe=tf))
     touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
     fib_zones = [
@@ -762,8 +773,8 @@ def _zones_for_tf(df_tf: pd.DataFrame, settings: Settings, tf: str) -> Tuple[Lis
     ]
     zones_tf.extend(fib_zones)
     zones_tf = _merge_zones(zones_tf, tolerance_ratio=touch_tol * 2)
-    divergence_tf = _divergence_notes(df_tf, swings_tf, fib_tf, settings)
-    return zones_tf, fib_tf, divergence_tf
+    div_signals_tf, divergence_tf = _detect_divergences(df_tf, swings_tf, fib_tf, settings, timeframe=tf)
+    return zones_tf, fib_tf, divergence_tf, div_signals_tf
 
 
 def _merge_zones(zones: List[Zone], *, tolerance_ratio: float = 0.0015) -> List[Zone]:
@@ -791,30 +802,199 @@ def _merge_zones(zones: List[Zone], *, tolerance_ratio: float = 0.0015) -> List[
     return sorted(merged, key=lambda z: z.lower)
 
 
-def _divergence_notes(df: pd.DataFrame, swings: List[Tuple[int, float, str]], fibs: List[FibLevel], settings: Settings) -> List[str]:
+def _detect_divergences(
+    df: pd.DataFrame,
+    swings: List[Tuple[int, float, str]],
+    fibs: List[FibLevel],
+    settings: Settings,
+    timeframe: str,
+) -> Tuple[List[DivergenceSignal], List[str]]:
+    """Phát hiện phân kỳ thường & phân kỳ ẩn trên RSI và MACD Histogram."""
     if df.empty or not swings:
-        return []
-    osc = df["rsi"] if "rsi" in df.columns else rsi(df["close"])
-    notes: List[str] = []
+        return [], []
+
+    osc_rsi = df["rsi"] if "rsi" in df.columns else rsi(df["close"])
+    osc_macd = df["macd_hist"] if "macd_hist" in df.columns else None
+    if osc_macd is None and "close" in df.columns:
+        try:
+            _, _, osc_macd = macd(df["close"])
+        except Exception:
+            osc_macd = None
+
     highs = [s for s in swings if s[2] == "high"]
     lows = [s for s in swings if s[2] == "low"]
-    tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
+
+    signals: List[DivergenceSignal] = []
+    notes: List[str] = []
+
+    def _get_val(series: Optional[pd.Series], idx: int | object) -> Optional[float]:
+        if series is None or series.empty:
+            return None
+        try:
+            if idx in series.index:
+                val = series.loc[idx]
+                return float(val.iloc[0]) if hasattr(val, "iloc") else float(val)
+        except Exception:
+            pass
+        try:
+            if isinstance(idx, int) and 0 <= idx < len(series):
+                return float(series.iloc[idx])
+        except Exception:
+            pass
+        return None
+
+    def _get_time(idx: int | object) -> datetime:
+        if "datetime" in df.columns:
+            dt_col = df["datetime"]
+            try:
+                if idx in dt_col.index:
+                    val = dt_col.loc[idx]
+                    ts = val.iloc[0] if hasattr(val, "iloc") else val
+                    return pd.to_datetime(ts).to_pydatetime()
+            except Exception:
+                pass
+            try:
+                if isinstance(idx, int) and 0 <= idx < len(dt_col):
+                    return pd.to_datetime(dt_col.iloc[idx]).to_pydatetime()
+            except Exception:
+                pass
+        return datetime.utcnow()
+
+    # Kiểm tra phân kỳ đỉnh (Regular & Hidden Bearish)
     if len(highs) >= 2:
-        h1, h2 = highs[-2], highs[-1]
-        if h2[1] > h1[1] and osc.iloc[h2[0]] < osc.iloc[h1[0]]:
-            fib_hit = _nearest_fib(h2[1], fibs)
-            extra = f" gần Fib {fib_hit}" if fib_hit else ""
-            notes.append(
-                f"Đỉnh mới yếu lực quanh {h2[1]:.2f}{extra}: RSI không theo kịp. Nếu đã MUA, cân nhắc chốt/bớt; nếu chưa có vị thế, chờ tín hiệu bán phản ứng."
-            )
+        max_pairs = min(3, len(highs) - 1)
+        for offset in range(1, max_pairs + 1):
+            h1 = highs[-(offset + 1)]
+            h2 = highs[-offset]
+            p1, p2 = float(h1[1]), float(h2[1])
+            if abs(p2 - p1) / max(p1, 1e-6) < 0.0002:
+                continue
+
+            r1, r2 = _get_val(osc_rsi, h1[0]), _get_val(osc_rsi, h2[0])
+            m1, m2 = _get_val(osc_macd, h1[0]), _get_val(osc_macd, h2[0])
+
+            # 1. Phân kỳ thường giảm (Regular Bearish): Giá đỉnh cao hơn, chỉ báo đỉnh thấp hơn
+            if p2 > p1:
+                rsi_div = r1 is not None and r2 is not None and (r1 - r2) >= 0.5
+                macd_div = m1 is not None and m2 is not None and (m1 - m2) >= 0.01
+                if rsi_div or macd_div:
+                    ind = "both" if (rsi_div and macd_div) else ("rsi" if rsi_div else "macd")
+                    ind_lbl = "RSI & MACD" if ind == "both" else ind.upper()
+                    fib_hit = _nearest_fib(p2, fibs)
+                    extra = f" gần Fib {fib_hit}" if fib_hit else ""
+                    sig_time = _get_time(h2[0])
+                    signals.append(
+                        DivergenceSignal(
+                            time=sig_time,
+                            type="regular_bearish",
+                            indicator=ind,
+                            price=p2,
+                            osc_value=round(r2 if r2 is not None else (m2 or 0.0), 1),
+                            description=f"Phân kỳ thường giảm [{ind_lbl}] tại đỉnh {p2:.2f}{extra} ➔ KẾT LUẬN: ĐẢO CHIỀU GIẢM (Canh BÁN)",
+                            direction="sell",
+                            timeframe=timeframe,
+                        )
+                    )
+                    notes.append(
+                        f"🔻 Phân kỳ đỉnh [{ind_lbl}] quanh {p2:.2f}{extra} ➔ KẾT LUẬN: ĐẢO CHIỀU GIẢM (lực mua suy kiệt). Hành động: Chốt lời lệnh MUA, canh BÁN khi nến đảo chiều."
+                    )
+                    break
+
+            # 2. Phân kỳ ẩn giảm (Hidden Bearish): Giá đỉnh thấp hơn, chỉ báo đỉnh cao hơn
+            elif p2 < p1:
+                rsi_div = r1 is not None and r2 is not None and (r2 - r1) >= 0.5
+                macd_div = m1 is not None and m2 is not None and (m2 - m1) >= 0.01
+                if rsi_div or macd_div:
+                    ind = "both" if (rsi_div and macd_div) else ("rsi" if rsi_div else "macd")
+                    ind_lbl = "RSI & MACD" if ind == "both" else ind.upper()
+                    sig_time = _get_time(h2[0])
+                    signals.append(
+                        DivergenceSignal(
+                            time=sig_time,
+                            type="hidden_bearish",
+                            indicator=ind,
+                            price=p2,
+                            osc_value=round(r2 if r2 is not None else (m2 or 0.0), 1),
+                            description=f"Phân kỳ ẩn giảm [{ind_lbl}] tại đỉnh {p2:.2f} ➔ KẾT LUẬN: TIẾP DIỄN GIẢM (BÁN theo trend)",
+                            direction="sell",
+                            timeframe=timeframe,
+                        )
+                    )
+                    notes.append(
+                        f"🔻 Phân kỳ ẩn giảm [{ind_lbl}] quanh {p2:.2f} ➔ KẾT LUẬN: TIẾP DIỄN XU HƯỚNG GIẢM. Hành động: Tuyệt đối không bắt đáy, ưu tiên BÁN theo xu hướng khi giá hồi."
+                    )
+                    break
+
+    # Kiểm tra phân kỳ đáy (Regular & Hidden Bullish)
     if len(lows) >= 2:
-        l1, l2 = lows[-2], lows[-1]
-        if l2[1] < l1[1] and osc.iloc[l2[0]] > osc.iloc[l1[0]]:
-            fib_hit = _nearest_fib(l2[1], fibs)
-            extra = f" gần Fib {fib_hit}" if fib_hit else ""
-            notes.append(
-                f"Đáy mới nhưng lực bán yếu quanh {l2[1]:.2f}{extra}: RSI bật lên. Nếu đang có vị thế BÁN, cân nhắc chốt/bớt; nếu chưa có vị thế, chờ tín hiệu mua phản ứng."
-            )
+        max_pairs = min(3, len(lows) - 1)
+        for offset in range(1, max_pairs + 1):
+            l1 = lows[-(offset + 1)]
+            l2 = lows[-offset]
+            p1, p2 = float(l1[1]), float(l2[1])
+            if abs(p2 - p1) / max(p1, 1e-6) < 0.0002:
+                continue
+
+            r1, r2 = _get_val(osc_rsi, l1[0]), _get_val(osc_rsi, l2[0])
+            m1, m2 = _get_val(osc_macd, l1[0]), _get_val(osc_macd, l2[0])
+
+            # 3. Phân kỳ thường tăng (Regular Bullish): Giá đáy thấp hơn, chỉ báo đáy cao hơn
+            if p2 < p1:
+                rsi_div = r1 is not None and r2 is not None and (r2 - r1) >= 0.5
+                macd_div = m1 is not None and m2 is not None and (m2 - m1) >= 0.01
+                if rsi_div or macd_div:
+                    ind = "both" if (rsi_div and macd_div) else ("rsi" if rsi_div else "macd")
+                    ind_lbl = "RSI & MACD" if ind == "both" else ind.upper()
+                    fib_hit = _nearest_fib(p2, fibs)
+                    extra = f" gần Fib {fib_hit}" if fib_hit else ""
+                    sig_time = _get_time(l2[0])
+                    signals.append(
+                        DivergenceSignal(
+                            time=sig_time,
+                            type="regular_bullish",
+                            indicator=ind,
+                            price=p2,
+                            osc_value=round(r2 if r2 is not None else (m2 or 0.0), 1),
+                            description=f"Phân kỳ thường tăng [{ind_lbl}] tại đáy {p2:.2f}{extra} ➔ KẾT LUẬN: ĐẢO CHIỀU TĂNG (Canh MUA)",
+                            direction="buy",
+                            timeframe=timeframe,
+                        )
+                    )
+                    notes.append(
+                        f"🟢 Phân kỳ đáy [{ind_lbl}] quanh {p2:.2f}{extra} ➔ KẾT LUẬN: ĐẢO CHIỀU TĂNG (lực bán suy kiệt). Hành động: Chốt lời lệnh BÁN, canh MUA khi nến đảo chiều."
+                    )
+                    break
+
+            # 4. Phân kỳ ẩn tăng (Hidden Bullish): Giá đáy cao hơn, chỉ báo đáy thấp hơn
+            elif p2 > p1:
+                rsi_div = r1 is not None and r2 is not None and (r1 - r2) >= 0.5
+                macd_div = m1 is not None and m2 is not None and (m1 - m2) >= 0.01
+                if rsi_div or macd_div:
+                    ind = "both" if (rsi_div and macd_div) else ("rsi" if rsi_div else "macd")
+                    ind_lbl = "RSI & MACD" if ind == "both" else ind.upper()
+                    sig_time = _get_time(l2[0])
+                    signals.append(
+                        DivergenceSignal(
+                            time=sig_time,
+                            type="hidden_bullish",
+                            indicator=ind,
+                            price=p2,
+                            osc_value=round(r2 if r2 is not None else (m2 or 0.0), 1),
+                            description=f"Phân kỳ ẩn tăng [{ind_lbl}] tại đáy {p2:.2f} ➔ KẾT LUẬN: TIẾP DIỄN TĂNG (MUA theo trend)",
+                            direction="buy",
+                            timeframe=timeframe,
+                        )
+                    )
+                    notes.append(
+                        f"🟢 Phân kỳ ẩn tăng [{ind_lbl}] quanh {p2:.2f} ➔ KẾT LUẬN: TIẾP DIỄN XU HƯỚNG TĂNG. Hành động: Canh MUA khi giá pullback, giữ vị thế tăng."
+                    )
+                    break
+
+    return signals, notes
+
+
+def _divergence_notes(df: pd.DataFrame, swings: List[Tuple[int, float, str]], fibs: List[FibLevel], settings: Settings) -> List[str]:
+    _, notes = _detect_divergences(df, swings, fibs, settings, timeframe="current")
     return notes
 
 
@@ -891,6 +1071,50 @@ def _convert_candles(df: pd.DataFrame, limit: Optional[int] = None) -> List[Cand
     ]
 
 
+def _detect_market_regime(df: pd.DataFrame, zones: List[Zone], settings: Settings) -> str:
+    """Xác định trạng thái thị trường: Tích luỹ, Phân phối hay Sóng đẩy."""
+    if df.empty or "close" not in df.columns:
+        return "Chưa rõ"
+    last_price = float(df["close"].iloc[-1])
+    atr_val = float(df["atr"].iloc[-1]) if ("atr" in df.columns and pd.notna(df["atr"].iloc[-1])) else 0.0
+
+    # 1. Kiểm tra nến xung lực gần nhất (1-2 nến gần nhất có thân lớn)
+    if atr_val > 0 and len(df) >= 2:
+        last_row = df.iloc[-1]
+        body = float(last_row["close"] - last_row["open"])
+        if abs(body) >= 1.7 * atr_val:
+            return "⚡ Sóng đẩy tăng" if body > 0 else "⚡ Sóng đẩy giảm"
+
+    # 2. Kiểm tra nếu giá đang nằm trực tiếp trong vùng tích luỹ hoặc phân phối
+    for z in zones:
+        if z.lower <= last_price <= z.upper:
+            if z.kind == "accumulation":
+                return "📦 Range Tích luỹ"
+            if z.kind == "distribution":
+                return "⚠️ Vùng Phân phối"
+
+    # 3. Kiểm tra vùng tích luỹ/phân phối gần nhất
+    accum_dist_zones = [z for z in zones if z.kind in ("accumulation", "distribution")]
+    if accum_dist_zones:
+        nearest = min(accum_dist_zones, key=lambda z: min(abs(last_price - z.lower), abs(last_price - z.upper)))
+        dist = min(abs(last_price - nearest.lower), abs(last_price - nearest.upper))
+        if atr_val > 0 and dist <= 1.2 * atr_val:
+            return "📦 Range Tích luỹ" if nearest.kind == "accumulation" else "⚠️ Vùng Phân phối"
+
+    # 4. Kiểm tra xung lực theo chuỗi nến gần nhất (Displacement)
+    if len(df) >= 4 and atr_val > 0:
+        net_move = float(df["close"].iloc[-1] - df["close"].iloc[-4])
+        if abs(net_move) >= 2.2 * atr_val:
+            return "⚡ Sóng đẩy tăng" if net_move > 0 else "⚡ Sóng đẩy giảm"
+
+    # 5. Mặc định theo ATR percentile
+    atr_threshold = rolling_percentile(df["atr"].dropna(), getattr(settings, "atr_percentile", DEFAULT_ATR_PERCENTILE)) if "atr" in df.columns else 0
+    if atr_val > 0 and atr_val <= atr_threshold:
+        return "📦 Tích luỹ (Biên hẹp)"
+
+    return "🔄 Đi ngang / Dao động"
+
+
 def build_snapshot(
     df_ticks: pd.DataFrame,
     settings: Settings,
@@ -905,16 +1129,18 @@ def build_snapshot(
     zones_by_tf: Dict[str, List[Zone]] = {}
     fib_by_tf: Dict[str, List[FibLevel]] = {}
     ann_by_tf: Dict[str, List[str]] = {}
+    divergences_by_tf: Dict[str, List[DivergenceSignal]] = {}
     strong_by_tf: Dict[str, List[StrongLevel]] = {}
     order_blocks_all: List[Zone] = []
     last_rev_by_tf: Dict[str, List[ReversalSignal]] = {}
     breakouts_by_tf: Dict[str, List[BreakoutSignal]] = {}
 
     for tf, frame in frames.items():
-        zones_tf, fib_tf, div_tf = _zones_for_tf(frame, settings, tf)
+        zones_tf, fib_tf, div_tf, div_sigs_tf = _zones_for_tf(frame, settings, tf)
         zones_by_tf[tf] = zones_tf
         fib_by_tf[tf] = fib_tf
         ann_by_tf[tf] = div_tf
+        divergences_by_tf[tf] = div_sigs_tf
         last_price_tf = float(frame["close"].iloc[-1]) if not frame.empty else None
         ref_time_tf = pd.to_datetime(frame["datetime"].iloc[-1]) if (not frame.empty and "datetime" in frame.columns) else None
         strong_by_tf[tf] = _nearest_strong_levels(zones_tf, last_price_tf, ref_time_tf)
@@ -935,6 +1161,7 @@ def build_snapshot(
 
     sweep_note = _detect_sweep(df_main, _compute_swings(df_main, settings), settings)
     divergence = ann_by_tf.get(tf_main, [])
+    divergences = divergences_by_tf.get(tf_main, [])
     last_reversals = _detect_last_reversals(df_main, tf_main)
     breakouts = breakouts_by_tf.get(tf_main, [])
     zones = _merge_zones(zones)
@@ -962,11 +1189,29 @@ def build_snapshot(
     last_price = float(df_main["close"].iloc[-1]) if not df_main.empty else None
     ref_time = pd.to_datetime(df_main["datetime"].iloc[-1]) if (not df_main.empty and "datetime" in df_main.columns) else None
     weekly_fibs = _weekly_fib_levels(frames, settings, last_price=last_price)
-    reaction_flags, reaction_zone = _reaction_flags(df_main, zones, settings, timeframe=tf_main, last_reversals=last_reversals)
+    reaction_flags, reaction_zone = _reaction_flags(
+        df_main,
+        zones,
+        settings,
+        timeframe=tf_main,
+        last_reversals=last_reversals,
+        divergences=divergences,
+    )
     target_sym = symbol or settings.symbol
     plan_alerts = compute_plan_alerts(price=last_price, reaction_flags=reaction_flags, symbol=target_sym)
     plan_keys = [PlanKey(**item) for item in get_plan_keys(symbol=target_sym)]
     plan_alerts_all = compute_plan_alerts_all(symbol=target_sym)
+
+    rsi_by_tf: Dict[str, float] = {}
+    market_regime_by_tf: Dict[str, str] = {}
+    for tf, frame in frames.items():
+        if not frame.empty and "rsi" in frame.columns and pd.notna(frame["rsi"].iloc[-1]):
+            rsi_by_tf[tf] = round(float(frame["rsi"].iloc[-1]), 1)
+        zones_tf_curr = zones_by_tf.get(tf, [])
+        market_regime_by_tf[tf] = _detect_market_regime(frame, zones_tf_curr, settings)
+
+    rsi_current = rsi_by_tf.get(tf_main)
+    market_regime = market_regime_by_tf.get(tf_main, "🔄 Đi ngang / Dao động")
 
     return AnalysisSnapshot(
         symbol=symbol or settings.symbol,
@@ -995,6 +1240,12 @@ def build_snapshot(
         plan_alerts_all=plan_alerts_all,
         plan_keys=plan_keys,
         breakouts_by_tf=breakouts_by_tf,
+        rsi_current=rsi_current,
+        rsi_by_tf=rsi_by_tf,
+        market_regime=market_regime,
+        market_regime_by_tf=market_regime_by_tf,
+        divergences=divergences,
+        divergences_by_tf=divergences_by_tf,
     )
 
 
@@ -1348,6 +1599,9 @@ def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str
 
     if zones and (not has_atr_col or (has_enough_bars and atr_curr is not None)):
         for z in zones:
+            if z.kind == "fib":
+                # Loại bỏ mức Fibonacci toán học khỏi danh sách pool thanh khoản
+                continue
             if last_price is None:
                 dist_abs = 0.0
             else:

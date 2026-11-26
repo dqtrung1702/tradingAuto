@@ -51,24 +51,55 @@ def get_plan_module(symbol: Optional[str] = None):
     return _check_and_reload(daily_plan_xau)
 
 
+def _is_forex_symbol(symbol: Optional[str]) -> bool:
+    if not symbol:
+        return False
+    s = str(symbol).strip().upper()
+    return ("BTC" not in s) and ("XAU" not in s) and ("GOLD" not in s)
+
+
 def get_plan_zones(symbol: Optional[str] = None) -> Tuple[
     List[Tuple[float, float, str]],
     List[Tuple[float, float, str]],
     List[Tuple[float, float, str]],
 ]:
     """Trả về (BUY_ZONES, SELL_ZONES, AVOID_ZONES) cho symbol tương ứng."""
+    if _is_forex_symbol(symbol):
+        from .liquidity_context import load_liquidity_map, _find_symbol_entry
+        entry = _find_symbol_entry(load_liquidity_map(), str(symbol))
+        avoid = [
+            (float(az["lower"]), float(az["upper"]), str(az.get("reason", "Avoid zone")))
+            for az in (entry.get("avoid_zones") or [])
+            if isinstance(az, dict) and "lower" in az and "upper" in az
+        ]
+        return [], [], avoid
     mod = get_plan_module(symbol)
     return getattr(mod, "BUY_ZONES", []), getattr(mod, "SELL_ZONES", []), getattr(mod, "AVOID_ZONES", [])
 
 
 def get_plan_keys_dict(symbol: Optional[str] = None) -> Dict[str, List[Tuple[float, str]]]:
     """Trả về dict PLAN_KEYS cho symbol tương ứng."""
+    if _is_forex_symbol(symbol):
+        from .liquidity_context import load_liquidity_map, _find_symbol_entry
+        entry = _find_symbol_entry(load_liquidity_map(), str(symbol))
+        out: Dict[str, List[Tuple[float, str]]] = {"sell": [], "buy": [], "avoid": []}
+        for kl in (entry.get("key_levels") or []):
+            if isinstance(kl, dict) and kl.get("side") in ("buy", "sell") and "price" in kl:
+                out[str(kl["side"])].append((float(kl["price"]), str(kl.get("label", kl.get("kind", "")))))
+        return out
     mod = get_plan_module(symbol)
     return getattr(mod, "PLAN_KEYS", {"sell": [], "buy": [], "avoid": []})
 
 
 def get_plan_keys(symbol: Optional[str] = None) -> List[Dict[str, object]]:
     """Trả về payload key levels cho snapshot/UI theo symbol."""
+    if _is_forex_symbol(symbol):
+        d = get_plan_keys_dict(symbol)
+        return [
+            {"level": lvl, "note": note, "kind": kind}
+            for kind, items in d.items()
+            for lvl, note in items
+        ]
     mod = get_plan_module(symbol)
     return mod.get_plan_keys()
 

@@ -1,0 +1,103 @@
+"""Bước 1: kéo/ghép nến OHLCV từ MT5 vào kho riêng `data/tuning/ohlcv` (cửa sổ cuốn chiếu 7 ngày + đệm warmup).
+
+- Dùng đúng Trigger/Setup/Macro TF đang chạy trên app (đọc từ SQLite) cho từng symbol.
+- Merge với dữ liệu đã có (không ghi đè lịch sử), cắt còn `--days` (mặc định 7 ngày = 1 tuần) + 2 ngày cuối tuần + 400 nến đệm.
+- Không đụng vào kho live `data/ohlcv` của bot đang chạy.
+Cần MT5 đang mở/đăng nhập.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tuning_common import (  # noqa: E402
+    DEFAULT_WINDOW_DAYS, LIVE_SYMBOLS, OHLCV_DIR, clean_symbol, load_live_params, timeframe_minutes, to_utc,
+)
+
+WARMUP_BARS = 400  # đệm để ATR/swing/zone/PDH-PDL có đủ lịch sử ở đầu tuần
+
+
+def bars_needed(tf: str, days: int) -> int:
+    per_day = 24 * 60 / timeframe_minutes(tf)
+    return int(per_day * (days + 2)) + WARMUP_BARS  # +2 ngày bù cuối tuần FX
+
+
+def coverage_row(df: pd.DataFrame, days: int, tf_min: int) -> dict:
+    if df.empty:
+        return {"bars": 0, "win_bars": 0, "trading_days": 0.0, "first": None, "last": None, "span_days": 0.0, "max_gap_h": 0.0}
+    dt = df["datetime"]
+    last = dt.iloc[-1]
+    win_df = df[dt >= last - pd.Timedelta(days=days)]
+    gaps = win_df["datetime"].diff().dt.total_seconds().div(3600).dropna()
+    return {
+        "bars": len(df),
+        "win_bars": len(win_df),
+        "trading_days": round(len(win_df) * tf_min / 1440.0, 2),
+        "first": dt.iloc[0],
+        "last": last,
+        "span_days": round((last - dt.iloc[0]).total_seconds() / 86400, 2),
+        "max_gap_h": round(float(gaps.max()), 1) if not gaps.empty else 0.0,
+    }
+
+
+def backfill_symbol(feed, store, symbol: str, days: int) -> dict[str, dict]:
+    params = load_live_params(symbol)
+    result: dict[str, dict] = {}
+    for role in ("trigger_tf", "setup_tf", "macro_tf"):
+        tf = params[role]
+        if tf in result:
+            continue
+        tf_min = timeframe_minutes(tf)
+        fresh = feed.fetch_rates(symbol, tf, count=bars_needed(tf, days))
+        key = clean_symbol(symbol)
+        old = store.load_frame(tf, key)
+        parts = [to_utc(x) for x in (old, fresh) if x is not None and not x.empty]
+        if not parts:
+            result[tf] = coverage_row(pd.DataFrame(), days, tf_min)
+            continue
+        merged = to_utc(pd.concat(parts, ignore_index=True))
+        keep_from = merged["datetime"].iloc[-1] - pd.Timedelta(days=days + 2) - pd.Timedelta(
+            minutes=tf_min * WARMUP_BARS
+        )
+        merged = merged[merged["datetime"] >= keep_from].reset_index(drop=True)
+        store.save_frame(tf, key, merged)
+        result[tf] = coverage_row(merged, days, tf_min)
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Backfill OHLCV 2 tuần cho tinh chỉnh tham số Swing Intraday.")
+    parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS, help="Cửa sổ đánh giá theo ngày lịch (mặc định 14 = 2 tuần).")
+    parser.add_argument("--symbols", type=str, default=",".join(LIVE_SYMBOLS))
+    args = parser.parse_args()
+
+    from app.config import get_settings
+    from app.market_data import MT5Feed
+    from app.ohlcv_store import ParquetOHLCVStore
+
+    feed = MT5Feed(get_settings())
+    OHLCV_DIR.mkdir(parents=True, exist_ok=True)
+    store = ParquetOHLCVStore(str(OHLCV_DIR))
+
+    print(f"=== TUNING BACKFILL (window={args.days}d + warmup) ===")
+    for symbol in [s.strip() for s in args.symbols.split(",") if s.strip()]:
+        try:
+            cov = backfill_symbol(feed, store, symbol, args.days)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[!] {symbol}: lỗi backfill: {exc}")
+            continue
+        for tf, c in cov.items():
+            print(
+                f"{symbol:8s} {tf:6s} total={c['bars']:5d} win_{args.days}d={c['win_bars']:4d} "
+                f"(~{c['trading_days']:4.2f}d giao dịch) max_gap={c['max_gap_h']:5.1f}h last={c['last']}"
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -217,7 +217,7 @@ def liquidity_pools(settings: Settings, *, symbol: Optional[str] = None, timefra
 
     frames_enriched = _enrich_frames({tf: frame_raw}, settings)
     frame = frames_enriched.get(tf, pd.DataFrame())
-    zones_tf, _, _ = _zones_for_tf(frame, settings, tf)
+    zones_tf, *_ = _zones_for_tf(frame, settings, tf)
     br_tf = _detect_breakouts(frame, zones_tf, tf)
     ob_tf = _detect_order_blocks(frame, br_tf, settings, timeframe=tf)
     zones_tf.extend(ob_tf)

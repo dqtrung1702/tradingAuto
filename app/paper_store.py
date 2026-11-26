@@ -56,6 +56,9 @@ class PaperAutoState:
     bypass_daily_loss: bool = False
     buffer_atr_mult: float = 0.8
     swing_left: int = 2
+    max_penetration_atr: float = 1.0
+    min_wick_body_ratio: float = 1.2
+    eqh_tolerance_atr: float = 0.12
 
 
 class PaperStore:
@@ -196,13 +199,25 @@ class PaperStore:
                     connection.execute(
                         "ALTER TABLE paper_auto_state ADD COLUMN swing_left INTEGER NOT NULL DEFAULT 2"
                     )
+                if "max_penetration_atr" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN max_penetration_atr REAL NOT NULL DEFAULT 1.0"
+                    )
+                if "min_wick_body_ratio" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN min_wick_body_ratio REAL NOT NULL DEFAULT 1.2"
+                    )
+                if "eqh_tolerance_atr" not in auto_state_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_auto_state ADD COLUMN eqh_tolerance_atr REAL NOT NULL DEFAULT 0.12"
+                    )
                 connection.execute(
                     """
                     INSERT OR IGNORE INTO paper_auto_state (
                         id, enabled, setup_json, baseline_date, baseline_equity,
                         strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf, displacement_mult, bypass_daily_loss,
-                        buffer_atr_mult, swing_left
-                    ) VALUES (1, 0, NULL, NULL, NULL, 'smc', '3m_9m_1h', '3min', '9min', '1h', 0.5, 0, 0.8, 2)
+                        buffer_atr_mult, swing_left, max_penetration_atr, min_wick_body_ratio, eqh_tolerance_atr
+                    ) VALUES (1, 0, NULL, NULL, NULL, 'smc', '3m_9m_1h', '3min', '9min', '1h', 0.5, 0, 0.8, 2, 1.0, 1.2, 0.12)
                     """
                 )
                 connection.execute(
@@ -222,7 +237,10 @@ class PaperStore:
                         displacement_mult REAL NOT NULL DEFAULT 0.5,
                         bypass_daily_loss INTEGER NOT NULL DEFAULT 0,
                         buffer_atr_mult REAL NOT NULL DEFAULT 0.8,
-                        swing_left INTEGER NOT NULL DEFAULT 2
+                        swing_left INTEGER NOT NULL DEFAULT 2,
+                        max_penetration_atr REAL NOT NULL DEFAULT 1.0,
+                        min_wick_body_ratio REAL NOT NULL DEFAULT 1.2,
+                        eqh_tolerance_atr REAL NOT NULL DEFAULT 0.12
                     )
                     """
                 )
@@ -239,6 +257,18 @@ class PaperStore:
                 if "swing_left" not in symbol_auto_columns:
                     connection.execute(
                         "ALTER TABLE paper_symbol_auto_state ADD COLUMN swing_left INTEGER NOT NULL DEFAULT 2"
+                    )
+                if "max_penetration_atr" not in symbol_auto_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_symbol_auto_state ADD COLUMN max_penetration_atr REAL NOT NULL DEFAULT 1.0"
+                    )
+                if "min_wick_body_ratio" not in symbol_auto_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_symbol_auto_state ADD COLUMN min_wick_body_ratio REAL NOT NULL DEFAULT 1.2"
+                    )
+                if "eqh_tolerance_atr" not in symbol_auto_columns:
+                    connection.execute(
+                        "ALTER TABLE paper_symbol_auto_state ADD COLUMN eqh_tolerance_atr REAL NOT NULL DEFAULT 0.12"
                     )
                 connection.execute(
                     """
@@ -489,6 +519,9 @@ class PaperStore:
             bypass_daily_loss=bool(row["bypass_daily_loss"]) if "bypass_daily_loss" in cols and row["bypass_daily_loss"] is not None else False,
             buffer_atr_mult=float(row["buffer_atr_mult"]) if "buffer_atr_mult" in cols and row["buffer_atr_mult"] is not None else 0.8,
             swing_left=int(row["swing_left"]) if "swing_left" in cols and row["swing_left"] is not None else 2,
+            max_penetration_atr=float(row["max_penetration_atr"]) if "max_penetration_atr" in cols and row["max_penetration_atr"] is not None else 1.0,
+            min_wick_body_ratio=float(row["min_wick_body_ratio"]) if "min_wick_body_ratio" in cols and row["min_wick_body_ratio"] is not None else 1.2,
+            eqh_tolerance_atr=float(row["eqh_tolerance_atr"]) if "eqh_tolerance_atr" in cols and row["eqh_tolerance_atr"] is not None else 0.12,
         )
 
     def get_selected_symbol(self) -> str | None:
@@ -534,8 +567,9 @@ class PaperStore:
                     INSERT INTO paper_symbol_auto_state (
                         symbol, enabled, setup_json, baseline_date, baseline_equity,
                         strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf,
-                        displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left,
+                        max_penetration_atr, min_wick_body_ratio, eqh_tolerance_atr
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(symbol) DO UPDATE SET
                         enabled = excluded.enabled,
                         setup_json = excluded.setup_json,
@@ -549,7 +583,10 @@ class PaperStore:
                         displacement_mult = excluded.displacement_mult,
                         bypass_daily_loss = excluded.bypass_daily_loss,
                         buffer_atr_mult = excluded.buffer_atr_mult,
-                        swing_left = excluded.swing_left
+                        swing_left = excluded.swing_left,
+                        max_penetration_atr = excluded.max_penetration_atr,
+                        min_wick_body_ratio = excluded.min_wick_body_ratio,
+                        eqh_tolerance_atr = excluded.eqh_tolerance_atr
                     """,
                     (
                         sym_clean,
@@ -566,6 +603,9 @@ class PaperStore:
                         int(getattr(state, "bypass_daily_loss", False) or False),
                         float(getattr(state, "buffer_atr_mult", 0.8) or 0.8),
                         int(getattr(state, "swing_left", 2) or 2),
+                        float(getattr(state, "max_penetration_atr", 1.0) or 1.0),
+                        float(getattr(state, "min_wick_body_ratio", 1.2) or 1.2),
+                        float(getattr(state, "eqh_tolerance_atr", 0.12) or 0.12),
                     ),
                 )
             connection.execute(
@@ -573,8 +613,9 @@ class PaperStore:
                 INSERT INTO paper_auto_state (
                     id, enabled, setup_json, baseline_date, baseline_equity,
                     strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf,
-                    displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left
-                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left,
+                    max_penetration_atr, min_wick_body_ratio, eqh_tolerance_atr
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     enabled = excluded.enabled,
                     setup_json = excluded.setup_json,
@@ -588,7 +629,10 @@ class PaperStore:
                     displacement_mult = excluded.displacement_mult,
                     bypass_daily_loss = excluded.bypass_daily_loss,
                     buffer_atr_mult = excluded.buffer_atr_mult,
-                    swing_left = excluded.swing_left
+                    swing_left = excluded.swing_left,
+                    max_penetration_atr = excluded.max_penetration_atr,
+                    min_wick_body_ratio = excluded.min_wick_body_ratio,
+                    eqh_tolerance_atr = excluded.eqh_tolerance_atr
                 """,
                 (
                     int(state.enabled),
@@ -604,6 +648,9 @@ class PaperStore:
                     int(getattr(state, "bypass_daily_loss", False) or False),
                     float(getattr(state, "buffer_atr_mult", 0.8) or 0.8),
                     int(getattr(state, "swing_left", 2) or 2),
+                    float(getattr(state, "max_penetration_atr", 1.0) or 1.0),
+                    float(getattr(state, "min_wick_body_ratio", 1.2) or 1.2),
+                    float(getattr(state, "eqh_tolerance_atr", 0.12) or 0.12),
                 ),
             )
 
@@ -903,6 +950,15 @@ class PaperStore:
             except Exception:
                 connection.rollback()
                 raise
+
+    def update_position_stop_loss(self, position_id: str, stop_loss: Decimal) -> None:
+        _require_positive_decimal(stop_loss, "Stop Loss")
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE open_positions SET stop_loss = ? WHERE position_id = ?",
+                (str(stop_loss), position_id),
+            )
+            connection.commit()
 
     def close_scalp_cycle(
         self, cycle_id: str, trades: list[PaperTrade], closed_at_msc: int

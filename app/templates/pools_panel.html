@@ -5,8 +5,14 @@
       <div class="toolbar" style="margin-bottom:8px; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <div id="poolChartTfSwitch" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-          <label for="poolCandleLimit" style="color: var(--muted); font-size:12px;">Số nến hiển thị:</label>
-          <input id="poolCandleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:90px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
+          <label for="poolCountLimit" style="color: var(--muted); font-size:12px;">Hiển thị:</label>
+          <select id="poolCountLimit" style="padding:4px 8px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text); font-size:12px; cursor:pointer;">
+            <option value="8" selected>8 pool gần nhất (Gọn)</option>
+            <option value="16">16 pool gần nhất</option>
+            <option value="all">Tất cả pool</option>
+          </select>
+          <label for="poolCandleLimit" style="color: var(--muted); font-size:12px; margin-left:6px;">Số nến:</label>
+          <input id="poolCandleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:75px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
           <button id="applyPoolLimit" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid var(--border); background:rgba(124,231,172,0.18); color:var(--text); font-weight:600; cursor:pointer;">Áp dụng</button>
         </div>
       </div>

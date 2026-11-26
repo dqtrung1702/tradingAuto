@@ -13,7 +13,11 @@
     let userRangeMain = null;
     let userAdjustedMain = false;
     let suppressRangeEventMain = false;
-    const showFib = true; // luôn hiển thị Fib
+    let showFib = true;
+    try {
+      const storedFib = localStorage.getItem('showFibLines');
+      if (storedFib !== null) showFib = storedFib === '1';
+    } catch (e) {}
     const showOB = true;  // luôn hiển thị Order Block
     let poolTf = null;
     let lastCandleTime = 0;
@@ -334,7 +338,7 @@
       return map[tf] || 3600;
     }
 
-    function renderMarkers(reversals, breakouts, tf) {
+    function renderMarkers(reversals, breakouts, tf, divergences) {
       if (!candleSeries) return;
       let mapped = [];
       // không offset để marker bám đúng nến
@@ -373,6 +377,31 @@
             }))
         );
       }
+      const divs = Array.isArray(divergences) ? divergences : (snapshot?.divergences_by_tf?.[tf] || snapshot?.divergences || []);
+      if (Array.isArray(divs)) {
+        mapped = mapped.concat(
+          divs.slice(0, 4).map(d => {
+            const isBuy = d.direction === 'buy';
+            const indText = d.indicator === 'both' ? 'RSI & MACD' : d.indicator.toUpperCase();
+            let label = '';
+            if (d.type === 'regular_bearish') label = `🔻 Phân kỳ đỉnh [${indText}]: ĐẢO CHIỀU GIẢM ➔ Canh BÁN`;
+            else if (d.type === 'hidden_bearish') label = `🔻 Phân kỳ ẩn giảm [${indText}]: TIẾP DIỄN GIẢM ➔ BÁN theo trend`;
+            else if (d.type === 'regular_bullish') label = `🟢 Phân kỳ đáy [${indText}]: ĐẢO CHIỀU TĂNG ➔ Canh MUA`;
+            else if (d.type === 'hidden_bullish') label = `🟢 Phân kỳ ẩn tăng [${indText}]: TIẾP DIỄN TĂNG ➔ MUA theo trend`;
+            else label = `Phân kỳ [${indText}]`;
+
+            return {
+              time: Math.floor(new Date(d.time).getTime() / 1000),
+              position: isBuy ? 'belowBar' : 'aboveBar',
+              color: isBuy ? '#22c55e' : '#ff2d55',
+              shape: isBuy ? 'arrowUp' : 'arrowDown',
+              text: label,
+              offsetY: 0,
+            };
+          })
+        );
+      }
+      mapped.sort((a, b) => a.time - b.time);
       markers = mapped;
       candleSeries.setMarkers(markers);
     }
@@ -388,13 +417,16 @@
         distribution: '#ffb86c',
         sweep: '#ffd166',
         pivot: '#4da3ff',
+        swing: '#4da3ff',
         fib: '#80ffdb',
         orderblock: '#9c6ff7',
         impulse: '#ff6b6b',
       };
       sorted.forEach(z => {
-        // Toggle ẩn/hiện Fib và Orderblock
-        if (!showFib && z.kind === 'fib') return;
+        // Không vẽ đè Fib dạng vùng zone vì renderFibs() đã vẽ các đường Fib riêng
+        if (z.kind === 'fib') return;
+        // Bỏ các đường điểm xoay đỉnh đáy (swing / pivot) trên tab phân tích vì đã có bên tab pool
+        if (z.kind === 'swing' || z.kind === 'pivot') return;
         if (!showOB && z.kind === 'orderblock') return;
         const color = kindColor[z.kind] || palette[z.bias] || palette.neutral;
         priceLines.push(candleSeries.createPriceLine({
@@ -426,7 +458,7 @@
       const addLines = (list, color, targetUl, width=1, withLine=true) => {
         if (!list || !targetUl) return;
         list.forEach(f => {
-          if (withLine) {
+          if (withLine && showFib) {
             fibLines.push(candleSeries.createPriceLine({
               price: f.price, color, lineStyle: LightweightCharts.LineStyle.Dashed, lineWidth:width
             }));
@@ -521,6 +553,7 @@
         { key:'bos_volume', label:'Break cấu trúc khung nhỏ kèm volume cao' },
         { key:'time_in_zone', label:'Giá nằm trong vùng lâu (>=4/10 bar)' },
         { key:'confluence', label:'Trùng Fib/Order Block' },
+        { key:'divergence_signal', label:'Có phân kỳ RSI / MACD xác nhận hướng vùng' },
       ];
       // Retest: hiển thị trạng thái riêng
       const liRetest = document.createElement('li');
@@ -580,6 +613,21 @@
 
     function updateBadges(snap) {
       const liveBias = (latestAutoStatus && latestAutoStatus.bias) ? latestAutoStatus.bias : snap.bias;
+      const symbolBadge = document.getElementById('activeSymbolBadge');
+      if (symbolBadge) {
+        const sym = snap.symbol || paperStatus?.selected_symbol || 'BTCUSDc';
+        const isBtc = sym.toLowerCase().includes('btc');
+        symbolBadge.textContent = isBtc ? `🟡 Symbol: ${sym}` : `🪙 Symbol: ${sym}`;
+      }
+      const regimeTopBadge = document.getElementById('regimeBadge');
+      if (regimeTopBadge) {
+        regimeTopBadge.textContent = `Trạng thái: ${snap.market_regime || '-'}`;
+      }
+      const rsiTopBadge = document.getElementById('rsiBadge');
+      if (rsiTopBadge) {
+        const rsiVal = snap.rsi_current;
+        rsiTopBadge.textContent = rsiVal !== null && rsiVal !== undefined ? `RSI(14): ${rsiVal}` : 'RSI(14): -';
+      }
       document.getElementById('biasBadge').textContent = `Xu hướng chính: ${liveBias}`;
       document.getElementById('trendBadge').textContent = `H4/H1: ${snap.trend_h4} / ${snap.trend_h1}`;
       const price = snap.last_price ? Number(snap.last_price).toFixed(2) : '-';
@@ -619,6 +667,85 @@
         ? activeTf
         : (tfs.includes('9min') ? '9min' : (tfs.includes('3min') ? '3min' : tfs[0]));
       const candleInput = document.getElementById('candleLimit');
+      const updateAnalysisIndicators = (targetTf) => {
+        const rsiVal = snapshot?.rsi_by_tf?.[targetTf] ?? snapshot?.rsi_current;
+        const regimeVal = snapshot?.market_regime_by_tf?.[targetTf] ?? snapshot?.market_regime;
+
+        const rsiPill = document.getElementById('analysisRsiBadge');
+        if (rsiPill) {
+          if (rsiVal !== undefined && rsiVal !== null) {
+            let rsiState = 'Trung lập';
+            let rsiColor = '#ffd166';
+            let rsiBg = 'rgba(255, 209, 102, 0.15)';
+            if (rsiVal >= 70) {
+              rsiState = 'Quá mua';
+              rsiColor = '#ff7e67';
+              rsiBg = 'rgba(255, 126, 103, 0.15)';
+            } else if (rsiVal <= 30) {
+              rsiState = 'Quá bán';
+              rsiColor = '#7ce7ac';
+              rsiBg = 'rgba(124, 231, 172, 0.15)';
+            }
+            rsiPill.textContent = `RSI(14): ${rsiVal} (${rsiState})`;
+            rsiPill.style.color = rsiColor;
+            rsiPill.style.borderColor = rsiColor;
+            rsiPill.style.backgroundColor = rsiBg;
+          } else {
+            rsiPill.textContent = 'RSI(14): -';
+          }
+        }
+
+        const regimePill = document.getElementById('analysisRegimeBadge');
+        if (regimePill) {
+          if (regimeVal) {
+            regimePill.textContent = `Trạng thái: ${regimeVal}`;
+            if (regimeVal.includes('Tích luỹ')) {
+              regimePill.style.color = '#7ce7ac';
+              regimePill.style.borderColor = '#10b981';
+              regimePill.style.backgroundColor = 'rgba(16, 185, 129, 0.15)';
+            } else if (regimeVal.includes('Phân phối')) {
+              regimePill.style.color = '#ffb86c';
+              regimePill.style.borderColor = '#f59e0b';
+              regimePill.style.backgroundColor = 'rgba(245, 158, 11, 0.15)';
+            } else if (regimeVal.includes('Sóng đẩy')) {
+              const isUp = regimeVal.includes('tăng');
+              regimePill.style.color = isUp ? '#34d399' : '#f87171';
+              regimePill.style.borderColor = isUp ? '#10b981' : '#ef4444';
+              regimePill.style.backgroundColor = isUp ? 'rgba(16, 185, 129, 0.18)' : 'rgba(239, 68, 68, 0.18)';
+            } else {
+              regimePill.style.color = '#4da3ff';
+              regimePill.style.borderColor = '#3b82f6';
+              regimePill.style.backgroundColor = 'rgba(59, 130, 246, 0.15)';
+            }
+          } else {
+            regimePill.textContent = 'Trạng thái: -';
+          }
+        }
+
+        const divPill = document.getElementById('analysisDivBadge');
+        if (divPill) {
+          const divs = snapshot?.divergences_by_tf?.[targetTf] || (targetTf === activeTf ? snapshot?.divergences : []);
+          if (divs && divs.length > 0) {
+            const firstDiv = divs[0];
+            const isBuy = firstDiv.direction === 'buy';
+            const indText = firstDiv.indicator === 'both' ? 'RSI & MACD' : firstDiv.indicator.toUpperCase();
+            let divLabel = isBuy ? `🟢 Phân kỳ đáy [${indText}] ➔ ĐẢO CHIỀU TĂNG (Canh MUA)` : `🔻 Phân kỳ đỉnh [${indText}] ➔ ĐẢO CHIỀU GIẢM (Canh BÁN)`;
+            if (firstDiv.type === 'hidden_bullish') {
+              divLabel = `🟢 Phân kỳ ẩn tăng [${indText}] ➔ TIẾP DIỄN TĂNG (MUA theo trend)`;
+            } else if (firstDiv.type === 'hidden_bearish') {
+              divLabel = `🔻 Phân kỳ ẩn giảm [${indText}] ➔ TIẾP DIỄN GIẢM (BÁN theo trend)`;
+            }
+            divPill.textContent = divLabel;
+            divPill.style.display = 'inline-block';
+            divPill.style.color = isBuy ? '#22c55e' : '#ff2d55';
+            divPill.style.borderColor = isBuy ? '#16a34a' : '#e11d48';
+            divPill.style.backgroundColor = isBuy ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255, 45, 85, 0.15)';
+          } else {
+            divPill.style.display = 'none';
+          }
+        }
+      };
+
       tfs.forEach(tf => {
         const btn = document.createElement('button');
         btn.textContent = tf.endsWith('min') ? tf.replace('min', 'm') : tf;
@@ -644,7 +771,9 @@
           renderReactions(snapshot?.reaction_flags);
           const revs = snapshot?.last_reversals_by_tf?.[tf] || snapshot?.last_reversals || [];
           const br = snapshot?.breakouts_by_tf?.[tf] || snapshot?.breakouts || [];
-          renderMarkers(revs, br, tf);
+          const divs = snapshot?.divergences_by_tf?.[tf] || [];
+          renderMarkers(revs, br, tf, divs);
+          updateAnalysisIndicators(tf);
         };
         tfSwitch.appendChild(btn);
       });
@@ -665,12 +794,14 @@
       renderStrongLevels(strongInit);
       const annInit = snapshot?.annotations_by_tf?.[selectedTf] || snapshot?.annotations;
       renderAnnotations(annInit);
-        renderReactions(snapshot?.reaction_flags);
-        renderPlanAlerts(snapshot?.plan_alerts_all || snapshot?.plan_alerts);
-        renderPlanKeys(snapshot?.plan_keys);
-        const revsInit = snapshot?.last_reversals_by_tf?.[selectedTf] || snapshot?.last_reversals || [];
-        const brInit = snapshot?.breakouts_by_tf?.[selectedTf] || snapshot?.breakouts || [];
-        renderMarkers(revsInit, brInit, selectedTf);
+      renderReactions(snapshot?.reaction_flags);
+      renderPlanAlerts(snapshot?.plan_alerts_all || snapshot?.plan_alerts);
+      renderPlanKeys(snapshot?.plan_keys);
+      const revsInit = snapshot?.last_reversals_by_tf?.[selectedTf] || snapshot?.last_reversals || [];
+      const brInit = snapshot?.breakouts_by_tf?.[selectedTf] || snapshot?.breakouts || [];
+      const divsInit = snapshot?.divergences_by_tf?.[selectedTf] || snapshot?.divergences || [];
+      renderMarkers(revsInit, brInit, selectedTf, divsInit);
+      updateAnalysisIndicators(selectedTf);
       // giữ nguyên số nến đã chọn
       syncCandleInputs(candleLimit);
     }
@@ -703,7 +834,7 @@
           if (tf) {
             activeTf = tf;
             setCandles(snapshot.timeframes[tf]);
-            renderMarkers(snapshot.last_reversals, snapshot.breakouts);
+            renderMarkers(snapshot.last_reversals, snapshot.breakouts, tf, snapshot?.divergences_by_tf?.[tf] || snapshot?.divergences || []);
           }
         }
         if (fromInput.id === 'poolCandleLimit' || activeScreen === 'pools') {
@@ -731,8 +862,50 @@
         });
       });
 
+      const poolCountEl = document.getElementById('poolCountLimit');
+      if (poolCountEl) {
+        poolCountEl.addEventListener('change', () => {
+          if (poolChart) {
+            renderPoolChart(poolTf || activeTf || '9min', latestPools);
+          }
+        });
+      }
+
       // sync initial values
       syncCandleInputs(candleLimit);
+    }
+
+    function setupToggleFibButton() {
+      const btn = document.getElementById('toggleFibBtn');
+      if (!btn) return;
+      const updateBtn = () => {
+        if (showFib) {
+          btn.textContent = '📐 Ẩn đường Fib';
+          btn.style.background = 'rgba(77, 163, 255, 0.18)';
+          btn.style.borderColor = 'rgba(77, 163, 255, 0.4)';
+          btn.style.color = '#4da3ff';
+          btn.title = 'Bấm để ẩn các đường Fibonacci trên biểu đồ';
+        } else {
+          btn.textContent = '📐 Hiện đường Fib';
+          btn.style.background = 'rgba(255, 255, 255, 0.05)';
+          btn.style.borderColor = 'var(--border)';
+          btn.style.color = 'var(--muted)';
+          btn.title = 'Bấm để hiển thị các đường Fibonacci trên biểu đồ';
+        }
+      };
+      updateBtn();
+      btn.addEventListener('click', () => {
+        showFib = !showFib;
+        try { localStorage.setItem('showFibLines', showFib ? '1' : '0'); } catch (e) {}
+        updateBtn();
+        if (!showFib) {
+          clearFibLines();
+        } else {
+          const currentTf = activeTf || '9min';
+          const fibs = snapshot?.fib_levels_by_tf?.[currentTf] || snapshot?.fib_levels;
+          renderFibs(fibs, snapshot?.weekly_fib_levels);
+        }
+      });
     }
 
     let activeScreen = 'trading';
@@ -765,7 +938,7 @@
           renderAnnotations(ann);
           renderReactions(snap.reaction_flags);
           const revs = snap.last_reversals_by_tf?.[currentTf] || snap.last_reversals || [];
-          renderMarkers(revs, snap.breakouts, currentTf);
+          renderMarkers(revs, snap.breakouts, currentTf, snap?.divergences_by_tf?.[currentTf] || snap?.divergences || []);
         }
         updateBadges(snap);
         const errBox = document.getElementById('errorBox');
@@ -782,6 +955,7 @@
     }
 
     setupCandleLimitInput();
+    setupToggleFibButton();
     setInterval(() => {
       if (sharedSymbolReady && activeScreen === 'analysis') {
         loadSnapshot();
@@ -1000,23 +1174,93 @@
       }
       renderPoolTrendlines(tf, dataSlice);
       clearPoolLines();
-      if (Array.isArray(pools)) {
-        pools.slice(0, 30).forEach(p => {
-          const color = p.bias === 'buy' ? '#22c55e' : p.bias === 'sell' ? '#ff2d55' : '#4da3ff';
-          poolLines.push(poolCandle.createPriceLine({
-            price: Number(p.lower),
-            color,
-            lineStyle: LightweightCharts.LineStyle.Dotted,
-            lineWidth: 1,
-            title: `${p.label} - đáy`,
-          }));
-          poolLines.push(poolCandle.createPriceLine({
-            price: Number(p.upper),
-            color,
-            lineStyle: LightweightCharts.LineStyle.Solid,
-            lineWidth: 2,
-            title: `${p.label} - đỉnh`,
-          }));
+      if (Array.isArray(pools) && pools.length) {
+        const countLimitEl = document.getElementById('poolCountLimit');
+        const maxCount = countLimitEl ? (countLimitEl.value === 'all' ? Infinity : parseInt(countLimitEl.value, 10) || 8) : 8;
+        const currentPrice = Number(snapshot?.last_price) || (data.length ? data[data.length - 1].close : null);
+
+        let selectedPools = [];
+        if (!Number.isFinite(maxCount) || pools.length <= maxCount) {
+          selectedPools = [...pools];
+        } else if (currentPrice !== null) {
+          const half = Math.max(1, Math.floor(maxCount / 2));
+          // Pools phía trên giá hiện tại (Kháng cự / BSL)
+          const above = pools
+            .filter(p => Number(p.upper) >= currentPrice)
+            .sort((a, b) => Math.abs(Number(a.lower) - currentPrice) - Math.abs(Number(b.lower) - currentPrice))
+            .slice(0, half);
+          // Pools phía dưới giá hiện tại (Hỗ trợ / SSL)
+          const below = pools
+            .filter(p => Number(p.lower) <= currentPrice)
+            .sort((a, b) => Math.abs(currentPrice - Number(b.upper)) - Math.abs(currentPrice - Number(a.upper)))
+            .slice(0, half);
+
+          selectedPools = [...above, ...below];
+          if (selectedPools.length < maxCount) {
+            const seen = new Set(selectedPools.map(p => `${p.lower}-${p.upper}`));
+            for (const p of pools) {
+              const k = `${p.lower}-${p.upper}`;
+              if (!seen.has(k)) {
+                selectedPools.push(p);
+                seen.add(k);
+                if (selectedPools.length >= maxCount) break;
+              }
+            }
+          }
+        } else {
+          selectedPools = pools.slice(0, maxCount);
+        }
+
+        selectedPools.forEach(p => {
+          const isRangeBlock = ['orderblock', 'accumulation', 'distribution'].includes(p.kind);
+          if (isRangeBlock) {
+            // Vùng có bề dày khối (Order Block / Range tích lũy/phân phối): vẽ 2 biên
+            const color = p.bias === 'buy' ? '#22c55e' : p.bias === 'sell' ? '#ff2d55' : '#4da3ff';
+            poolLines.push(poolCandle.createPriceLine({
+              price: Number(p.lower),
+              color,
+              lineStyle: LightweightCharts.LineStyle.Dotted,
+              lineWidth: 1,
+              title: `${p.label} - đáy`,
+            }));
+            poolLines.push(poolCandle.createPriceLine({
+              price: Number(p.upper),
+              color,
+              lineStyle: LightweightCharts.LineStyle.Solid,
+              lineWidth: 2,
+              title: `${p.label} - đỉnh`,
+            }));
+          } else {
+            // Điểm xoay Swing / Pool thanh khoản: vẽ đúng 1 đường then chốt
+            if (p.bias === 'sell') {
+              // BSL: Thanh khoản tập trung tại đỉnh cao nhất (Peak)
+              poolLines.push(poolCandle.createPriceLine({
+                price: Number(p.upper),
+                color: '#ff2d55',
+                lineStyle: LightweightCharts.LineStyle.Solid,
+                lineWidth: 2,
+                title: `${p.label} (BSL)`,
+              }));
+            } else if (p.bias === 'buy') {
+              // SSL: Thanh khoản tập trung tại đáy thấp nhất (Trough)
+              poolLines.push(poolCandle.createPriceLine({
+                price: Number(p.lower),
+                color: '#22c55e',
+                lineStyle: LightweightCharts.LineStyle.Solid,
+                lineWidth: 2,
+                title: `${p.label} (SSL)`,
+              }));
+            } else {
+              const mid = (Number(p.lower) + Number(p.upper)) / 2;
+              poolLines.push(poolCandle.createPriceLine({
+                price: mid,
+                color: '#4da3ff',
+                lineStyle: LightweightCharts.LineStyle.Solid,
+                lineWidth: 1,
+                title: `${p.label}`,
+              }));
+            }
+          }
         });
       }
     }
@@ -1132,6 +1376,16 @@
           btn.classList.remove('active');
         }
       });
+      const symbolBadge = document.getElementById('activeSymbolBadge');
+      if (symbolBadge && targetSymbol) {
+        const lower = targetSymbol.toLowerCase();
+        let icon = '🪙';
+        if (lower.includes('btc')) icon = '🟡';
+        else if (lower.includes('eurusd')) icon = '💶';
+        else if (lower.includes('eurjpy')) icon = '💴';
+        else if (lower.includes('usdjpy')) icon = '💵';
+        symbolBadge.textContent = `${icon} Symbol: ${targetSymbol}`;
+      }
     }
 
     function switchSymbolTab(targetSymbol) {
@@ -1220,6 +1474,7 @@
 
     function renderPaperHistory(trades) {
       const body = document.getElementById('paperHistory');
+      if (!body) return;
       body.replaceChildren();
       const reasons = { manual: 'Đóng thủ công', stop_loss: 'Stop Loss', take_profit: 'Take Profit' };
       trades.forEach(trade => {
@@ -1250,7 +1505,8 @@
         ['mode', status.mode],
         ['symbol', status.symbol],
         ['bias', status.bias],
-        ['setup_stage', status.setup_stage],
+        ['setup_stage', status.poi_status ? `${status.setup_stage.toUpperCase()} (${status.poi_status})` : status.setup_stage],
+        ['sfp_status', status.sfp_status],
         ['day_pnl', status.day_pnl],
         ['daily_loss_limit', status.daily_loss_limit],
         ['entry_block_reason', status.entry_block_reason],
@@ -1274,10 +1530,19 @@
       ].forEach(([field, value]) => {
         const el = document.getElementById(`auto-${field}`);
         if (el) {
-          el.textContent =
-            value === null || value === undefined || value === ''
-              ? '-'
-              : (typeof value === 'object' ? JSON.stringify(value) : String(value));
+          if (field === 'latest_gate' && value && typeof value === 'object' && value.reason) {
+            el.textContent = value.reason;
+            el.title = JSON.stringify(value);
+          } else {
+            el.textContent =
+              value === null || value === undefined || value === ''
+                ? '-'
+                : (typeof value === 'object' ? JSON.stringify(value) : String(value));
+          }
+          if (field === 'setup_stage') {
+            el.style.color = '#4da3ff';
+            el.style.fontWeight = '600';
+          }
         }
       });
       const dispInput = document.getElementById('autoDisplacementMult');
@@ -1292,13 +1557,37 @@
       if (swingInput && status.swing_left !== undefined && !swingInput.matches(':focus')) {
         swingInput.value = status.swing_left;
       }
+      const maxPenInput = document.getElementById('autoMaxPenetrationAtr');
+      if (maxPenInput && status.max_penetration_atr !== undefined && !maxPenInput.matches(':focus')) {
+        maxPenInput.value = status.max_penetration_atr;
+      }
+      const minWickInput = document.getElementById('autoMinWickBodyRatio');
+      if (minWickInput && status.min_wick_body_ratio !== undefined && !minWickInput.matches(':focus')) {
+        minWickInput.value = status.min_wick_body_ratio;
+      }
+      const eqhTolInput = document.getElementById('autoEqhToleranceAtr');
+      if (eqhTolInput && status.eqh_tolerance_atr !== undefined && !eqhTolInput.matches(':focus')) {
+        eqhTolInput.value = status.eqh_tolerance_atr;
+      }
+      const maxPenStat = document.getElementById('auto-max_penetration_atr');
+      if (maxPenStat && status.max_penetration_atr !== undefined) {
+        maxPenStat.textContent = status.max_penetration_atr;
+      }
+      const minWickStat = document.getElementById('auto-min_wick_body_ratio');
+      if (minWickStat && status.min_wick_body_ratio !== undefined) {
+        minWickStat.textContent = status.min_wick_body_ratio;
+      }
+      const eqhTolStat = document.getElementById('auto-eqh_tolerance_atr');
+      if (eqhTolStat && status.eqh_tolerance_atr !== undefined) {
+        eqhTolStat.textContent = status.eqh_tolerance_atr;
+      }
       const bypassToggle = document.getElementById('bypassDailyLossToggle');
       if (bypassToggle && status.bypass_daily_loss !== undefined && !bypassToggle.matches(':focus')) {
         bypassToggle.checked = Boolean(status.bypass_daily_loss);
       }
       const bypassStat = document.getElementById('auto-bypass_daily_loss');
       if (bypassStat) {
-        bypassStat.textContent = status.bypass_daily_loss ? 'BẬT (Bypass Daily Loss & Reset $500)' : 'Tắt';
+        bypassStat.textContent = status.bypass_daily_loss ? 'BẬT (Bypass Session Loss & Reset $500)' : 'Tắt';
         bypassStat.style.color = status.bypass_daily_loss ? '#e74c3c' : 'inherit';
         bypassStat.style.fontWeight = status.bypass_daily_loss ? 'bold' : 'normal';
       }
@@ -1411,6 +1700,21 @@
         if (revision !== paperSelectionRevision) return false;
         paperStatus = status;
         syncManualSlTp(false);
+        const modeBadge = document.getElementById('tradingModeBadge');
+        if (modeBadge) {
+          if (status.trading_mode === 'live') {
+            const acc = status.account_login ? ` #${status.account_login}` : '';
+            modeBadge.textContent = `🔴 LIVE TRADING (MT5${acc})`;
+            modeBadge.style.color = '#f87171';
+            modeBadge.style.borderColor = '#ef4444';
+            modeBadge.style.backgroundColor = 'rgba(239, 68, 68, 0.15)';
+          } else {
+            modeBadge.textContent = '🟢 Paper Trading';
+            modeBadge.style.color = '#34d399';
+            modeBadge.style.borderColor = '#10b981';
+            modeBadge.style.backgroundColor = 'rgba(16, 185, 129, 0.15)';
+          }
+        }
         const connection = document.getElementById('paperConnection');
         connection.textContent = status.connected ? 'MT5: đã kết nối' : 'MT5: mất kết nối';
         const age = status.quote_age_seconds;
@@ -1614,8 +1918,8 @@
       bypassDailyLossToggle.addEventListener('change', async (e) => {
         const isBypass = e.target.checked;
         const confirmMsg = isBypass
-          ? "Bạn có chắc chắn muốn BẬT Bypass Daily Loss? Số dư tài khoản sẽ được đặt lại về 500 USD và giới hạn lỗ trong ngày sẽ được bỏ qua."
-          : "Tắt chế độ Bypass Daily Loss? Hệ thống sẽ áp dụng lại Daily Loss Limit bình thường.";
+          ? "Bạn có chắc chắn muốn BẬT Bypass Session Loss? Số dư tài khoản sẽ được đặt lại về 500 USD và giới hạn lỗ trong phiên sẽ được bỏ qua."
+          : "Tắt chế độ Bypass Session Loss? Hệ thống sẽ áp dụng lại Session Loss Limit bình thường.";
         if (!confirm(confirmMsg)) {
           e.target.checked = !isBypass;
           return;
@@ -1650,13 +1954,19 @@
       const bufferVal = bufferInput ? parseFloat(bufferInput.value) : 0.8;
       const swingInput = document.getElementById('autoSwingLeft');
       const swingVal = swingInput ? parseInt(swingInput.value, 10) : 2;
+      const maxPenInput = document.getElementById('autoMaxPenetrationAtr');
+      const maxPenVal = maxPenInput ? parseFloat(maxPenInput.value) : 1.0;
+      const minWickInput = document.getElementById('autoMinWickBodyRatio');
+      const minWickVal = minWickInput ? parseFloat(minWickInput.value) : 1.2;
+      const eqhTolInput = document.getElementById('autoEqhToleranceAtr');
+      const eqhTolVal = eqhTolInput ? parseFloat(eqhTolInput.value) : 0.12;
       const symbolSelect = document.getElementById('paperSymbol');
       const currentSymbol = symbolSelect ? symbolSelect.value : (paperStatus?.selected_symbol || 'BTCUSDc');
       const origText = applyBtn.textContent;
       applyBtn.textContent = 'Đang nạp nến & đồng bộ...';
       applyBtn.disabled = true;
       const errBox = document.getElementById('autoError');
-      if (errBox) errBox.textContent = `Đang tải nến và đồng bộ xu hướng cho ${currentSymbol}...`;
+      if (errBox) errBox.textContent = `Đang tải nến và đồng bộ cấu hình 2 luồng cho ${currentSymbol}...`;
       try {
         const status = await paperRequest('/api/paper/auto/timeframes', {
           method: 'POST',
@@ -1669,6 +1979,9 @@
             displacement_mult: Number.isFinite(dispVal) && dispVal > 0 ? dispVal : 0.5,
             buffer_atr_mult: Number.isFinite(bufferVal) && bufferVal > 0 ? bufferVal : 0.8,
             swing_left: Number.isInteger(swingVal) && swingVal >= 1 ? swingVal : 2,
+            max_penetration_atr: Number.isFinite(maxPenVal) && maxPenVal > 0 ? maxPenVal : 1.0,
+            min_wick_body_ratio: Number.isFinite(minWickVal) && minWickVal > 0 ? minWickVal : 1.2,
+            eqh_tolerance_atr: Number.isFinite(eqhTolVal) && eqhTolVal > 0 ? eqhTolVal : 0.12,
           }),
         });
         renderAutoStatus(status);
@@ -1750,6 +2063,26 @@
         document.getElementById('paperError').textContent = `Không mở được paper trade: ${error.message}`;
       }
     });
+
+    const exportHistoryBtn = document.getElementById('exportHistoryMdBtn');
+    if (exportHistoryBtn) {
+      exportHistoryBtn.addEventListener('click', async () => {
+        try {
+          exportHistoryBtn.disabled = true;
+          exportHistoryBtn.textContent = 'Đang xuất file...';
+          const res = await paperRequest('/api/paper/history/export', { method: 'POST' });
+          exportHistoryBtn.textContent = '✅ Đã lưu reports/trade_history.md';
+          setTimeout(() => {
+            exportHistoryBtn.textContent = '📁 Xuất lại file .md';
+            exportHistoryBtn.disabled = false;
+          }, 3500);
+        } catch (err) {
+          alert('Lỗi xuất file: ' + err.message);
+          exportHistoryBtn.disabled = false;
+          exportHistoryBtn.textContent = '📁 Xuất lại file .md';
+        }
+      });
+    }
 
     async function initializeDashboard() {
       const statusReady = await loadPaper();

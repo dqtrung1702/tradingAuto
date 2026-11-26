@@ -350,7 +350,7 @@ def get_bot_token_for_symbol(settings: Settings, symbol: str | None = None) -> s
 
 
 def get_chat_id_for_symbol(settings: Settings, symbol: str | None = None) -> str | int | None:
-    """Xác định Chat ID tương ứng theo symbol (BTC, ETH, XAU/Gold) hoặc fallback về chat_id mặc định."""
+    """Xác định Chat ID tương ứng theo symbol (BTC, ETH, XAU/Gold, EUR, JPY) hoặc fallback về chat_id mặc định."""
     if symbol:
         sym_clean = str(symbol).strip().upper()
         if "BTC" in sym_clean:
@@ -363,6 +363,14 @@ def get_chat_id_for_symbol(settings: Settings, symbol: str | None = None) -> str
                 return cid
         elif "XAU" in sym_clean or "GOLD" in sym_clean or "PAXG" in sym_clean:
             cid = getattr(settings, "telegram_chat_id_xau", None)
+            if cid:
+                return cid
+        elif "EUR" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_eur", None)
+            if cid:
+                return cid
+        elif "JPY" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_jpy", None) or getattr(settings, "telegram_chat_id_eur", None)
             if cid:
                 return cid
     return getattr(settings, "telegram_chat_id", None)
@@ -571,6 +579,39 @@ def notify_position_closed(settings: Settings, trade: Any) -> None:
         dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
     except Exception as exc:
         logger.warning("Lỗi tạo thông báo đóng vị thế Telegram: %s", exc)
+
+
+def format_break_even_message(position: Any, new_sl: Any) -> str:
+    """Định dạng tin nhắn thông báo khi dời Stop Loss về hòa vốn (Break-Even)."""
+    symbol = getattr(position, "symbol", "UNKNOWN")
+    side = str(getattr(position, "side", "")).upper()
+    side_icon = "🟢" if side == "BUY" else "🔴"
+    entry_price = getattr(position, "entry_price", 0)
+    time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    lines = [
+        "🛡️ <b>DỜI SL VỀ HÒA VỐN (BREAK-EVEN)</b>",
+        "",
+        f"• <b>Cặp tiền:</b> <code>{symbol}</code>",
+        f"• <b>Lệnh:</b> {side_icon} <b>{side}</b>",
+        f"• <b>Giá vào (Entry):</b> <code>{entry_price}</code>",
+        f"• <b>Stop Loss mới:</b> <code>{new_sl}</code> (Risk-Free)",
+        "• <b>Trạng thái:</b> Giá đã chạy đạt 1R lợi nhuận, bảo vệ vị thế an toàn!",
+        f"• <b>Thời gian:</b> {time_str}",
+    ]
+    return "\n".join(lines)
+
+
+def notify_break_even_triggered(settings: Settings, position: Any, new_sl: Any) -> None:
+    """Gửi thông báo Telegram khi dời Stop Loss về hòa vốn."""
+    try:
+        text = format_break_even_message(position, new_sl)
+        symbol = getattr(position, "symbol", None)
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
+    except Exception as exc:
+        logger.warning("Lỗi tạo thông báo Break-Even Telegram: %s", exc)
 
 
 # ===========================================================================

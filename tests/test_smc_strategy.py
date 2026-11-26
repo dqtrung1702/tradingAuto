@@ -68,15 +68,37 @@ class ConfirmedSwingsTests(unittest.TestCase):
         self.assertEqual(smc_strategy.determine_structure_bias(bullish), "buy")
         self.assertEqual(smc_strategy.determine_structure_bias(bearish), "sell")
 
-    def test_local_structure_bias_rejects_ambiguous_or_insufficient_swings(self) -> None:
-        ambiguous = ohlc_frame(
+    def test_local_structure_bias_rejects_incomplete_swings(self) -> None:
+        incomplete = ohlc_frame([10, 12, 15, 13], [8, 7, 9, 8])
+        self.assertIsNone(smc_strategy.determine_structure_bias(incomplete))
+
+    def test_expanding_structure_resolves_to_latest_swing_or_breakout(self) -> None:
+        # High at 6 (16.0), Low at 7 (4.0) -> Expanding (HH & LL). Latest swing is Low at 7 -> "sell"
+        expanding_sell = ohlc_frame(
             [10, 12, 15, 13, 12, 11, 16, 13, 12, 11],
             [8, 7, 9, 8, 5, 8, 7, 4, 6, 7],
         )
-        incomplete = ohlc_frame([10, 12, 15, 13], [8, 7, 9, 8])
+        self.assertEqual(smc_strategy.determine_structure_bias(expanding_sell), "sell")
 
-        self.assertIsNone(smc_strategy.determine_structure_bias(ambiguous))
-        self.assertIsNone(smc_strategy.determine_structure_bias(incomplete))
+    def test_triangle_compression_has_no_bias_until_breakout(self) -> None:
+        # Symmetrical triangle (LH & HL): High1=15.0, Low1=4.0, High2=14.0, Low2=5.0
+        triangle = ohlc_frame(
+            [10, 12, 15, 13, 12, 11, 14, 13, 12, 11],
+            [8, 7, 9, 8, 4, 8, 7, 5, 6, 7],
+        )
+        # Inside triangle without breakout -> None
+        self.assertIsNone(smc_strategy.determine_structure_bias(triangle))
+
+        # Candle closes at 14.5 > last_high (14.0) -> Bullish Breakout
+        breakout_candle = pd.DataFrame([{
+            "datetime": pd.Timestamp("2026-01-02 16:00:00", tz="UTC"),
+            "open": 10.0,
+            "high": 15.0,
+            "low": 9.5,
+            "close": 14.5,
+        }])
+        triangle_breakout = pd.concat([triangle, breakout_candle], ignore_index=True)
+        self.assertEqual(smc_strategy.determine_structure_bias(triangle_breakout), "buy")
 
     def test_h4_bias_compatibility_wrapper_delegates_to_structure_bias(self) -> None:
         frame = ohlc_frame(
@@ -90,14 +112,71 @@ class ConfirmedSwingsTests(unittest.TestCase):
         bias.assert_called_once_with(frame)
 
     def test_unconfirmed_or_ambiguous_h4_structure_has_no_bias(self) -> None:
-        ambiguous = ohlc_frame(
-            [10, 12, 15, 13, 12, 11, 16, 13, 12, 11],
-            [8, 7, 9, 8, 5, 8, 7, 4, 6, 7],
+        # Inside triangle without breakout -> None
+        triangle = ohlc_frame(
+            [10, 12, 15, 13, 12, 11, 14, 13, 12, 11],
+            [8, 7, 9, 8, 4, 8, 7, 5, 6, 7],
         )
         incomplete = ohlc_frame([10, 12, 15, 13], [8, 7, 9, 8])
 
-        self.assertIsNone(determine_h4_bias(ambiguous))
+        self.assertIsNone(determine_h4_bias(triangle))
         self.assertIsNone(determine_h4_bias(incomplete))
+
+    def test_bullish_choch_overrides_bearish_structure_when_close_breaks_last_high(self) -> None:
+        # Base bearish structure: high1=15.0, low1=5.0, high2=14.0, low2=4.0 -> LH & LL
+        bearish = ohlc_frame(
+            [10, 12, 15, 13, 12, 11, 14, 13, 12, 11],
+            [8, 7, 9, 8, 5, 8, 7, 4, 6, 7],
+        )
+        self.assertEqual(smc_strategy.determine_structure_bias(bearish), "sell")
+
+        # Candle closes at 15.0 > last_high (14.0) -> Bullish ChOCH
+        choch_candle = pd.DataFrame([{
+            "datetime": pd.Timestamp("2026-01-02 16:00:00", tz="UTC"),
+            "open": 9.0,
+            "high": 15.5,
+            "low": 8.5,
+            "close": 15.0,
+        }])
+        bearish_choch = pd.concat([bearish, choch_candle], ignore_index=True)
+        self.assertEqual(smc_strategy.determine_structure_bias(bearish_choch), "buy")
+
+    def test_bearish_choch_overrides_bullish_structure_when_close_breaks_last_low(self) -> None:
+        # Base bullish structure: high1=15.0, low1=5.0, high2=16.0, low2=6.0 -> HH & HL
+        bullish = ohlc_frame(
+            [10, 12, 15, 13, 12, 11, 16, 13, 12, 11],
+            [8, 7, 9, 8, 5, 8, 7, 6, 7, 8],
+        )
+        self.assertEqual(smc_strategy.determine_structure_bias(bullish), "buy")
+
+        # Candle closes at 5.0 < last_low (6.0) -> Bearish ChOCH
+        choch_candle = pd.DataFrame([{
+            "datetime": pd.Timestamp("2026-01-02 16:00:00", tz="UTC"),
+            "open": 9.0,
+            "high": 10.0,
+            "low": 4.5,
+            "close": 5.0,
+        }])
+        bullish_choch = pd.concat([bullish, choch_candle], ignore_index=True)
+        self.assertEqual(smc_strategy.determine_structure_bias(bullish_choch), "sell")
+
+    def test_wick_sweep_does_not_trigger_choch_when_close_stays_within_bounds(self) -> None:
+        # Base bearish structure: last_high is 14.0
+        bearish = ohlc_frame(
+            [10, 12, 15, 13, 12, 11, 14, 13, 12, 11],
+            [8, 7, 9, 8, 5, 8, 7, 4, 6, 7],
+        )
+        # Candle thò râu high=15.5 > 14.0, nhưng giá đóng cửa close=13.5 <= 14.0 (Liquidity Sweep)
+        sweep_candle = pd.DataFrame([{
+            "datetime": pd.Timestamp("2026-01-02 16:00:00", tz="UTC"),
+            "open": 9.0,
+            "high": 15.5,
+            "low": 8.5,
+            "close": 13.5,
+        }])
+        bearish_sweep = pd.concat([bearish, sweep_candle], ignore_index=True)
+        # Không được đổi sang buy vì nến chỉ quét râu!
+        self.assertEqual(smc_strategy.determine_structure_bias(bearish_sweep), "sell")
 
 
 class SignalZoneTests(unittest.TestCase):
@@ -185,6 +264,307 @@ class SignalZoneTests(unittest.TestCase):
         frame.loc[15, ["open", "close"]] = [9.0, 11.9]
 
         self.assertFalse(has_mss_displacement(frame, "buy"))
+
+    def test_sfp_sweep_bearish_detection(self) -> None:
+        from app.smc_strategy import check_sfp_sweep_trigger
+        # Tạo frame 20 nến, có đỉnh swing high tại nến 10 với price = 100.0
+        highs = [90.0] * 20
+        lows = [85.0] * 20
+        # Nến 10: Swing high
+        highs[10], lows[10] = 100.0, 88.0
+        frame = ohlc_frame(highs, lows)
+        # Nến 19 (cuối cùng): Quét lên 100.8 nhưng đóng cửa ở 99.2 (rút râu trên 1.6, thân 0.4)
+        frame.loc[19, "open"] = 99.6
+        frame.loc[19, "high"] = 100.8
+        frame.loc[19, "low"] = 98.5
+        frame.loc[19, "close"] = 99.2
+
+        res = check_sfp_sweep_trigger(frame, swing_left=2, max_penetration_atr=1.0, min_wick_body_ratio=1.5)
+        self.assertTrue(res.is_sweep)
+        self.assertEqual(res.side, "sell")
+        self.assertAlmostEqual(res.sweep_price, 100.8)
+
+    def test_sfp_sweep_rejects_runaway_breakout(self) -> None:
+        from app.smc_strategy import check_sfp_sweep_trigger
+        highs = [90.0] * 20
+        lows = [85.0] * 20
+        highs[10], lows[10] = 100.0, 88.0
+        frame = ohlc_frame(highs, lows)
+        # Nến 19: Đóng cửa vượt hẳn đỉnh (101.5 > 100.0) -> Đây là Breakout thật, không phải Sweep
+        frame.loc[19, "open"] = 99.0
+        frame.loc[19, "high"] = 102.0
+        frame.loc[19, "low"] = 98.5
+        frame.loc[19, "close"] = 101.5
+
+        res = check_sfp_sweep_trigger(frame, swing_left=2)
+        self.assertFalse(res.is_sweep)
+
+    def test_standalone_sfp_bullish_sweep(self) -> None:
+        from app.smc_strategy import find_standalone_sfp_sweep
+        highs = [90.0] * 20
+        lows = [85.0] * 20
+        # Nến 10: Swing low tại 80.0
+        highs[10], lows[10] = 88.0, 80.0
+        frame = ohlc_frame(highs, lows)
+        # Nến 19: Đâm thủng đáy 80.0 xuống 79.4 nhưng đóng cửa rút chân ở 80.6
+        frame.loc[19, "open"] = 80.4
+        frame.loc[19, "high"] = 81.5
+        frame.loc[19, "low"] = 79.4
+        frame.loc[19, "close"] = 80.6
+
+        res = find_standalone_sfp_sweep(frame, bias="buy", swing_left=2)
+        self.assertTrue(res.is_sweep)
+        self.assertEqual(res.side, "buy")
+        self.assertEqual(res.swept_swing.price, 80.0)
+        self.assertAlmostEqual(res.sweep_price, 79.4)
+
+    def test_standalone_sfp_ignores_counter_trend(self) -> None:
+        from app.smc_strategy import find_standalone_sfp_sweep
+        highs = [90.0] * 20
+        lows = [85.0] * 20
+        highs[10], lows[10] = 88.0, 80.0
+        frame = ohlc_frame(highs, lows)
+        frame.loc[19, "open"] = 80.4
+        frame.loc[19, "high"] = 81.5
+        frame.loc[19, "low"] = 79.4
+        frame.loc[19, "close"] = 80.6
+
+        # Khi Macro Bias là "sell", bot cấm bắt dao rơi Bullish SFP
+        res = find_standalone_sfp_sweep(frame, bias="sell", swing_left=2)
+        self.assertFalse(res.is_sweep)
+
+    def test_standalone_sfp_with_setup_frame_swing(self) -> None:
+        from app.smc_strategy import find_standalone_sfp_sweep
+        # Frame trigger không có swing low
+        trig_highs = [90.0] * 20
+        trig_lows = [85.0] * 20
+        frame_trig = ohlc_frame(trig_highs, trig_lows)
+
+        # Setup frame có swing low xác nhận ở mức 82.0
+        setup_highs = [95.0] * 10
+        setup_lows = [88.0] * 10
+        setup_highs[5], setup_lows[5] = 92.0, 82.0
+        frame_setup = ohlc_frame(setup_highs, setup_lows)
+
+        # Nến cuối trigger quét thủng mức 82.0 của setup frame xuống 81.3 rồi rút chân lên 82.7
+        frame_trig.loc[19, "open"] = 82.5
+        frame_trig.loc[19, "high"] = 83.5
+        frame_trig.loc[19, "low"] = 81.3
+        frame_trig.loc[19, "close"] = 82.7
+
+        res = find_standalone_sfp_sweep(frame_trig, bias="buy", setup_frame=frame_setup, swing_left=2)
+        self.assertTrue(res.is_sweep)
+        self.assertEqual(res.side, "buy")
+        self.assertEqual(res.swept_swing.price, 82.0)
+        self.assertAlmostEqual(res.sweep_price, 81.3)
+
+    def test_find_liquidity_pools_detects_eqh_and_eql(self) -> None:
+        from app.smc_strategy import find_liquidity_pools
+        # Frame có 2 đỉnh bằng nhau ở nến 5 và nến 12 (mức 100.0)
+        highs = [90.0] * 20
+        lows = [85.0] * 20
+        highs[5], lows[5] = 100.0, 88.0
+        highs[12], lows[12] = 100.05, 88.0
+        frame = ohlc_frame(highs, lows)
+
+        pools = find_liquidity_pools(frame, swing_left=2, eqh_tolerance_atr=0.15)
+        eqh_pools = [p for p in pools if p.kind == "eqh"]
+        self.assertGreaterEqual(len(eqh_pools), 1)
+        self.assertAlmostEqual(eqh_pools[0].price, 100.05)
+        self.assertEqual(eqh_pools[0].priority, 1)
+        self.assertEqual(eqh_pools[0].side, "sell")
+
+    def test_standalone_sfp_sweeps_eqh_pool(self) -> None:
+        from app.smc_strategy import find_standalone_sfp_sweep
+        # Frame có 2 đỉnh bằng nhau ở nến 5 và 12 (100.0)
+        highs = [90.0] * 20
+        lows = [85.0] * 20
+        highs[5], lows[5] = 100.0, 88.0
+        highs[12], lows[12] = 100.05, 88.0
+        frame = ohlc_frame(highs, lows)
+
+        # Nến 19 thò râu qua EQH lên 100.8 rồi đóng cửa gục xuống 99.2 (Bearish SFP)
+        frame.loc[19, "open"] = 99.0
+        frame.loc[19, "high"] = 100.8
+        frame.loc[19, "low"] = 98.5
+        frame.loc[19, "close"] = 99.2
+
+        res = find_standalone_sfp_sweep(frame, bias="sell", swing_left=2)
+        self.assertTrue(res.is_sweep)
+        self.assertEqual(res.side, "sell")
+        self.assertIsNotNone(res.liquidity_pool)
+        self.assertEqual(res.liquidity_pool.kind, "eqh")
+        self.assertAlmostEqual(res.sweep_price, 100.8)
+
+    def test_multi_tier_liquidity_pools_classification(self) -> None:
+        from app.smc_strategy import find_liquidity_pools
+        # Tạo frame trigger và setup
+        highs_trig = [90.0] * 20
+        lows_trig = [85.0] * 20
+        highs_trig[5], lows_trig[5] = 95.0, 85.0
+        frame_trig = ohlc_frame(highs_trig, lows_trig)
+
+        highs_setup = [90.0] * 20
+        lows_setup = [85.0] * 20
+        highs_setup[8], lows_setup[8] = 110.0, 82.0
+        frame_setup = ohlc_frame(highs_setup, lows_setup)
+
+        pools = find_liquidity_pools(
+            frame_trigger=frame_trig,
+            setup_frame=frame_setup,
+            swing_left=2,
+        )
+        major_pools = [p for p in pools if p.tier == "major"]
+        internal_pools = [p for p in pools if p.tier == "internal"]
+        self.assertGreaterEqual(len(major_pools), 1)
+        self.assertGreaterEqual(len(internal_pools), 1)
+        # Setup swing là major pool
+        self.assertTrue(any(p.price == 110.0 and p.tier == "major" for p in major_pools))
+
+    def test_anti_run_filter_rejects_weak_rejection_wick(self) -> None:
+        from app.smc_strategy import find_standalone_sfp_sweep
+        # Frame có 1 đỉnh swing ở nến 5 (mức 100.0)
+        highs = [90.0] * 20
+        lows = [85.0] * 20
+        highs[5], lows[5] = 100.0, 88.0
+        frame = ohlc_frame(highs, lows)
+
+        # Nến 19 đâm thủng 100.0 lên 100.2 nhưng đóng cửa ở 100.15 (thân nến to, râu cụt chỉ 0.05 -> Breakout Run)
+        frame.loc[19, "open"] = 99.0
+        frame.loc[19, "high"] = 100.2
+        frame.loc[19, "low"] = 98.8
+        frame.loc[19, "close"] = 100.15  # Đóng cửa trên đỉnh 100.0
+
+        res = find_standalone_sfp_sweep(frame, bias="sell", swing_left=2)
+        self.assertFalse(res.is_sweep)
+
+    def test_standalone_sfp_targets_opposing_liquidity_pool(self) -> None:
+        from app.smc_strategy import find_standalone_sfp_sweep
+        # Frame có đáy EQL ở nến 5 và 10 (mức 80.0) và đỉnh EQH ở nến 7 và 12 (mức 120.0)
+        highs = [100.0] * 20
+        lows = [95.0] * 20
+        highs[5], lows[5] = 100.0, 80.0
+        highs[10], lows[10] = 100.0, 80.05
+        highs[7], lows[7] = 120.0, 95.0
+        highs[12], lows[12] = 120.05, 95.0
+        frame = ohlc_frame(highs, lows)
+
+        # Nến 19 quét qua EQL 80.0 xuống 79.5 rồi rút râu đóng cửa 81.5 (Bullish SFP)
+        frame.loc[19, "open"] = 81.0
+        frame.loc[19, "high"] = 82.0
+        frame.loc[19, "low"] = 79.5
+        frame.loc[19, "close"] = 81.5
+
+        res = find_standalone_sfp_sweep(frame, bias="buy", swing_left=2)
+        self.assertTrue(res.is_sweep)
+        self.assertEqual(res.side, "buy")
+        self.assertIsNotNone(res.target_swing)
+        # Target phải nhắm lên vùng đỉnh đối ứng 120.05
+        self.assertAlmostEqual(res.target_swing.price, 120.05)
+
+    def test_monday_pdh_pdl_uses_friday_instead_of_empty_sunday(self) -> None:
+        from app.smc_strategy import find_liquidity_pools
+        # Thứ Sáu 2026-11-20 có 12 nến 15m (PDH=3610, PDL=3540), Chủ Nhật rỗng, Thứ Hai 2026-11-23 có 10 nến
+        fri_times = pd.date_range("2026-11-20 12:00:00", periods=12, freq="15min", tz="UTC")
+        mon_times = pd.date_range("2026-11-23 01:00:00", periods=10, freq="15min", tz="UTC")
+        times = list(fri_times) + list(mon_times)
+        highs = [3580.0] * 12 + [3575.0] * 10
+        lows = [3560.0] * 12 + [3565.0] * 10
+        highs[4] = 3610.0  # Friday High
+        lows[8] = 3540.0   # Friday Low
+        frame = pd.DataFrame({
+            "datetime": times,
+            "open": [3570.0] * 22,
+            "high": highs,
+            "low": lows,
+            "close": [3570.0] * 22,
+        })
+        pools = find_liquidity_pools(frame, swing_left=2)
+        pdh_pools = [p for p in pools if p.kind == "pdh"]
+        pdl_pools = [p for p in pools if p.kind == "pdl"]
+        self.assertEqual(len(pdh_pools), 1)
+        self.assertEqual(len(pdl_pools), 1)
+        self.assertAlmostEqual(pdh_pools[0].price, 3610.0)
+        self.assertAlmostEqual(pdl_pools[0].price, 3540.0)
+
+    def test_setup_eqh_uses_setup_atr_and_ignores_older_pre_formation_bars(self) -> None:
+        from app.smc_strategy import find_liquidity_pools
+        # Trigger 15m: đầu ngày 19/11 ở mức cao 3650 (TRƯỚC KHI EQH 1h hình thành lúc 00:00 20/11), sau đó giảm về quanh 3580
+        trig_times = pd.date_range("2026-11-19 10:00:00", periods=100, freq="15min", tz="UTC")
+        trig_highs = [3655.0] * 5 + [3581.0] * 95
+        trig_lows = [3645.0] * 5 + [3579.0] * 95
+        trig_closes = [3650.0] * 5 + [3580.0] * 95
+        frame_trig = pd.DataFrame({
+            "datetime": trig_times,
+            "open": trig_closes,
+            "high": trig_highs,
+            "low": trig_lows,
+            "close": trig_closes,
+        })
+
+        # Setup 1h: ATR ~20.0 -> tol = 0.12 * 20 = 2.4; 2 đỉnh EQH ở 3600.0 và 3601.5 (cách 1.5 <= 2.4, nhưng > 0.12*ATR_15m=0.24)
+        setup_times = pd.date_range("2026-11-19 10:00:00", periods=24, freq="1h", tz="UTC")
+        s_highs = [3590.0] * 24
+        s_lows = [3570.0] * 24
+        s_closes = [3580.0] * 24
+        # Nến cũ trước EQH cao 3650
+        s_highs[1], s_lows[1], s_closes[1] = 3655.0, 3635.0, 3650.0
+        # 2 đỉnh EQH hình thành sau khi giá đã về vùng 3580-3600
+        s_highs[14] = 3600.0
+        s_highs[19] = 3601.5
+        frame_setup = pd.DataFrame({
+            "datetime": setup_times,
+            "open": s_closes,
+            "high": s_highs,
+            "low": s_lows,
+            "close": s_closes,
+        })
+
+        pools = find_liquidity_pools(frame_trig, setup_frame=frame_setup, swing_left=2, eqh_tolerance_atr=0.12)
+        major_eqh = [p for p in pools if p.kind == "eqh" and p.source_tf == "setup"]
+        self.assertGreaterEqual(len(major_eqh), 1)
+        self.assertAlmostEqual(major_eqh[0].price, 3601.5)
+
+    def test_multi_tf_standalone_sfp_blocks_naked_minor_swing_and_accepts_key_pool(self) -> None:
+        from app.smc_strategy import find_standalone_sfp_sweep
+        # Trigger chỉ có 1 minor_low đơn lẻ ở 85.0, còn Setup có EQL ở 80.0 & 80.1
+        t_times = pd.date_range("2026-11-24 00:00:00", periods=25, freq="15min", tz="UTC")
+        t_highs = [92.0] * 25
+        t_lows = [88.0] * 25
+        t_lows[12] = 85.0  # minor_low đơn lẻ
+        frame_trig = pd.DataFrame({
+            "datetime": t_times,
+            "open": [90.0] * 25,
+            "high": t_highs,
+            "low": t_lows,
+            "close": [90.0] * 25,
+        })
+        s_times = pd.date_range("2026-11-23 00:00:00", periods=20, freq="1h", tz="UTC")
+        s_highs = [96.0] * 20
+        s_lows = [89.0] * 20
+        s_lows[6], s_lows[12] = 80.0, 80.1  # Major EQL
+        frame_setup = pd.DataFrame({
+            "datetime": s_times,
+            "open": [92.0] * 20,
+            "high": s_highs,
+            "low": s_lows,
+            "close": [92.0] * 20,
+        })
+
+        # Case 1: Nến cuối chỉ quét minor_low 85.0 (xuống 84.3, đóng 85.8) -> BỊ CHẶN vì minor đơn lẻ không đủ điểm Key Liquidity
+        f_minor = frame_trig.copy()
+        f_minor.loc[24, ["open", "high", "low", "close"]] = [85.2, 86.0, 84.3, 85.8]
+        res_minor = find_standalone_sfp_sweep(f_minor, bias="buy", setup_frame=frame_setup, swing_left=2)
+        self.assertFalse(res_minor.is_sweep)
+
+        # Case 2: Nến cuối quét đúng Major EQL 80.0 (xuống 79.2, rút chân đóng xanh 80.8) -> KÍCH HOẠT!
+        f_key = frame_trig.copy()
+        f_key.loc[24, ["open", "high", "low", "close"]] = [80.2, 81.2, 79.2, 80.8]
+        res_key = find_standalone_sfp_sweep(f_key, bias="buy", setup_frame=frame_setup, swing_left=2)
+        self.assertTrue(res_key.is_sweep)
+        self.assertIsNotNone(res_key.liquidity_pool)
+        self.assertEqual(res_key.liquidity_pool.kind, "eql")
+        self.assertGreaterEqual(res_key.liquidity_pool.score, 2.5)
 
 
 if __name__ == "__main__":

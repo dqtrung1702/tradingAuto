@@ -4,131 +4,150 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Tuple, Optional, Dict
 
 # ===========================================================================
-# DAILY PLAN XAUUSDc (SMC) - KẾ HOẠCH GIAO DỊCH HÀNG NGÀY
-# File này dành riêng cho cấu hình kế hoạch SMC của XAUUSDc (Vàng).
-# Cập nhật & rà soát tự động cho hệ thống RadarTrading.
+# DAILY PLAN XAUUSDc (SMC) - PHIÊN MỸ THỨ NĂM 26/11/2026 (19:00 VN)
+# Cập nhật vĩ mô Phiên Mỹ 26/11: Dữ liệu Mỹ công bố tối 25/11 giữ áp lực
+# diều hâu dài hạn khi Core PCE T10 tăng lên 3.3% YoY (vượt dự báo 3.2%),
+# Headline PCE 3.8% YoY, Q3 GDP điều chỉnh tăng mạnh lên 4.3% và Initial
+# Jobless Claims giảm sâu về 189K. CME FedWatch định giá ~92%-98% khả năng
+# Fed tăng +25bps tại FOMC tháng 12. Tuy nhiên đầu Phiên Mỹ 26/11, do tâm lý
+# phòng thủ trước thông tin thuế quan & địa chính trị, US 10Y Yield hạ nhiệt
+# nhẹ về ~4.81%-4.84% và DXY lùi quanh ~103.61. Hôm nay 26/11 Mỹ đóng cửa
+# nghỉ lễ Thanksgiving cả ngày (NYSE/Nasdaq/Bond Market đóng cửa, thanh khoản
+# Phiên Mỹ rất mỏng). Tại châu Âu, BoE Financial Stability Report (17:30 VN)
+# đề xuất hạ nhẹ yêu cầu vốn Tier 1 (-30~50bps RWA) & cảnh báo rủi ro AI/tech;
+# lúc 19:30 VN có ECB Monetary Policy Accounts (M3 Eurozone T10 +3.6% YoY).
+# ETF vàng toàn cầu vừa chịu rút ròng mạnh tuần qua (>$2.0B do thanh lý ký
+# quỹ), trong khi NHTW vẫn gom dài hạn (321.2 tấn Q3, PBoC mua ròng).
+# Diễn biến giá thực tế XAUUSDc (26/11 tính đến 19:02 VN): Sau cú quét đáy
+# 3426.35 (22:15 VN 25/11), Phiên Á 26/11 đẩy lên đỉnh 3607.30 (09:36 VN)
+# và 3605.29 (12:30 VN), chạm sâu vào vùng Bearish FVG H4/H1 24/11 & Flip
+# Supply 3607.42 rồi bị từ chối. Sang Phiên Âu, vàng tạo các Lower High
+# 3583.82 (13:00 VN) -> 3576.94 (16:30 VN), để lại Bearish FVG H1 13:00 VN
+# (3575.16-3577.81) & Bearish FVG M15 17:00 VN (3566.66-3572.98), sau đó
+# quét SSL về 3552.15 lúc 17:45 VN (tin BoE) và hồi lên ~3571.56 lúc 19:02 VN.
 # ===========================================================================
 
 # ---- Dealing range (SMC) ----
-SMC_RANGE_HIGH = 4149.0   # BSL cụm 4147/4149 (5/11, 9/11, 10/11)
-SMC_RANGE_LOW = 3832.0    # Đáy 13 tháng lập ngày 16/11
-SMC_HTF_BIAS = "bearish"  # D1/H4
+SMC_RANGE_HIGH = 3646.8   # Đỉnh Lower High Phiên Mỹ 24/11 (3646.76 / 3646.88): Khởi phát sóng xả xuyên 3607.4 -> 3502.7 -> 3426.35
+SMC_RANGE_LOW = 3426.4    # Đáy Capitulation / SSL Sweep lập lúc 22:15 VN 25/11 (3426.35)
+SMC_HTF_BIAS = "bearish"  # D1/H4 giữ cấu trúc Lower High 3646.8 -> Lower Low 3426.4 dưới áp lực Core PCE 3.3%, GDP 4.3% & FedWatch hike T12; nhịp hồi Phiên Á chạm Bearish FVG H4/H1 tại 3607.30 rồi bị từ chối tạo chuỗi Lower High Phiên Âu (3583.82 -> 3576.94)
 
 _RANGE = SMC_RANGE_HIGH - SMC_RANGE_LOW
-SMC_EQUILIBRIUM = SMC_RANGE_LOW + 0.5 * _RANGE            # ~3990
-SMC_EQ_BAND = 0.05 * _RANGE                               # ~±16
-SMC_OTE_SELL = (SMC_RANGE_LOW + 0.62 * _RANGE, SMC_RANGE_LOW + 0.79 * _RANGE)  # ~4029-4082
-SMC_OTE_BUY = (SMC_RANGE_LOW + 0.21 * _RANGE, SMC_RANGE_LOW + 0.38 * _RANGE)   # ~3899-3952
+SMC_EQUILIBRIUM = SMC_RANGE_LOW + 0.5 * _RANGE            # ~3536.6
+SMC_EQ_BAND = 0.05 * _RANGE                               # ~±11.0
+SMC_OTE_SELL = (SMC_RANGE_LOW + 0.62 * _RANGE, SMC_RANGE_LOW + 0.79 * _RANGE)  # ~3563.0-3600.5
+SMC_OTE_BUY = (SMC_RANGE_LOW + 0.21 * _RANGE, SMC_RANGE_LOW + 0.38 * _RANGE)   # ~3472.7-3510.2
 
 # Vùng gốc đọc từ key map (trên xuống)
 BASE_SELL_ZONES: List[Tuple[float, float, str]] = [
     (
-        4140, 4150,
-        "SUPPLY LỚN / BSL 4150-4140: Cụm đỉnh swing 4147/4149 (5-10/11, không phải ATH) - ứng viên Bearish OB D1/H4; "
-        "đóng nến D1 trên 4149 = phá đỉnh swing (Bullish CHoCH D1), hủy các vị thế bán theo nhịp giảm hiện tại",
+        3613, 3647,
+        "ĐỈNH RANGE 3646.8 & FLIP SUPPLY 3636.7 / BEARISH FVG H1 24/11 (3613-3647): Hợp lưu đỉnh Dealing Range "
+        "24/11 (3646.76), Bearish FVG H1 09:00 VN 24/11 (3643.03-3652.79), Flip Supply 3636.7-3637.4 và mép trên "
+        "chưa lấp của Bearish FVG H4 24/11 (3607.30-3615.32); vùng Short swing bảo vệ cấu trúc giảm HTF nếu giá quét vượt 3607.3",
     ),
     (
-        round(SMC_OTE_SELL[0]), round(SMC_OTE_SELL[1]),
-        f"PREMIUM OTE 62-79% ({SMC_OTE_SELL[0]:.0f}-{SMC_OTE_SELL[1]:.0f}): Vùng bán hồi đẹp nhất trong dealing range; "
-        "chứa khối Bearish OB/FVG của nhịp giảm 10/11; cần quét BSL đỉnh 4067 + CHoCH LTF để vào lệnh",
-    ),
-    (
-        3985, 4020,
-        f"EQUILIBRIUM ~{SMC_EQUILIBRIUM:.0f} + BREAKER 4020-3985 (+BSL 4000.67 đỉnh 12/11, số tròn 4000): "
-        "hỗ trợ cũ bị phá thủng nay chuyển thành kháng cự; quét BSL 4000 rồi từ chối là bán theo trend",
-    ),
-    (
-        3903, 3930,
-        "SUPPLY LTF 3930-3903 (+BSL đỉnh 13/11 3923, mốc bear 3903): POI bán gần; "
-        "quét đỉnh 3923 rồi displacement xuống là tiếp diễn giảm; đóng H1/H4 trên 3930 = CHoCH tăng nội bộ",
-    ),
-    (
-        3868, 3890,
-        "SUPPLY FLIP 3890-3868 (vùng 3870 là kháng cự đầu tiên + đáy 3886 vừa thủng, SSL đổi vai trò): "
-        "giá hồi lên vùng này bị từ chối là dấu hiệu bán ép xuống lại đáy 3832; đóng H1/H4 trên 3890 mới tính nhịp hồi mạnh",
+        3573, 3608,
+        "BEARISH FVG H4/H1 & ĐỈNH PHIÊN Á 3607.3 / FVG H1 13:00 VN (3573-3608): Vùng canh Short ưu tiên nhất Phiên Mỹ; "
+        "hợp lưu mép trên Bearish FVG M15 17:00 VN (3572.98), Bearish FVG H4 24/11 (3573.93-3615.32), Bearish FVG H1 "
+        "13:00 VN 26/11 (3575.16-3577.81), đỉnh Phiên Âu (3576.94-3583.82), đỉnh Phiên Á (3605.29-3607.30) & OTE Sell "
+        "(3563.0-3600.5); canh Short khi giá hồi test 3575-3585 (hoặc quét nhẹ 3584 / 3607) rồi rút râu + Bearish MSS M3-M5",
     ),
 ]
 
 BASE_BUY_ZONES: List[Tuple[float, float, str]] = [
     (
-        3830, 3855,
-        "SSL 3855-3830 (đáy 12/11 3852 và đáy 16/11 3832): Đã quét thanh khoản và xuất hiện nhịp rút chân; "
-        "chỉ canh Buy hồi ngắn khi có Bullish CHoCH M5-M15 (đóng H1 trên 3870 rồi 3903) và giữ trên 3855; "
-        "đóng nến H4/D1 dưới 3830 = Bear BOS, hủy bỏ kịch bản Buy",
+        3512, 3536,
+        "BULLISH FVG H1 01:00 VN & H4 00:00 VN / EQUILIBRIUM (3512-3536): Vùng canh Buy pullback đẹp nhất Phiên Mỹ; "
+        "hợp lưu Bullish FVG H1 01:00 VN (3526.05-3534.96), phần dưới Bullish FVG H4 00:00 VN (3523.30-3558.48), "
+        "Equilibrium (~3536.6) và mép trên Bullish FVG H1 00:00 VN / đáy Âu 25/11 (3512.35-3512.70); vào Buy khi có "
+        "rút chân + Bullish MSS M3-M5 (chốt sớm 3560-3575 do thanh khoản lễ mỏng & ngược bias D1)",
     ),
     (
-        3800, 3826,
-        "SSL KẾ TIẾP 3826-3800 (mốc 3823 theo kịch bản mở rộng + số tròn tâm lý 3800): "
-        "vùng đón thanh khoản nếu đáy 3832 bị phá vỡ; cần quét sâu rồi reclaim mới vào lệnh",
+        3469, 3511,
+        "BULLISH FVG H1 00:00 VN & FLIP SUPPORT 3502.8 / OTE BUY (3469-3511): Hợp lưu toàn bộ dải Bullish FVG H1 00:00 VN "
+        "(3469.11-3512.70), dải OTE Buy (3472.7-3510.2), đáy tuần 20/11 (3502.78) & mốc tâm lý 3500.0, cùng đáy 18:45 VN "
+        "25/11 (3484.24); vùng canh Buy phản ứng sâu nếu giá gãy đáy Âu 3552.15 và xả xuyên 3512",
     ),
     (
-        3704, 3730,
-        "DISCOUNT SÂU 3730-3704: Fib 61.8% chu kỳ dài hạn ~3708 + đáy biên độ tuần ước tính; "
-        "chỉ canh swing buy khi xuất hiện tín hiệu phân kỳ dương và rút râu mạnh",
+        3426, 3454,
+        "SSL ĐÁY ĐÊM 25/11 3426.4 & ĐÁY 21:45 VN (3426-3454): Hợp lưu đáy quét sâu nhất 22:15 VN 25/11 "
+        "(3426.35) và đáy M15 21:45 VN (3454.04); chỉ Scalp Buy khi quét kiệt lực + rút chân mạnh Reclaim",
     ),
 ]
 
 BASE_AVOID_ZONES: List[Tuple[float, float, str]] = [
     (
-        3856, 3867,
-        "VÙNG NHIỄU GIỮA SSL 3855 VÀ SUPPLY FLIP 3868: Khoảng trống giữa hai POI, không có lợi thế R:R; "
-        "chờ giá chạm một trong hai POI rồi mới xét lệnh",
+        3548, 3572,
+        "VÙNG GIẰNG CO ĐẦU PHIÊN MỸ 26/11 (3548-3572): Sau pha quét đáy Âu 3552.15 lúc 17:45 VN (tin BoE) và bật lên "
+        "~3571.6 lúc 19:02 VN (chạm Bearish FVG M15 17:00 VN 3566.7-3573.0), khoảng 3548-3572 kẹp giữa đáy Âu 3551.2-3552.2 "
+        "và vùng cung H1/H4 3573-3608 trong bối cảnh Mỹ nghỉ lễ Thanksgiving thanh khoản mỏng & sát tin ECB 19:30 VN; "
+        "tránh đuổi Buy sát 3573+ hoặc Short sớm giữa biên, chờ vào hẳn vùng cung 3573-3608 để Short hoặc hồi sâu về 3512-3536 để Buy",
     ),
 ]
 
-# Key levels plan tuần Vàng, chia theo nhóm: buy/sell/avoid (vùng) và target (mục tiêu TP, không phải vùng vào lệnh)
+# Key levels plan Vàng: buy/sell/avoid và target (mục tiêu TP)
 PLAN_KEYS: Dict[str, List[Tuple[float, str]]] = {
     "sell": [
-        (3975.65, "BSL swing 3975.65 + 3969 (test 12/11): Hồi quét đây rồi từ chối là bán theo bias giảm"),
-        (3942.1, "BSL swing 3942.10: Quét đỉnh phụ rồi displacement xuống dễ về 3890/3870"),
-        (3903, "Mốc Bear 3903: Ranh giới phe bán duy trì kiểm soát ngắn hạn"),
+        (3646.8, "BSL đỉnh Lower High Phiên Mỹ 24/11 (3646.76): Đỉnh Dealing Range hiện tại"),
+        (3636.7, "Mép dưới Bearish FVG H4 19/11 (3636.83) & đỉnh H4 15:00 VN 24/11 (3637.44): Mốc Flip Supply trọng yếu"),
+        (3613.2, "Mép trên Bearish FVG H1 22:00 VN 24/11 (3575.20-3613.24) & sát trần FVG H4 (3615.32)"),
+        (3607.3, "BSL đỉnh Phiên Á 09:36 VN 26/11 (3607.30) trùng Flip Supply 3607.42 & FVG H4 24/11"),
+        (3605.3, "BSL đỉnh trưa Phiên Á 12:30 VN 26/11 (3605.29): Đỉnh kép thanh khoản vùng 3605-3607.4"),
+        (3583.8, "BSL đỉnh đầu Phiên Âu 13:00 VN 26/11 (3583.82): Kháng cự Lower High bảo vệ nhịp giảm Phiên Âu"),
+        (3576.9, "Đỉnh Phiên Âu 16:30 VN (3576.94) nằm trong Bearish FVG H1 13:00 VN (3575.16-3577.81)"),
+        (3573.0, "Mép trên Bearish FVG M15 17:00 VN (3566.66-3572.98) & sát mép Bearish FVG H4 (3573.93): Ngưỡng mở vùng cung"),
     ],
     "buy": [
-        (3832, "SSL đáy tuần 3832: Mốc hỗ trợ kỹ thuật trọng yếu của tuần"),
+        (3535.0, "Mép trên Bullish FVG H1 01:00 VN 26/11 (3526.05-3534.96) & sát Equilibrium (~3536.6)"),
+        (3526.0, "Mép dưới Bullish FVG H1 01:00 VN 26/11 (3526.05) & nằm trong Bullish FVG H4 00:00 VN (3523.30-3558.48)"),
+        (3512.7, "Mép trên Bullish FVG H1 00:00 VN 26/11 (3469.11-3512.70) & đáy Âu 25/11 (3512.35)"),
+        (3502.8, "Đáy tuần 20/11 (3502.78) & mốc tâm lý 3500.0 đã được reclaim thành Flip Support"),
+        (3484.2, "Đáy 18:45 VN 25/11 (3484.24) trong vùng Bullish FVG H1 00:00 VN (3469.1-3512.7)"),
+        (3469.1, "Mép dưới Bullish FVG H1 00:00 VN 26/11 (3469.11)"),
+        (3426.4, "SSL đáy quét sâu nhất đêm 25/11 (3426.35): Đáy Dealing Range hiện tại"),
     ],
-    "avoid": [],
+    "avoid": [
+        (3562.0, "Giữa vùng giằng co Phiên Mỹ 26/11 (3548-3572, quanh Bullish FVG M15 18:00 VN 3560.9-3563.7): Mỹ nghỉ lễ Thanksgiving thanh khoản mỏng, né đuổi lệnh giữa biên"),
+    ],
     "target": [
-        (3790, "SSL mốc 3790: Mục tiêu mở rộng của Bear BOS (thủng sâu có thể kích hoạt rơi tự do); TP cho lệnh sell, KHÔNG phải vùng mua"),
-        (3600, "SSL mục tiêu dài hạn 3600: Mốc TP/hỗ trợ lớn theo kịch bản vĩ mô; KHÔNG phải vùng mua"),
+        (3646.8, "BSL đỉnh Dealing Range 24/11 (3646.76) nếu H1/H4 đóng vượt dứt khoát 3615.5"),
+        (3552.2, "Mục tiêu Short TP1 tại SSL đáy Phiên Âu 17:45 VN (3552.15) khi giá bị từ chối ở 3573-3585"),
+        (3526.0, "Mục tiêu Short TP2 tại Bullish FVG H1 01:00 VN (3526.0-3535.0) nếu gãy đáy Âu 3551.2"),
+        (3469.1, "Mục tiêu Short TP3 tại mép dưới FVG H1 00:00 VN (3469.1) nếu gãy hỗ trợ 3502.8"),
+        (3426.4, "Mục tiêu Short mở rộng tại SSL đáy 3426.4 nếu DXY bật tăng mạnh & gãy 3469"),
     ],
 }
 
-# Liquidity pools (SMC): (kind, level, note). BSL = buy-side (trên), SSL = sell-side (dưới)
+# Liquidity pools (SMC):
 SMC_LIQUIDITY: List[Tuple[str, float, str]] = [
-    ("BSL", 4149, "Cụm đỉnh swing 4147/4149 (5-10/11); đóng D1 trên = phá đỉnh swing, kết thúc nhịp giảm hiện tại"),
-    ("BSL", 4067.14, "Đỉnh 11/11 4067.14 (LH nội bộ sau dữ liệu PPI)"),
-    ("BSL", 4020, "Biên trên Equilibrium / Breaker block 4020"),
-    ("BSL", 4000.67, "Đỉnh 12/11 4000.67 + số tròn tâm lý 4000: đóng D1 trên = CHoCH trung hạn"),
-    ("BSL", 3975.65, "Swing high 3975.65"),
-    ("BSL", 3942.1, "Swing high 3942.10"),
-    ("BSL", 3923.35, "Đỉnh 13/11 3923.35 (LH gần nhất khung H1/H4)"),
-    ("BSL", 3903, "Mốc bear 3903 (bias giảm còn nguyên khi giá nằm dưới)"),
-    ("BSL", 3886, "Đáy cũ 3886 vừa thủng, chuyển thành kháng cự"),
-    ("BSL", 3870, "Kháng cự đầu tiên 3870"),
-    ("SSL", 3852.47, "Đáy 12/11 3852.47 (đã quét sáng 16/11)"),
-    ("SSL", 3832, "Đáy 13 tháng 16/11 ~3832 (thấp nhất hiện tại)"),
-    ("SSL", 3823, "Mục tiêu thanh khoản nếu nến đóng dưới 3832"),
-    ("SSL", 3800, "Số tròn tâm lý 3800"),
-    ("SSL", 3790, "Mốc kích hoạt rơi tự do 3790"),
-    ("SSL", 3708, "Fib thoái lui 61.8% ~3708"),
+    ("BSL", 3678.34, "Đỉnh Phiên Á 24/11 (3678.34)"),
+    ("BSL", 3646.76, "Đỉnh Phiên Mỹ 16:00-19:00 VN 24/11 (3646.76 - đỉnh Dealing Range)"),
+    ("BSL", 3637.44, "Đỉnh H4 15:00 VN 24/11 (3637.44 - sát Flip Supply 3636.8)"),
+    ("BSL", 3615.32, "Mép trên Bearish FVG H4 24/11 (3615.32) & sát FVG H1 (3613.24)"),
+    ("BSL", 3607.30, "Đỉnh cao nhất Phiên Á 09:36 VN 26/11 (3607.30 - chạm Flip Supply 3607.4)"),
+    ("BSL", 3605.29, "Đỉnh trưa Phiên Á 12:30 VN 26/11 (3605.29)"),
+    ("BSL", 3583.82, "Đỉnh đầu Phiên Âu 13:00 VN 26/11 (3583.82 - BSL gần nhất)"),
+    ("BSL", 3576.94, "Đỉnh giữa Phiên Âu 16:30 VN 26/11 (3576.94 - trong Bearish FVG H1 13:00 VN)"),
+    ("SSL", 3552.15, "Đáy quét thanh khoản Phiên Âu 17:45 VN 26/11 (3552.15 - sát đáy Á 3551.17)"),
+    ("SSL", 3534.96, "Đáy hồi H1 01:00 VN 26/11 (3534.96 - mép trên Bullish FVG H1)"),
+    ("SSL", 3512.70, "Mép trên Bullish FVG H1 00:00 VN 26/11 (3512.70) & đáy Âu 25/11 (3512.35)"),
+    ("SSL", 3502.78, "Đáy tuần 20/11 (3502.78) & số tròn tâm lý 3500.0"),
+    ("SSL", 3484.24, "Đáy 18:45 VN 25/11 (3484.24 - nằm trong Bullish FVG H1 00:00 VN)"),
+    ("SSL", 3465.68, "Đáy H1 00:00 VN 26/11 (3465.68 - ngay dưới FVG 3469.1)"),
+    ("SSL", 3454.04, "Đáy M15 21:45 VN 25/11 (3454.04)"),
+    ("SSL", 3426.35, "Đáy thấp nhất Phiên Mỹ 22:15 VN 25/11 (3426.35 - đáy Dealing Range)"),
 ]
 
-# Kịch bản SMC cho Vàng (Tuần 16/11 - 20/11)
+# Kịch bản SMC cho Vàng (Phiên Mỹ Thứ Năm 26/11/2026)
 SMC_SCENARIOS: List[str] = [
-    "A) TIẾP DIỄN GIẢM THEO BIAS HTF: Giá hồi phục vào các vùng Supply (3868-3890 -> 3903-3930 -> EQ 3985-4020), quét BSL (3870/3923/4000) rồi xuất hiện nến Displacement giảm mạnh + Bearish CHoCH M5-M15 -> Vào lệnh Short, mục tiêu TP tại SSL 3852/3832 -> 3823 -> 3800 -> 3790. LƯU Ý P/D: supply 3868-3890 và 3903-3930 nằm ở nửa discount của range nên đây là bán tiếp diễn; chỉ vào khi có sweep BSL + Bearish CHoCH rõ, giảm size, TP1 ngắn (3852/3832); cẩn trọng relief rally / short-squeeze quanh biên bản FOMC.",
-    "B) BUY HỒI NGẮN TỪ DISCOUNT / SWEEP SSL: Đã có nhịp quét đáy 3852 xuống 3832 và rút chân. Điểm vào chỉ hợp lệ khi giá quay lại vùng 3832-3860 và có Bullish CHoCH M5-M15 (giữ trên 3855) -> Scalp Buy, SL dưới râu quét (<3830), TP1 3870, TP2 3903 (dời SL về hòa vốn); TP3 3923 -> 3942 -> 3975 chỉ khi H1 đóng trên 3870 rồi 3903. KHÔNG dùng việc H1 đóng trên 3903 làm điểm vào: entry ~3903 với TP1 3923 (~20 điểm) so với SL ~50 điểm cho R:R < 0.5. Không bắt dao rơi khi chưa có xác nhận; nếu giá đang ở SUPPLY FLIP 3868-3890 thì chưa có entry buy hợp lệ.",
-    "C) THỦNG ĐÁY MỞ RỘNG (BEAR BOS SÂU): Đóng nến H4/D1 dưới 3832 và retest Breaker 3832-3855 thất bại -> Bán theo quán tính giảm, mục tiêu hướng tới 3823 -> 3800 -> 3790 -> 3708.",
-    "QUY TRÌNH GIAO DỊCH: Bám sát bias HTF Bearish -> Chờ giá test POI Supply/Demand -> Quét thanh khoản (BSL/SSL) -> Nến Displacement kèm CHoCH M5-M15 -> Vào lệnh ở OB/FVG -> SL ngoài đỉnh/đáy quét -> TP tại các pool thanh khoản đối diện.",
+    "A) SHORT THUẬN BIAS D1/H4 TẠI VÙNG CUNG FVG H1/H4 & OTE SELL (3573-3608) (ƯU TIÊN): Sau nhịp từ chối đỉnh Phiên Á 3607.30 và chuỗi Lower High Phiên Âu (3583.82 -> 3576.94), giá hồi lên sát Bearish FVG M15 17:00 VN (3566.7-3573.0) & Bearish FVG H1 13:00 VN (3575.2-3577.8); Phiên Mỹ chờ giá test lại 3574-3585 (hoặc quét nhẹ BSL 3583.8 / 3605-3607.3) rồi rút râu từ chối + Bearish MSS M3-M5 -> Short thuận cấu trúc giảm D1/H4, SL trên 3590.0 (hoặc trên 3616.0 nếu vào ở vùng trên), TP1 3552.2, TP2 3535.0, TP3 3512.7 / 3484.2.",
+    "B) SCALP BUY PULLBACK KHI GIÁ HỒI TEST BULLISH FVG H1/H4 (3512-3536): Nếu Phiên Mỹ phá đáy 3551.2 và lùi về lấp Bullish FVG H1 01:00 VN (3526.0-3535.0) / Bullish FVG H4 (3523.3-3558.5) mà không đóng nến H1 dưới 3500, xuất hiện rút chân + Bullish MSS M3-M5 -> Buy lướt nhịp hồi tại Equilibrium, SL dưới 3508.0 (hoặc 3496.0 nếu vào sát 3512), TP1 3555, TP2 3572-3580 (giảm size vì ngược bias D1/H4 & thanh khoản lễ Thanksgiving mỏng).",
+    "C) PHÁ VỠ CẤU TRÚC MỞ RỘNG (BOS): (1) Nến H1/H4 đóng dứt khoát trên 3615.5 -> Vô hiệu Bearish FVG H1/H4 24/11, mở đường quét BSL đỉnh range 3637-3646.8 và vùng 3678; (2) Nến H1 đóng dứt khoát dưới 3500.0 -> Phủ định cú hồi 26/11, rơi lại về đáy FVG 3469.1 và test lại đáy 3426.4.",
 ]
 
 PLAN_KEY_BUFFER = 1.0
-
-# Loại key trong PLAN_KEYS:
-#   buy / sell / avoid = vùng vào lệnh hoặc vùng tránh (được sinh thành zone nếu chưa nằm trong base zone)
-#   target             = mục tiêu TP / mở rộng, KHÔNG phải vùng vào lệnh (không sinh zone, không gợi ý mua/bán)
 _ZONE_KINDS = ("buy", "sell", "avoid")
-
-# ---- Rủi ro tin tức (giờ VN, UTC+7; xác nhận lại lịch trước phiên) ----
 _VN_TZ = timezone(timedelta(hours=7))
 
 
@@ -137,9 +156,8 @@ def _vn(y: int, m: int, d: int, hh: int, mm: int) -> datetime:
 
 
 EVENT_RISK_WINDOWS: List[Tuple[str, datetime, datetime]] = [
-    ("BIÊN BẢN FOMC (~02:00 T5 19/11 giờ VN)", _vn(2026, 11, 19, 1, 30), _vn(2026, 11, 19, 3, 0)),
-    ("Philly Fed (~20:30 T5 19/11 giờ VN)", _vn(2026, 11, 19, 20, 15), _vn(2026, 11, 19, 21, 15)),
-    ("UMich (~22:00 T6 20/11 giờ VN)", _vn(2026, 11, 20, 21, 45), _vn(2026, 11, 20, 22, 45)),
+    ("ECB Monetary Policy Accounts (19:30 VN) & EU Summit (T5 26/11)", _vn(2026, 11, 26, 19, 15), _vn(2026, 11, 26, 20, 15)),
+    ("Mỹ đóng cửa nghỉ lễ Thanksgiving Day (thanh khoản mỏng Phiên Mỹ T5 26/11)", _vn(2026, 11, 26, 20, 30), _vn(2026, 11, 27, 1, 0)),
 ]
 
 

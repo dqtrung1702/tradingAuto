@@ -4,108 +4,158 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Tuple, Optional, Dict
 
 # ===========================================================================
-# DAILY PLAN BTCUSDc (SMC) - KẾ HOẠCH GIAO DỊCH HÀNG NGÀY
-# File này dành riêng cho cấu hình kế hoạch SMC của BTCUSDc / Bitcoin.
-# Cập nhật & rà soát tự động cho hệ thống RadarTrading.
+# DAILY PLAN BTCUSDc (SMC) - PHIÊN MỸ THỨ NĂM 26/11/2026 (19:00 VN)
+# Cập nhật dòng tiền & phái sinh Phiên Mỹ 26/11: Spot BTC ETF Mỹ (Farside
+# Investors) tiếp tục rút ròng -$453M (riêng IBIT rút ~$329.7M), đánh dấu
+# chuỗi 7 ngày rút ròng liên tiếp và đẩy tổng mức rút tháng 11 vượt $5.3B-
+# $5.4B (kỷ lục lịch sử, vượt kỷ lục $4.51B tháng 6/2026). Trên CoinGlass
+# (26/11), Open Interest giữ quanh ~$38.6B-$38.9B (đã flush bớt đòn bẩy),
+# Funding Rate (OI-weighted) hạ nhiệt sát nền trung tính ~0.0018%-0.009%
+# (không còn quá nóng Long). Thanh lý 24h đạt ~$264M riêng BTC (~$143M Short
+# vs ~$120M Long; toàn thị trường ~$691M) sau cú short-covering từ $57.2k.
+# Tâm điểm lớn ngày mai là đáo hạn Options tháng 11 trên Deribit lúc 15:00 VN
+# Thứ Sáu 27/11 (~$6.5B-$7.0B BTC OI, tổng ~$7.0B-$7.6B BTC+ETH), Put/Call OI
+# ratio 0.85-0.89 với khối lượng Put phòng thủ tập trung cực dày tại $60,000
+# (~$900M OI). Vĩ mô: Mỹ đóng cửa nghỉ lễ Thanksgiving cả ngày 26/11 (thanh
+# khoản mỏng), US 10Y Yield hạ nhiệt nhẹ về ~4.81%-4.84% và DXY ~103.61;
+# lúc 19:30 VN có ECB Monetary Policy Accounts.
+# Diễn biến giá thực tế BTCUSDc (26/11 tính đến 19:02 VN): Sau pha quét SSL
+# 57,196.31 (21:45 VN 25/11), rạng sáng-đầu Phiên Á lúc 07:16 VN BTC tăng
+# vọt lên 61,539.69 (quét lấp hoàn toàn Bearish FVG H4/H1 24/11 vùng 60.7k-
+# 60.98k và tiệm cận đỉnh 61,599.38) rồi bị từ chối tạo chuỗi Lower High:
+# 61,050.23 (11:00 VN) -> 60,991.04 (15:45 VN) -> 60,929.46 (17:00 VN).
+# Phía dưới, Phiên Âu giữ vững hỗ trợ tại 60,286.46 (13:15 VN) và 60,380.28
+# (17:45 VN), rồi bật lại quanh ~60,804-60,844 lúc 19:02 VN.
 # ===========================================================================
 
 # ---- Dealing range (SMC) ----
-SMC_RANGE_HIGH = 68000.0  # Hợp lưu cựu 200W MA (indicator, không phải swing structure - xem LƯU Ý NEO RANGE)
-SMC_RANGE_LOW = 62000.0   # SSL đáy tuần (15-16/11)
-SMC_HTF_BIAS = "bearish"  # D1/H4
+SMC_RANGE_HIGH = 64540.1  # Đỉnh Phiên Mỹ 23/11 (64,540.06 / D1 64,543.26) sau pha BSL sweep đỉnh 64,018.13 rồi xả ngược
+SMC_RANGE_LOW = 55060.4   # SSL đáy Capitulation 21/11 (55,060.43)
+SMC_HTF_BIAS = "bearish"  # Cấu trúc D1/H4 giữ Lower High (61,599 / 64,540) dưới áp lực Spot ETF 7 ngày rút ròng (-$453M, tổng T11 >$5.3B) & FedWatch hike T12; pha spike 07:16 VN lên 61,539.69 đã lấp FVG H4/H1 24/11 và bị từ chối về vùng 60.3k-61.0k trước đáo hạn Options $60k Put
 
 _RANGE = SMC_RANGE_HIGH - SMC_RANGE_LOW
-SMC_EQUILIBRIUM = SMC_RANGE_LOW + 0.5 * _RANGE            # ~65000
-SMC_EQ_BAND = 0.05 * _RANGE                               # ~±300
-SMC_OTE_SELL = (SMC_RANGE_LOW + 0.62 * _RANGE, SMC_RANGE_LOW + 0.79 * _RANGE)  # ~65720 - 66740
-SMC_OTE_BUY = (SMC_RANGE_LOW + 0.21 * _RANGE, SMC_RANGE_LOW + 0.38 * _RANGE)   # ~63260 - 64280
+SMC_EQUILIBRIUM = SMC_RANGE_LOW + 0.5 * _RANGE            # ~59800.3
+SMC_EQ_BAND = 0.05 * _RANGE                               # ~±474.0
+SMC_OTE_SELL = (SMC_RANGE_LOW + 0.62 * _RANGE, SMC_RANGE_LOW + 0.79 * _RANGE)  # ~60938 - 62550
+SMC_OTE_BUY = (SMC_RANGE_LOW + 0.21 * _RANGE, SMC_RANGE_LOW + 0.38 * _RANGE)   # ~57051 - 58663
 
 # Vùng gốc đọc từ key map (trên xuống)
 BASE_SELL_ZONES: List[Tuple[float, float, str]] = [
     (
-        67500, 68500,
-        "SUPPLY HTF / CỰU 200W MA 68k (67.5k-68.5k): Mốc hỗ trợ chu kỳ nhiều năm vừa bị thủng, "
-        "nay chuyển thành kháng cự cực mạnh; nếu giá hồi về đây từ chối là cơ hội bán theo trend lớn; "
-        "đóng nến D1 trên 68,000 = Bullish CHoCH HTF, ngừng mọi lệnh bán",
+        61540, 62565,
+        "ĐỈNH Á 61.54k & ĐỈNH 24/11 61.60k / BEARISH FVG H1 23-24/11 / OTE SELL (61.54k-62.565k): Hợp lưu đỉnh Phiên Á "
+        "07:16 VN 26/11 (61,539.69), đỉnh D1/24/11 (61,599.38), Bearish FVG H1 00:00 VN 24/11 (61,697.58-61,724.62), "
+        "Bearish FVG H1 23:00 VN 23/11 (62,189.40-62,564.48) và dải trên OTE Sell (60,938-62,550); vùng Short swing bảo vệ cấu trúc giảm D1",
     ),
     (
-        round(SMC_OTE_SELL[0]), round(SMC_OTE_SELL[1]),
-        f"PREMIUM OTE 62-79% ({SMC_OTE_SELL[0]:.0f}-{SMC_OTE_SELL[1]:.0f}): Vùng bán hồi đẹp nhất tuần; "
-        "chứa khối Bearish OB và FVG khung H4 tạo ra sau cú sập cuối tuần; "
-        "cần quét thanh khoản BSL đỉnh phụ + Bearish CHoCH M5-M15 để vào lệnh Short",
-    ),
-    (
-        64800, 65300,
-        f"EQUILIBRIUM ~{SMC_EQUILIBRIUM:.0f} (64.8k-65.3k): Vùng tranh chấp cân bằng và mốc cản Fib 78.6% hồi phục; "
-        "nơi tập trung khối lượng giao dịch giằng co giữa phe Short chốt lời và phe bắt đáy; "
-        "quét đỉnh 65.2k rồi rút râu là dấu hiệu tiếp diễn giảm",
+        60880, 61120,
+        "CỤM BSL NỘI NGÀY 60.93k-61.05k & OTE SELL (60.88k-61.12k): Vùng canh Short phản ứng ưu tiên đầu Phiên Mỹ; "
+        "hợp lưu cụm đỉnh Lower High từ chối liên tiếp 60,929.46 (17:00 VN), 60,991.04 (15:45 VN), 61,050.23 (11:00 VN), "
+        "số tròn $61,000 và ngưỡng mở OTE Sell (60,938); chờ quét râu nhẹ trên 60,930-61,050 rồi rút râu đóng dưới 60.9k + Bearish MSS M3-M5",
     ),
 ]
 
 BASE_BUY_ZONES: List[Tuple[float, float, str]] = [
     (
-        round(SMC_OTE_BUY[0]), round(SMC_OTE_BUY[1]),
-        f"DISCOUNT DEMAND ({SMC_OTE_BUY[0]:.0f}-{SMC_OTE_BUY[1]:.0f}): Vùng cầu hồi ngắn hạn trong dealing range; "
-        "chỉ canh lướt ngắn (Scalp Buy) khi có tín hiệu phân kỳ hoặc rút chân mạnh",
+        60185, 60465,
+        "BULLISH FVG H1 06:00 VN & ĐÁY PHIÊN ÂU 60.29k-60.38k (60.185k-60.465k): Hợp lưu Bullish FVG H1 06:00 VN "
+        "(60,187.61-60,288.70), đáy Âu 13:15 VN (60,286.46), đáy 17:45 VN (60,380.28) và mép dưới Bullish FVG M15 "
+        "18:00 VN (60,465.77-60,513.37); chỉ Scalp Buy khi quét nhẹ 60.28k-60.38k rút chân + Bullish MSS M3-M5 (giảm size, chốt sớm 60.85k-61.0k)",
     ),
     (
-        61800, 62500,
-        "SSL ĐÁY TUẦN 62k (61.8k-62.5k): Vùng đáy thấp nhất tuần đã lập ngày 15-16/11; "
-        "nếu giá quay lại quét thanh khoản dưới 62k rồi bật tăng đóng cửa lại phía trên (reclaim) "
-        "kèm Bullish CHoCH M5/M15 -> Vào lệnh Buy hồi, TP về EQ 65k; SL ngoài râu quét; đóng H4 dưới 62k = Bear BOS, hủy kịch bản Buy",
+        58915, 59420,
+        "BULLISH FVG H1/H4 00:00 VN & FLIP SUPPORT 59.40k (58.915k-59.42k): Vùng canh Buy pullback đẹp nhất Phiên Mỹ; "
+        "hợp lưu Bullish FVG H1 00:00 VN (58,918.93-59,406.34), Bullish FVG H4 00:00 VN (58,918.93-59,855.67) và đỉnh Âu "
+        "25/11 (59,402.29) chuyển thành hỗ trợ; vào Buy khi giữ trên 58.85k + Bullish MSS M3-M5 (chốt sớm 60.2k-60.8k)",
     ),
     (
-        59500, 60500,
-        "DISCOUNT SÂU / SỐ TRÒN TÂM LÝ 60k (59.5k-60.5k): Hỗ trợ cứng của chu kỳ; "
-        "vùng phòng thủ lớn của các tổ chức và mỏ đào (miners); "
-        "chỉ canh quét thanh khoản rồi reclaim, tuyệt đối không bắt dao rơi khi đang rơi tự do",
+        57190, 58050,
+        "SSL ĐÁY ĐÊM 25/11 57.20k & ĐÁY D1 20/11 57.65k (57.19k-58.05k): Hợp lưu đáy quét thanh khoản 21:45 VN 25/11 "
+        "(57,196.31), đáy H4 21/11 (57,262.88 / 58,029.54), đáy D1 20/11 (57,648.58) và số tròn $58,000 trong OTE Buy; "
+        "vùng canh Scalp Long phản ứng nếu thị trường xả sâu test lại đáy đêm 25/11 + Bullish MSS",
+    ),
+    (
+        55000, 55450,
+        "SSL ĐÁY CAPITULATION 55.06k / PUT WALL $55k (55.0k-55.45k): Đáy thấp nhất tuần (55,060.43) trùng cụm "
+        "Options Put phòng thủ $55k-$56k trên Deribit; chỉ Buy phản ứng khi quét râu dưới 55.06k rồi Reclaim trên 55.3k + Bullish MSS; "
+        "đóng nến H1 dưới 54.95k = Bear BOS, hủy toàn bộ lệnh Buy",
     ),
 ]
 
 BASE_AVOID_ZONES: List[Tuple[float, float, str]] = [
     (
-        64300, 64700,
-        "VÙNG CHOPPY / NHIỄU GIỮA RANGE (64.3k-64.7k): Vùng không có lợi thế R:R; dễ bị quét 2 đầu",
-    )
+        60515, 60875,
+        "VÙNG GIẰNG CO ĐẦU PHIÊN MỸ 26/11 (60.515k-60.875k): Giá 19:02 VN (~60,804-60,844) đang dao động giữa biên Phiên Âu "
+        "(60,380-60,991) trong ngày Mỹ nghỉ lễ Thanksgiving thanh khoản mỏng & sát tin ECB 19:30 VN; tránh mua đuổi sát "
+        "vùng cung 60.88k-61.05k hoặc Short sớm giữa biên, chờ quét đỉnh 60.93k-61.05k để Short hoặc lùi về 60.19k-60.46k / 58.92k-59.42k để Buy",
+    ),
+    (
+        59500, 60180,
+        "VÙNG NHIỄU EQUILIBRIUM & PUT WALL $60,000 (59.50k-60.18k): Kẹp quanh Equilibrium (~59,800) và cụm Put Option $60,000 "
+        "(~$900M OI Deribit đáo hạn 27/11) rất dễ quét hai đầu trước giờ đáo hạn; tránh vào lệnh lửng lơ quanh $60k",
+    ),
 ]
 
-# Key levels plan tuần BTC, chia theo nhóm: buy/sell/avoid (vùng) và target (mục tiêu TP, không phải vùng vào lệnh)
+# Key levels plan BTC: buy/sell/avoid và target (mục tiêu TP)
 PLAN_KEYS: Dict[str, List[Tuple[float, str]]] = {
     "sell": [
-        (68000, "BSL mốc 200W MA 68k: Kháng cự kỹ thuật lớn nhất; đóng D1 trên mới xác nhận đảo chiều"),
-        (66500, "BSL swing high 66.5k: Đỉnh FVG H4; quét râu rồi displacement xuống là cơ hội bán"),
-        (65200, "Kháng cự ngắn hạn 65.2k: Đỉnh hồi phục phiên Á; mốc kích hoạt bán tiếp diễn"),
+        (64540.1, "BSL đỉnh Phiên Mỹ 23/11 (64,540.06): Đỉnh Dealing Range sau cú short-squeeze"),
+        (62189.4, "Mép dưới Bearish FVG H1 23:00 VN 23/11 (62,189.40-62,564.48) & OTE Sell"),
+        (61599.4, "BSL đỉnh D1/Phiên Á 24/11 (61,599.38): Đỉnh bảo vệ cấu trúc giảm H4/D1"),
+        (61539.7, "BSL đỉnh spike Phiên Á 07:16 VN 26/11 (61,539.69): Mốc quét lấp FVG H4/H1 24/11"),
+        (61050.2, "BSL đỉnh trưa Phiên Á 11:00 VN 26/11 (61,050.23): Mốc chặn trên vùng Short Phiên Mỹ"),
+        (60991.0, "BSL đỉnh Phiên Âu 15:45 VN 26/11 (60,991.04) sát số tròn $61,000"),
+        (60929.5, "BSL đỉnh 17:00 VN 26/11 (60,929.46) & sát ngưỡng mở OTE Sell (60,938)"),
     ],
     "buy": [
-        (62000, "SSL đáy tuần 62k: Canh sweep + reclaim nến M15/H1 để mua hồi"),
-        (60000, "SSL mốc số tròn 60k: Chốt chặn tâm lý cực kỳ quan trọng của toàn thị trường"),
+        (60465.8, "Mép dưới Bullish FVG M15 18:00 VN 26/11 (60,465.77-60,513.37)"),
+        (60286.5, "SSL đáy Phiên Âu 13:15 VN 26/11 (60,286.46) & mép trên Bullish FVG H1 06:00 VN (60,288.70)"),
+        (60187.6, "Mép dưới Bullish FVG H1 06:00 VN 26/11 (60,187.61-60,288.70)"),
+        (59406.3, "Mép trên Bullish FVG H1 00:00 VN 26/11 (58,918.93-59,406.34) & đỉnh Âu 25/11 (59,402.29)"),
+        (58918.9, "Mép dưới Bullish FVG H1/H4 00:00 VN 26/11 (58,918.93)"),
+        (57648.6, "SSL đáy D1 20/11 (57,648.58): Điểm tựa cầu trọng yếu vùng 57.19k-58.05k"),
+        (57196.3, "SSL đáy thấp nhất đêm 25/11 lúc 21:45 VN (57,196.31): Đáy quét thanh khoản gần nhất"),
+        (55060.4, "SSL đáy Capitulation 21/11 (55,060.43) / mốc Put Wall $55k: Điểm quét đáy trọng yếu"),
     ],
     "avoid": [
-        (64500, "Mốc giữa 64.5k: Biên độ hẹp, không vào lệnh mới"),
+        (60700.0, "Giữa vùng giằng co Phiên Mỹ 26/11 (60.515k-60.875k): Mỹ nghỉ lễ Thanksgiving thanh khoản mỏng, né vào đuổi giữa biên"),
+        (60000.0, "Vùng nhiễu số tròn $60,000 (~$900M Put OI Deribit) & Equilibrium 59.8k (59.50k-60.18k): Dễ quét 2 đầu trước đáo hạn 27/11"),
     ],
     "target": [
-        (58500, "SSL mở rộng 58.5k: Mục tiêu TP nếu thủng 60k (Bear BOS); KHÔNG phải vùng mua"),
+        (64540.1, "BSL đỉnh Phiên Mỹ 23/11 (64,540.06): Mục tiêu mở rộng phía trên nếu H4 đóng vượt 61,600"),
+        (61539.7, "BSL đỉnh sáng 26/11 (61,539.69): Mục tiêu TP nếu H1 đóng vượt dứt khoát 61,080"),
+        (60286.5, "Mục tiêu Short TP1 tại SSL đáy Âu 13:15 VN (60,286.5) khi giá bị từ chối ở 60.88k-61.05k"),
+        (59406.3, "Mục tiêu Short TP2 tại Bullish FVG H1 00:00 VN (58.92k-59.41k) nếu gãy hỗ trợ 60,185"),
+        (57196.3, "Mục tiêu Short TP3 tại SSL đáy đêm 25/11 (57,196.3) nếu gãy hỗ trợ 58,900"),
+        (55060.4, "Mục tiêu mở rộng 55.06k nếu gãy đáy 57.19k trước đáo hạn Options Deribit 27/11"),
     ],
 }
 
-# Liquidity pools (SMC): (kind, level, note). BSL = buy-side (trên), SSL = sell-side (dưới)
+# Liquidity pools (SMC):
 SMC_LIQUIDITY: List[Tuple[str, float, str]] = [
-    ("BSL", 72500, "Đỉnh swing H4 / Cản SuperTrend 72.5k"),
-    ("BSL", 68000, "Cựu 200-week MA 68k (đã thủng, đổi vai trò kháng cự mạnh)"),
-    ("BSL", 66500, "Đỉnh FVG H4 66.5k (vùng OTE Sell sâu)"),
-    ("BSL", 65200, "Đỉnh hồi phục ngắn hạn 65.2k"),
-    ("SSL", 64000, "Biên dưới vùng đi ngang 64k"),
-    ("SSL", 62000, "Đáy tuần 15-16/11 62k (thấp nhất nhiều tháng, tập trung nhiều Stop Loss)"),
-    ("SSL", 60000, "Số tròn tâm lý 60k (hỗ trợ cứng của chu kỳ 2026)"),
-    ("SSL", 58500, "Mốc Fib mở rộng 127.2% quanh 58.5k"),
+    ("BSL", 64540.1, "Đỉnh Phiên Mỹ 21:15 VN 23/11 (64,540.06 - đỉnh Dealing Range)"),
+    ("BSL", 62564.5, "Mép trên Bearish FVG H1 23:00 VN 23/11 (62,564.48 - OTE Sell)"),
+    ("BSL", 61599.4, "Đỉnh D1/Phiên Á 24/11 (61,599.38 - đỉnh bảo vệ cấu trúc giảm H4)"),
+    ("BSL", 61539.7, "Đỉnh spike Phiên Á 07:16 VN 26/11 (61,539.69 - đã quét FVG H4/H1 24/11)"),
+    ("BSL", 61050.2, "Đỉnh trưa Phiên Á 11:00 VN 26/11 (61,050.23 - BSL cụm cung 60.9k-61.05k)"),
+    ("BSL", 60991.0, "Đỉnh Phiên Âu 15:45 VN 26/11 (60,991.04 - sát mốc tâm lý $61,000)"),
+    ("BSL", 60929.5, "Đỉnh Phiên Âu 17:00 VN 26/11 (60,929.46 - BSL gần nhất)"),
+    ("SSL", 60380.3, "Đáy Phiên Âu 17:45 VN 26/11 (60,380.28 - SSL gần nhất)"),
+    ("SSL", 60286.5, "Đáy đầu Phiên Âu 13:15 VN 26/11 (60,286.46 - mép trên FVG H1 06:00 VN)"),
+    ("SSL", 59855.7, "Đáy H1 06:00 VN 26/11 (59,855.67 - đáy tích lũy gần $60k)"),
+    ("SSL", 59406.3, "Mép trên Bullish FVG H1 00:00 VN 26/11 (59,406.34 - trùng đỉnh Âu 25/11 59,402.3)"),
+    ("SSL", 58918.9, "Mép dưới Bullish FVG H1 00:00 VN 26/11 (58,918.93)"),
+    ("SSL", 58377.4, "Đáy ngày 00:00 VN 26/11 (58,377.37) & đáy Âu 25/11 (58,367.37)"),
+    ("SSL", 57648.6, "Đáy D1 20/11 (57,648.58)"),
+    ("SSL", 57196.3, "Đáy quét thanh khoản Phiên Mỹ 21:45 VN 25/11 (57,196.31 - SSL trọng yếu)"),
+    ("SSL", 55060.4, "Đáy Capitulation 21/11 (55,060.43 - tập trung Stop Loss & Put Wall $55k)"),
 ]
 
-# Kịch bản SMC cho BTC (Tuần 16/11 - 20/11)
+# Kịch bản SMC cho BTC (Phiên Mỹ Thứ Năm 26/11/2026)
 SMC_SCENARIOS: List[str] = [
-    "A) TIẾP DIỄN GIẢM THEO BIAS HTF: Giá hồi lên vùng Supply OTE (65.7k - 66.8k) hoặc quét BSL 65.2k rồi xuất hiện nến Displacement giảm mạnh để lại FVG + Bearish CHoCH M5-M15 -> Vào lệnh Short, mục tiêu TP tại SSL 64000 -> 62000 -> 60000.",
-    "B) BUY HỒI TỪ DISCOUNT / SWEEP SSL ĐÁY: Giá kiểm tra lại hoặc quét thủng đáy 62000 lấy thanh khoản SSL rồi rút chân nhanh chóng (reclaim) kèm Bullish CHoCH M5/M15 -> Vào lệnh Scalp Buy hồi ngắn hạn về vùng EQ 65000 -> 66500 (chốt lời sớm, không gồng ngược bias HTF); nếu H4 đóng dưới 62000 -> hủy kịch bản này, chuyển sang C.",
-    "C) THỦNG ĐÁY MỞ RỘNG (BEAR BOS SÂU): Đóng nến H4/D1 dứt khoát dưới 62000 và retest vùng breaker 62000-62500 thất bại -> Bán tiếp diễn theo cấu trúc giảm mới, hướng về vùng hỗ trợ số tròn 60000 và 58500.",
-    "QUY TRÌNH GIAO DỊCH: Chờ giá tiếp cận POI Premium/Discount -> Xác nhận Liquidity Sweep (quét râu) -> Chờ nến Displacement (≥ 0.5x ATR) kèm CHoCH -> Vào lệnh tại OB/FVG hồi quy -> SL ngoài râu quét -> TP theo các mốc pool đối diện.",
+    "A) SHORT PHẢN ỨNG TẠI CỤM BSL NỘI NGÀY & OTE SELL (60.88k-61.12k) (ƯU TIÊN): Sau đỉnh sáng 61,539.69, BTC tạo chuỗi Lower High tại 61,050.23 -> 60,991.04 -> 60,929.46; đầu Phiên Mỹ chờ giá kéo quét râu lên 60,930-61,050 rồi rút râu từ chối + Bearish MSS M3-M5 -> Short thuận cấu trúc giảm D1/H4 & áp lực Spot ETF 7 ngày rút ròng (-$453M, tổng T11 >$5.3B), SL trên 61.18k, TP1 60.46k, TP2 60.28k, TP3 59.40k.",
+    "B) SCALP BUY PULLBACK TẠI FVG H1 06:00 VN (60.185k-60.465k) HOẶC FVG H1 00:00 VN (58.915k-59.42k): Nếu BTC điều chỉnh về test đáy Âu 60,286-60,380 (hoặc gãy $60k về lấp Bullish FVG H1 58,918.9-59,406.3) mà giữ được cấu trúc + rút chân + Bullish MSS M3-M5 -> Scalp Buy nhịp hồi (giảm size & chốt sớm vì ngược bias D1/H4 & thanh khoản lễ Thanksgiving; ưu tiên vùng dưới 58.92k-59.42k để có R:R tốt hơn).",
+    "C) PHÁ VỠ CẤU TRÚC MỞ RỘNG (BOS): (1) Nến H1/H4 đóng dứt khoát trên 61,120 -> Kích hoạt short-squeeze hướng lên đỉnh sáng 61,539.7 - 61,599.4 và vùng OTE Sell 61.54k-62.56k; (2) Nến H1/H4 đóng dưới 60,185 -> Mở đường xuyên mốc Put Wall $60k về test lại FVG H1 58.92k-59.41k và xa hơn là 57,196.3 trước đáo hạn Options Deribit 27/11.",
 ]
 
 PLAN_KEY_BUFFER = 20.0
@@ -124,9 +174,9 @@ def _vn(y: int, m: int, d: int, hh: int, mm: int) -> datetime:
 
 
 EVENT_RISK_WINDOWS: List[Tuple[str, datetime, datetime]] = [
-    ("BIÊN BẢN FOMC (~02:00 T5 19/11 giờ VN)", _vn(2026, 11, 19, 1, 30), _vn(2026, 11, 19, 3, 0)),
-    ("Philly Fed (~20:30 T5 19/11 giờ VN)", _vn(2026, 11, 19, 20, 15), _vn(2026, 11, 19, 21, 15)),
-    ("UMich (~22:00 T6 20/11 giờ VN)", _vn(2026, 11, 20, 21, 45), _vn(2026, 11, 20, 22, 45)),
+    ("ECB Monetary Policy Accounts (19:30 VN) & EU Summit (T5 26/11)", _vn(2026, 11, 26, 19, 15), _vn(2026, 11, 26, 20, 15)),
+    ("Mỹ đóng cửa nghỉ lễ Thanksgiving Day (thanh khoản mỏng Phiên Mỹ T5 26/11)", _vn(2026, 11, 26, 20, 30), _vn(2026, 11, 27, 1, 0)),
+    ("Đáo hạn Options tháng 11 Deribit ($6.5B-$7.0B BTC OI, Put $60k ~$900M OI, 15:00 VN T6 27/11)", _vn(2026, 11, 27, 14, 45), _vn(2026, 11, 27, 15, 30)),
 ]
 
 

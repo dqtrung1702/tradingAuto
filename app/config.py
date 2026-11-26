@@ -80,7 +80,11 @@ if _HAS_PYDANTIC:
         telegram_chat_id_btc: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho BTCUSDc.")
         telegram_chat_id_eth: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho ETHUSDc.")
         telegram_chat_id_xau: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho XAUUSDc.")
+        telegram_chat_id_eur: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho EURUSDc/EURJPYc.")
+        telegram_chat_id_jpy: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho USDJPYc.")
         paper_db_path: str = Field(default="data/paper_trading.sqlite3", description="Đường dẫn SQLite cho giao dịch giả lập.")
+        trading_mode: str = Field(default="paper", description="Chế độ giao dịch ('paper' hoặc 'live').")
+        live_magic_number: int = Field(default=888999, description="Magic Number phân biệt lệnh live của bot trên MT5.")
 
         # Tuỳ chọn MT5
         mt5_login: Optional[int] = Field(default=None, description="Account login MT5.")
@@ -127,7 +131,11 @@ else:
             telegram_chat_id_btc: Optional[str | int] = None,
             telegram_chat_id_eth: Optional[str | int] = None,
             telegram_chat_id_xau: Optional[str | int] = None,
+            telegram_chat_id_eur: Optional[str | int] = None,
+            telegram_chat_id_jpy: Optional[str | int] = None,
             paper_db_path: str = "data/paper_trading.sqlite3",
+            trading_mode: str = "paper",
+            live_magic_number: int = 888999,
             mt5_login: Optional[int] = None,
             mt5_password: Optional[str] = None,
             mt5_server: Optional[str] = None,
@@ -167,7 +175,11 @@ else:
             self.telegram_chat_id_btc = telegram_chat_id_btc
             self.telegram_chat_id_eth = telegram_chat_id_eth
             self.telegram_chat_id_xau = telegram_chat_id_xau
+            self.telegram_chat_id_eur = telegram_chat_id_eur
+            self.telegram_chat_id_jpy = telegram_chat_id_jpy
             self.paper_db_path = paper_db_path
+            self.trading_mode = trading_mode
+            self.live_magic_number = live_magic_number
             self.mt5_login = mt5_login
             self.mt5_password = mt5_password
             self.mt5_server = mt5_server

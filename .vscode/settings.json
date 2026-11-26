@@ -2,5 +2,6 @@
     "files.watcherExclude": {
         "**/target": true
     },
-    "gitlens.fileAnnotations.command": "heatmap"
+    "gitlens.fileAnnotations.command": "heatmap",
+    "antigravity.enableInlineDiff": false
 }

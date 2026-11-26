@@ -161,20 +161,20 @@ class PeriodicNotifierTests(unittest.TestCase):
             mock_close_notify.assert_called_once_with(mock_market_data.settings, trade)
 
     def test_find_matching_plan_items_inside_zone(self) -> None:
-        # 3840 is inside BASE_BUY_ZONES for XAU (3830 - 3855)
-        matches = notifier._find_matching_plan_items(price=3840.0, symbol="XAUUSDc")
+        # 3478 is inside BASE_BUY_ZONES for XAU (3470 - 3484)
+        matches = notifier._find_matching_plan_items(price=3478.0, symbol="XAUUSDc")
         self.assertTrue(len(matches) > 0)
         self.assertEqual(matches[0]["type"], "zone")
         self.assertEqual(matches[0]["zone_type"], "buy")
 
     def test_find_matching_plan_items_touching_key(self) -> None:
-        # 3942.1 is a key level in PLAN_KEYS['sell']
-        matches = notifier._find_matching_plan_items(price=3942.2, buffer=1.0)
-        self.assertTrue(any(m["type"] == "key" and round(m["level"]) == 3942 for m in matches))
+        # 3636.7 is a key level in PLAN_KEYS['sell']
+        matches = notifier._find_matching_plan_items(price=3636.9, buffer=1.0, symbol="XAUUSDc")
+        self.assertTrue(any(m["type"] == "key" and round(m["level"], 1) == 3636.7 for m in matches))
 
     def test_find_matching_plan_items_no_match(self) -> None:
-        # 3500 is far from any zone or key
-        matches = notifier._find_matching_plan_items(price=3500.0)
+        # 3750 is far from any zone or key
+        matches = notifier._find_matching_plan_items(price=3750.0, symbol="XAUUSDc")
         self.assertEqual(len(matches), 0)
 
     def test_format_smc_plan_alert_message(self) -> None:
@@ -224,14 +224,14 @@ class PeriodicNotifierTests(unittest.TestCase):
         self.assertIn("&lt;test &amp; verify&gt;", msg)
 
     def test_check_and_format_smc_plan_alert_lifecycle(self) -> None:
-        notifier._last_sent_smc_plan_key = None
+        notifier.reset_smc_plan_alert_cache()
         settings = Settings(_env_file=None)
-        snap = SimpleNamespace(symbol="XAUUSDc", last_price=4010.0)
+        snap = SimpleNamespace(symbol="XAUUSDc", last_price=3600.0)
 
         # 1. When setup stage is candidate (not pass L3 yet)
         candidate_setup = {
             "symbol": "XAUUSDc",
-            "zone": {"lower": 4005.0, "upper": 4015.0, "side": "buy", "kind": "ob"},
+            "zone": {"lower": 3595.0, "upper": 3612.0, "side": "sell", "kind": "ob"},
             "stage": "candidate",
             "retest_at": None,
         }
@@ -242,9 +242,9 @@ class PeriodicNotifierTests(unittest.TestCase):
         # 2. When setup stage is retest (passed L3 -> L4) and price matches plan
         retest_setup = {
             "symbol": "XAUUSDc",
-            "zone": {"lower": 4005.0, "upper": 4015.0, "side": "buy", "kind": "ob"},
+            "zone": {"lower": 3595.0, "upper": 3612.0, "side": "sell", "kind": "ob"},
             "stage": "retest",
-            "retest_at": "2026-11-13T12:00:00+00:00",
+            "retest_at": "2026-11-20T12:00:00+00:00",
             "trigger_tf": "3min",
             "setup_tf": "9min",
             "macro_tf": "4h",
@@ -261,20 +261,20 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIsNone(msg2)
 
     def test_event_driven_dispatch_l4_plan_alert(self) -> None:
-        notifier._last_sent_smc_plan_key = None
+        notifier.reset_smc_plan_alert_cache()
         settings = Settings()
         retest_setup = {
             "symbol": "XAUUSDc",
             "stage": "retest",
-            "zone": {"side": "buy", "lower": 4005.0, "upper": 4015.0, "kind": "ob"},
-            "retest_at": "2026-11-13T10:00:00Z",
+            "zone": {"side": "sell", "lower": 3595.0, "upper": 3612.0, "kind": "ob"},
+            "retest_at": "2026-11-20T10:00:00Z",
             "trigger_tf": "4min",
             "setup_tf": "6min",
             "macro_tf": "20min",
             "displacement_mult": 0.75,
         }
         with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
-            msg = notifier.check_and_dispatch_l4_plan_alert(settings, setup=retest_setup, last_price=4010.0)
+            msg = notifier.check_and_dispatch_l4_plan_alert(settings, setup=retest_setup, last_price=3600.0)
             self.assertIsNotNone(msg)
             self.assertIn("Chờ nến 4min đóng cửa", msg)
             self.assertIn("Trigger 4min | Setup 6min | Macro 20min", msg)
@@ -287,7 +287,7 @@ class PeriodicNotifierTests(unittest.TestCase):
 
             # Second call with same setup -> does not dispatch again
             mock_dispatch.reset_mock()
-            msg2 = notifier.check_and_dispatch_l4_plan_alert(settings, setup=retest_setup, last_price=4010.0)
+            msg2 = notifier.check_and_dispatch_l4_plan_alert(settings, setup=retest_setup, last_price=3600.0)
             self.assertIsNone(msg2)
             mock_dispatch.assert_not_called()
 
@@ -313,19 +313,19 @@ class PeriodicNotifierTests(unittest.TestCase):
                 self.assertEqual(mock_dispatch.call_count, 1)
 
     def test_find_matching_plan_items_btc_vs_xau_isolation(self) -> None:
-        # BTC price (65000) matches BTC plan, but not XAU plan
-        btc_matches = notifier._find_matching_plan_items(price=65000.0, symbol="BTCUSDc")
+        # BTC price (60000) matches BTC plan, but not XAU plan
+        btc_matches = notifier._find_matching_plan_items(price=60000.0, symbol="BTCUSDc")
         self.assertTrue(len(btc_matches) > 0)
-        self.assertTrue(any(m.get("level") == 65000 or (m.get("type") == "zone" and m["range"][0] <= 65000 <= m["range"][1]) for m in btc_matches))
+        self.assertTrue(any(m.get("level") == 60000 or (m.get("type") == "zone" and m["range"][0] <= 60000 <= m["range"][1]) for m in btc_matches))
 
-        xau_matches_for_btc_price = notifier._find_matching_plan_items(price=65000.0, symbol="XAUUSDc")
+        xau_matches_for_btc_price = notifier._find_matching_plan_items(price=60000.0, symbol="XAUUSDc")
         self.assertEqual(len(xau_matches_for_btc_price), 0)
 
-        # XAU price (3840) matches XAU plan, but not BTC plan
-        xau_matches = notifier._find_matching_plan_items(price=3840.0, buffer=1.0, symbol="XAUUSDc")
+        # XAU price (3508) matches XAU plan, but not BTC plan
+        xau_matches = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="XAUUSDc")
         self.assertTrue(len(xau_matches) > 0)
 
-        btc_matches_for_xau_price = notifier._find_matching_plan_items(price=3840.0, buffer=1.0, symbol="BTCUSDc")
+        btc_matches_for_xau_price = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="BTCUSDc")
         self.assertEqual(len(btc_matches_for_xau_price), 0)
 
     def test_dispatch_l4_routes_to_correct_bot_token_and_chat_id(self) -> None:
@@ -343,8 +343,8 @@ class PeriodicNotifierTests(unittest.TestCase):
         btc_setup = {
             "symbol": "BTCUSDc",
             "stage": "retest",
-            "zone": {"side": "sell", "lower": 64800.0, "upper": 65200.0, "kind": "ob"},
-            "retest_at": "2026-11-17T12:00:00Z",
+            "zone": {"side": "sell", "lower": 59500.0, "upper": 60150.0, "kind": "ob"},
+            "retest_at": "2026-11-21T00:00:00Z",
             "trigger_tf": "3min",
             "setup_tf": "9min",
             "macro_tf": "4h",
@@ -354,8 +354,8 @@ class PeriodicNotifierTests(unittest.TestCase):
         xau_setup = {
             "symbol": "XAUUSDc",
             "stage": "retest",
-            "zone": {"side": "buy", "lower": 3830.0, "upper": 3855.0, "kind": "ob"},
-            "retest_at": "2026-11-17T12:00:00Z",
+            "zone": {"side": "buy", "lower": 3500.0, "upper": 3515.0, "kind": "ob"},
+            "retest_at": "2026-11-21T00:00:00Z",
             "trigger_tf": "3min",
             "setup_tf": "9min",
             "macro_tf": "4h",
@@ -364,7 +364,7 @@ class PeriodicNotifierTests(unittest.TestCase):
 
         with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
             # 1. Dispatch BTC alert
-            msg_btc = notifier.check_and_dispatch_l4_plan_alert(settings, setup=btc_setup, last_price=65000.0)
+            msg_btc = notifier.check_and_dispatch_l4_plan_alert(settings, setup=btc_setup, last_price=60000.0)
             self.assertIsNotNone(msg_btc)
             self.assertEqual(mock_dispatch.call_count, 1)
             btc_call = mock_dispatch.call_args
@@ -373,12 +373,34 @@ class PeriodicNotifierTests(unittest.TestCase):
 
             # 2. Dispatch XAU alert
             mock_dispatch.reset_mock()
-            msg_xau = notifier.check_and_dispatch_l4_plan_alert(settings, setup=xau_setup, last_price=3840.0)
+            msg_xau = notifier.check_and_dispatch_l4_plan_alert(settings, setup=xau_setup, last_price=3508.0)
             self.assertIsNotNone(msg_xau)
             self.assertEqual(mock_dispatch.call_count, 1)
             xau_call = mock_dispatch.call_args
             self.assertEqual(xau_call[1].get("token"), "XAU_BOT_TOKEN_456")
             self.assertEqual(xau_call[1].get("chat_id"), 222222)
+
+    def test_break_even_message_and_dispatch(self) -> None:
+        pos = SimpleNamespace(
+            symbol="BTCUSDc",
+            side="buy",
+            entry_price=Decimal("62280.0"),
+        )
+        msg = notifier.format_break_even_message(pos, Decimal("62281.0"))
+        self.assertIn("BREAK-EVEN", msg)
+        self.assertIn("BTCUSDc", msg)
+        self.assertIn("62280.0", msg)
+        self.assertIn("62281.0", msg)
+
+        settings = Settings(
+            _env_file=None,
+            telegram_bot_token="test-token",
+            telegram_chat_id="test-chat",
+            notify_seconds=5,
+        )
+        with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+            notifier.notify_break_even_triggered(settings, pos, Decimal("62281.0"))
+            self.assertEqual(mock_dispatch.call_count, 1)
 
 
 if __name__ == "__main__":

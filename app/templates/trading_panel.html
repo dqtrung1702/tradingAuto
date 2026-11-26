@@ -2,122 +2,161 @@
   <section class="card paper-card" aria-labelledby="paperTitle">
     <div class="paper-toolbar">
       <div class="section-title" id="paperTitle" style="margin-right:auto;">⚡ SMC Auto Trading · Hai Bot chạy song song</div>
+      <span class="pill" id="tradingModeBadge" style="font-weight:600;">Chế độ: Paper</span>
       <span class="pill" id="paperConnection">Kết nối: đang kiểm tra</span>
       <span class="pill" id="paperQuoteAge">Báo giá: -</span>
-    </div>
-    <div class="symbol-subnav" id="symbolSubNav">
-      <button type="button" class="paper-subtab active" id="subtab-btcusdc" data-symbol="BTCUSDc">
-        <span class="subtab-dot" style="background:#f59e0b;"></span>
-        <strong>🟡 BTCUSDc Panel</strong> <span class="subtab-note">(Bot 1 · Group BTC)</span>
-      </button>
-      <button type="button" class="paper-subtab" id="subtab-xauusdc" data-symbol="XAUUSDc">
-        <span class="subtab-dot" style="background:#eab308;"></span>
-        <strong>🪙 XAUUSDc Panel</strong> <span class="subtab-note">(Bot 2 · Group Vàng)</span>
-      </button>
     </div>
     <div class="muted" id="paperStatusMessage" aria-live="polite"></div>
     <div class="paper-error" id="paperError" role="alert"></div>
     <div class="paper-auto">
-      <div class="paper-actions">
-        <div class="section-title" style="margin-right:auto;">SMC auto paper</div>
-        <label class="paper-field" title="Khung nến vào lệnh (MSS &amp; Displacement)">Trigger
-          <select id="autoTriggerTf" aria-label="Trigger timeframe">
-            <option value="1min">1m</option>
-            <option value="2min">2m</option>
-            <option value="3min" selected>3m</option>
-            <option value="4min">4m</option>
-            <option value="5min">5m</option>
-            <option value="6min">6m</option>
-            <option value="9min">9m</option>
-            <option value="10min">10m</option>
-            <option value="12min">12m</option>
-            <option value="15min">15m</option>
-            <option value="20min">20m</option>
-            <option value="30min">30m</option>
-            <option value="45min">45m</option>
-            <option value="1h">1h</option>
-            <option value="2h">2h</option>
-            <option value="3h">3h</option>
-            <option value="4h">4h</option>
-            <option value="6h">6h</option>
-            <option value="8h">8h</option>
-            <option value="12h">12h</option>
-            <option value="1d">1d</option>
-            <option value="1w">1w</option>
-            <option value="1M">1M</option>
-          </select>
-        </label>
-        <label class="paper-field" title="Khung nến tìm vùng OB/FVG">Setup
-          <select id="autoSetupTf" aria-label="Setup timeframe">
-            <option value="1min">1m</option>
-            <option value="2min">2m</option>
-            <option value="3min">3m</option>
-            <option value="4min">4m</option>
-            <option value="5min">5m</option>
-            <option value="6min">6m</option>
-            <option value="9min" selected>9m</option>
-            <option value="10min">10m</option>
-            <option value="12min">12m</option>
-            <option value="15min">15m</option>
-            <option value="20min">20m</option>
-            <option value="30min">30m</option>
-            <option value="45min">45m</option>
-            <option value="1h">1h</option>
-            <option value="2h">2h</option>
-            <option value="3h">3h</option>
-            <option value="4h">4h</option>
-            <option value="6h">6h</option>
-            <option value="8h">8h</option>
-            <option value="12h">12h</option>
-            <option value="1d">1d</option>
-            <option value="1w">1w</option>
-            <option value="1M">1M</option>
-          </select>
-        </label>
-        <label class="paper-field" title="Khung nến lọc xu hướng lớn">Macro
-          <select id="autoMacroTf" aria-label="Macro timeframe">
-            <option value="1min">1m</option>
-            <option value="2min">2m</option>
-            <option value="3min">3m</option>
-            <option value="4min">4m</option>
-            <option value="5min">5m</option>
-            <option value="6min">6m</option>
-            <option value="9min">9m</option>
-            <option value="10min">10m</option>
-            <option value="12min">12m</option>
-            <option value="15min">15m</option>
-            <option value="20min">20m</option>
-            <option value="30min">30m</option>
-            <option value="45min">45m</option>
-            <option value="1h" selected>1h</option>
-            <option value="2h">2h</option>
-            <option value="3h">3h</option>
-            <option value="4h">4h</option>
-            <option value="6h">6h</option>
-            <option value="8h">8h</option>
-            <option value="12h">12h</option>
-            <option value="1d">1d</option>
-            <option value="1w">1w</option>
-            <option value="1M">1M</option>
-          </select>
-        </label>
-        <label class="paper-field" title="Hệ số nhân ATR nến xung lực Displacement (mặc định 0.5)">Displacement
-          <input type="number" id="autoDisplacementMult" min="0.1" max="3.0" step="0.05" value="0.5" style="width:75px;" />
-        </label>
-        <label class="paper-field" title="Hệ số đệm cắt lỗ theo ATR (Buffer SL, mặc định 0.8)">SL Buffer (ATR)
-          <input type="number" id="autoBufferAtrMult" min="0.1" max="3.0" step="0.05" value="0.8" style="width:75px;" />
-        </label>
-        <label class="paper-field" title="Số nến xác nhận đỉnh/đáy Swing (Swing Left/Right, mặc định 2)">Swing Left
-          <input type="number" id="autoSwingLeft" min="1" max="10" step="1" value="2" style="width:65px;" />
-        </label>
-        <button class="paper-button" id="applyCustomTfBtn" type="button" style="align-self:flex-end;">Áp dụng</button>
-        <button class="paper-button primary" id="autoEnable" type="button" disabled style="align-self:flex-end;">Enable auto</button>
-        <button class="paper-button" id="autoPause" type="button" disabled style="align-self:flex-end;">Pause auto</button>
-        <label class="paper-toggle" id="bypassDailyLossWrapper" title="Bật để bỏ qua Daily Loss Limit và đặt lại vốn tài khoản về 500 USD để tiếp tục giao dịch">
-          <input type="checkbox" id="bypassDailyLossToggle" />
-          <span class="paper-switch-track"><span class="paper-switch-thumb"></span></span>
-          <span class="paper-toggle-label">Bypass Daily Loss ($500)</span>
-        </label>
+      <div class="paper-actions" style="display:flex; flex-direction:column; gap:12px; align-items:stretch;">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <div class="section-title" style="margin:0;">⚡ SMC Dual-Model Control Panel (Hai Luồng Tự Động)</div>
+          <span style="font-size:12px; color:var(--text-muted, #aaa);">⚙️ Tham số được lưu và áp dụng riêng biệt cho từng mã giao dịch</span>
+        </div>
+
+        <!-- HÀNG CARD ĐIỀU CHỈNH RIÊNG BIỆT CHO LUỒNG 1 & LUỒNG 2 -->
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:12px;">
+          
+          <!-- KHỐI LUỒNG 1: POI RETEST & MSS ENTRY -->
+          <div style="background:rgba(77, 163, 255, 0.05); border:1px solid rgba(77, 163, 255, 0.25); border-radius:10px; padding:12px 14px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; border-bottom:1px solid rgba(77,163,255,0.15); padding-bottom:6px;">
+              <span style="font-weight:700; color:#4da3ff; font-size:13px; display:flex; align-items:center; gap:6px;">
+                🎯 LUỒNG 1: POI Retest &amp; MSS Entry
+              </span>
+              <span class="pill" style="font-size:10.5px; background:rgba(77,163,255,0.15); color:#4da3ff; border:none; padding:2px 8px;">OB / FVG Retest</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+              <label class="paper-field" title="Khung nến tìm vùng OB/FVG">Setup TF
+                <select id="autoSetupTf" aria-label="Setup timeframe">
+                  <option value="1min">1m</option>
+                  <option value="2min">2m</option>
+                  <option value="3min">3m</option>
+                  <option value="4min">4m</option>
+                  <option value="5min">5m</option>
+                  <option value="6min">6m</option>
+                  <option value="9min" selected>9m</option>
+                  <option value="10min">10m</option>
+                  <option value="12min">12m</option>
+                  <option value="15min">15m</option>
+                  <option value="20min">20m</option>
+                  <option value="30min">30m</option>
+                  <option value="45min">45m</option>
+                  <option value="1h">1h</option>
+                  <option value="2h">2h</option>
+                  <option value="3h">3h</option>
+                  <option value="4h">4h</option>
+                  <option value="6h">6h</option>
+                  <option value="8h">8h</option>
+                  <option value="12h">12h</option>
+                  <option value="1d">1d</option>
+                  <option value="1w">1w</option>
+                  <option value="1M">1M</option>
+                </select>
+              </label>
+              <label class="paper-field" title="Khung nến vào lệnh (MSS &amp; Displacement)">Trigger TF
+                <select id="autoTriggerTf" aria-label="Trigger timeframe">
+                  <option value="1min">1m</option>
+                  <option value="2min">2m</option>
+                  <option value="3min" selected>3m</option>
+                  <option value="4min">4m</option>
+                  <option value="5min">5m</option>
+                  <option value="6min">6m</option>
+                  <option value="9min">9m</option>
+                  <option value="10min">10m</option>
+                  <option value="12min">12m</option>
+                  <option value="15min">15m</option>
+                  <option value="20min">20m</option>
+                  <option value="30min">30m</option>
+                  <option value="45min">45m</option>
+                  <option value="1h">1h</option>
+                  <option value="2h">2h</option>
+                  <option value="3h">3h</option>
+                  <option value="4h">4h</option>
+                  <option value="6h">6h</option>
+                  <option value="8h">8h</option>
+                  <option value="12h">12h</option>
+                  <option value="1d">1d</option>
+                  <option value="1w">1w</option>
+                  <option value="1M">1M</option>
+                </select>
+              </label>
+              <label class="paper-field" title="Hệ số nhân ATR nến xung lực Displacement (Sweet Spot 0.40 - 2.00)">Displacement (x ATR)
+                <input type="number" id="autoDisplacementMult" min="0.1" max="3.0" step="0.05" value="0.5" style="width:80px;" />
+              </label>
+            </div>
+          </div>
+
+          <!-- KHỐI LUỒNG 2: LIQUIDITY HUNTER & SFP SWEEP -->
+          <div style="background:rgba(0, 230, 118, 0.05); border:1px solid rgba(0, 230, 118, 0.25); border-radius:10px; padding:12px 14px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; border-bottom:1px solid rgba(0,230,118,0.15); padding-bottom:6px;">
+              <span style="font-weight:700; color:#00e676; font-size:13px; display:flex; align-items:center; gap:6px;">
+                ⚡ LUỒNG 2: Liquidity Hunter &amp; SFP Sweep
+              </span>
+              <span class="pill" style="font-size:10.5px; background:rgba(0,230,118,0.15); color:#00e676; border:none; padding:2px 8px;">EQH/EQL/Asian/Swings</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+              <label class="paper-field" title="Độ sâu râu nến tối đa qua cản thanh khoản để tránh bẫy Liquidity Run (mặc định 0.8x - 1.0x ATR)">Max Pen (x ATR)
+                <input type="number" id="autoMaxPenetrationAtr" min="0.1" max="3.0" step="0.05" value="1.0" style="width:80px;" />
+              </label>
+              <label class="paper-field" title="Độ dứt khoát của râu nến từ chối so với thân nến (Wick >= ratio * Body, mặc định 1.0x - 1.5x)">Min Wick/Body
+                <input type="number" id="autoMinWickBodyRatio" min="0.5" max="5.0" step="0.1" value="1.2" style="width:80px;" />
+              </label>
+              <label class="paper-field" title="Dung sai nhận diện 2 đỉnh/đáy bằng nhau EQH/EQL (mặc định 0.10x - 0.15x ATR)">EQH Tol (x ATR)
+                <input type="number" id="autoEqhToleranceAtr" min="0.01" max="0.5" step="0.01" value="0.12" style="width:75px;" />
+              </label>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- HÀNG CẤU HÌNH DÙNG CHUNG & THAO TÁC -->
+        <div style="background:rgba(255, 255, 255, 0.03); border:1px solid rgba(255, 255, 255, 0.08); border-radius:10px; padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+          <div style="font-weight:600; color:var(--text-muted, #aaa); font-size:11.5px; width:100%; margin-bottom:-4px;">
+            ⚙️ CẤU HÌNH DÙNG CHUNG &amp; ĐIỀU KHIỂN
+          </div>
+          <label class="paper-field" title="Khung nến lọc xu hướng lớn">Macro TF
+            <select id="autoMacroTf" aria-label="Macro timeframe">
+              <option value="1min">1m</option>
+              <option value="2min">2m</option>
+              <option value="3min">3m</option>
+              <option value="4min">4m</option>
+              <option value="5min">5m</option>
+              <option value="6min">6m</option>
+              <option value="9min">9m</option>
+              <option value="10min">10m</option>
+              <option value="12min">12m</option>
+              <option value="15min">15m</option>
+              <option value="20min">20m</option>
+              <option value="30min">30m</option>
+              <option value="45min">45m</option>
+              <option value="1h" selected>1h</option>
+              <option value="2h">2h</option>
+              <option value="3h">3h</option>
+              <option value="4h">4h</option>
+              <option value="6h">6h</option>
+              <option value="8h">8h</option>
+              <option value="12h">12h</option>
+              <option value="1d">1d</option>
+              <option value="1w">1w</option>
+              <option value="1M">1M</option>
+            </select>
+          </label>
+          <label class="paper-field" title="Hệ số đệm cắt lỗ theo ATR (Buffer SL, mặc định 0.55x - 0.8x)">SL Buffer (ATR)
+            <input type="number" id="autoBufferAtrMult" min="0.1" max="3.0" step="0.05" value="0.8" style="width:75px;" />
+          </label>
+          <label class="paper-field" title="Số nến xác nhận đỉnh/đáy Swing (Swing Left/Right, mặc định 2 - 3)">Swing Left
+            <input type="number" id="autoSwingLeft" min="1" max="10" step="1" value="2" style="width:65px;" />
+          </label>
+          <button class="paper-button" id="applyCustomTfBtn" type="button" style="align-self:flex-end;">Áp dụng cho mã này</button>
+          <button class="paper-button primary" id="autoEnable" type="button" disabled style="align-self:flex-end;">Enable auto</button>
+          <button class="paper-button" id="autoPause" type="button" disabled style="align-self:flex-end;">Pause auto</button>
+          <label class="paper-toggle" id="bypassDailyLossWrapper" title="Bật để bỏ qua Session Loss Limit và đặt lại vốn tài khoản về 500 USD để tiếp tục giao dịch" style="margin-left:auto;">
+            <input type="checkbox" id="bypassDailyLossToggle" />
+            <span class="paper-switch-track"><span class="paper-switch-thumb"></span></span>
+            <span class="paper-toggle-label">Bypass Session Loss ($500)</span>
+          </label>
+        </div>
       </div>
       <div class="paper-stats" id="autoStatus" role="status" aria-live="polite">
         <span class="stat"><strong>Mode:</strong> <span id="auto-mode">-</span></span>
@@ -125,17 +164,19 @@
         <span class="stat"><strong>Symbol:</strong> <span id="auto-symbol">-</span></span>
         <span class="stat"><strong>Xu hướng chính (Macro):</strong> <span id="auto-bias">-</span></span>
         <span class="stat"><strong>Setup bias:</strong> <span id="auto-local_bias">-</span></span>
-        <span class="stat"><strong>Displacement mult:</strong> <span id="auto-displacement_mult">0.5</span></span>
+        <span class="stat"><strong>Displacement mult (L1):</strong> <span id="auto-displacement_mult">0.5</span></span>
         <span class="stat"><strong>SL Buffer (ATR):</strong> <span id="auto-buffer_atr_mult">0.8</span></span>
         <span class="stat"><strong>Swing Left:</strong> <span id="auto-swing_left">2</span></span>
+        <span class="stat"><strong>Luồng 2 (SFP Params):</strong> Pen: <span id="auto-max_penetration_atr">1.0</span>x · Wick: <span id="auto-min_wick_body_ratio">1.2</span>x · EQH: <span id="auto-eqh_tolerance_atr">0.12</span>x</span>
         <span class="stat"><strong>Target R:R:</strong> <span id="auto-target_rr">1:1.3 - 1:2.0</span></span>
         <span class="stat"><strong>ATR(14) [Trigger]:</strong> <span id="auto-trigger_atr">-</span></span>
         <span class="stat"><strong>Ngưỡng nến Displacement:</strong> <span id="auto-displacement_threshold">-</span></span>
         <span class="stat"><strong>ATR(14) [Setup]:</strong> <span id="auto-setup_atr">-</span></span>
-        <span class="stat"><strong>Setup stage:</strong> <span id="auto-setup_stage">-</span></span>
-        <span class="stat"><strong>Day P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
-        <span class="stat"><strong>Daily loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
-        <span class="stat"><strong>Bypass Daily Loss:</strong> <span id="auto-bypass_daily_loss">Tắt</span></span>
+        <span class="stat"><strong>Luồng 1 (POI Retest):</strong> <span id="auto-setup_stage">-</span></span>
+        <span class="stat"><strong>Luồng 2 (SFP Sweep):</strong> <span id="auto-sfp_status" style="color:#00e676; font-weight:600;">-</span></span>
+        <span class="stat"><strong>Session P&amp;L:</strong> <span id="auto-day_pnl">-</span></span>
+        <span class="stat"><strong>Session loss limit:</strong> <span id="auto-daily_loss_limit">-</span></span>
+        <span class="stat"><strong>Bypass Session Loss:</strong> <span id="auto-bypass_daily_loss">Tắt</span></span>
         <span class="stat"><strong>Entry-block reason:</strong> <span id="auto-entry_block_reason">-</span></span>
         <span class="stat"><strong>History:</strong> <span id="auto-history_state">-</span></span>
         <span class="stat"><strong>Backfill attempt:</strong> <span id="auto-history_attempt">-</span></span>
@@ -182,12 +223,11 @@
         <tbody id="paperPositions"></tbody>
       </table>
     </div>
-    <div class="section-title" style="margin-top:12px;">Lịch sử giao dịch</div>
-    <div class="paper-table-wrap">
-      <table class="paper-table">
-        <thead><tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>Giá thoát</th><th>Lý do</th><th>P&amp;L đã chốt</th></tr></thead>
-        <tbody id="paperHistory"></tbody>
-      </table>
+    <div style="margin-top:16px; padding:12px 16px; border-radius:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+      <div style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text);">
+        <span>📊 <strong>Lịch sử giao dịch:</strong> Tự động lưu chi tiết vào file <code style="color:#7ce7ac;">reports/trade_history.md</code></span>
+      </div>
+      <button id="exportHistoryMdBtn" type="button" class="paper-button" style="padding:5px 12px; font-size:12px; cursor:pointer;">📁 Xuất lại file .md</button>
     </div>
   </section>
   </div>

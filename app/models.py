@@ -98,6 +98,23 @@ class AnalysisSnapshot(BaseModel):  # type: ignore[misc]
     breakouts: List[BreakoutSignal] = Field(default_factory=list)
     breakouts_by_tf: Dict[str, List[BreakoutSignal]] = Field(default_factory=dict)
     strong_levels: List["StrongLevel"] = Field(default_factory=list)
+    rsi_current: Optional[float] = None
+    rsi_by_tf: Dict[str, float] = Field(default_factory=dict)
+    market_regime: Optional[str] = None
+    market_regime_by_tf: Dict[str, str] = Field(default_factory=dict)
+    divergences: List["DivergenceSignal"] = Field(default_factory=list)
+    divergences_by_tf: Dict[str, List["DivergenceSignal"]] = Field(default_factory=dict)
+
+
+class DivergenceSignal(BaseModel):  # type: ignore[misc]
+    time: datetime
+    type: str  # regular_bearish, regular_bullish, hidden_bearish, hidden_bullish
+    indicator: str  # rsi, macd, both
+    price: float
+    osc_value: float
+    description: str
+    direction: str  # sell, buy
+    timeframe: Optional[str] = None
 
 
 class StrongLevel(BaseModel):  # type: ignore[misc]
