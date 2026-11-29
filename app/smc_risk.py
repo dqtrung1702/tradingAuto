@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal, DecimalException
-from typing import Any
+from typing import Any, Sequence
 from zoneinfo import ZoneInfo
 
+import pandas as pd
+
 from . import paper_trading
+from .indicators import atr, ema, rsi
 from .paper_trading import PaperTradingError, Side, SymbolSpec
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -179,4 +182,317 @@ def check_consecutive_losses(
         return True, consecutive_losses, cooldown_ms
 
     return False, consecutive_losses, 0
+
+
+MAX_TP_EXTENSIONS = 3
+NEAR_TP_TRIGGER_FRACTION = Decimal("0.85")
+
+
+def compute_partial_close_volume(
+    current_volume: Decimal,
+    volume_min: Decimal,
+    volume_step: Decimal,
+    close_fraction: Decimal = Decimal("0.5"),
+) -> tuple[Decimal, Decimal]:
+    """Tính khối lượng chốt lời một phần (mặc định 50%) sao cho cả phần đóng lẫn phần giữ lại đều >= `volume_min`
+    và tròn bội số `volume_step`. Trả về `(partial_volume, remaining_volume)`.
+    Nếu khối lượng quá nhỏ không chia tách được (vd 0.01 lot), trả về `(Decimal('0'), current_volume)`.
+    """
+    if (
+        current_volume <= Decimal("0")
+        or volume_min <= Decimal("0")
+        or volume_step <= Decimal("0")
+        or current_volume < volume_min * Decimal("2")
+    ):
+        return Decimal("0"), current_volume
+
+    raw_part = current_volume * close_fraction
+    if raw_part < volume_min:
+        partial_vol = volume_min
+    else:
+        steps = (raw_part - volume_min) // volume_step
+        partial_vol = volume_min + steps * volume_step
+
+    remaining_vol = current_volume - partial_vol
+    if partial_vol < volume_min or remaining_vol < volume_min:
+        return Decimal("0"), current_volume
+    return partial_vol, remaining_vol
+
+
+def check_momentum_tp_extension(
+    side: Side,
+    entry: Decimal,
+    current_sl: Decimal,
+    current_tp: Decimal,
+    current_price: Decimal,
+    frame_15m: pd.DataFrame | None,
+    *,
+    extension_count: int = 0,
+    initial_risk: Decimal | None = None,
+    opposing_levels: Sequence[float] = (),
+    near_tp_fraction: Decimal = NEAR_TP_TRIGGER_FRACTION,
+    max_extensions: int = MAX_TP_EXTENSIONS,
+    partial_closed: bool = False,
+) -> tuple[bool, Decimal | None, Decimal | None, str]:
+    """
+    Kiểm tra điều kiện Nới TP kết hợp Khóa Lãi SL (Momentum Ratchet Trailing) khi giá tiệm cận TP:
+    1. Vùng kích hoạt: Giá đã đi được >= `near_tp_fraction` (85%) quãng đường từ Entry tới TP hiện tại,
+       và số lần nới chưa vượt `max_extensions` (tối đa 3 nấc).
+    2. Điều kiện Momentum mạnh trên khung 15m (>= 14 nến):
+       - Giá nằm thuận ngoài EMA(20) và RSI(14) có lực thuận chiều (Buy: 55..84, Sell: 16..45).
+       - Xung lực nến mở rộng: thân nến cùng chiều của nến vừa đóng / nến hiện tại >= 0.65x ATR(14).
+       - Không có râu từ chối mạnh ngược chiều (< 0.55x ATR(14)).
+       - Không đâm thẳng vào cản HTF lớn (PDH/PDL/PWH/PWL) nằm sát phía trước TP (< 0.35x ATR).
+    3. Hành động đồng thời:
+       - Khóa SL lên mức bảo toàn lợi nhuận (nấc 1 khóa >= 68% quãng TP hiện tại ~ +1.22R;
+         từ nấc 2 khóa >= 75% quãng TP hiện tại), giữ khoảng thở tối thiểu 0.35x ATR sau giá hiện tại.
+       - Nới TP thêm ~0.9R - 1.0x ATR.
+    Trả về: (triggered, new_sl, new_tp, reason_summary)
+    """
+    paper_trading._validate_side(side)
+    if current_tp <= Decimal("0") or extension_count >= max_extensions:
+        return False, None, None, ""
+    if frame_15m is None or frame_15m.empty or len(frame_15m) < 14:
+        return False, None, None, ""
+
+    if side == "buy":
+        tp_span = current_tp - entry
+        favorable = current_price - entry
+        if tp_span <= Decimal("0") or current_price >= current_tp:
+            return False, None, None, ""
+    else:
+        tp_span = entry - current_tp
+        favorable = entry - current_price
+        if tp_span <= Decimal("0") or current_price <= current_tp:
+            return False, None, None, ""
+
+    if favorable < tp_span * near_tp_fraction:
+        return False, None, None, ""
+
+    try:
+        atr_series = atr(frame_15m, period=14)
+        ema20_series = ema(frame_15m["close"], 20)
+        rsi_series = rsi(frame_15m["close"], 14)
+        atr_val = float(atr_series.iloc[-1])
+        ema20_val = float(ema20_series.iloc[-1])
+        rsi_val = float(rsi_series.iloc[-1])
+    except Exception:
+        return False, None, None, ""
+
+    if not (atr_val > 0):
+        return False, None, None, ""
+
+    px_f = float(current_price)
+    tp_f = float(current_tp)
+    last_bar = frame_15m.iloc[-1]
+    prev_bar = frame_15m.iloc[-2]
+
+    last_o, last_h, last_l, last_c = (
+        float(last_bar["open"]),
+        float(last_bar["high"]),
+        float(last_bar["low"]),
+        float(last_bar["close"]),
+    )
+    prev_o, prev_c = float(prev_bar["open"]), float(prev_bar["close"])
+
+    last_No_pullback_up = px_f > float(frame_15m["close"].iloc[-5])
+    last_no_pullback_dn = px_f < float(frame_15m["close"].iloc[-5])
+
+    if side == "buy":
+        # Lưu ý: khi 14 nến xanh liên tiếp không có nến đỏ (avg_loss=0), hàm rsi() mặc định trả 50.0;
+        # đồng thời sóng Parabolic mạnh thường đẩy RSI lên vùng 80-95 nên không chặn trần trên RSI.
+        rsi_bull_ok = rsi_val >= 54.0 or (rsi_val == 50.0 and last_No_pullback_up)
+        if px_f <= ema20_val or not rsi_bull_ok:
+            return False, None, None, ""
+        impulse_atr = max(
+            (last_c - last_o) / atr_val,
+            (prev_c - prev_o) / atr_val,
+            (px_f - last_o) / atr_val,
+        )
+        adverse_wick_atr = (max(last_h, px_f) - px_f) / atr_val
+        if impulse_atr < 0.65 or adverse_wick_atr >= 0.55:
+            return False, None, None, ""
+        # Kiểm tra cản cứng HTF ngay phía trước TP
+        for lvl in opposing_levels:
+            if px_f <= float(lvl) <= tp_f + 0.35 * atr_val:
+                return False, None, None, ""
+    else:
+        rsi_bear_ok = rsi_val <= 46.0 or (rsi_val == 50.0 and last_no_pullback_dn)
+        if px_f >= ema20_val or not rsi_bear_ok:
+            return False, None, None, ""
+        impulse_atr = max(
+            (last_o - last_c) / atr_val,
+            (prev_o - prev_c) / atr_val,
+            (last_o - px_f) / atr_val,
+        )
+        adverse_wick_atr = (px_f - min(last_l, px_f)) / atr_val
+        if impulse_atr < 0.65 or adverse_wick_atr >= 0.55:
+            return False, None, None, ""
+        for lvl in opposing_levels:
+            if tp_f - 0.35 * atr_val <= float(lvl) <= px_f:
+                return False, None, None, ""
+
+    atr_dec = Decimal(str(round(atr_val, 5)))
+    one_r = (
+        initial_risk
+        if (initial_risk is not None and initial_risk > Decimal("0"))
+        else max(tp_span / Decimal("1.8"), atr_dec)
+    )
+    ext_dist = max(one_r * Decimal("0.9"), atr_dec)
+    if partial_closed and extension_count == 0:
+        # Đã đút túi 50% khối lượng tại TP1 -> nới rộng khoảng thở SL cho 50% còn lại gồng sóng lớn,
+        # chống bị quét bởi nhịp giật hồi tự nhiên sau nến cao trào (như #78362989)
+        lock_ratio = Decimal("0.45")
+        min_breathing = max(atr_dec * Decimal("0.85"), tp_span * Decimal("0.38"))
+    else:
+        lock_ratio = Decimal("0.68") if extension_count == 0 else Decimal("0.75")
+        # Nếu nến vừa giãn biên mạnh (Climax >= 1.8x ATR), nới khoảng thở lên 0.75x ATR thay vì 0.35x ATR
+        breath_mult = Decimal("0.75") if impulse_atr >= 1.8 else Decimal("0.55")
+        min_breathing = atr_dec * breath_mult
+
+    if side == "buy":
+        new_tp = current_tp + ext_dist
+        target_lock_sl = entry + tp_span * lock_ratio
+        max_allowed_sl = current_price - min_breathing
+        candidate_sl = min(target_lock_sl, max_allowed_sl)
+        new_sl = max(current_sl, candidate_sl) if current_sl > Decimal("0") else candidate_sl
+        if new_sl >= current_price:
+            return False, None, None, ""
+    else:
+        new_tp = current_tp - ext_dist
+        if new_tp <= Decimal("0"):
+            return False, None, None, ""
+        target_lock_sl = entry - tp_span * lock_ratio
+        min_allowed_sl = current_price + min_breathing
+        candidate_sl = max(target_lock_sl, min_allowed_sl)
+        new_sl = min(current_sl, candidate_sl) if current_sl > Decimal("0") else candidate_sl
+        if new_sl <= current_price:
+            return False, None, None, ""
+
+    partial_tag = " | Chốt 50% TP1" if partial_closed else ""
+    note = f"Nấc {extension_count + 1}/{max_extensions}{partial_tag} | Impulse={impulse_atr:.2f}x ATR | RSI={rsi_val:.1f}"
+    return True, new_sl, new_tp, note
+
+
+DEFENSIVE_PROFIT_LOCK_RATIO = Decimal("0.38")
+
+
+def check_defensive_profit_lock(
+    side: Side,
+    entry: Decimal,
+    current_sl: Decimal,
+    current_tp: Decimal,
+    current_price: Decimal,
+    frame_15m: pd.DataFrame | None = None,
+    *,
+    near_tp_fraction: Decimal = NEAR_TP_TRIGGER_FRACTION,
+    lock_ratio: Decimal = DEFENSIVE_PROFIT_LOCK_RATIO,
+) -> tuple[bool, Decimal | None, str]:
+    """Khóa lãi phòng thủ khi giá đã đi >= 85% quãng TP nhưng KHÔNG đủ xung lực để nới TP
+    (ví dụ động lượng suy yếu, xuất hiện râu từ chối mạnh, hoặc sát cản cứng HTF):
+    - Giữ nguyên `current_tp` để vị thế vẫn có cơ hội khớp đủ 100% TP1.
+    - Kéo `SL` từ vùng Hòa vốn (0R) lên khóa `38%` quãng TP (~ +0.68R với lệnh 1.8R),
+      đồng thời giữ khoảng thở an toàn tối thiểu `max(0.45x ATR_15m, 30% tp_span)` sau giá hiện tại.
+    - Chỉ kích hoạt 1 lần duy nhất (yêu cầu cải thiện SL tối thiểu >= 20% `tp_span`).
+    """
+    paper_trading._validate_side(side)
+    if current_tp <= Decimal("0"):
+        return False, None, ""
+
+    if side == "buy":
+        tp_span = current_tp - entry
+        favorable = current_price - entry
+        if tp_span <= Decimal("0") or current_price >= current_tp:
+            return False, None, ""
+    else:
+        tp_span = entry - current_tp
+        favorable = entry - current_price
+        if tp_span <= Decimal("0") or current_price <= current_tp:
+            return False, None, ""
+
+    if favorable < tp_span * near_tp_fraction:
+        return False, None, ""
+
+    atr_dec = Decimal("0")
+    if frame_15m is not None and not frame_15m.empty and len(frame_15m) >= 14:
+        try:
+            atr_val = float(atr(frame_15m, period=14).iloc[-1])
+            if atr_val > 0:
+                atr_dec = Decimal(str(round(atr_val, 5)))
+        except Exception:
+            atr_dec = Decimal("0")
+
+    min_breathing = max(atr_dec * Decimal("0.45"), tp_span * Decimal("0.30"))
+    min_improvement = tp_span * Decimal("0.20")
+
+    if side == "buy":
+        target_sl = entry + tp_span * lock_ratio
+        max_allowed_sl = current_price - min_breathing
+        candidate_sl = min(target_sl, max_allowed_sl)
+        if candidate_sl <= entry or candidate_sl >= current_price:
+            return False, None, ""
+        if current_sl > Decimal("0") and (candidate_sl - current_sl) < min_improvement:
+            return False, None, ""
+        new_sl = candidate_sl
+    else:
+        target_sl = entry - tp_span * lock_ratio
+        min_allowed_sl = current_price + min_breathing
+        candidate_sl = max(target_sl, min_allowed_sl)
+        if candidate_sl >= entry or candidate_sl <= current_price:
+            return False, None, ""
+        if current_sl > Decimal("0") and (current_sl - candidate_sl) < min_improvement:
+            return False, None, ""
+        new_sl = candidate_sl
+
+    pct = int(round(float(lock_ratio) * 100))
+    return True, new_sl, f"Khóa lãi phòng thủ {pct}% quãng TP (Momentum suy yếu / sát cản)"
+
+
+def classify_close_outcome(
+    reason: Any,
+    realized_pnl: Any,
+    *,
+    side: Any = "",
+    entry_price: Any = None,
+    stop_loss: Any = None,
+) -> str:
+    """Phân loại ngữ nghĩa kết quả đóng lệnh từ `reason` gốc của DB/MT5:
+    - 'take_profit': Chạm TP
+    - 'trailing_profit': Chạm SL nhưng SL đã kéo vượt xa Entry để khóa lãi dương (PnL > 0)
+    - 'break_even': Chạm SL ngay vùng hòa vốn (+offset nhỏ) hoặc PnL == 0
+    - 'manual': Đóng tay
+    - 'stop_loss': Cắt lỗ thực sự (PnL < 0)
+    """
+    raw_reason = str(getattr(reason, "value", reason) or "manual").strip().lower()
+    try:
+        pnl_val = float(realized_pnl or 0.0)
+    except Exception:
+        pnl_val = 0.0
+
+    if raw_reason == "take_profit":
+        return "take_profit"
+    if raw_reason == "manual":
+        return "manual"
+
+    if raw_reason == "stop_loss":
+        if pnl_val < 0:
+            return "stop_loss"
+        if pnl_val == 0:
+            return "break_even"
+        # pnl_val > 0 khi reason == 'stop_loss': phân biệt Break-Even (+offset nhỏ) với Trailing Profit Lock
+        try:
+            ent = float(entry_price) if entry_price is not None else 0.0
+            sl = float(stop_loss) if stop_loss is not None else 0.0
+            if ent > 0 and sl > 0:
+                rel_lock = abs(sl - ent) / ent
+                # BE offset trên mọi mã đều < 0.08% (BTC ~0.04%, XAU ~0.016%, FX ~0.018%),
+                # trong khi khóa lãi Trailing đều >= 0.08% (0.15% - 0.80%).
+                if rel_lock < 0.0008 and pnl_val <= 0.15:
+                    return "break_even"
+        except Exception:
+            pass
+        return "trailing_profit"
+
+    return raw_reason
+
 

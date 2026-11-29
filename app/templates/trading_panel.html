@@ -1,7 +1,7 @@
   <div class="screen-panel active" id="screen-trading" data-screen="trading">
   <section class="card paper-card" aria-labelledby="paperTitle">
     <div class="paper-toolbar">
-      <div class="section-title" id="paperTitle" style="margin-right:auto;">⚡ SMC Auto Trading · Hai Bot chạy song song</div>
+      <div class="section-title" id="paperTitle" style="margin-right:auto;">⚡ SMC Auto Trading · 5 Bot Đa Khung Chạy Song Song</div>
       <span class="pill" id="tradingModeBadge" style="font-weight:600;">Chế độ: Paper</span>
       <span class="pill" id="paperConnection">Kết nối: đang kiểm tra</span>
       <span class="pill" id="paperQuoteAge">Báo giá: -</span>
@@ -93,7 +93,7 @@
               <span style="font-weight:700; color:#00e676; font-size:13px; display:flex; align-items:center; gap:6px;">
                 ⚡ LUỒNG 2: Liquidity Hunter &amp; SFP Sweep
               </span>
-              <span class="pill" style="font-size:10.5px; background:rgba(0,230,118,0.15); color:#00e676; border:none; padding:2px 8px;">EQH/EQL/Asian/Swings</span>
+              <span class="pill" style="font-size:10.5px; background:rgba(0,230,118,0.15); color:#00e676; border:none; padding:2px 8px;">EQH/EQL • Điểm Tựa Tuần • Session</span>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
               <label class="paper-field" title="Độ sâu râu nến tối đa qua cản thanh khoản để tránh bẫy Liquidity Run (mặc định 0.8x - 1.0x ATR)">Max Pen (x ATR)
@@ -113,8 +113,18 @@
         <!-- HÀNG CẤU HÌNH DÙNG CHUNG & THAO TÁC -->
         <div style="background:rgba(255, 255, 255, 0.03); border:1px solid rgba(255, 255, 255, 0.08); border-radius:10px; padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
           <div style="font-weight:600; color:var(--text-muted, #aaa); font-size:11.5px; width:100%; margin-bottom:-4px;">
-            ⚙️ CẤU HÌNH DÙNG CHUNG &amp; ĐIỀU KHIỂN
+            ⚙️ CẤU HÌNH DÙNG CHUNG &amp; ĐIỀU KHIỂN (Tích hợp Khiên Chống Bẫy Thông Minh 24/7)
           </div>
+          <label class="paper-field" title="Chọn nhanh bộ 3 khung thời gian chuẩn theo đặc tính từng mã">Preset Khung
+            <select id="autoPresetSelect" aria-label="Timeframe preset">
+              <option value="custom">Tùy chỉnh (Custom)</option>
+              <option value="15m_1h_4h">15m - 1h - 4h (Swing Chuẩn BTC/FX)</option>
+              <option value="9m_45m_3h">9m - 45m - 3h (Vàng Intraday)</option>
+              <option value="5m_15m_1h">5m - 15m - 1h (Smart Scalp USDJPY)</option>
+              <option value="5m_15m_4h">5m - 15m - 4h (Hybrid Trend)</option>
+              <option value="3m_9m_1h">3m - 9m - 1h (Medium Scalp)</option>
+            </select>
+          </label>
           <label class="paper-field" title="Khung nến lọc xu hướng lớn">Macro TF
             <select id="autoMacroTf" aria-label="Macro timeframe">
               <option value="1min">1m</option>
@@ -151,10 +161,10 @@
           <button class="paper-button" id="applyCustomTfBtn" type="button" style="align-self:flex-end;">Áp dụng cho mã này</button>
           <button class="paper-button primary" id="autoEnable" type="button" disabled style="align-self:flex-end;">Enable auto</button>
           <button class="paper-button" id="autoPause" type="button" disabled style="align-self:flex-end;">Pause auto</button>
-          <label class="paper-toggle" id="bypassDailyLossWrapper" title="Bật để bỏ qua Session Loss Limit và đặt lại vốn tài khoản về 500 USD để tiếp tục giao dịch" style="margin-left:auto;">
+          <label class="paper-toggle" id="bypassDailyLossWrapper" title="Bật để tạm bỏ qua giới hạn lỗ phiên (Session Loss Limit 8%) cho mã đang chọn" style="margin-left:auto;">
             <input type="checkbox" id="bypassDailyLossToggle" />
             <span class="paper-switch-track"><span class="paper-switch-thumb"></span></span>
-            <span class="paper-toggle-label">Bypass Session Loss ($500)</span>
+            <span class="paper-toggle-label" id="bypassDailyLossLabel">Bypass Session Loss</span>
           </label>
         </div>
       </div>
@@ -168,7 +178,7 @@
         <span class="stat"><strong>SL Buffer (ATR):</strong> <span id="auto-buffer_atr_mult">0.8</span></span>
         <span class="stat"><strong>Swing Left:</strong> <span id="auto-swing_left">2</span></span>
         <span class="stat"><strong>Luồng 2 (SFP Params):</strong> Pen: <span id="auto-max_penetration_atr">1.0</span>x · Wick: <span id="auto-min_wick_body_ratio">1.2</span>x · EQH: <span id="auto-eqh_tolerance_atr">0.12</span>x</span>
-        <span class="stat"><strong>Target R:R:</strong> <span id="auto-target_rr">1:1.3 - 1:2.0</span></span>
+        <span class="stat"><strong>Target R:R:</strong> <span id="auto-target_rr">1:1.5 - 1:2.5 (Chốt 50% + Runner)</span></span>
         <span class="stat"><strong>ATR(14) [Trigger]:</strong> <span id="auto-trigger_atr">-</span></span>
         <span class="stat"><strong>Ngưỡng nến Displacement:</strong> <span id="auto-displacement_threshold">-</span></span>
         <span class="stat"><strong>ATR(14) [Setup]:</strong> <span id="auto-setup_atr">-</span></span>
@@ -187,6 +197,7 @@
         <span class="stat"><strong>Decision funnel:</strong> <span id="auto-funnel_counts">-</span></span>
         <span class="stat"><strong>History / data quality diagnostics:</strong> <span id="auto-diagnostics">-</span></span>
       </div>
+      <div class="paper-success" id="autoSuccess" role="status"></div>
       <div class="paper-error" id="autoStatusError" role="alert"></div>
       <div class="paper-error" id="autoError" role="alert"></div>
     </div>
@@ -204,10 +215,10 @@
         <input id="paperVolume" type="number" min="0.01" step="0.01" value="0.01">
       </label>
       <label class="paper-field">Stop Loss
-        <input id="paperStopLoss" type="number" min="0" step="any" placeholder="Tự động ±10 giá">
+        <input id="paperStopLoss" type="number" min="0" step="any" placeholder="Tự động theo biên độ mã">
       </label>
       <label class="paper-field">Take Profit
-        <input id="paperTakeProfit" type="number" min="0" step="any" placeholder="Tự động ±10 giá">
+        <input id="paperTakeProfit" type="number" min="0" step="any" placeholder="Tự động theo biên độ mã">
       </label>
     </div>
     <div class="paper-actions" style="margin-top:10px;">
@@ -216,12 +227,21 @@
       <span class="muted" id="paperPreviewResult" aria-live="polite"></span>
     </div>
     <div class="paper-stats" id="paperAccount"></div>
-    <div class="section-title">Vị thế paper đang mở</div>
+    <div class="section-title">Vị thế đang mở (Auto &amp; Manual MT5)</div>
     <div class="paper-table-wrap">
       <table class="paper-table">
-        <thead><tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>SL</th><th>TP</th><th>P&amp;L chưa chốt</th><th></th></tr></thead>
+        <thead><tr><th>Symbol</th><th>Nguồn</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>SL</th><th>TP</th><th>P&amp;L (USD)</th><th></th></tr></thead>
         <tbody id="paperPositions"></tbody>
       </table>
+    </div>
+    <div id="pendingOrdersSection" style="display:none; margin-top:14px;">
+      <div class="section-title">Lệnh chờ MT5 (Pending Orders: Limit / Stop)</div>
+      <div class="paper-table-wrap">
+        <table class="paper-table">
+          <thead><tr><th>Symbol</th><th>Nguồn</th><th>Loại lệnh</th><th>Lot</th><th>Giá đặt</th><th>SL</th><th>TP</th><th></th></tr></thead>
+          <tbody id="paperPendingOrders"></tbody>
+        </table>
+      </div>
     </div>
     <div style="margin-top:16px; padding:12px 16px; border-radius:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
       <div style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text);">

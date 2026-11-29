@@ -2,6 +2,7 @@
   --bg: #050a18;
   --panel: #0c1429;
   --muted: #8292b4;
+  --text-muted: #8292b4;
   --text: #e8ecf7;
   --accent: #7ce7ac;
   --accent-2: #ffb86c;
@@ -44,12 +45,6 @@ header {
   align-self: start;
   width: 100%;
 }
-.card.chart { grid-area: chart; }
-.card.zones { grid-area: side; }
-.card.notes { grid-area: notes; }
-.card.hint { grid-area: hint; }
-.card.plan { grid-area: plan; }
-.card.poolchart { grid-area: poolchart; }
 .toolbar { display:flex; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap; }
 .tf-switch button {
   background: rgba(255,255,255,0.04);
@@ -65,7 +60,8 @@ header {
   border-color: rgba(124,231,172,0.6);
   color: #dffff1;
 }
-#chart { height: 1280px; }
+#chart { height: 760px; }
+.paper-success { color: var(--accent); font-size: 12.5px; margin-top: 6px; font-weight: 600; }
 .section-title { margin: 4px 0 10px 0; font-size: 14px; color: var(--muted); letter-spacing: 0.5px; }
 ol, ul { margin: 0; padding-left: 16px; }
 li { margin-bottom: 6px; color: var(--text); }

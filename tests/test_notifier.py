@@ -402,6 +402,222 @@ class PeriodicNotifierTests(unittest.TestCase):
             notifier.notify_break_even_triggered(settings, pos, Decimal("62281.0"))
             self.assertEqual(mock_dispatch.call_count, 1)
 
+    def test_circuit_breaker_blocked_message_and_dedup_routing(self) -> None:
+        notifier.reset_smc_plan_alert_cache()
+        settings = Settings(
+            _env_file=None,
+            telegram_bot_token="DEFAULT_TOKEN",
+            telegram_chat_id=999,
+            telegram_bot_token_xau="XAU_TOKEN_CB",
+            telegram_chat_id_xau=777888,
+        )
+        ctx = {
+            "flow": "L1",
+            "zone_kind": "order_block",
+            "zone_lower": 3562.62,
+            "zone_upper": 3575.55,
+            "params": {"trigger_tf": "15min", "setup_tf": "1h", "macro_tf": "4h"},
+        }
+        with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+            msg1 = notifier.notify_circuit_breaker_blocked(
+                settings,
+                symbol="XAUUSDc",
+                side="buy",
+                entry_price=Decimal("3606.72"),
+                stop_loss=Decimal("3588.72"),
+                take_profit=Decimal("3637.32"),
+                reason="Circuit breaker active: 3 consecutive stop losses for XAUUSDc. Cooldown for 42m.",
+                flow="L1",
+                bar_time="2026-11-27T02:06:00+00:00",
+                context=ctx,
+            )
+            self.assertIsNotNone(msg1)
+            assert msg1 is not None
+            self.assertIn("PHÁT HIỆN ENTRY NHƯNG BỊ CIRCUIT BREAKER CHẶN", msg1)
+            self.assertIn("XAUUSDc", msg1)
+            self.assertIn("BUY", msg1)
+            self.assertIn("Luồng 1 - POI Retest", msg1)
+            self.assertIn("1 : 1.70", msg1)
+            self.assertIn("15min / 1h / 4h", msg1)
+            self.assertIn("Cooldown for 42m", msg1)
+            self.assertEqual(mock_dispatch.call_count, 1)
+            call_kwargs = mock_dispatch.call_args[1]
+            self.assertEqual(call_kwargs.get("token"), "XAU_TOKEN_CB")
+            self.assertEqual(call_kwargs.get("chat_id"), 777888)
+
+            # Duplicate on same bar_time is suppressed
+            msg_dup = notifier.notify_circuit_breaker_blocked(
+                settings,
+                symbol="XAUUSDc",
+                side="buy",
+                entry_price=Decimal("3606.72"),
+                stop_loss=Decimal("3588.72"),
+                take_profit=Decimal("3637.32"),
+                reason="Circuit breaker active: 3 consecutive stop losses for XAUUSDc. Cooldown for 42m.",
+                flow="L1",
+                bar_time="2026-11-27T02:06:00+00:00",
+                context=ctx,
+            )
+            self.assertIsNone(msg_dup)
+            self.assertEqual(mock_dispatch.call_count, 1)
+
+            # New bar_time dispatches normally
+            msg_next = notifier.notify_circuit_breaker_blocked(
+                settings,
+                symbol="XAUUSDc",
+                side="buy",
+                entry_price=Decimal("3610.00"),
+                stop_loss=Decimal("3592.00"),
+                take_profit=Decimal("3642.40"),
+                reason="Circuit breaker active: 3 consecutive stop losses for XAUUSDc. Cooldown for 27m.",
+                flow="L2",
+                bar_time="2026-11-27T02:21:00+00:00",
+                context={"pool_kind": "eql", "pool_score": 3.8},
+            )
+            self.assertIsNotNone(msg_next)
+            assert msg_next is not None
+            self.assertIn("Luồng 2 - Liquidity Sweep (EQL 3.8đ)", msg_next)
+            self.assertEqual(mock_dispatch.call_count, 2)
+
+    def test_smc_auto_engine_notifies_only_on_circuit_breaker_gate(self) -> None:
+        from unittest.mock import MagicMock
+        from app.paper_trading import Quote
+        from app.smc_auto import SMCAutoEngine
+
+        notifier.reset_smc_plan_alert_cache()
+        settings = Settings(_env_file=None, telegram_bot_token="tok", telegram_chat_id="123")
+        engine = SMCAutoEngine(
+            MagicMock(), MagicMock(), settings, MagicMock(), symbol="XAUUSDc"
+        )
+        quote = Quote(
+            symbol="XAUUSDc",
+            time_msc=1795745160000,
+            bid=Decimal("3606.50"),
+            ask=Decimal("3606.72"),
+            cursor="c1",
+        )
+
+        with (
+            patch("app.smc_auto.tuning_journal.append_event"),
+            patch.object(notifier, "notify_circuit_breaker_blocked") as mock_cb_notify,
+        ):
+            # 1. Blocked by circuit_breaker -> sends Telegram notification
+            engine._ready_to_open = ("buy", Decimal("3588.72"), Decimal("3637.12"))
+            engine._ready_ctx = {
+                "symbol": "XAUUSDc",
+                "flow": "L1",
+                "side": "buy",
+                "entry": Decimal("3606.72"),
+                "bar_time": "2026-11-27T02:06:00+00:00",
+            }
+            with patch.object(
+                engine,
+                "_entry_gate_reason",
+                return_value="Circuit breaker active: 3 consecutive stop losses for XAUUSDc. Cooldown for 42m.",
+            ):
+                engine._try_entry(quote)
+            mock_cb_notify.assert_called_once()
+
+            # 2. Blocked by daily_loss -> does NOT call circuit breaker notification
+            mock_cb_notify.reset_mock()
+            engine._ready_to_open = ("buy", Decimal("3588.72"), Decimal("3637.12"))
+            engine._ready_ctx = {"symbol": "XAUUSDc", "flow": "L1", "side": "buy"}
+            with patch.object(engine, "_entry_gate_reason", return_value="Daily loss limit reached."):
+                engine._try_entry(quote)
+            mock_cb_notify.assert_not_called()
+
+    def test_tp_extended_message_and_dispatch(self) -> None:
+        pos = SimpleNamespace(
+            symbol="XAUUSDc",
+            side="buy",
+            entry_price=Decimal("3600.00"),
+        )
+        msg = notifier.format_tp_extended_message(
+            pos,
+            old_tp=Decimal("3618.00"),
+            new_tp=Decimal("3627.00"),
+            new_sl=Decimal("3612.24"),
+            step_note="Nấc 1/3 | Impulse=1.15x ATR | RSI=68.4",
+        )
+        self.assertIn("NỚI TP", msg)
+        self.assertIn("3618.00", msg)
+        self.assertIn("3627.00", msg)
+        self.assertIn("3612.24", msg)
+        self.assertIn("Nấc 1/3", msg)
+
+        settings = Settings(_env_file=None, telegram_bot_token="tok", telegram_chat_id="123")
+        with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+            notifier.notify_tp_extended(
+                settings,
+                pos,
+                old_tp=Decimal("3618.00"),
+                new_tp=Decimal("3627.00"),
+                new_sl=Decimal("3612.24"),
+                step_note="Nấc 1/3",
+            )
+            mock_dispatch.assert_called_once()
+
+    def test_position_closed_message_distinguishes_trailing_profit_and_break_even(self) -> None:
+        # 1. Trailing profit lock (stop_loss reason on MT5, but SL moved deep into profit & PnL > 0)
+        pos_trail = SimpleNamespace(
+            position_id="78362989",
+            symbol="BTCUSDc",
+            side="sell",
+            volume=Decimal("1.0"),
+            entry_price=Decimal("61350.21"),
+            stop_loss=Decimal("61133.04"),
+        )
+        trade_trail = SimpleNamespace(
+            position=pos_trail,
+            exit_price=Decimal("61133.04"),
+            realized_pnl=Decimal("2.1717"),
+            reason="stop_loss",
+            closed_at_msc=1795789840000,
+        )
+        msg_trail = notifier.format_position_closed_message(trade_trail)
+        self.assertIn("Khóa lãi (Trailing SL)", msg_trail)
+        self.assertNotIn("Cắt lỗ (Stop Loss)", msg_trail)
+        self.assertIn("+$2.17", msg_trail)
+
+        # 2. Break-Even (+0.60 offset on XAU, tiny positive PnL)
+        pos_be = SimpleNamespace(
+            position_id="78900001",
+            symbol="XAUUSDc",
+            side="buy",
+            volume=Decimal("0.03"),
+            entry_price=Decimal("3600.00"),
+            stop_loss=Decimal("3600.60"),
+        )
+        trade_be = SimpleNamespace(
+            position=pos_be,
+            exit_price=Decimal("3600.60"),
+            realized_pnl=Decimal("0.018"),
+            reason="stop_loss",
+            closed_at_msc=1795789840000,
+        )
+        msg_be = notifier.format_position_closed_message(trade_be)
+        self.assertIn("Hòa vốn (Break-Even)", msg_be)
+        self.assertNotIn("Cắt lỗ (Stop Loss)", msg_be)
+
+        # 3. Genuine Stop Loss (PnL < 0)
+        pos_sl = SimpleNamespace(
+            position_id="78728570",
+            symbol="XAUUSDc",
+            side="buy",
+            volume=Decimal("0.03"),
+            entry_price=Decimal("3632.235"),
+            stop_loss=Decimal("3622.487"),
+        )
+        trade_sl = SimpleNamespace(
+            position=pos_sl,
+            exit_price=Decimal("3622.487"),
+            realized_pnl=Decimal("-0.292"),
+            reason="stop_loss",
+            closed_at_msc=1795789840000,
+        )
+        msg_sl = notifier.format_position_closed_message(trade_sl)
+        self.assertIn("Cắt lỗ (Stop Loss)", msg_sl)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,7 +64,7 @@ def _compute_session_breakdown(today_trades: list[dict[str, Any]]) -> dict[str, 
         sessions[s_key]["pnl"] += pnl
         if pnl > 0:
             sessions[s_key]["wins"] += 1
-        else:
+        elif pnl < 0:
             sessions[s_key]["losses"] += 1
         sessions[s_key]["trades"].append(t)
 
@@ -366,7 +366,7 @@ def collect_daily_report_data(
             total_pnl += pnl
             if pnl > 0:
                 win_count += 1
-            else:
+            elif pnl < 0:
                 loss_count += 1
 
             sym = trade.position.symbol
@@ -375,7 +375,7 @@ def collect_daily_report_data(
             by_symbol[sym]["pnl"] += pnl
             if pnl > 0:
                 by_symbol[sym]["wins"] += 1
-            else:
+            elif pnl < 0:
                 by_symbol[sym]["losses"] += 1
 
             duration_min = round(
@@ -384,6 +384,16 @@ def collect_daily_report_data(
             sl_dist = abs(trade.position.entry_price - trade.position.stop_loss)
             tp_dist = abs(trade.position.entry_price - trade.position.take_profit)
             rr = round(float(tp_dist / sl_dist), 2) if sl_dist > 0 else 1.0
+            raw_reason = trade.reason.value if hasattr(trade.reason, 'value') else str(trade.reason)
+            from .smc_risk import classify_close_outcome
+
+            outcome = classify_close_outcome(
+                raw_reason,
+                pnl,
+                side=trade.position.side,
+                entry_price=trade.position.entry_price,
+                stop_loss=trade.position.stop_loss,
+            )
 
             today_trades.append(
                 {
@@ -392,7 +402,8 @@ def collect_daily_report_data(
                     "duration_min": duration_min,
                     "symbol": sym,
                     "side": trade.position.side.upper() if hasattr(trade.position.side, 'upper') else str(trade.position.side).upper(),
-                    "reason": trade.reason.value if hasattr(trade.reason, 'value') else str(trade.reason),
+                    "reason": raw_reason,
+                    "outcome": outcome,
                     "volume": str(trade.position.volume),
                     "entry_price": str(trade.position.entry_price),
                     "exit_price": str(trade.exit_price),
@@ -529,10 +540,19 @@ def format_daily_telegram_report(data: DailyReportData) -> str:
 
     if data.closed_trades:
         lines.append(f"\n📋 <b>Nhật ký lệnh đã đóng ({len(data.closed_trades)} lệnh):</b>")
+        outcome_map = {
+            "take_profit": ("✅", "TP"),
+            "trailing_profit": ("🛡️", "Trailing SL"),
+            "break_even": ("⚖️", "BE"),
+            "manual": ("✋", "Manual"),
+            "stop_loss": ("❌", "SL"),
+        }
         for idx, t in enumerate(data.closed_trades, 1):
-            res_emoji = "✅" if t["reason"] == "take_profit" else "❌"
-            res_text = "TP" if t["reason"] == "take_profit" else "SL"
+            out_key = t.get("outcome") or t["reason"]
+            res_emoji, res_text = outcome_map.get(out_key, ("❌", "SL"))
             pnl_val = t["realized_pnl"]
+            if out_key == "manual" and pnl_val > 0:
+                res_emoji = "🟢"
             sign = "+" if pnl_val >= 0 else ""
             lines.append(
                 f"{idx}. {res_emoji} [<code>{t['open_time']} ➔ {t['close_time']}</code>] "
@@ -602,8 +622,16 @@ def save_daily_report_file(
         f"[3] NHẬT KÝ LỆNH ĐÃ ĐÓNG ({len(data.closed_trades)} lệnh)",
     ])
     if data.closed_trades:
+        txt_outcome_map = {
+            "take_profit": "TP",
+            "trailing_profit": "Trailing SL",
+            "break_even": "Hòa vốn (BE)",
+            "manual": "Thủ công",
+            "stop_loss": "SL",
+        }
         for idx, t in enumerate(data.closed_trades, 1):
-            res_text = "TP" if t["reason"] == "take_profit" else "SL"
+            out_key = t.get("outcome") or t["reason"]
+            res_text = txt_outcome_map.get(out_key, "SL")
             content_lines.append(
                 f"{idx}. [{t['open_time']} -> {t['close_time']} ({t['duration_min']}m)] "
                 f"{t['symbol']} {t['side']} | {res_text} ({t['realized_pnl']:+.2f} USD) | "

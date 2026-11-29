@@ -58,6 +58,30 @@ def _is_forex_symbol(symbol: Optional[str]) -> bool:
     return ("BTC" not in s) and ("XAU" not in s) and ("GOLD" not in s)
 
 
+def get_plan_key_buffer(symbol: Optional[str] = None) -> float:
+    """Khoảng đệm hợp lý theo đơn vị giá từng mã để cảnh báo khi tiệm cận mốc Plan."""
+    s = str(symbol or "").strip().upper()
+    if "BTC" in s:
+        return 80.0
+    if "XAU" in s or "GOLD" in s:
+        return 1.5
+    if "JPY" in s:
+        return 0.06
+    if any(c in s for c in ("EUR", "GBP", "AUD", "NZD", "CHF", "CAD")):
+        return 0.0005
+    return 1.0
+
+
+def _load_dynamic_map_entry(symbol: Optional[str]) -> Dict[str, Any]:
+    if not symbol:
+        return {}
+    try:
+        from .liquidity_context import load_liquidity_map, _find_symbol_entry
+        return _find_symbol_entry(load_liquidity_map(), str(symbol))
+    except Exception:
+        return {}
+
+
 def get_plan_zones(symbol: Optional[str] = None) -> Tuple[
     List[Tuple[float, float, str]],
     List[Tuple[float, float, str]],
@@ -65,12 +89,11 @@ def get_plan_zones(symbol: Optional[str] = None) -> Tuple[
 ]:
     """Trả về (BUY_ZONES, SELL_ZONES, AVOID_ZONES) cho symbol tương ứng."""
     if _is_forex_symbol(symbol):
-        from .liquidity_context import load_liquidity_map, _find_symbol_entry
-        entry = _find_symbol_entry(load_liquidity_map(), str(symbol))
+        entry = _load_dynamic_map_entry(symbol)
         avoid = [
             (float(az["lower"]), float(az["upper"]), str(az.get("reason", "Avoid zone")))
             for az in (entry.get("avoid_zones") or [])
-            if isinstance(az, dict) and "lower" in az and "upper" in az
+            if isinstance(az, dict) and az.get("enabled", True) is not False and "lower" in az and "upper" in az
         ]
         return [], [], avoid
     mod = get_plan_module(symbol)
@@ -78,13 +101,17 @@ def get_plan_zones(symbol: Optional[str] = None) -> Tuple[
 
 
 def get_plan_keys_dict(symbol: Optional[str] = None) -> Dict[str, List[Tuple[float, str]]]:
-    """Trả về dict PLAN_KEYS cho symbol tương ứng."""
+    """Trả về dict PLAN_KEYS cho symbol tương ứng (Forex đọc từ `daily_liquidity_map.json` có lọc `enabled`)."""
     if _is_forex_symbol(symbol):
-        from .liquidity_context import load_liquidity_map, _find_symbol_entry
-        entry = _find_symbol_entry(load_liquidity_map(), str(symbol))
+        entry = _load_dynamic_map_entry(symbol)
         out: Dict[str, List[Tuple[float, str]]] = {"sell": [], "buy": [], "avoid": []}
         for kl in (entry.get("key_levels") or []):
-            if isinstance(kl, dict) and kl.get("side") in ("buy", "sell") and "price" in kl:
+            if (
+                isinstance(kl, dict)
+                and kl.get("enabled", True) is not False
+                and kl.get("side") in ("buy", "sell")
+                and "price" in kl
+            ):
                 out[str(kl["side"])].append((float(kl["price"]), str(kl.get("label", kl.get("kind", "")))))
         return out
     mod = get_plan_module(symbol)
@@ -105,7 +132,26 @@ def get_plan_keys(symbol: Optional[str] = None) -> List[Dict[str, object]]:
 
 
 def get_smc_context(price: Optional[float] = None, symbol: Optional[str] = None) -> Dict[str, object]:
-    """Payload SMC cho snapshot/UI: dealing range, premium/discount, liquidity, kịch bản theo symbol."""
+    """Payload SMC cho snapshot/UI: Forex lấy `dealing_range_4h` thực tế từ `daily_liquidity_map.json`."""
+    if _is_forex_symbol(symbol):
+        entry = _load_dynamic_map_entry(symbol)
+        dr = entry.get("dealing_range_4h") if isinstance(entry, dict) else None
+        if isinstance(dr, dict) and "high" in dr and "low" in dr:
+            hi = float(dr["high"])
+            lo = float(dr["low"])
+            eq = float(dr.get("equilibrium", (hi + lo) / 2.0))
+            zone_pos = "neutral"
+            if price is not None and hi > lo:
+                zone_pos = "premium" if float(price) >= eq else "discount"
+            return {
+                "range_high": hi,
+                "range_low": lo,
+                "equilibrium": eq,
+                "position": zone_pos,
+                "bias_4h": dr.get("bias_4h"),
+                "bias_1h": dr.get("bias_1h"),
+            }
+        return {}
     mod = get_plan_module(symbol)
     return mod.get_smc_context(price)
 
@@ -116,7 +162,18 @@ def compute_smc_alerts(
     reaction_flags: Optional[Dict[str, bool]] = None,
     symbol: Optional[str] = None,
 ) -> List[str]:
-    """Alert SMC: giá sát liquidity pool theo symbol."""
+    """Alert SMC: giá tiệm cận liquidity pool thực tế theo đúng biên độ từng symbol."""
+    if _is_forex_symbol(symbol):
+        if price is None:
+            return []
+        buf = get_plan_key_buffer(symbol)
+        alerts: List[str] = []
+        d = get_plan_keys_dict(symbol)
+        for side_k, items in d.items():
+            for lvl, note in items:
+                if abs(float(price) - lvl) <= buf:
+                    alerts.append(f"[{side_k.upper()}] Giá tiệm cận {note}")
+        return alerts[:6]
     mod = get_plan_module(symbol)
     return mod.compute_smc_alerts(price=price, reaction_flags=reaction_flags)
 
@@ -128,12 +185,17 @@ def compute_plan_alerts(
     symbol: Optional[str] = None,
 ) -> List[str]:
     """Alert kế hoạch giá ngày cho symbol."""
+    if _is_forex_symbol(symbol):
+        return compute_smc_alerts(price=price, reaction_flags=reaction_flags, symbol=symbol)
     mod = get_plan_module(symbol)
     return mod.compute_plan_alerts(price=price, reaction_flags=reaction_flags)
 
 
 def compute_plan_alerts_all(symbol: Optional[str] = None) -> List[str]:
     """Trả về toàn bộ plan notes để hiển thị UI theo symbol."""
+    if _is_forex_symbol(symbol):
+        d = get_plan_keys_dict(symbol)
+        return [f"[{k.upper()}] {note}" for k, items in d.items() for _, note in items][:12]
     mod = get_plan_module(symbol)
     return mod.compute_plan_alerts_all()
 

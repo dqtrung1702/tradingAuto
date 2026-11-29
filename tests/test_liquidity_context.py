@@ -132,6 +132,217 @@ class LiquidityContextAndMapTests(unittest.TestCase):
         self.assertIn("pdh", kinds)
         self.assertIn("pdl", kinds)
 
+    def test_adjust_tp_front_runs_major_htf_barriers_while_respecting_min_reward(self) -> None:
+        from decimal import Decimal as D
+
+        # 1. BUY XAUUSDc: entry=3650, planned_tp=3684 vượt qua PMH=3680.5 (ATR=10 -> đệm 0.15*10 = 1.5)
+        # -> TP phải được kéo về đón đầu trước PMH tại 3680.5 - 1.5 = 3679.0
+        tp_buy = lc.adjust_tp_for_htf_barriers(
+            "XAUUSDc", "buy", D("3650.0"), D("3684.0"), atr_val=10.0,
+            min_reward=D("12.0"), map_path=self.map_path,
+        )
+        self.assertEqual(tp_buy, D("3679.0"))
+
+        # 2. BUY nhưng cản quá gần entry khiến front-run < min_reward -> giữ nguyên planned_tp
+        tp_keep = lc.adjust_tp_for_htf_barriers(
+            "XAUUSDc", "buy", D("3675.0"), D("3695.0"), atr_val=10.0,
+            min_reward=D("12.0"), map_path=self.map_path,
+        )
+        self.assertEqual(tp_keep, D("3695.0"))
+
+        # 3. SELL XAUUSDc: entry=3450, planned_tp=3426 nằm sát trên PWL=3425 (trong vùng magnet 0.25*10=2.5)
+        # -> TP đặt đón đầu tại 3425 + 1.5 = 3426.5
+        tp_sell = lc.adjust_tp_for_htf_barriers(
+            "XAUUSDc", "sell", D("3450.0"), D("3426.0"), atr_val=10.0,
+            min_reward=D("12.0"), map_path=self.map_path,
+        )
+        self.assertEqual(tp_sell, D("3426.5"))
+
+    def test_live_invalidation_wall_room_gate_and_pre_news_shield(self) -> None:
+        from decimal import Decimal as D
+
+        # 1. HTF Wall Room Gate: BUY tại 3674 cách PMH (3680.5) chỉ 6.5$ < 1.0R (risk=8.0$) -> bị chặn
+        wall_blk = lc.check_htf_wall_room_gate(
+            "XAUUSDc", "buy", D("3674.0"), D("8.0"), min_room_rr=D("1.0"), map_path=self.map_path
+        )
+        self.assertIsNotNone(wall_blk)
+        self.assertIn("PMH", wall_blk or "")
+
+        # 2. Live Invalidation: Khi nến 1H đã đóng vượt hẳn PMH (close=3685.0 > 3680.5),
+        # PMH bị vô hiệu hóa tức thì -> không còn chặn Luồng 1 nữa!
+        htf_broken = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-26 08:00", periods=4, freq="1h", tz="UTC"),
+            "open": [3670.0, 3675.0, 3682.0, 3685.0],
+            "high": [3676.0, 3686.0, 3688.0, 3687.0],
+            "low": [3668.0, 3674.0, 3680.0, 3683.0],
+            "close": [3675.0, 3685.0, 3686.0, 3686.5],
+        })
+        wall_after_break = lc.check_htf_wall_room_gate(
+            "XAUUSDc", "buy", D("3674.0"), D("8.0"),
+            min_room_rr=D("1.0"), htf_frame=htf_broken, map_path=self.map_path,
+        )
+        self.assertIsNone(wall_after_break)
+
+        # 3. Pre-News Shield: Lúc 13:20 UTC (10 phút trước tin US Core PCE, nằm trong cửa sổ blackout 13:10-13:55),
+        # vị thế BUY XAUUSDc entry=3600, SL=3592 (risk=8.0), giá hiện tại=3603.5 (+0.4375R >= 0.35R) -> tự khóa BE!
+        sh_ok, sh_sl, sh_ev = lc.check_pre_news_shield(
+            "XAUUSDc", "buy", D("3600.0"), D("3592.0"), D("3603.5"),
+            initial_risk=D("8.0"), be_offset=D("0.60"),
+            at_time="2026-11-26T13:20:00+00:00", map_path=self.map_path,
+        )
+        self.assertTrue(sh_ok)
+        self.assertEqual(sh_sl, D("3600.60"))
+        self.assertIn("US Core PCE", sh_ev or "")
+
+        # Ngoài giờ tin (11:00 UTC) -> không kích hoạt sớm
+        sh_idle, _, _ = lc.check_pre_news_shield(
+            "XAUUSDc", "buy", D("3600.0"), D("3592.0"), D("3603.5"),
+            initial_risk=D("8.0"), be_offset=D("0.60"),
+            at_time="2026-11-26T11:00:00+00:00", map_path=self.map_path,
+        )
+        self.assertFalse(sh_idle)
+
+    def test_synthesize_htf_fallback_and_session_levels_from_1h_only(self) -> None:
+        # Chỉ có nến 1h (mô phỏng trường hợp chạy offline/sandbox chưa có 1d/1w riêng) -> vẫn tự sinh đủ PDH/PDL, PWH/PWL, Asian H/L & Điểm Tựa Tuần
+        n_bars = 24 * 16 + 14
+        import math
+        bases = [158.80 + 0.85 * math.sin(i / 5.5) + 0.35 * math.cos(i / 17.0) for i in range(n_bars)]
+        opens = [bases[i - 1] if i > 0 else bases[0] for i in range(n_bars)]
+        df_1h = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-10 00:00", periods=n_bars, freq="1h", tz="UTC"),
+            "open": opens,
+            "high": [max(opens[i], bases[i]) + (0.25 if (i % 24) >= 7 else 0.12) for i in range(n_bars)],
+            "low": [min(opens[i], bases[i]) - (0.25 if (i % 24) >= 7 else 0.12) for i in range(n_bars)],
+            "close": bases,
+        })
+        res = extract_symbol_map("USDJPYc", {"1h": df_1h})
+        kinds = {kl["kind"] for kl in res["key_levels"]}
+        self.assertTrue({"pdh", "pdl"} & kinds or {"pwh", "pwl"} & kinds)
+        self.assertTrue({"asia_high", "asia_low"} & kinds)
+        self.assertIn("weekly_sr_anchor", kinds)
+        # Kiểm tra cờ persistent_sr giữ nguyên Điểm Tựa Tuần ngay cả khi nến 1H quét qua rồi quay lại
+        tmp_map = Path(self.tmp.name) / "wk_anchor_test.json"
+        tmp_map.write_text(json.dumps({"schema_version": 1, "symbols": {"USDJPYc": res}}), encoding="utf-8")
+        lc.reset_liquidity_map_cache()
+        sweep_df = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-27 00:00", periods=4, freq="1h", tz="UTC"),
+            "open": [150.0, 170.0, 158.0, 158.5],
+            "high": [171.0, 171.0, 159.0, 159.0],
+            "low": [149.0, 149.0, 157.0, 158.0],
+            "close": [170.0, 149.5, 158.5, 158.8],
+        })
+        ext_after = lc.get_external_liquidity_pools("USDJPYc", htf_frame=sweep_df, map_path=tmp_map)
+        self.assertTrue(any(p.kind == "weekly_sr_anchor" for p in ext_after))
+
+    def test_smart_merge_preserves_manual_pins_disabled_state_and_hidden_auto_keys(self) -> None:
+        now = pd.Timestamp("2026-11-28T10:00:00Z").to_pydatetime()
+        existing = {
+            "schema_version": 1,
+            "news_blackout_windows": [
+                {
+                    "title": "📌 Khóa NFP Thủ Công",
+                    "currencies": ["USD"],
+                    "start_utc": "2026-11-28T13:00:00+00:00",
+                    "end_utc": "2026-11-28T14:30:00+00:00",
+                    "manual": True,
+                    "enabled": True,
+                },
+                {
+                    "title": "📌 Tin Cũ Đã Qua",
+                    "currencies": ["USD"],
+                    "start_utc": "2026-11-27T13:00:00+00:00",
+                    "end_utc": "2026-11-27T14:00:00+00:00",
+                    "manual": True,
+                    "enabled": True,
+                },
+            ],
+            "symbols": {
+                "XAUUSDc": {
+                    "hidden_auto_keys": [{"kind": "pdh", "price": 3660.0}],
+                    "key_levels": [
+                        {
+                            "kind": "custom_key",
+                            "side": "sell",
+                            "price": 3705.0,
+                            "base_score": 3.8,
+                            "label": "📌 Kháng cự Tâm lý 3705",
+                            "manual": True,
+                            "enabled": True,
+                        },
+                        {
+                            "kind": "pwl",
+                            "side": "buy",
+                            "price": 3425.0,
+                            "base_score": 3.2,
+                            "label": "PWL (tạm tắt)",
+                            "manual": True,
+                            "enabled": False,
+                        },
+                    ],
+                    "avoid_zones": [
+                        {
+                            "lower": 3620.0,
+                            "upper": 3630.0,
+                            "min_pool_score": 3.6,
+                            "reason": "📌 Vùng sideway chờ Mỹ",
+                            "manual": True,
+                            "enabled": True,
+                        }
+                    ],
+                }
+            },
+        }
+        fresh_auto = {
+            "schema_version": 1,
+            "news_blackout_windows": [
+                {
+                    "title": "BoJ Gov Ueda Speaks",
+                    "currencies": ["JPY"],
+                    "start_utc": "2026-11-30T00:45:00+00:00",
+                    "end_utc": "2026-11-30T01:50:00+00:00",
+                }
+            ],
+            "symbols": {
+                "XAUUSDc": {
+                    "key_levels": [
+                        {"kind": "pdh", "side": "sell", "price": 3660.0, "base_score": 3.0, "label": "PDH (3660)"},
+                        {"kind": "pdl", "side": "buy", "price": 3590.0, "base_score": 3.0, "label": "PDL (3590)"},
+                        {"kind": "pwl", "side": "buy", "price": 3425.0, "base_score": 3.2, "label": "PWL (3425)"},
+                    ],
+                    "avoid_zones": [],
+                }
+            },
+        }
+
+        merged = lc.merge_preserving_manual_plan(existing, fresh_auto, now_utc=now)
+        # 1. Cửa sổ khóa thủ công còn hạn được giữ lại, tin cũ hết hạn tự dọn, tin auto mới được gộp chung
+        titles = [w["title"] for w in merged["news_blackout_windows"]]
+        self.assertIn("📌 Khóa NFP Thủ Công", titles)
+        self.assertIn("BoJ Gov Ueda Speaks", titles)
+        self.assertNotIn("📌 Tin Cũ Đã Qua", titles)
+
+        # 2. Mốc PDH 3660 user đã xóa không bị mọc lại; mốc 3705 ghim thủ công giữ nguyên; mốc PWL 3425 đang tắt giữ nguyên enabled=False
+        xau_kls = merged["symbols"]["XAUUSDc"]["key_levels"]
+        prices = [kl["price"] for kl in xau_kls]
+        self.assertIn(3705.0, prices)
+        self.assertIn(3590.0, prices)
+        self.assertNotIn(3660.0, prices)
+
+        # Lưu ra file và kiểm tra get_external_liquidity_pools tôn trọng cờ enabled=False
+        self.map_path.write_text(json.dumps(merged), encoding="utf-8")
+        lc.reset_liquidity_map_cache()
+        active_pools = lc.get_external_liquidity_pools("XAUUSDc", map_path=self.map_path)
+        active_prices = {p.price for p in active_pools}
+        self.assertIn(3705.0, active_prices)
+        self.assertIn(3590.0, active_prices)
+        self.assertNotIn(3425.0, active_prices)  # PWL đang enabled=False không được kích hoạt
+
+        # Avoid zone ghim thủ công vẫn hoạt động
+        sc_az, _ = lc.get_effective_min_pool_score(
+            "XAUUSDc", 3625.0, "2026-11-28T11:00:00+00:00", base_score=2.5, map_path=self.map_path
+        )
+        self.assertEqual(sc_az, 3.6)
+
 
 if __name__ == "__main__":
     unittest.main()

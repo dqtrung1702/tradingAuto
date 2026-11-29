@@ -704,6 +704,37 @@ class PaperStoreTests(unittest.TestCase):
         self.assertEqual(saved_xau.buffer_atr_mult, 1.2)
         self.assertEqual(saved_xau.swing_left, 4)
 
+    def test_realize_partial_close_reduces_volume_and_credits_balance(self) -> None:
+        from app.paper_trading import PaperPosition
+
+        pos = PaperPosition(
+            position_id="p_part_1",
+            symbol="XAUUSDm",
+            side="buy",
+            volume=D("0.10"),
+            entry_price=D("2600.00"),
+            stop_loss=D("2590.00"),
+            take_profit=D("2618.00"),
+            opened_at_msc=1_700_000_000_000,
+            margin_used=D("130.00"),
+        )
+        self.store.open_position(pos, cursor="c1", origin="auto_smc")
+        bal_before = self.store.get_account().balance
+
+        self.store.realize_partial_close(
+            "p_part_1",
+            remaining_volume=D("0.05"),
+            realized_partial_pnl=D("8.00"),
+            stop_loss=D("2608.10"),
+            take_profit=D("2627.00"),
+        )
+        open_after = self.store.get_open_positions()[0]
+        self.assertEqual(open_after.volume, D("0.05"))
+        self.assertEqual(open_after.margin_used, D("65.00"))
+        self.assertEqual(open_after.stop_loss, D("2608.10"))
+        self.assertEqual(open_after.take_profit, D("2627.00"))
+        self.assertEqual(self.store.get_account().balance, bal_before + D("8.00"))
+
 
 if __name__ == "__main__":
     unittest.main()

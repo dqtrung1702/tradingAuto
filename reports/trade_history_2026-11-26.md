@@ -1,5 +1,5 @@
 # 📊 NHẬT KÝ LỊCH SỬ GIAO DỊCH (TRADE HISTORY)
-> Cập nhật tự động lúc: **2026-11-26 23:08:06 (Giờ VN)**
+> Cập nhật tự động lúc: **2026-11-26 23:59:06 (Giờ VN)**
 
 ## 📈 Tổng quan hiệu suất
 - **Tổng số lệnh đã đóng:** 87

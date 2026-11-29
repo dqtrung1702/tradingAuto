@@ -24,9 +24,10 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tuning_common import (  # noqa: E402
-    BE_TRIGGER_RR, DEFAULT_MIN_POOL_SCORE, DEFAULT_WINDOW_DAYS, EFFECTIVE_BUFFER_CAP_ATR, JOURNAL_PATH,
-    LIVE_SYMBOLS, MIN_OPPOSING_RR, PARAM_CHANGES_PATH, PRIMARY_RR, RECOMMENDATIONS_PATH, REPORTS_DIR,
-    RR_LEVELS, RULES, dataset_path, load_live_params, meta_path, read_json, read_jsonl,
+    BE_TRIGGER_RR, DEFAULT_MIN_POOL_SCORE, DEFAULT_WINDOW_DAYS, EFFECTIVE_BUFFER_CAP_ATR,
+    HIGH_CONVICTION_L2_SCORE, JOURNAL_PATH, LIVE_SYMBOLS, MIN_OPPOSING_RR, PARAM_CHANGES_PATH,
+    PRIMARY_RR, RECOMMENDATIONS_PATH, REPORTS_DIR, RR_LEVELS, RULES, dataset_path,
+    is_forex_l2_only_symbol, load_live_params, meta_path, read_json, read_jsonl,
 )
 
 FAR_FUTURE = pd.Timestamp("2200-01-01", tz="UTC")
@@ -76,10 +77,15 @@ def l2_events(df: pd.DataFrame, swing_left: int, tol: float, pen: float, wick: f
 
 
 def greedy(events: pd.DataFrame) -> pd.DataFrame:
-    """1 lệnh/symbol: bỏ qua ứng viên nằm trong thời gian đang giữ lệnh trước (L1 ưu tiên cùng nến)."""
+    """1 lệnh/symbol: bỏ qua ứng viên nằm trong thời gian đang giữ lệnh trước (L2 >= 3.4đ ưu tiên trước L1 cùng nến)."""
     if events.empty:
         return events
-    ev = events.assign(_prio=(events["flow"] == "L2").astype(int)).sort_values(["entry_time", "_prio"])
+    if "pool_score" in events.columns:
+        high_l2 = (events["flow"] == "L2") & (events["pool_score"].fillna(0.0) >= HIGH_CONVICTION_L2_SCORE)
+        prio = np.where(high_l2, 0, np.where(events["flow"] == "L1", 1, 2))
+    else:
+        prio = (events["flow"] == "L2").astype(int)
+    ev = events.assign(_prio=prio).sort_values(["entry_time", "_prio"])
     busy = None
     keep = []
     for idx, entry_time, exit_time in zip(ev.index, ev["entry_time"], ev[f"exit_{TAG}"]):
@@ -147,11 +153,12 @@ def metrics(chosen: pd.DataFrame, mid: pd.Timestamp | None) -> dict:
     }
 
 
-def evaluate(df: pd.DataFrame, p: dict, mid: pd.Timestamp | None) -> tuple[dict, pd.DataFrame]:
-    ev = pd.concat([
-        l1_events(df, p["swing_left"], p["displacement_mult"]),
-        l2_events(df, p["swing_left"], p["eqh_tolerance_atr"], p["max_penetration_atr"], p["min_wick_body_ratio"]),
-    ])
+def evaluate(df: pd.DataFrame, p: dict, mid: pd.Timestamp | None, symbol: str = "") -> tuple[dict, pd.DataFrame]:
+    l2_ev = l2_events(df, p["swing_left"], p["eqh_tolerance_atr"], p["max_penetration_atr"], p["min_wick_body_ratio"])
+    if is_forex_l2_only_symbol(symbol):
+        ev = l2_ev
+    else:
+        ev = pd.concat([l1_events(df, p["swing_left"], p["displacement_mult"]), l2_ev])
     chosen = greedy(ev)
     return metrics(chosen, mid), chosen
 
@@ -182,11 +189,11 @@ def grid_for(name: str, live_val: float, meta: dict) -> list[float]:
     if name == "displacement_mult":
         vals = {round(float(x), 2) for x in np.arange(0.4, 2.01, 0.1)}
     elif name == "max_penetration_atr":
-        vals = {0.4, 0.6, 0.8, 1.0, 1.2}
+        vals = {round(float(x), 2) for x in np.arange(0.4, 1.31, 0.1)}
     elif name == "min_wick_body_ratio":
-        vals = {0.8, 1.0, 1.2, 1.5, 2.0}
+        vals = {0.8, 0.95, 1.1, 1.25, 1.4, 1.55, 1.7, 1.85, 2.0}
     elif name == "eqh_tolerance_atr":
-        vals = {round(float(t), 3) for t in meta.get("tols_evaluated", [0.08, 0.10, 0.12, 0.16])}
+        vals = {round(float(t), 3) for t in meta.get("tols_evaluated", [0.06, 0.08, 0.10, 0.12, 0.14, 0.16])}
     else:
         vals = {float(s) for s in meta.get("signature", {}).get("swing_lefts", [2, 3])}
     vals.add(round(float(live_val), 3))
@@ -223,11 +230,18 @@ def decide(
     live_key = nearest(vals, live_val)
     cur = table[live_key]
     limit = RULES["step_limit"][name]
+    flow_focus = PARAM_FLOW.get(name, "ALL")
+    min_flow_n = int(RULES.get("min_flow_trades", 8))
+    min_flow_dexp = float(RULES.get("min_delta_flow_exp_r", 0.15))
+
     result = {
-        "param": name, "live": live_val, "decision": "keep", "to": None,
-        "delta_exp_r": 0.0, "delta_sum_r": 0.0, "affected_trades": 0,
+        "param": name, "flow": flow_focus, "live": live_val, "decision": "keep", "to": None,
+        "delta_exp_r": 0.0, "delta_flow_exp_r": None, "delta_sum_r": 0.0, "affected_trades": 0,
         "reason": "", "failed": [], "cli": None,
     }
+    if flow_focus == "L1" and is_forex_l2_only_symbol(symbol):
+        result["reason"] = "Mã Forex chuyên biệt Luồng 2 (L1 đã tắt để chống nhiễu bẫy cấu trúc liên ngân hàng)."
+        return result
     if not coverage_ok:
         result["reason"] = f"Độ phủ tuần < {RULES['min_trading_days']} ngày giao dịch."
         return result
@@ -236,9 +250,11 @@ def decide(
         result["reason"] = f"Cooldown {RULES['cooldown_days']} ngày (đã đổi lúc {cooldown_since})."
         return result
 
-    best, best_delta, best_dsum, best_aff = None, -math.inf, 0.0, 0
-    near, near_failed, near_delta = None, [], -math.inf
+    best, best_score, best_delta, best_fdelta, best_dsum, best_aff = None, -math.inf, -math.inf, None, 0.0, 0
+    near, near_failed, near_score, near_delta = None, [], -math.inf, -math.inf
     tol_h = RULES["half_tolerance_r"]
+    fk_n = "n_l1" if flow_focus == "L1" else ("n_l2" if flow_focus == "L2" else None)
+    fk_exp = "exp_l1" if flow_focus == "L1" else ("exp_l2" if flow_focus == "L2" else None)
 
     for i, v in enumerate(vals):
         if v == live_key or abs(v - live_key) > limit + 1e-9:
@@ -248,10 +264,59 @@ def decide(
         dsum = m["sum_r"] - cur["sum_r"]
         affected, better_days, worse_days = _paired_stats(cur, m)
         neighbors = [table[vals[j]]["exp"] for j in (i - 1, i + 1) if 0 <= j < len(vals) and table[vals[j]]["n"] > 0]
+
+        flow_delta: float | None = None
+        m_fn = int(m.get(fk_n, 0)) if fk_n else 0
+        cur_fn = int(cur.get(fk_n, 0)) if fk_n else 0
+        flow_neighbors: list[float] = []
+        if fk_n and fk_exp:
+            m_fexp = float(m.get(fk_exp, math.nan))
+            cur_fexp = float(cur.get(fk_exp, math.nan))
+            if not math.isnan(m_fexp) and not math.isnan(cur_fexp):
+                flow_delta = m_fexp - cur_fexp
+            flow_neighbors = [
+                float(table[vals[j]].get(fk_exp, math.nan))
+                for j in (i - 1, i + 1)
+                if 0 <= j < len(vals)
+                and int(table[vals[j]].get(fk_n, 0)) > 0
+                and not math.isnan(float(table[vals[j]].get(fk_exp, math.nan)))
+            ]
+        else:
+            cur_fexp = math.nan
+
+        sample_ok = (m["n"] >= RULES["min_trades"]) or (fk_n is not None and m_fn >= min_flow_n)
+        exp_ok = (delta >= RULES["min_delta_exp_r"]) or (
+            fk_n is not None
+            and m_fn >= min_flow_n
+            and cur_fn >= 4
+            and flow_delta is not None
+            and flow_delta >= min_flow_dexp
+            and delta >= 0.0
+        )
+        neighbor_ok = (bool(neighbors) and float(np.mean(neighbors)) >= cur["exp"]) or (
+            fk_exp is not None
+            and not math.isnan(cur_fexp)
+            and bool(flow_neighbors)
+            and float(np.mean(flow_neighbors)) >= cur_fexp
+            and delta >= 0.0
+        )
+        score = max(delta, flow_delta) if flow_delta is not None else delta
+
+        sample_lbl = (
+            f"n>={RULES['min_trades']} hoặc n_{flow_focus.lower()}>={min_flow_n} (={m['n']}/{m_fn})"
+            if fk_n else f"n>={RULES['min_trades']} (={m['n']})"
+        )
+        exp_lbl = (
+            f"Δexp>={RULES['min_delta_exp_r']}R hoặc Δexp_{flow_focus.lower()}>={min_flow_dexp}R "
+            f"(={delta:+.2f}R / {flow_delta:+.2f}R)"
+            if flow_delta is not None
+            else f"Δexp>={RULES['min_delta_exp_r']}R (={delta:+.2f})"
+        )
+
         checks = {
-            f"n>={RULES['min_trades']} (={m['n']})": m["n"] >= RULES["min_trades"],
+            sample_lbl: sample_ok,
             f"lệnh đổi>={RULES['min_affected_trades']} (={affected})": affected >= RULES["min_affected_trades"],
-            f"Δexp>={RULES['min_delta_exp_r']}R (={delta:+.2f})": delta >= RULES["min_delta_exp_r"],
+            exp_lbl: exp_ok,
             f"ΔΣR>={RULES['min_delta_sum_r']}R (={dsum:+.2f})": dsum >= RULES["min_delta_sum_r"],
             "ổn định 2 nửa tuần": (
                 not math.isnan(m["h1"]) and not math.isnan(m["h2"])
@@ -261,27 +326,33 @@ def decide(
             f"ngày cải thiện>={RULES['min_better_days']} & >xấu ({better_days}+/{worse_days}-)": (
                 better_days >= RULES["min_better_days"] and better_days > worse_days
             ),
-            "không đỉnh nhọn (lân cận >= live)": bool(neighbors) and float(np.mean(neighbors)) >= cur["exp"],
+            "không đỉnh nhọn (lân cận >= live)": neighbor_ok,
         }
         failed = [k for k, ok in checks.items() if not ok]
         if not failed:
-            if delta > best_delta:
-                best, best_delta, best_dsum, best_aff = v, delta, dsum, affected
-        elif delta > near_delta:
-            near, near_failed, near_delta = v, failed, delta
+            if score > best_score:
+                best, best_score, best_delta, best_fdelta, best_dsum, best_aff = v, score, delta, flow_delta, dsum, affected
+        elif score > near_score:
+            near, near_failed, near_score, near_delta = v, failed, score, delta
 
     if best is not None:
         m_best = table[best]
         val_fmt = int(best) if name == "swing_left" else best
+        flow_note = (
+            f", Δexp_{flow_focus}={best_fdelta:+.2f}R"
+            if best_fdelta is not None
+            else ""
+        )
         result.update(
             decision="change",
             to=val_fmt,
             delta_exp_r=round(best_delta, 3),
+            delta_flow_exp_r=(round(best_fdelta, 3) if best_fdelta is not None else None),
             delta_sum_r=round(best_dsum, 2),
             affected_trades=best_aff,
             reason=(
                 f"vượt mọi cổng (n={m_best['n']}, đổi {best_aff} lệnh, "
-                f"exp {cur['exp']:+.2f}R → {m_best['exp']:+.2f}R, ΣR {cur['sum_r']:+.2f} → {m_best['sum_r']:+.2f})"
+                f"exp {cur['exp']:+.2f}R → {m_best['exp']:+.2f}R{flow_note}, ΣR {cur['sum_r']:+.2f} → {m_best['sum_r']:+.2f})"
             ),
             cli=f"{CLI_FLAG[name]} {val_fmt}",
         )
@@ -293,6 +364,40 @@ def decide(
             else "giữ nguyên; không có giá trị lân cận nào trong biên bước cho phép"
         )
     return result
+
+
+def select_non_conflicting_changes(decisions: dict[str, dict]) -> None:
+    """Cho phép tối đa 1 tham số Luồng 1 + 1 tham số Luồng 2 đổi song hành trên cùng 1 mã.
+
+    - Luồng 1 (`displacement_mult`) không còn chặn các đề xuất hợp lệ của Luồng 2 (`max_penetration_atr`,
+      `min_wick_body_ratio`, `eqh_tolerance_atr`) và ngược lại.
+    - Trong nội bộ Luồng 2 (có 3 tham số), chỉ chọn tối đa 1 tham số mạnh nhất/lần chạy để tránh nhiễu chéo.
+    - Tham số dùng chung `swing_left` (`ALL`) tác động cả 2 luồng nên không đi kèm tham số khác trong cùng phiên.
+    """
+    def _rank_key(d: dict) -> float:
+        f_del = d.get("delta_flow_exp_r")
+        return float(max(d.get("delta_exp_r", 0.0), f_del if f_del is not None else -math.inf))
+
+    eligible = sorted([d for d in decisions.values() if d.get("decision") == "change"], key=lambda d: -_rank_key(d))
+    used_flows: set[str] = set()
+    kept = 0
+    max_total = int(RULES.get("max_changes_per_run", 2))
+    for d in eligible:
+        fl = PARAM_FLOW.get(d["param"], "ALL")
+        conflict = (
+            kept >= max_total
+            or "ALL" in used_flows
+            or (fl == "ALL" and bool(used_flows))
+            or (fl in used_flows)
+        )
+        if conflict:
+            d["decision"] = "deferred"
+            scope = f"Luồng {fl[1]}" if fl in ("L1", "L2") else "cả 2 luồng (swing_left)"
+            d["reason"] += f" — HOÃN: tối đa 1 tham số/{scope} mỗi lần chạy."
+            d["cli"] = None
+        else:
+            used_flows.add(fl)
+            kept += 1
 
 
 # ----------------------------------------------------------------------------- markdown helpers
@@ -552,8 +657,9 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
         "min_wick_body_ratio": live["min_wick_body_ratio"],
         "eqh_tolerance_atr": live["_tol"],
     }
-    base_m, base_chosen = evaluate(df, base_params, mid)
+    base_m, base_chosen = evaluate(df, base_params, mid, symbol=symbol)
 
+    flow_mode_lbl = "Chuyên biệt L2 Sniper" if is_forex_l2_only_symbol(symbol) else "Ghép L1+L2"
     lines = [
         f"## {symbol}",
         f"- Cửa sổ {days} ngày: `{str(meta.get('eval_first',''))[:16]}` → `{str(meta.get('eval_last',''))[:16]}` UTC "
@@ -561,7 +667,7 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
         f"{live['trigger_tf']}), {len(df)} ứng viên. TF: {live['trigger_tf']}/{live['setup_tf']}/{live['macro_tf']}.",
         f"- Tham số live: `disp={live['displacement_mult']}`, `buffer={live['buffer_atr_mult']}`, `swing_left={live['swing_left']}`, "
         f"`max_pen={live['max_penetration_atr']}`, `min_wick={live['min_wick_body_ratio']}`, `eqh_tol={live['eqh_tolerance_atr']}`.",
-        f"- **Baseline {days}d (ghép L1+L2, R:R={PRIMARY_RR}R):** n={base_m['n']} (L1={base_m['n_l1']}, L2={base_m['n_l2']}), "
+        f"- **Baseline {days}d ({flow_mode_lbl}, R:R={PRIMARY_RR}R):** n={base_m['n']} (L1={base_m['n_l1']}, L2={base_m['n_l2']}), "
         f"WR={fmt(base_m['wr'], 1)}%, PF={fmt(base_m['pf'])}, exp={fmt(base_m['exp'])}R, ΣR={fmt(base_m['sum_r'])} | "
         f"Riêng L1: WR={fmt(base_m['wr_l1'],1)}%, exp={fmt(base_m['exp_l1'])}R | "
         f"Riêng L2: WR={fmt(base_m['wr_l2'],1)}%, exp={fmt(base_m['exp_l2'])}R.",
@@ -577,7 +683,7 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
         for v in values:
             p = dict(base_params)
             p[name] = int(v) if name == "swing_left" else v
-            table[v] = evaluate(df, p, mid)[0]
+            table[v] = evaluate(df, p, mid, symbol=symbol)[0]
         cd = cooldowns.get((symbol.upper(), name))
         decisions[name] = decide(symbol, name, float(live_val), table, coverage_ok, cd)
         lines.append(f"\n### Quét `{name}` ({PARAM_FLOW[name]} — các tham số khác giữ live)\n" + param_table_md(name, float(live_val), table))
@@ -588,12 +694,7 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
             + f": {d['reason']}"
         )
 
-    eligible = sorted([d for d in decisions.values() if d["decision"] == "change"], key=lambda d: -d["delta_exp_r"])
-    for k, d in enumerate(eligible):
-        if k >= RULES["max_changes_per_run"]:
-            d["decision"] = "deferred"
-            d["reason"] += f" — HOÃN: tối đa {RULES['max_changes_per_run']} tham số/symbol/lần chạy."
-            d["cli"] = None
+    select_non_conflicting_changes(decisions)
 
     lines.append("\n### Chẩn đoán chuyên sâu Luồng 1 & Luồng 2\n" + diagnostics_md(df, meta, live, base_chosen))
 
@@ -613,7 +714,13 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
         "apply": [
             {
                 "symbol": symbol,
-                **{k: d[k] for k in ("param", "live", "to", "cli", "delta_exp_r", "delta_sum_r", "affected_trades")},
+                **{
+                    k: d[k]
+                    for k in (
+                        "param", "flow", "live", "to", "cli",
+                        "delta_exp_r", "delta_flow_exp_r", "delta_sum_r", "affected_trades",
+                    )
+                },
             }
             for d in decisions.values()
             if d["decision"] == "change"
@@ -623,7 +730,7 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Báo cáo & khuyến nghị tinh chỉnh tham số SMC Swing Intraday (2 tuần).")
+    parser = argparse.ArgumentParser(description="Báo cáo & khuyến nghị tinh chỉnh tham số SMC Hybrid (Luồng 1 + Luồng 2, 2 tuần).")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
     args = parser.parse_args()
@@ -631,10 +738,11 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     cooldowns = active_cooldowns(now)
     md = [
-        f"# BÁO CÁO TINH CHỈNH THAM SỐ SMC SWING INTRADAY ({args.days} NGÀY) — {now:%Y-%m-%d %H:%M} UTC",
-        f"Mô phỏng đúng live: 1 lệnh/symbol, L1 ưu tiên cùng nến, SL/TP/BE khớp code live (sàn/trần SL Swing Intraday, ×1.25 phiên Mỹ, "
-        f"mục tiêu chuẩn {PRIMARY_RR}R, BE {BE_TRIGGER_RR}R + offset, L2 dùng Opposing Liquidity Pool TP khi >={MIN_OPPOSING_RR}R), "
-        f"giữ tối đa 36h, SL xét trước TP trong cùng nến.\n"
+        f"# BÁO CÁO TINH CHỈNH THAM SỐ SMC HYBRID — LUỒNG 1 + LUỒNG 2 ({args.days} NGÀY) — {now:%Y-%m-%d %H:%M} UTC",
+        f"Mô phỏng đúng đội hình Hybrid live (`BTC/EURUSD/EURJPY: 15m/1h/4h`, `XAU: 9m/45m/3h`, `USDJPY: 5m/15m/1h`): "
+        f"1 lệnh/symbol, L1 ưu tiên cùng nến, SL/TP/BE khớp code live (co giãn `sqrt(tf/15)` + ATR động, L1 bảo vệ mép Zone OB/FVG, "
+        f"mục tiêu chuẩn {PRIMARY_RR}R, BE {BE_TRIGGER_RR}R + offset, L2 dùng Opposing Liquidity Pool TP `[1.5R, 2.5R]`), "
+        f"SL xét trước TP trong cùng nến. Cho phép tối đa 1 tham số Luồng 1 + 1 tham số Luồng 2 đổi độc lập/symbol/lần chạy.\n"
         f"Cổng quyết định cứng: `{json.dumps(RULES, ensure_ascii=False)}`\n",
         "## Theo dõi vận hành live (journal + lịch sử đổi tham số)\n" + live_sections_md(args.days) + "\n",
     ]
@@ -645,16 +753,22 @@ def main() -> int:
         all_summary["symbols"][sym] = summ
         all_summary["apply"].extend(summ.get("apply", []))
 
-    apply_lines = ["## TỔNG HỢP LỆNH ĐƯỢC PHÉP ÁP DỤNG"]
+    apply_lines = ["## TỔNG HỢP LỆNH ĐƯỢC PHÉP ÁP DỤNG (LUỒNG 1 + LUỒNG 2)"]
     if all_summary["apply"]:
         for a in all_summary["apply"]:
+            fl_tag = f"[{a.get('flow', 'ALL')}] "
+            f_note = (
+                f", Δexp_{a['flow']} {a['delta_flow_exp_r']:+.2f}R"
+                if a.get("delta_flow_exp_r") is not None
+                else ""
+            )
             apply_lines.append(
-                f"- **{a['symbol']}**: `{a['param']}` {a['live']} → {a['to']} "
-                f"(đổi {a['affected_trades']} lệnh, Δexp {a['delta_exp_r']:+.2f}R, ΔΣR {a['delta_sum_r']:+.2f}R): "
+                f"- **{a['symbol']}** {fl_tag}`{a['param']}` {a['live']} → {a['to']} "
+                f"(đổi {a['affected_trades']} lệnh, Δexp {a['delta_exp_r']:+.2f}R{f_note}, ΔΣR {a['delta_sum_r']:+.2f}R): "
                 f"`.venv\\Scripts\\python.exe scripts/update_smc_params.py --symbol {a['symbol']} {a['cli']}`"
             )
     else:
-        apply_lines.append("- KHÔNG có thay đổi nào vượt đủ 7 cổng thống kê. Giữ nguyên toàn bộ tham số hiện tại.")
+        apply_lines.append("- KHÔNG có thay đổi nào của Luồng 1 hay Luồng 2 vượt đủ 7 cổng thống kê. Giữ nguyên toàn bộ tham số hiện tại.")
     md.insert(2, "\n".join(apply_lines) + "\n")
 
     REPORTS_DIR.mkdir(exist_ok=True)

@@ -1,0 +1,355 @@
+"""Cổng giao tiếp liên kết độc lập (Bridge API) giữa App 1 (RadarTrading Core) và App 2 (RadarQuant Studio).
+
+Hỗ trợ cả 2 mô hình triển khai:
+  1. Cùng máy / Cùng VPS (`127.0.0.1`): Kết nối tức thì không cần cấu hình rườm rà (hoặc xác thực qua `X-Bridge-Key`).
+  2. Khác máy (`PC cá nhân <-> VPS Windows`): Bắt buộc xác thực `X-Bridge-Key` khớp `BRIDGE_API_KEY` trong `.env`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import hmac
+import json
+import os
+from pathlib import Path
+import sys
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict
+
+from . import liquidity_context
+from .config import get_settings
+from .ohlcv_store import ParquetOHLCVStore
+from .paper_store import PaperStore
+
+router = APIRouter(prefix="/api/bridge", tags=["bridge"])
+ROOT_DIR = (
+    Path(os.getenv("RADAR_WORKSPACE_DIR")).resolve()
+    if os.getenv("RADAR_WORKSPACE_DIR")
+    else (Path.cwd() if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
+)
+
+
+def _is_loopback(host: str | None) -> bool:
+    if not host:
+        return False
+    h = host.strip().lower()
+    return h in ("127.0.0.1", "::1", "localhost", "testclient")
+
+
+def verify_bridge_access(request: Request) -> None:
+    """Kiểm tra quyền truy cập Bridge API:
+    - Nếu cấu hình `BRIDGE_API_KEY`: bắt buộc khớp header `X-Bridge-Key`.
+    - Nếu chưa đặt `BRIDGE_API_KEY`: chỉ cho phép kết nối nội bộ (`127.0.0.1` / `::1`), chặn hoàn toàn IP ngoài.
+    """
+    settings = get_settings()
+    configured_key = (getattr(settings, "bridge_api_key", None) or os.getenv("BRIDGE_API_KEY") or "").strip()
+    provided_key = (request.headers.get("X-Bridge-Key") or "").strip()
+    client_host = request.client.host if request.client else None
+
+    if configured_key:
+        if not provided_key or not hmac.compare_digest(provided_key, configured_key):
+            raise HTTPException(status_code=403, detail="Sai hoặc thiếu khóa bảo mật X-Bridge-Key.")
+        return
+
+    if not _is_loopback(client_host):
+        raise HTTPException(
+            status_code=403,
+            detail="Kết nối Bridge từ xa yêu cầu thiết lập BRIDGE_API_KEY trên RadarTrading Core.",
+        )
+
+
+class LiquidityMapPushRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    schema_version: int = 1
+    generated_at: str | None = None
+    macro_summary: str = ""
+    news_blackout_windows: list[dict[str, Any]] = []
+    thin_liquidity_windows: list[dict[str, Any]] = []
+    symbols: dict[str, Any] = {}
+
+
+class BridgeParamUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str
+    displacement_mult: float | None = None
+    buffer_atr_mult: float | None = None
+    swing_left: int | None = None
+    max_penetration_atr: float | None = None
+    min_wick_body_ratio: float | None = None
+    eqh_tolerance_atr: float | None = None
+    log_cooldown: bool = True
+
+
+@router.get("/status")
+async def bridge_status(request: Request) -> dict[str, Any]:
+    verify_bridge_access(request)
+    settings = get_settings()
+    store: PaperStore | None = getattr(request.app.state, "paper_store", None)
+    if store is None:
+        store = PaperStore(Path(settings.paper_db_path))
+        store.initialize()
+
+    auto_mgr = getattr(request.app.state, "smc_auto_engine", None)
+    market_data = getattr(request.app.state, "market_data", None)
+    active_syms = getattr(auto_mgr, "active_symbols", ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "EURJPYc"])
+
+    symbols_info: dict[str, Any] = {}
+    for sym in active_syms:
+        st = store.get_auto_state(sym)
+        symbols_info[sym] = {
+            "enabled": bool(st.enabled),
+            "trigger_tf": st.trigger_tf,
+            "setup_tf": st.setup_tf,
+            "macro_tf": st.macro_tf,
+            "displacement_mult": st.displacement_mult,
+            "buffer_atr_mult": st.buffer_atr_mult,
+            "swing_left": st.swing_left,
+            "max_penetration_atr": getattr(st, "max_penetration_atr", 1.0),
+            "min_wick_body_ratio": getattr(st, "min_wick_body_ratio", 1.2),
+            "eqh_tolerance_atr": getattr(st, "eqh_tolerance_atr", 0.12),
+        }
+
+    lmap = liquidity_context.load_liquidity_map()
+    map_levels_total = sum(
+        len(v.get("key_levels", []))
+        for v in (lmap.get("symbols") or {}).values()
+        if isinstance(v, dict)
+    )
+    open_positions = store.get_open_positions()
+
+    return {
+        "app": "RadarTrading Core",
+        "version": "2.0-hybrid",
+        "server_time_utc": datetime.now(timezone.utc).isoformat(),
+        "trading_mode": getattr(settings, "trading_mode", "paper"),
+        "mt5_connected": bool(getattr(market_data, "connected", False)),
+        "open_positions_count": len(open_positions),
+        "active_symbols": symbols_info,
+        "liquidity_map": {
+            "generated_at": lmap.get("generated_at"),
+            "total_key_levels": map_levels_total,
+            "news_blackout_count": len(lmap.get("news_blackout_windows") or []),
+            "thin_liquidity_count": len(lmap.get("thin_liquidity_windows") or []),
+            "macro_summary": lmap.get("macro_summary", ""),
+        },
+    }
+
+
+@router.post("/liquidity-map")
+async def bridge_push_liquidity_map(payload: LiquidityMapPushRequest, request: Request) -> dict[str, Any]:
+    verify_bridge_access(request)
+    data = payload.model_dump()
+    if not data.get("generated_at"):
+        data["generated_at"] = datetime.now(timezone.utc).isoformat()
+
+    existing = liquidity_context.load_liquidity_map(force=True)
+    merged = liquidity_context.merge_preserving_manual_plan(existing, data)
+
+    target = liquidity_context.DEFAULT_MAP_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp_path.replace(target)
+    reloaded = liquidity_context.load_liquidity_map(force=True)
+    total_levels = sum(
+        len(v.get("key_levels", []))
+        for v in (reloaded.get("symbols") or {}).values()
+        if isinstance(v, dict)
+    )
+    return {
+        "ok": True,
+        "generated_at": reloaded.get("generated_at"),
+        "symbols_count": len(reloaded.get("symbols") or {}),
+        "total_key_levels": total_levels,
+        "news_blackout_count": len(reloaded.get("news_blackout_windows") or []),
+    }
+
+
+@router.post("/smc-params")
+async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Request) -> dict[str, Any]:
+    verify_bridge_access(request)
+    settings = get_settings()
+    store: PaperStore | None = getattr(request.app.state, "paper_store", None)
+    if store is None:
+        store = PaperStore(Path(settings.paper_db_path))
+        store.initialize()
+
+    sym = req.symbol.strip()
+    state = store.get_auto_state(sym)
+    old_vals = {
+        "displacement_mult": state.displacement_mult,
+        "buffer_atr_mult": state.buffer_atr_mult,
+        "swing_left": state.swing_left,
+        "max_penetration_atr": getattr(state, "max_penetration_atr", 1.0),
+        "min_wick_body_ratio": getattr(state, "min_wick_body_ratio", 1.2),
+        "eqh_tolerance_atr": getattr(state, "eqh_tolerance_atr", 0.12),
+    }
+
+    updates: dict[str, Any] = {}
+    if req.displacement_mult is not None:
+        updates["displacement_mult"] = round(float(req.displacement_mult), 2)
+    if req.buffer_atr_mult is not None:
+        updates["buffer_atr_mult"] = round(float(req.buffer_atr_mult), 2)
+    if req.swing_left is not None:
+        updates["swing_left"] = int(req.swing_left)
+    if req.max_penetration_atr is not None:
+        updates["max_penetration_atr"] = round(float(req.max_penetration_atr), 2)
+    if req.min_wick_body_ratio is not None:
+        updates["min_wick_body_ratio"] = round(float(req.min_wick_body_ratio), 2)
+    if req.eqh_tolerance_atr is not None:
+        updates["eqh_tolerance_atr"] = round(float(req.eqh_tolerance_atr), 3)
+
+    if updates:
+        state = replace(state, **updates)
+        store.save_auto_state(state, symbol=sym)
+
+    auto_mgr = getattr(request.app.state, "smc_auto_engine", None)
+    live_synced = False
+    if auto_mgr is not None and hasattr(auto_mgr, "sync_from_db_if_changed"):
+        try:
+            auto_mgr.sync_from_db_if_changed()
+            live_synced = True
+        except Exception:
+            live_synced = False
+
+    new_vals = {
+        "displacement_mult": state.displacement_mult,
+        "buffer_atr_mult": state.buffer_atr_mult,
+        "swing_left": state.swing_left,
+        "max_penetration_atr": state.max_penetration_atr,
+        "min_wick_body_ratio": state.min_wick_body_ratio,
+        "eqh_tolerance_atr": state.eqh_tolerance_atr,
+    }
+
+    if req.log_cooldown and updates:
+        changes_path = ROOT_DIR / "data" / "tuning" / "param_changes.jsonl"
+        changed = [(k, old_vals[k], new_vals[k]) for k in new_vals if old_vals[k] != new_vals[k]]
+        if changed:
+            changes_path.parent.mkdir(parents=True, exist_ok=True)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            with changes_path.open("a", encoding="utf-8") as fh:
+                for p_name, o_val, n_val in changed:
+                    fh.write(
+                        json.dumps(
+                            {
+                                "logged_at": now_iso,
+                                "symbol": sym,
+                                "param": p_name,
+                                "old": o_val,
+                                "new": n_val,
+                                "api_synced": live_synced,
+                                "source": "RadarQuant_Bridge",
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+
+    return {"ok": True, "symbol": sym, "old": old_vals, "new": new_vals, "live_synced": live_synced}
+
+
+@router.get("/export-ohlcv")
+async def bridge_export_ohlcv(
+    request: Request,
+    symbol: str = Query(...),
+    tf: str = Query(...),
+    limit: int = Query(default=2500, ge=10, le=10000),
+) -> dict[str, Any]:
+    """Cho phép RadarQuant Studio từ máy khác kéo nến OHLCV từ Core/MT5 về chạy phân tích định lượng."""
+    verify_bridge_access(request)
+    settings = get_settings()
+    market_data = getattr(request.app.state, "market_data", None)
+    feed = getattr(market_data, "feed", None) if market_data is not None else None
+
+    df = None
+    if feed is not None and callable(getattr(feed, "fetch_rates", None)) and getattr(market_data, "connected", False):
+        try:
+            df = feed.fetch_rates(symbol, tf, count=limit)
+        except Exception:
+            df = None
+
+    if df is None or df.empty:
+        live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+        df = live_store.load_frame(tf, symbol.strip().upper())
+    if df is None or df.empty:
+        tuning_store = ParquetOHLCVStore(str(ROOT_DIR / "data" / "tuning" / "ohlcv"))
+        df = tuning_store.load_frame(tf, symbol.strip().upper())
+
+    if df is None or df.empty:
+        return {"symbol": symbol, "tf": tf, "count": 0, "bars": []}
+
+    tail = df.tail(limit).copy()
+    tail["datetime"] = tail["datetime"].astype(str)
+    records = tail.to_dict(orient="records")
+    return {"symbol": symbol, "tf": tf, "count": len(records), "bars": records}
+
+
+@router.get("/audit-data")
+async def bridge_audit_data(
+    request: Request,
+    days: int = Query(default=30, ge=1, le=180),
+) -> dict[str, Any]:
+    """Cấp dữ liệu Read-Only (closed_trades, live_journal, param_changes) cho RadarQuant Studio chạy ở máy từ xa."""
+    verify_bridge_access(request)
+    settings = get_settings()
+    store: PaperStore | None = getattr(request.app.state, "paper_store", None)
+    if store is None:
+        store = PaperStore(Path(settings.paper_db_path))
+        store.initialize()
+
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=days)
+    cutoff_msc = int(cutoff_dt.timestamp() * 1000)
+
+    trades_out = []
+    for tr in store.get_history(limit=10_000):
+        if tr.closed_at_msc < cutoff_msc:
+            continue
+        pos = tr.position
+        try:
+            origin = store.get_position_origin(pos.position_id)
+        except Exception:
+            origin = "auto_smc"
+        trades_out.append({
+            "position_id": pos.position_id,
+            "symbol": pos.symbol,
+            "side": pos.side,
+            "volume": str(pos.volume),
+            "entry_price": str(pos.entry_price),
+            "stop_loss": str(pos.stop_loss),
+            "take_profit": str(pos.take_profit),
+            "opened_at_msc": pos.opened_at_msc,
+            "exit_price": str(tr.exit_price),
+            "closed_at_msc": tr.closed_at_msc,
+            "reason": tr.reason,
+            "realized_pnl": str(tr.realized_pnl),
+            "origin": origin,
+        })
+
+    def _tail_jsonl(path: Path) -> list[dict[str, Any]]:
+        if not path.exists():
+            return []
+        items: list[dict[str, Any]] = []
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                obj = json.loads(ln)
+                if str(obj.get("logged_at", "")) >= cutoff_dt.isoformat():
+                    items.append(obj)
+            except Exception:
+                continue
+        return items
+
+    return {
+        "days": days,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "closed_trades": trades_out,
+        "live_journal": _tail_jsonl(ROOT_DIR / "data" / "tuning" / "live_journal.jsonl"),
+        "param_changes": _tail_jsonl(ROOT_DIR / "data" / "tuning" / "param_changes.jsonl"),
+    }

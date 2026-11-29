@@ -1,0 +1,140 @@
+  <div class="screen-panel" id="screen-plan" data-screen="plan">
+    <section class="card" style="margin-bottom:14px;">
+      <div class="toolbar" style="justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+        <div>
+          <div class="section-title" style="margin:0;">🗺️ Quản lý &amp; Chỉnh sửa Plan Thanh khoản + Khiên Tin Đỏ (Hot-Reload 0ms)</div>
+          <div class="muted" id="planMetaSummary" style="margin-top:4px;">Đang tải bản đồ Plan...</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="paper-button" id="planRestoreHiddenBtn" style="display:none;">♻️ Khôi phục mốc Auto đã ẩn</button>
+          <button type="button" class="paper-button primary" id="planRebuildAutoBtn">🔄 Tự tính lại Plan 5 mã (Giữ mốc Ghim 📌)</button>
+        </div>
+      </div>
+      <div id="planDealingRangeBar" style="background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:8px; padding:8px 12px; font-size:12.5px; color:var(--text);"></div>
+      <div id="planFeedbackMsg" style="color:#7ce7ac; font-size:12.5px; margin-top:6px;"></div>
+    </section>
+
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap:14px; align-items:start;">
+      <!-- CỘT TRÁI: KEY LEVELS & AVOID ZONES CỦA SYMBOL ĐANG CHỌN -->
+      <section class="card">
+        <div class="section-title" id="planSymbolLevelsTitle" style="margin-bottom:8px;">🎯 Mốc Key Liquidity của Symbol</div>
+        <div class="muted" style="font-size:12px; margin-bottom:10px;">
+          Phục vụ trực tiếp cho <b>Luồng 2 (Liquidity Sweep &amp; Đón đầu TP)</b>, <b>🎯 Điểm Tựa Vòng Lặp Đầu Tuần</b> và <b>Khiên Tin Đỏ 24/7</b> (Luồng 1 chỉ tránh cực trị Tháng <code>PMH/PML &lt; 0.6R</code> để ăn trọn sóng Breakout). Mốc <b>📌 Thủ công</b> luôn được bảo toàn!
+        </div>
+
+        <!-- Form thêm nhanh Key Level -->
+        <div style="background:rgba(77,163,255,0.06); border:1px solid rgba(77,163,255,0.25); border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end;">
+          <label class="paper-field" style="flex:1 1 140px;">Vai trò cản
+            <select id="planNewSide">
+              <option value="sell">🔴 BSL — Đỉnh Kháng cự (Canh Sell)</option>
+              <option value="buy">🟢 SSL — Đáy Hỗ trợ (Canh Buy)</option>
+            </select>
+          </label>
+          <label class="paper-field" style="flex:1 1 135px;">Kiểu mốc
+            <select id="planNewKind">
+              <option value="weekly_sr_anchor">🎯 Điểm Tựa Vòng Lặp Tuần</option>
+              <option value="custom_key">📌 Cản Đơn (Quét 1 lần)</option>
+            </select>
+          </label>
+          <label class="paper-field" style="width:110px;">Mức giá
+            <input type="number" id="planNewPrice" step="any" placeholder="Nhập giá..." />
+          </label>
+          <label class="paper-field" style="width:75px;">Score
+            <input type="number" id="planNewScore" step="0.1" min="1.0" max="5.0" value="3.8" />
+          </label>
+          <label class="paper-field" style="flex:1 1 145px;">Ghi chú / Nhãn
+            <input type="text" id="planNewLabel" placeholder="Tự động tạo nhãn nếu trống" />
+          </label>
+          <button type="button" class="paper-button primary" id="planAddLevelBtn">📌 Ghim Mốc</button>
+        </div>
+
+        <div style="overflow-x:auto; max-height:420px;">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Nguồn</th><th>Chiều</th><th>Mức giá</th><th>Nhãn / Loại</th><th>Score</th><th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="planLevelsBody"></tbody>
+          </table>
+        </div>
+
+        <!-- Khối Vùng Hạn Chế / Cấm Giao Dịch (Avoid Zones) -->
+        <div style="border-top:1px solid var(--border); margin-top:16px; padding-top:12px;">
+          <div class="section-title" style="font-size:13.5px; margin-bottom:6px;">🚧 Vùng Nhiễu / Hạn chế giao dịch (Avoid Zones)</div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin-bottom:8px;">
+            <label class="paper-field" style="width:105px;">Giá dưới
+              <input type="number" id="planAzLower" step="any" placeholder="Từ giá" />
+            </label>
+            <label class="paper-field" style="width:105px;">Giá trên
+              <input type="number" id="planAzUpper" step="any" placeholder="Đến giá" />
+            </label>
+            <label class="paper-field" style="width:115px;">Mức siết
+              <select id="planAzScore">
+                <option value="3.5">Siết chuẩn 3.5đ</option>
+                <option value="9.9">⛔ Cấm hẳn L2 (9.9đ)</option>
+              </select>
+            </label>
+            <label class="paper-field" style="flex:1 1 130px;">Lý do
+              <input type="text" id="planAzReason" placeholder="VD: Vùng sideway hẹp" />
+            </label>
+            <button type="button" class="paper-button" id="planAddAzBtn">➕ Thêm Vùng</button>
+          </div>
+          <div id="planAvoidZonesList" class="muted" style="font-size:12.5px;"></div>
+        </div>
+      </section>
+
+      <!-- CỘT PHẢI: KHIÊN CHẮN TIN ĐỎ & HẸN GIỜ KHÓA LỆNH -->
+      <section class="card">
+        <div class="section-title" style="margin-bottom:8px;">🛡️ Khiên Chắn Tin Đỏ &amp; Khóa Mở Lệnh Khẩn Cấp</div>
+        <div class="muted" style="font-size:12px; margin-bottom:10px;">
+          Trong khung giờ hiệu lực: <b>Tự khóa mở lệnh mới</b> cho các cặp chứa đồng tiền đó, đồng thời kích hoạt <b>Pre-News Shield</b> (lệnh Auto đang lãi &ge; +0.35R tự động kéo SL về Hòa vốn ngay!).
+        </div>
+
+        <!-- Hàng Khóa Nhanh 1-Click -->
+        <div style="background:rgba(255,126,103,0.08); border:1px solid rgba(255,126,103,0.3); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+          <div style="font-weight:700; color:#ff9b87; font-size:12.5px; margin-bottom:8px;">⚡ KHÓA KHẨN CẤP 1-CLICK (Bắt đầu ngay lập tức)</div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <select id="planQuickNewsCcy" style="padding:6px 10px; border-radius:8px; border:1px solid var(--border); background:#0f172a; color:#fff;">
+              <option value="ALL">🌐 Toàn bộ 5 mã (ALL)</option>
+              <option value="USD" selected>💵 Nhóm USD &amp; Vàng (BTC, XAU, EURUSD, USDJPY)</option>
+              <option value="JPY">💴 Nhóm Yên Nhật (USDJPY, EURJPY)</option>
+              <option value="EUR">💶 Nhóm Euro (EURUSD, EURJPY)</option>
+              <option value="BTC">🟡 Riêng Bitcoin (BTCUSDc)</option>
+            </select>
+            <button type="button" class="paper-button danger" data-quick-lock="30">🔒 Khóa 30 Phút</button>
+            <button type="button" class="paper-button danger" data-quick-lock="60">🔒 Khóa 60 Phút</button>
+            <button type="button" class="paper-button danger" data-quick-lock="120">🔒 Khóa 2 Giờ</button>
+          </div>
+        </div>
+
+        <!-- Hẹn giờ Khóa Tin theo giờ VN -->
+        <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end;">
+          <label class="paper-field" style="flex:1 1 150px;">Tên sự kiện / Tin tức
+            <input type="text" id="planNewsTitle" placeholder="VD: Phát biểu Chủ tịch Fed" />
+          </label>
+          <label class="paper-field" style="width:105px;">Đồng tiền
+            <input type="text" id="planNewsCcys" value="USD" placeholder="USD,JPY" />
+          </label>
+          <label class="paper-field" style="width:170px;">Bắt đầu (Giờ VN)
+            <input type="datetime-local" id="planNewsStart" />
+          </label>
+          <label class="paper-field" style="width:170px;">Kết thúc (Giờ VN)
+            <input type="datetime-local" id="planNewsEnd" />
+          </label>
+          <button type="button" class="paper-button primary" id="planAddNewsBtn">📌 Hẹn Giờ Khóa</button>
+        </div>
+
+        <div style="overflow-x:auto; max-height:420px;">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Nguồn</th><th>Sự kiện</th><th>Tiền tệ</th><th>Khung giờ (GMT+7)</th><th>Trạng thái</th><th>Xóa</th>
+              </tr>
+            </thead>
+            <tbody id="planNewsBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
