@@ -715,11 +715,7 @@ class PaperStore:
                     ]
                     if same_sym:
                         raise PaperTradingError(
-                            f"Auto SMC position already exists for {position.symbol}."
-                        )
-                    if any(r["origin"] == "manual" for r in open_rows):
-                        raise PaperTradingError(
-                            "Auto SMC positions cannot coexist with manual positions."
+                            f"Auto SMC position cannot coexist with an open position for {position.symbol}."
                         )
                     if _has_active_scalp_cycle(connection):
                         active_sym_row = connection.execute(
@@ -959,6 +955,155 @@ class PaperStore:
                 (str(stop_loss), position_id),
             )
             connection.commit()
+
+    def update_position_protection(
+        self, position_id: str, stop_loss: Decimal, take_profit: Decimal
+    ) -> None:
+        """Cập nhật đồng bộ SL và TP cho vị thế Live (cho phép >= 0 khi đồng bộ từ MT5)."""
+        with self._connection() as connection:
+            connection.execute(
+                "UPDATE open_positions SET stop_loss = ?, take_profit = ? WHERE position_id = ?",
+                (str(stop_loss), str(take_profit), position_id),
+            )
+            connection.commit()
+
+    def realize_partial_close(
+        self,
+        position_id: str,
+        remaining_volume: Decimal,
+        realized_partial_pnl: Decimal,
+        stop_loss: Decimal,
+        take_profit: Decimal,
+    ) -> None:
+        """Hạch toán chốt lời một phần vị thế (giảm volume đang mở, cập nhật SL/TP mới và cộng lãi đã chốt vào balance)."""
+        _require_positive_decimal(remaining_volume, "Remaining volume")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                _require_initialized_account(connection)
+                acc_row = connection.execute(
+                    "SELECT balance FROM paper_account WHERE id = 1"
+                ).fetchone()
+                row = connection.execute(
+                    "SELECT volume, margin_used FROM open_positions WHERE position_id = ?",
+                    (position_id,),
+                ).fetchone()
+                if row is None or acc_row is None:
+                    raise PaperTradingError("Open position was not found for partial close.")
+                old_vol = Decimal(row["volume"])
+                old_margin = Decimal(row["margin_used"])
+                new_margin = (
+                    (old_margin * remaining_volume / old_vol)
+                    if old_vol > Decimal("0")
+                    else Decimal("0")
+                )
+                connection.execute(
+                    """
+                    UPDATE open_positions
+                    SET volume = ?, margin_used = ?, stop_loss = ?, take_profit = ?
+                    WHERE position_id = ?
+                    """,
+                    (
+                        str(remaining_volume),
+                        str(new_margin),
+                        str(stop_loss),
+                        str(take_profit),
+                        position_id,
+                    ),
+                )
+                new_balance = Decimal(acc_row["balance"]) + realized_partial_pnl
+                connection.execute(
+                    "UPDATE paper_account SET balance = ? WHERE id = 1",
+                    (str(new_balance),),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def upsert_live_position(
+        self,
+        position: PaperPosition,
+        origin: Literal["manual", "auto_smc"] = "manual",
+    ) -> bool:
+        """Đồng bộ vị thế thực từ MT5 vào SQLite (cho phép nhiều lệnh manual/auto cùng tồn tại).
+        Trả về True nếu đây là vị thế mới được thêm lần đầu vào open_positions.
+        """
+        if not position.position_id or not position.symbol:
+            raise PaperTradingError("Position must include an ID and symbol.")
+        if origin not in ("manual", "auto_smc"):
+            raise PaperTradingError(f"Unsupported live position origin: {origin!r}.")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                _require_initialized_account(connection)
+                in_closed = connection.execute(
+                    "SELECT realized_pnl FROM closed_trades WHERE position_id = ?",
+                    (position.position_id,),
+                ).fetchone()
+                if in_closed is not None:
+                    # Nếu MT5 xác nhận ticket này ĐANG MỞ thật sự trên sàn (bản ghi closed trước đó là giả/lỗi sync),
+                    # tự động gỡ bản ghi đóng giả và khôi phục lại vào open_positions.
+                    connection.execute(
+                        "DELETE FROM closed_trades WHERE position_id = ?",
+                        (position.position_id,),
+                    )
+                    try:
+                        acc = connection.execute(
+                            "SELECT balance FROM paper_account WHERE id = 1"
+                        ).fetchone()
+                        if acc is not None:
+                            restored_bal = Decimal(acc["balance"]) - Decimal(in_closed["realized_pnl"])
+                            connection.execute(
+                                "UPDATE paper_account SET balance = ? WHERE id = 1",
+                                (str(restored_bal),),
+                            )
+                    except Exception:
+                        pass
+
+                existing = connection.execute(
+                    "SELECT stop_loss, take_profit, volume, entry_price FROM open_positions WHERE position_id = ?",
+                    (position.position_id,),
+                ).fetchone()
+                if existing is None:
+                    _insert_open_position(connection, position)
+                    connection.execute(
+                        """
+                        INSERT INTO paper_position_owners (position_id, origin)
+                        VALUES (?, ?)
+                        ON CONFLICT(position_id) DO UPDATE SET origin = excluded.origin
+                        """,
+                        (position.position_id, origin),
+                    )
+                    connection.commit()
+                    return True
+
+                connection.execute(
+                    """
+                    UPDATE open_positions
+                    SET volume = ?, entry_price = ?, stop_loss = ?, take_profit = ?
+                    WHERE position_id = ?
+                    """,
+                    (
+                        str(position.volume),
+                        str(position.entry_price),
+                        str(position.stop_loss),
+                        str(position.take_profit),
+                        position.position_id,
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO paper_position_owners (position_id, origin)
+                    VALUES (?, ?)
+                    """,
+                    (position.position_id, origin),
+                )
+                connection.commit()
+                return False
+            except Exception:
+                connection.rollback()
+                raise
 
     def close_scalp_cycle(
         self, cycle_id: str, trades: list[PaperTrade], closed_at_msc: int

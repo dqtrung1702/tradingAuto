@@ -12,11 +12,13 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.encoders import jsonable_encoder
 
 from .analyzer import snapshot_from_store, liquidity_pools
+from .bridge_api import router as bridge_router
 from .config import get_settings
 from .market_data import MT5MarketDataService
 from .notifier import periodic_notify
 from .paper_api import PaperTradingService, router as paper_router
 from .paper_store import PaperStore
+from .plan_api import router as plan_router
 from .smc_auto import SMCAutoEngine, SMCAutoManager
 
 logger = logging.getLogger(__name__)
@@ -99,6 +101,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.market_data = market_data
 
     runtime_task: asyncio.Task[None] | None = None
+    sync_task: asyncio.Task[None] | None = None
+    htf_ohlcv_task: asyncio.Task[None] | None = None
     try:
         await market_data.start()
 
@@ -160,6 +164,45 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             name="smc-db-sync",
         )
 
+        async def sync_htf_ohlcv_periodically() -> None:
+            """Đồng bộ định kỳ nến HTF (1M, 1w, 1d, 4h, 1h) từ MT5 xuống data/ohlcv cho cả 5 mã,
+            giúp script build_daily_liquidity_map.py luôn có dữ liệu D1/W1/M1 mới nhất kể cả khi chạy trong sandbox."""
+            from .ohlcv_store import ParquetOHLCVStore
+
+            await asyncio.sleep(3)
+            ohlcv_store = ParquetOHLCVStore(settings.ohlcv_dir)
+            tf_counts = {"1M": 14, "1w": 30, "1d": 75, "4h": 150, "1h": 420}
+            while True:
+                try:
+                    feed_obj = getattr(market_data, "feed", None)
+                    fetch_fn = getattr(feed_obj, "fetch_rates", None)
+                    if callable(fetch_fn) and getattr(market_data, "connected", False):
+                        def _sync_once() -> None:
+                            for sym in auto_engine.active_symbols:
+                                key = sym.strip().upper()
+                                for tf, cnt in tf_counts.items():
+                                    try:
+                                        df_r = fetch_fn(sym, tf, count=cnt)
+                                        if df_r is not None and not df_r.empty:
+                                            ohlcv_store.save_frame(tf, key, df_r)
+                                    except Exception:
+                                        continue
+
+                        await asyncio.to_thread(_sync_once)
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    logger.debug("Lỗi định kỳ sync HTF OHLCV cho bản đồ thanh khoản: %s", exc)
+                try:
+                    await asyncio.sleep(900)  # Cập nhật mỗi 15 phút
+                except asyncio.CancelledError:
+                    break
+
+        htf_ohlcv_task = asyncio.create_task(
+            sync_htf_ohlcv_periodically(),
+            name="htf-ohlcv-sync",
+        )
+
         def report_runtime_failure(task: asyncio.Task[None]) -> None:
             if task.cancelled():
                 return
@@ -189,7 +232,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         logger.exception("FastAPI startup or runtime failed.")
         raise
     finally:
-        tasks = [task for task in (runtime_task, sync_task) if task is not None]
+        tasks = [task for task in (runtime_task, sync_task, htf_ohlcv_task) if task is not None]
         auto_engine = getattr(application.state, "smc_auto_engine", None)
         if auto_engine is not None:
             tasks.extend(auto_engine._history_tasks.values())
@@ -203,6 +246,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="RadarTrading", version="1.0.0", lifespan=lifespan)
 app.include_router(paper_router)
+app.include_router(bridge_router)
+app.include_router(plan_router)
 
 
 def _selected_symbol() -> str:
@@ -261,8 +306,9 @@ async def api_liquidity_pools(tf: str = "45min") -> Any:
     return _to_dict(res)
 
 
-TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+_HERE = Path(__file__).resolve().parent
+TEMPLATES_DIR = (_HERE / "templates") if (_HERE / "templates").is_dir() else (_HERE / "app" / "templates")
+STATIC_DIR = (_HERE / "static") if (_HERE / "static").is_dir() else (_HERE / "app" / "static")
 
 if STATIC_DIR.is_dir():
     from starlette.staticfiles import StaticFiles
@@ -276,6 +322,8 @@ def load_index_html() -> str:
     trading_panel = (TEMPLATES_DIR / "trading_panel.html").read_text(encoding="utf-8")
     analysis_panel = (TEMPLATES_DIR / "analysis_panel.html").read_text(encoding="utf-8")
     pools_panel = (TEMPLATES_DIR / "pools_panel.html").read_text(encoding="utf-8")
+    plan_panel_path = TEMPLATES_DIR / "plan_panel.html"
+    plan_panel = plan_panel_path.read_text(encoding="utf-8") if plan_panel_path.exists() else ""
     styles_css = (STATIC_DIR / "css" / "styles.css").read_text(encoding="utf-8")
     app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
@@ -285,6 +333,7 @@ def load_index_html() -> str:
         .replace("<!-- {{TRADING_PANEL}} -->", trading_panel)
         .replace("<!-- {{ANALYSIS_PANEL}} -->", analysis_panel)
         .replace("<!-- {{POOLS_PANEL}} -->", pools_panel)
+        .replace("<!-- {{PLAN_PANEL}} -->", plan_panel)
         .replace("<!-- {{SCRIPTS}} -->", f"<script>\n{app_js}\n</script>")
     )
 

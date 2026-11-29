@@ -4,6 +4,7 @@ import asyncio
 import html
 import json
 import logging
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -28,12 +29,18 @@ def build_message(snap: AnalysisSnapshot) -> str:
 _last_sent_smc_plan_key: Optional[tuple] = None
 _last_sent_smc_plan_keys: dict[str, tuple] = {}
 _last_sent_smc_plan_times: dict[str, float] = {}
+_last_sent_cb_blocked_keys: dict[str, tuple] = {}
+_notified_closed_position_ids: set[str] = set()
+
+
 def reset_smc_plan_alert_cache() -> None:
     """Xóa bộ đệm chống spam (phục vụ test hoặc khi người dùng reset)."""
     global _last_sent_smc_plan_key
     _last_sent_smc_plan_key = None
     _last_sent_smc_plan_keys.clear()
     _last_sent_smc_plan_times.clear()
+    _last_sent_cb_blocked_keys.clear()
+    _notified_closed_position_ids.clear()
 
 
 def _get_active_retest_setup(settings: Settings, symbol: Optional[str] = None) -> Optional[dict[str, Any]]:
@@ -86,11 +93,14 @@ def _find_matching_plan_items(
     if price is None and not setup_zone:
         return []
 
-    from .daily_plan import get_plan_zones, get_plan_keys_dict, get_plan_module, PLAN_KEY_BUFFER
+    from .daily_plan import _is_forex_symbol, get_plan_zones, get_plan_keys_dict, get_plan_module, get_plan_key_buffer, PLAN_KEY_BUFFER
 
-    mod = get_plan_module(symbol)
-    plan_buffer = getattr(mod, "PLAN_KEY_BUFFER", PLAN_KEY_BUFFER)
-    eff_buffer = max(buffer, plan_buffer)
+    if _is_forex_symbol(symbol):
+        eff_buffer = get_plan_key_buffer(symbol)
+    else:
+        mod = get_plan_module(symbol)
+        plan_buffer = getattr(mod, "PLAN_KEY_BUFFER", PLAN_KEY_BUFFER)
+        eff_buffer = max(buffer, plan_buffer)
     buy_zones, sell_zones, avoid_zones = get_plan_zones(symbol)
     plan_keys = get_plan_keys_dict(symbol)
 
@@ -365,12 +375,12 @@ def get_chat_id_for_symbol(settings: Settings, symbol: str | None = None) -> str
             cid = getattr(settings, "telegram_chat_id_xau", None)
             if cid:
                 return cid
-        elif "EUR" in sym_clean:
-            cid = getattr(settings, "telegram_chat_id_eur", None)
+        elif "JPY" in sym_clean and "EUR" not in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_jpy", None) or getattr(settings, "telegram_chat_id_eur", None)
             if cid:
                 return cid
-        elif "JPY" in sym_clean:
-            cid = getattr(settings, "telegram_chat_id_jpy", None) or getattr(settings, "telegram_chat_id_eur", None)
+        elif "EUR" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_eur", None) or (getattr(settings, "telegram_chat_id_jpy", None) if "JPY" in sym_clean else None)
             if cid:
                 return cid
     return getattr(settings, "telegram_chat_id", None)
@@ -516,19 +526,38 @@ def format_position_closed_message(trade: Any) -> str:
     except Exception:
         time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    reasons = {
-        "take_profit": "🎯 Chốt lời (Take Profit)",
-        "stop_loss": "🛑 Cắt lỗ (Stop Loss)",
-        "manual": "✋ Đóng thủ công (Manual Close)",
-    }
-    reason_label = reasons.get(reason, reason)
-
     try:
         pnl_val = float(pnl)
     except Exception:
         pnl_val = 0.0
 
-    if pnl_val > 0:
+    from .smc_risk import classify_close_outcome
+
+    outcome = classify_close_outcome(
+        reason,
+        pnl_val,
+        side=side,
+        entry_price=entry_price,
+        stop_loss=getattr(pos, "stop_loss", None) if pos else None,
+    )
+    reasons = {
+        "take_profit": "🎯 Chốt lời (Take Profit)",
+        "trailing_profit": "🛡️ Khóa lãi (Trailing SL)",
+        "break_even": "⚖️ Hòa vốn (Break-Even)",
+        "stop_loss": "🛑 Cắt lỗ (Stop Loss)",
+        "manual": "✋ Đóng thủ công (Manual Close)",
+    }
+    reason_label = reasons.get(outcome, reasons.get(reason, reason))
+
+    if outcome == "trailing_profit":
+        header_icon = "🛡️"
+        pnl_icon = "🟢"
+        pnl_str = f"+${pnl_val:.2f}"
+    elif outcome == "break_even":
+        header_icon = "⚖️"
+        pnl_icon = "⚪" if pnl_val == 0 else "🟢"
+        pnl_str = "$0.00" if pnl_val == 0 else f"+${pnl_val:.2f}"
+    elif pnl_val > 0:
         header_icon = "🎯"
         pnl_icon = "🟢"
         pnl_str = f"+${pnl_val:.2f}"
@@ -569,10 +598,19 @@ def notify_position_opened(settings: Settings, position: Any, origin: str = "man
 
 
 def notify_position_closed(settings: Settings, trade: Any) -> None:
-    """Gửi thông báo Telegram khi đóng vị thế."""
+    """Gửi thông báo Telegram khi đóng vị thế (chống gửi trùng theo position_id)."""
     try:
-        text = format_position_closed_message(trade)
         pos = getattr(trade, "position", None)
+        pos_id = getattr(pos, "position_id", None) if pos is not None else None
+        if pos_id:
+            pid_str = str(pos_id).strip()
+            if pid_str in _notified_closed_position_ids:
+                return
+            _notified_closed_position_ids.add(pid_str)
+            if len(_notified_closed_position_ids) > 2000:
+                _notified_closed_position_ids.clear()
+                _notified_closed_position_ids.add(pid_str)
+        text = format_position_closed_message(trade)
         symbol = getattr(pos, "symbol", None) if pos else None
         target_chat_id = get_chat_id_for_symbol(settings, symbol)
         target_token = get_bot_token_for_symbol(settings, symbol)
@@ -581,8 +619,256 @@ def notify_position_closed(settings: Settings, trade: Any) -> None:
         logger.warning("Lỗi tạo thông báo đóng vị thế Telegram: %s", exc)
 
 
-def format_break_even_message(position: Any, new_sl: Any) -> str:
-    """Định dạng tin nhắn thông báo khi dời Stop Loss về hòa vốn (Break-Even)."""
+def format_break_even_message(
+    position: Any,
+    new_sl: Any,
+    *,
+    reason_note: str | None = None,
+) -> str:
+    """Định dạng tin nhắn thông báo khi dời Stop Loss về hòa vốn (Break-Even hoặc Khiên Tin Đỏ)."""
+    symbol = getattr(position, "symbol", "UNKNOWN")
+    side = str(getattr(position, "side", "")).upper()
+    side_icon = "🟢" if side == "BUY" else "🔴"
+    entry_price = getattr(position, "entry_price", 0)
+    time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    header = (
+        "🛡️ <b>KHIÊN CHẮN TIN ĐỎ — KHÓA HÒA VỐN SỚM</b>"
+        if reason_note
+        else "🛡️ <b>DỜI SL VỀ HÒA VỐN (BREAK-EVEN)</b>"
+    )
+    status_txt = (
+        html.escape(str(reason_note))
+        if reason_note
+        else "Giá đã chạy đạt 1.2R lợi nhuận, bảo vệ vị thế an toàn!"
+    )
+
+    lines = [
+        header,
+        "",
+        f"• <b>Cặp tiền:</b> <code>{symbol}</code>",
+        f"• <b>Lệnh:</b> {side_icon} <b>{side}</b>",
+        f"• <b>Giá vào (Entry):</b> <code>{entry_price}</code>",
+        f"• <b>Stop Loss mới:</b> <code>{new_sl}</code> (Risk-Free)",
+        f"• <b>Trạng thái:</b> {status_txt}",
+        f"• <b>Thời gian:</b> {time_str}",
+    ]
+    return "\n".join(lines)
+
+
+def notify_break_even_triggered(
+    settings: Settings,
+    position: Any,
+    new_sl: Any,
+    *,
+    reason_note: str | None = None,
+) -> None:
+    """Gửi thông báo Telegram khi dời Stop Loss về hòa vốn."""
+    try:
+        text = format_break_even_message(position, new_sl, reason_note=reason_note)
+        symbol = getattr(position, "symbol", None)
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
+    except Exception as exc:
+        logger.warning("Lỗi tạo thông báo Break-Even Telegram: %s", exc)
+
+
+def format_circuit_breaker_blocked_message(
+    *,
+    symbol: str,
+    side: str,
+    entry_price: Any,
+    stop_loss: Any,
+    take_profit: Any,
+    reason: str,
+    flow: str | None = None,
+    bar_time: str | None = None,
+    context: dict[str, Any] | None = None,
+) -> str:
+    """Định dạng tin nhắn Telegram khi phát hiện tín hiệu Entry nhưng bị Circuit Breaker chặn."""
+    side_upper = str(side or "").upper()
+    side_icon = "🟢" if side_upper == "BUY" else "🔴"
+    ctx = context or {}
+
+    if flow == "L1":
+        z_kind = str(ctx.get("zone_kind") or "OB/FVG").upper()
+        z_low = ctx.get("zone_lower")
+        z_high = ctx.get("zone_upper")
+        if z_low is not None and z_high is not None:
+            try:
+                flow_label = f"Luồng 1 - POI Retest ({z_kind} [{float(z_low):.2f} – {float(z_high):.2f}])"
+            except Exception:
+                flow_label = f"Luồng 1 - POI Retest ({z_kind})"
+        else:
+            flow_label = f"Luồng 1 - POI Retest ({z_kind})"
+    elif flow == "L2":
+        p_kind = str(ctx.get("pool_kind") or "SFP").upper()
+        p_score = ctx.get("pool_score")
+        score_txt = f" {float(p_score):.1f}đ" if p_score is not None else ""
+        flow_label = f"Luồng 2 - Liquidity Sweep ({p_kind}{score_txt})"
+    else:
+        flow_label = "SMC Auto Signal"
+
+    try:
+        risk = abs(float(entry_price) - float(stop_loss))
+        reward = abs(float(take_profit) - float(entry_price))
+        rr_str = f"1 : {reward / risk:.2f}" if risk > 0 else "N/A"
+    except Exception:
+        rr_str = "N/A"
+
+    time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if bar_time:
+        try:
+            dt = datetime.fromisoformat(str(bar_time)).astimezone()
+            time_str = dt.strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            pass
+
+    params = ctx.get("params") if isinstance(ctx.get("params"), dict) else {}
+    trig_tf = params.get("trigger_tf")
+    setup_tf = params.get("setup_tf")
+    macro_tf = params.get("macro_tf")
+    tf_line = (
+        f"• <b>Khung thời gian:</b> <code>{trig_tf} / {setup_tf} / {macro_tf}</code>"
+        if (trig_tf and setup_tf and macro_tf)
+        else None
+    )
+
+    lines = [
+        "🚧 <b>PHÁT HIỆN ENTRY NHƯNG BỊ CIRCUIT BREAKER CHẶN</b>",
+        "",
+        f"• <b>Cặp tiền:</b> <code>{html.escape(str(symbol))}</code>",
+        f"• <b>Tín hiệu:</b> {side_icon} <b>{side_upper}</b> ({html.escape(flow_label)})",
+        f"• <b>Giá Entry dự kiến:</b> <code>{entry_price}</code>",
+        f"• <b>Cắt lỗ (SL):</b> <code>{stop_loss}</code>",
+        f"• <b>Chốt lời (TP):</b> <code>{take_profit}</code>",
+        f"• <b>Tỷ lệ R:R:</b> <code>{rr_str}</code>",
+    ]
+    if tf_line:
+        lines.append(tf_line)
+    lines.extend([
+        f"• <b>Lý do chặn:</b> ⚠️ <i>{html.escape(str(reason))}</i>",
+        f"• <b>Thời gian:</b> {time_str}",
+        "",
+        "💡 <i>Bot đã tự động bỏ qua lệnh này do đang trong thời gian Cooldown bảo vệ chuỗi thua. Bạn có thể kiểm tra biểu đồ nếu muốn cân nhắc vào tay.</i>",
+    ])
+    return "\n".join(lines)
+
+
+def notify_circuit_breaker_blocked(
+    settings: Settings,
+    *,
+    symbol: str,
+    side: str,
+    entry_price: Any,
+    stop_loss: Any,
+    take_profit: Any,
+    reason: str,
+    flow: str | None = None,
+    bar_time: str | None = None,
+    context: dict[str, Any] | None = None,
+) -> Optional[str]:
+    """Gửi thông báo Telegram khi phát hiện tín hiệu Entry nhưng bị Circuit Breaker chặn (chống gửi trùng trên cùng nến)."""
+    try:
+        sym_key = str(symbol or "DEFAULT").strip().upper()
+        if bar_time:
+            dedup_sig = (sym_key, str(side or "").upper(), str(bar_time))
+            if _last_sent_cb_blocked_keys.get(sym_key) == dedup_sig:
+                return None
+            _last_sent_cb_blocked_keys[sym_key] = dedup_sig
+
+        text = format_circuit_breaker_blocked_message(
+            symbol=symbol,
+            side=side,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            reason=reason,
+            flow=flow,
+            bar_time=bar_time,
+            context=context,
+        )
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(
+            settings,
+            text,
+            parse_mode="HTML",
+            chat_id=target_chat_id,
+            token=target_token,
+        )
+        return text
+    except Exception as exc:
+        logger.warning("Lỗi tạo thông báo Circuit Breaker chặn Entry Telegram: %s", exc)
+        return None
+
+
+def format_auto_sltp_guard_message(
+    position: Any,
+    *,
+    auto_sl: bool = False,
+    auto_tp: bool = False,
+) -> str:
+    """Định dạng tin nhắn Telegram khi hệ thống tự động gắn SL/TP chuẩn ATR Swing cho lệnh mở tay."""
+    symbol = getattr(position, "symbol", "UNKNOWN")
+    side = str(getattr(position, "side", "")).upper()
+    side_icon = "🟢" if side == "BUY" else "🔴"
+    volume = getattr(position, "volume", 0)
+    entry_price = getattr(position, "entry_price", 0)
+    stop_loss = getattr(position, "stop_loss", 0)
+    take_profit = getattr(position, "take_profit", 0)
+    time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    tags = []
+    if auto_sl:
+        tags.append("SL")
+    if auto_tp:
+        tags.append("TP")
+    tag_str = "/".join(tags) if tags else "SL/TP"
+
+    lines = [
+        f"🛡️ <b>TỰ ĐỘNG GẮN {tag_str} CHUẨN ATR SWING</b> (Lệnh thủ công)",
+        "",
+        f"• <b>Cặp tiền:</b> <code>{html.escape(str(symbol))}</code>",
+        f"• <b>Lệnh:</b> {side_icon} <b>{side}</b> (<code>{volume} lot</code>)",
+        f"• <b>Giá vào (Entry):</b> <code>{entry_price}</code>",
+        f"• <b>Cắt lỗ (SL):</b> <code>{stop_loss}</code>{' <i>(Auto ATR)</i>' if auto_sl else ''}",
+        f"• <b>Chốt lời (TP):</b> <code>{take_profit}</code>{' <i>(Auto 1.8R)</i>' if auto_tp else ''}",
+        "• <b>Cơ chế bảo vệ:</b> Tự động dời SL về Hòa vốn (Break-Even) khi đạt 1.2R.",
+        f"• <b>Thời gian:</b> {time_str}",
+    ]
+    return "\n".join(lines)
+
+
+def notify_auto_sltp_attached(
+    settings: Settings,
+    position: Any,
+    *,
+    auto_sl: bool = False,
+    auto_tp: bool = False,
+) -> None:
+    """Gửi thông báo Telegram khi hệ thống tự gắn SL/TP cho lệnh mở tay chưa có bảo vệ."""
+    try:
+        text = format_auto_sltp_guard_message(position, auto_sl=auto_sl, auto_tp=auto_tp)
+        symbol = getattr(position, "symbol", None)
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
+    except Exception as exc:
+        logger.warning("Lỗi tạo thông báo Auto SL/TP Guard Telegram: %s", exc)
+
+
+def format_tp_extended_message(
+    position: Any,
+    *,
+    old_tp: Any,
+    new_tp: Any,
+    new_sl: Any,
+    step_note: str = "",
+    partial_closed_vol: Any = None,
+    remaining_vol: Any = None,
+) -> str:
+    """Định dạng tin nhắn Telegram khi nới TP & khóa lãi SL theo Momentum mạnh."""
     symbol = getattr(position, "symbol", "UNKNOWN")
     side = str(getattr(position, "side", "")).upper()
     side_icon = "🟢" if side == "BUY" else "🔴"
@@ -590,28 +876,87 @@ def format_break_even_message(position: Any, new_sl: Any) -> str:
     time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     lines = [
-        "🛡️ <b>DỜI SL VỀ HÒA VỐN (BREAK-EVEN)</b>",
+        "🚀 <b>NỚI TP &amp; KHÓA LÃI SL THEO MOMENTUM</b>",
         "",
-        f"• <b>Cặp tiền:</b> <code>{symbol}</code>",
-        f"• <b>Lệnh:</b> {side_icon} <b>{side}</b>",
-        f"• <b>Giá vào (Entry):</b> <code>{entry_price}</code>",
-        f"• <b>Stop Loss mới:</b> <code>{new_sl}</code> (Risk-Free)",
-        "• <b>Trạng thái:</b> Giá đã chạy đạt 1R lợi nhuận, bảo vệ vị thế an toàn!",
-        f"• <b>Thời gian:</b> {time_str}",
+        f"• <b>Cặp tiền:</b> <code>{html.escape(str(symbol))}</code>",
+        f"• <b>Lệnh:</b> {side_icon} <b>{side}</b> (Entry: <code>{entry_price}</code>)",
     ]
+    if partial_closed_vol is not None and remaining_vol is not None:
+        lines.append(
+            f"• <b>Chốt lời 50% TP1:</b> Đã chốt <code>{partial_closed_vol} lot</code>, giữ <code>{remaining_vol} lot</code> gồng sóng"
+        )
+    lines.extend([
+        f"• <b>Take Profit:</b> <code>{old_tp}</code> ➔ <b><code>{new_tp}</code></b>",
+        f"• <b>Stop Loss khóa lãi:</b> <code>{new_sl}</code>",
+    ])
+    if step_note:
+        lines.append(f"• <b>Động lượng:</b> <code>{html.escape(step_note)}</code>")
+    lines.append(f"• <b>Thời gian:</b> {time_str}")
     return "\n".join(lines)
 
 
-def notify_break_even_triggered(settings: Settings, position: Any, new_sl: Any) -> None:
-    """Gửi thông báo Telegram khi dời Stop Loss về hòa vốn."""
+def notify_tp_extended(
+    settings: Settings,
+    position: Any,
+    *,
+    old_tp: Any,
+    new_tp: Any,
+    new_sl: Any,
+    step_note: str = "",
+    partial_closed_vol: Any = None,
+    remaining_vol: Any = None,
+) -> None:
+    """Gửi thông báo Telegram khi lệnh Auto được nới TP & kéo khóa lãi SL."""
     try:
-        text = format_break_even_message(position, new_sl)
+        text = format_tp_extended_message(
+            position,
+            old_tp=old_tp,
+            new_tp=new_tp,
+            new_sl=new_sl,
+            step_note=step_note,
+            partial_closed_vol=partial_closed_vol,
+            remaining_vol=remaining_vol,
+        )
         symbol = getattr(position, "symbol", None)
         target_chat_id = get_chat_id_for_symbol(settings, symbol)
         target_token = get_bot_token_for_symbol(settings, symbol)
         dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
     except Exception as exc:
-        logger.warning("Lỗi tạo thông báo Break-Even Telegram: %s", exc)
+        logger.warning("Lỗi tạo thông báo nới TP Telegram: %s", exc)
+
+
+def notify_defensive_profit_lock(
+    settings: Settings,
+    position: Any,
+    *,
+    new_sl: Any,
+    note: str = "",
+) -> None:
+    """Gửi thông báo Telegram khi lệnh Auto sát TP nhưng hụt xung lực nên kéo SL khóa lãi phòng thủ."""
+    try:
+        symbol = getattr(position, "symbol", "UNKNOWN")
+        side = str(getattr(position, "side", "")).upper()
+        side_icon = "🟢" if side == "BUY" else "🔴"
+        entry_price = getattr(position, "entry_price", 0)
+        tp_price = getattr(position, "take_profit", 0)
+        time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        lines = [
+            "🛡️ <b>KHÓA LÃI PHÒNG THỦ KHI SÁT TP</b>",
+            "",
+            f"• <b>Cặp tiền:</b> <code>{html.escape(str(symbol))}</code>",
+            f"• <b>Lệnh:</b> {side_icon} <b>{side}</b> (Entry: <code>{entry_price}</code>)",
+            f"• <b>Stop Loss khóa lãi:</b> <code>{new_sl}</code>",
+            f"• <b>Take Profit giữ nguyên:</b> <code>{tp_price}</code>",
+        ]
+        if note:
+            lines.append(f"• <b>Ghi chú:</b> <i>{html.escape(note)}</i>")
+        lines.append(f"• <b>Thời gian:</b> {time_str}")
+        text = "\n".join(lines)
+        target_chat_id = get_chat_id_for_symbol(settings, symbol)
+        target_token = get_bot_token_for_symbol(settings, symbol)
+        dispatch_telegram_notify(settings, text, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
+    except Exception as exc:
+        logger.warning("Lỗi tạo thông báo khóa lãi phòng thủ Telegram: %s", exc)
 
 
 # ===========================================================================
@@ -621,7 +966,7 @@ def _get_active_symbols_list(settings: Settings) -> list[str]:
     active_env = os.getenv("ACTIVE_SYMBOLS", "")
     if active_env:
         return [s.strip() for s in active_env.split(",") if s.strip()]
-    return ["BTCUSDc", "XAUUSDc"]
+    return ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "EURJPYc"]
 
 
 async def notify_cycle_step(settings: Settings, symbol: Optional[str] = None) -> Optional[str]:

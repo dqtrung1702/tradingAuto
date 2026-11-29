@@ -201,6 +201,46 @@ class SmartStopPriceTests(unittest.TestCase):
         # Should return a valid target or fallback
         self.assertTrue(target is None or isinstance(target, D))
 
+    def test_l1_stop_price_covers_full_fvg_zone_edge_when_shallow_retest(self) -> None:
+        import pandas as pd
+        from app.smc_auto import SMCZone
+
+        # Giá mới chớm chạm mép trên của 1H FVG [3624.0, 3634.0] (low cục bộ = 3632.5)
+        # SL phải nằm DƯỚI biên dưới 3624.0 của FVG chứ không nằm lơ lửng giữa FVG ở ~3628
+        times = [pd.Timestamp("2026-11-20 10:00:00+00:00") + pd.Timedelta(minutes=15 * i) for i in range(16)]
+        frame_xau = pd.DataFrame({
+            "datetime": times,
+            "open": [3634.0] * 16,
+            "high": [3640.0] * 16,
+            "low": [3632.5] * 16,
+            "close": [3636.0] * 16,
+            "volume": [10.0] * 16,
+        })
+        zone = SMCZone(lower=3624.0, upper=3634.0, side="buy", kind="fvg", formed_at=None)
+        stop = self.engine_xau._stop_price(zone, frame_xau, entry=D("3636.00"))
+        self.assertLess(stop, D("3624.00"))
+
+    def test_btc_dynamic_atr_floor_avoids_bloated_sl_in_low_volatility(self) -> None:
+        import pandas as pd
+        from app.smc_auto import SMCZone
+
+        # Khung đêm yên ắng: ATR_15m của BTC chỉ ~140 USD (lúc 20:15 UTC)
+        times = [pd.Timestamp("2026-11-27 16:30:00+00:00") + pd.Timedelta(minutes=15 * i) for i in range(16)]
+        frame_quiet = pd.DataFrame({
+            "datetime": times,
+            "open": [59700.0] * 16,
+            "high": [59780.0] * 16,
+            "low": [59640.0] * 16,
+            "close": [59740.0] * 16,
+            "volume": [10.0] * 16,
+        })
+        zone = SMCZone(lower=59630.0, upper=59720.0, side="buy", kind="fvg", formed_at=None)
+        stop = self.engine_btc._stop_price(zone, frame_quiet, entry=D("59740.00"))
+        dist = D("59740.00") - stop
+        # Không còn bị ép cứng lên 350 USD như trước mà co giãn hợp lý quanh 160 - 220 USD
+        self.assertGreaterEqual(dist, D("160.0"))
+        self.assertLess(dist, D("250.0"))
+
 
 class BreakEvenAndCircuitBreakerTests(unittest.TestCase):
     def test_break_even_buy_triggers_at_1_2r(self) -> None:
@@ -448,6 +488,167 @@ class SessionCheckpointTests(unittest.TestCase):
         self.assertIn("Session loss limit reached", reason)
         self.assertIn("14:00", reason)
         self.assertEqual(engine._entry_gate_name(reason), "daily_loss")
+
+
+class MomentumTpExtensionTests(unittest.TestCase):
+    def _make_bullish_15m_frame(self):
+        import pandas as pd
+
+        rows = []
+        base = 3600.0
+        for i in range(16):
+            o = base + i * 0.6
+            c = o + 0.8
+            h = c + 0.2
+            l = o - 0.2
+            if i == 15:
+                # Nến xung lực mạnh bứt phá sát TP1 (3618.0) mà không có râu trên dài
+                o = 3609.0
+                c = 3616.0
+                h = 3616.2
+                l = 3608.8
+            rows.append(
+                {
+                    "datetime": pd.Timestamp("2026-11-27 08:00:00+00:00") + pd.Timedelta(minutes=15 * i),
+                    "open": o,
+                    "high": h,
+                    "low": l,
+                    "close": c,
+                }
+            )
+        return pd.DataFrame(rows)
+
+    def test_momentum_tp_extension_triggers_and_locks_profit_sl(self) -> None:
+        from app.smc_risk import check_momentum_tp_extension
+
+        frame = self._make_bullish_15m_frame()
+        # BUY Entry=3600, Initial Risk=10, Current SL=3600.60 (BE), TP1=3618.00 (1.8R)
+        # Giá đạt 3616.00 (~88.9% của quãng 18 giá -> > 85%) kèm nến xung lực mạnh
+        ok, new_sl, new_tp, note = check_momentum_tp_extension(
+            side="buy",
+            entry=D("3600.00"),
+            current_sl=D("3600.60"),
+            current_tp=D("3618.00"),
+            current_price=D("3616.00"),
+            frame_15m=frame,
+            extension_count=0,
+            initial_risk=D("10.00"),
+        )
+        self.assertTrue(ok)
+        assert new_sl is not None and new_tp is not None
+        # TP mới phải được nới vượt xa 3618 (+9 USD = 3627)
+        self.assertGreaterEqual(new_tp, D("3627.00"))
+        # SL mới phải khóa lãi cao hơn hẳn điểm hòa vốn (~3612.24 = +1.22R) và dưới giá hiện tại
+        self.assertGreaterEqual(new_sl, D("3612.00"))
+        self.assertLess(new_sl, D("3616.00"))
+        self.assertIn("Nấc 1/3", note)
+
+    def test_momentum_tp_extension_skips_when_opposing_htf_wall_ahead(self) -> None:
+        from app.smc_risk import check_momentum_tp_extension
+
+        frame = self._make_bullish_15m_frame()
+        # Nếu ngay sát TP1 (3618.20) có cản cứng PWH/PDH -> KHÔNG nới TP để chốt lời an toàn tại cản
+        ok, new_sl, new_tp, _ = check_momentum_tp_extension(
+            side="buy",
+            entry=D("3600.00"),
+            current_sl=D("3600.60"),
+            current_tp=D("3618.00"),
+            current_price=D("3616.00"),
+            frame_15m=frame,
+            extension_count=0,
+            initial_risk=D("10.00"),
+            opposing_levels=[3618.20],
+        )
+        self.assertFalse(ok)
+        self.assertIsNone(new_sl)
+        self.assertIsNone(new_tp)
+
+    def test_momentum_tp_extension_rejects_heavy_upper_wick_exhaustion(self) -> None:
+        from app.smc_risk import check_momentum_tp_extension
+
+        frame = self._make_bullish_15m_frame()
+        # Giá giật râu dài lên 3617.9 rồi tụt về 3615.4 -> có lực bán từ chối mạnh -> không nới TP
+        frame.loc[15, "high"] = 3617.9
+        frame.loc[15, "close"] = 3615.4
+        ok, _, _, _ = check_momentum_tp_extension(
+            side="buy",
+            entry=D("3600.00"),
+            current_sl=D("3600.60"),
+            current_tp=D("3618.00"),
+            current_price=D("3615.40"),
+            frame_15m=frame,
+            extension_count=0,
+            initial_risk=D("10.00"),
+        )
+        self.assertFalse(ok)
+
+    def test_defensive_profit_lock_secures_partial_gain_when_momentum_fades_near_tp(self) -> None:
+        from app.smc_risk import check_defensive_profit_lock
+
+        frame = self._make_bullish_15m_frame()
+        # Giá đạt 3615.40 (~85.5% của quãng TP 18 giá) nhưng có râu từ chối nên không nới TP
+        # -> Khóa lãi phòng thủ 38% quãng TP (= 3600 + 6.84 = 3606.84), giữ nguyên TP 3618
+        ok, def_sl, note = check_defensive_profit_lock(
+            side="buy",
+            entry=D("3600.00"),
+            current_sl=D("3600.60"),
+            current_tp=D("3618.00"),
+            current_price=D("3615.40"),
+            frame_15m=frame,
+        )
+        self.assertTrue(ok)
+        self.assertEqual(def_sl, D("3606.84"))
+        self.assertIn("Khóa lãi phòng thủ", note)
+
+        # Gọi lại lần 2 khi SL đã ở 3606.84 -> Không kích hoạt lặp lại
+        ok_again, _, _ = check_defensive_profit_lock(
+            side="buy",
+            entry=D("3600.00"),
+            current_sl=D("3606.84"),
+            current_tp=D("3618.00"),
+            current_price=D("3615.60"),
+            frame_15m=frame,
+        )
+        self.assertFalse(ok_again)
+
+    def test_partial_close_volume_and_wider_breathing_room_after_partial_tp(self) -> None:
+        from app.smc_risk import check_momentum_tp_extension, compute_partial_close_volume
+
+        # 1. Kiểm tra tách khối lượng 50%
+        self.assertEqual(
+            compute_partial_close_volume(D("1.00"), D("0.01"), D("0.01")),
+            (D("0.50"), D("0.50")),
+        )
+        self.assertEqual(
+            compute_partial_close_volume(D("0.05"), D("0.01"), D("0.01")),
+            (D("0.02"), D("0.03")),
+        )
+        # 0.01 lot không thể chia nhỏ hơn volume_min -> giữ nguyên
+        self.assertEqual(
+            compute_partial_close_volume(D("0.01"), D("0.01"), D("0.01")),
+            (D("0"), D("0.01")),
+        )
+
+        # 2. Khi partial_closed=True ở Nấc 1, SL giữ khoảng thở rộng hơn (45% lock ratio thay vì 68%)
+        frame = self._make_bullish_15m_frame()
+        ok_full, sl_full, _, _ = check_momentum_tp_extension(
+            side="buy", entry=D("3600.00"), current_sl=D("3600.60"),
+            current_tp=D("3618.00"), current_price=D("3616.00"),
+            frame_15m=frame, extension_count=0, initial_risk=D("10.00"),
+            partial_closed=False,
+        )
+        ok_part, sl_part, tp_part, note_part = check_momentum_tp_extension(
+            side="buy", entry=D("3600.00"), current_sl=D("3600.60"),
+            current_tp=D("3618.00"), current_price=D("3616.00"),
+            frame_15m=frame, extension_count=0, initial_risk=D("10.00"),
+            partial_closed=True,
+        )
+        self.assertTrue(ok_full and ok_part)
+        assert sl_full is not None and sl_part is not None and tp_part is not None
+        # SL của nửa lệnh gồng sóng nằm thoáng hơn SL của lệnh giữ 100% (3608.10 vs ~3612.24)
+        self.assertLess(sl_part, sl_full)
+        self.assertGreater(sl_part, D("3607.00"))
+        self.assertIn("Chốt 50% TP1", note_part)
 
 
 if __name__ == "__main__":

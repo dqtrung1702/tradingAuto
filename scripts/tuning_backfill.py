@@ -19,12 +19,17 @@ from tuning_common import (  # noqa: E402
     DEFAULT_WINDOW_DAYS, LIVE_SYMBOLS, OHLCV_DIR, clean_symbol, load_live_params, timeframe_minutes, to_utc,
 )
 
-WARMUP_BARS = 400  # đệm để ATR/swing/zone/PDH-PDL có đủ lịch sử ở đầu tuần
+WARMUP_BARS = 400  # đệm tối thiểu (với khung nhỏ 5m/9m tự động mở rộng đủ >= 7 ngày lịch sử cho PWH/PWL & PDH/PDL)
+
+
+def warmup_bars_for(tf: str) -> int:
+    per_day = 24 * 60 / timeframe_minutes(tf)
+    return max(WARMUP_BARS, int(per_day * 7))
 
 
 def bars_needed(tf: str, days: int) -> int:
     per_day = 24 * 60 / timeframe_minutes(tf)
-    return int(per_day * (days + 2)) + WARMUP_BARS  # +2 ngày bù cuối tuần FX
+    return int(per_day * (days + 2)) + warmup_bars_for(tf)  # +2 ngày bù cuối tuần FX
 
 
 def coverage_row(df: pd.DataFrame, days: int, tf_min: int) -> dict:
@@ -62,7 +67,7 @@ def backfill_symbol(feed, store, symbol: str, days: int) -> dict[str, dict]:
             continue
         merged = to_utc(pd.concat(parts, ignore_index=True))
         keep_from = merged["datetime"].iloc[-1] - pd.Timedelta(days=days + 2) - pd.Timedelta(
-            minutes=tf_min * WARMUP_BARS
+            minutes=tf_min * warmup_bars_for(tf)
         )
         merged = merged[merged["datetime"] >= keep_from].reset_index(drop=True)
         store.save_frame(tf, key, merged)

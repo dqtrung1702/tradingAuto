@@ -17,10 +17,10 @@ except Exception:  # pragma: no cover - optional dependency
     SettingsConfigDict = dict  # type: ignore
 
 
-DEFAULT_TIMEFRAMES = ["9min", "20min", "45min", "6h", "1d", "1w", "1M"]
+DEFAULT_TIMEFRAMES = ["5min", "9min", "15min", "45min", "1h", "3h", "4h", "1d", "1w", "1M"]
 
 
-def resolve_default_symbol(db_path: Optional[str] = None, fallback: str = "XAUUSDm") -> str:
+def resolve_default_symbol(db_path: Optional[str] = None, fallback: str = "XAUUSDc") -> str:
     """Ưu tiên lấy symbol đã chọn từ paper_selected_symbol trong SQLite."""
     path = db_path or os.getenv("PAPER_DB_PATH", "data/paper_trading.sqlite3")
     try:
@@ -86,11 +86,12 @@ if _HAS_PYDANTIC:
         trading_mode: str = Field(default="paper", description="Chế độ giao dịch ('paper' hoặc 'live').")
         live_magic_number: int = Field(default=888999, description="Magic Number phân biệt lệnh live của bot trên MT5.")
 
-        # Tuỳ chọn MT5
+        # Tuỳ chọn MT5 & Bridge liên kết App 1 <-> App 2
         mt5_login: Optional[int] = Field(default=None, description="Account login MT5.")
         mt5_password: Optional[str] = Field(default=None, description="Password MT5.")
         mt5_server: Optional[str] = Field(default=None, description="Broker server.")
         mt5_terminal_path: Optional[str] = Field(default=None, description="Đường dẫn terminal64.exe nếu cần.")
+        bridge_api_key: Optional[str] = Field(default=None, description="Khóa bảo mật kết nối từ xa giữa RadarTrading Core và RadarQuant Studio.")
 else:
     class Settings:
         """Fallback tối giản nếu thiếu pydantic_settings."""
@@ -140,6 +141,7 @@ else:
             mt5_password: Optional[str] = None,
             mt5_server: Optional[str] = None,
             mt5_terminal_path: Optional[str] = None,
+            bridge_api_key: Optional[str] = None,
         ) -> None:
             self.data_provider = data_provider
             self.symbol = symbol if symbol is not None else resolve_default_symbol(paper_db_path)
@@ -184,6 +186,7 @@ else:
             self.mt5_password = mt5_password
             self.mt5_server = mt5_server
             self.mt5_terminal_path = mt5_terminal_path
+            self.bridge_api_key = bridge_api_key
 
 
 @lru_cache

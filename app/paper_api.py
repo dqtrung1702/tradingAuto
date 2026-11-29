@@ -36,7 +36,10 @@ from .paper_trading import (
 )
 from .parquet_store import ParquetTickStore
 from .smc_risk import (
+    MAX_TP_EXTENSIONS,
+    NEAR_TP_TRIGGER_FRACTION,
     check_break_even_trigger,
+    check_momentum_tp_extension,
     daily_loss_reached,
     get_current_session_checkpoint,
     size_volume_for_risk,
@@ -45,7 +48,9 @@ from .smc_risk import (
 logger = logging.getLogger(__name__)
 MAX_QUOTE_AGE_SECONDS = 5.0
 USD_CURRENCY = "USD"
+USD_EQUIVALENT_CURRENCIES = {"USD", "USC", "CENT", "CENTS", "EUC"}
 DAILY_LOSS_FRACTION = Decimal("0.08")
+TRADE_RISK_FRACTION = Decimal("0.02")
 MANUAL_SL_TP_OFFSET = Decimal("10")
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -142,7 +147,7 @@ class PaperTradingService:
         self._configured_symbol = (
             (market_data.settings.symbol or "").strip()
             if hasattr(market_data, "settings") and market_data.settings is not None
-            else "XAUUSDm"
+            else "XAUUSDc"
         )
         saved_symbol = None
         try:
@@ -394,7 +399,7 @@ class PaperTradingService:
             entry_price(side, quote),
             snapped_sl,
             self.current_equity(),
-            DAILY_LOSS_FRACTION,
+            TRADE_RISK_FRACTION,
             spec,
             profit_to_usd,
         )
@@ -428,7 +433,7 @@ class PaperTradingService:
             if not isinstance(frozen_atr, Decimal) or not frozen_atr.is_finite() or frozen_atr <= 0:
                 raise PaperTradingError("Frozen ATR must be a positive finite decimal value.")
             initial_equity = self.current_equity()
-            risk_budget = initial_equity * DAILY_LOSS_FRACTION
+            risk_budget = initial_equity * TRADE_RISK_FRACTION
             risk_conversion = self._currency_to_usd(
                 spec.currency_profit,
                 quote.time_msc,
@@ -750,6 +755,9 @@ class PaperTradingService:
                     bypass_daily_loss=state.bypass_daily_loss,
                     buffer_atr_mult=getattr(state, "buffer_atr_mult", 0.8),
                     swing_left=getattr(state, "swing_left", 2),
+                    max_penetration_atr=getattr(state, "max_penetration_atr", 1.0),
+                    min_wick_body_ratio=getattr(state, "min_wick_body_ratio", 1.2),
+                    eqh_tolerance_atr=getattr(state, "eqh_tolerance_atr", 0.12),
                 )
             )
         equity = self.current_equity(quote_override=quote)
@@ -781,6 +789,11 @@ class PaperTradingService:
                     macro_tf=state.macro_tf,
                     displacement_mult=state.displacement_mult,
                     bypass_daily_loss=bool(bypass),
+                    buffer_atr_mult=getattr(state, "buffer_atr_mult", 0.8),
+                    swing_left=getattr(state, "swing_left", 2),
+                    max_penetration_atr=getattr(state, "max_penetration_atr", 1.0),
+                    min_wick_body_ratio=getattr(state, "min_wick_body_ratio", 1.2),
+                    eqh_tolerance_atr=getattr(state, "eqh_tolerance_atr", 0.12),
                 )
             )
 
@@ -866,7 +879,8 @@ class PaperTradingService:
             )
             self.store.open_position(position, cursor=quote.cursor, origin=origin)
             self._update_watchlist()
-            self._notify_position_opened(position, origin)
+            if origin != "manual":
+                self._notify_position_opened(position, origin)
             return position
 
     def close_scalp_cycle(
@@ -1015,6 +1029,17 @@ class PaperTradingService:
                         )
                         if triggered and new_sl is not None:
                             self.store.update_position_stop_loss(position.position_id, new_sl)
+                            position = PaperPosition(
+                                position_id=position.position_id,
+                                symbol=position.symbol,
+                                side=position.side,
+                                volume=position.volume,
+                                entry_price=position.entry_price,
+                                stop_loss=new_sl,
+                                take_profit=position.take_profit,
+                                opened_at_msc=position.opened_at_msc,
+                                margin_used=position.margin_used,
+                            )
                             logger.info(
                                 "Auto Break-Even: Đã dời SL vị thế %s (%s %s) về hòa vốn %s (giá hiện tại %s).",
                                 position.position_id,
@@ -1023,9 +1048,143 @@ class PaperTradingService:
                                 new_sl,
                                 current_price,
                             )
-                            self._notify_break_even(position, new_sl)
+                            if self.store.get_position_origin(position.position_id) != "manual":
+                                self._notify_break_even(position, new_sl)
+
+                        # Momentum TP Extension + Profit-Lock SL khi giá tiệm cận >= 85% TP
+                        tp_ext_counts = getattr(self, "_paper_tp_extensions", None)
+                        if tp_ext_counts is None:
+                            tp_ext_counts = {}
+                            self._paper_tp_extensions = tp_ext_counts
+                        ext_cnt = int(tp_ext_counts.get(position.position_id, 0) or 0)
+                        if position.take_profit > Decimal("0") and ext_cnt < MAX_TP_EXTENSIONS:
+                            tp_span = (
+                                position.take_profit - position.entry_price
+                                if position.side == "buy"
+                                else position.entry_price - position.take_profit
+                            )
+                            fav = (
+                                current_price - position.entry_price
+                                if position.side == "buy"
+                                else position.entry_price - current_price
+                            )
+                            if tp_span > Decimal("0") and fav >= tp_span * NEAR_TP_TRIGGER_FRACTION:
+                                from .ohlcv_store import ParquetOHLCVStore
+
+                                ohlcv_dir = getattr(getattr(self.market_data, "settings", None), "ohlcv_dir", "data/ohlcv")
+                                ohlcv_store = ParquetOHLCVStore(ohlcv_dir)
+                                target_tf = "15min"
+                                try:
+                                    if str(self.store.get_position_origin(position.position_id)).startswith("auto"):
+                                        cand_tf = str(getattr(self.store.get_auto_state(position.symbol), "trigger_tf", "") or "").strip()
+                                        if cand_tf:
+                                            target_tf = cand_tf
+                                except Exception:
+                                    target_tf = "15min"
+                                frame_15m = ohlcv_store.load_frame(target_tf, position.symbol)
+                                if (frame_15m is None or frame_15m.empty) and target_tf != "15min":
+                                    frame_15m = ohlcv_store.load_frame("15min", position.symbol)
+                                ext_ok, ext_sl, ext_tp, ext_note = check_momentum_tp_extension(
+                                    side=position.side,
+                                    entry=position.entry_price,
+                                    current_sl=position.stop_loss,
+                                    current_tp=position.take_profit,
+                                    current_price=current_price,
+                                    frame_15m=frame_15m,
+                                    extension_count=ext_cnt,
+                                )
+                                if ext_ok and ext_sl is not None and ext_tp is not None:
+                                    from .smc_risk import compute_partial_close_volume
+
+                                    part_vol = Decimal("0")
+                                    rem_vol = position.volume
+                                    did_partial = False
+                                    if ext_cnt == 0:
+                                        part_vol, rem_vol = compute_partial_close_volume(
+                                            position.volume, spec.volume_min, spec.volume_step
+                                        )
+                                        if part_vol > Decimal("0"):
+                                            re_ok, re_sl, re_tp, re_note = check_momentum_tp_extension(
+                                                side=position.side,
+                                                entry=position.entry_price,
+                                                current_sl=position.stop_loss,
+                                                current_tp=position.take_profit,
+                                                current_price=current_price,
+                                                frame_15m=frame_15m,
+                                                extension_count=ext_cnt,
+                                                partial_closed=True,
+                                            )
+                                            if re_ok and re_sl is not None and re_tp is not None:
+                                                ext_sl, ext_tp, ext_note = re_sl, re_tp, re_note
+                                                did_partial = True
+
+                                    snapped_sl = _snap_price(ext_sl, spec)
+                                    snapped_tp = _snap_price(ext_tp, spec)
+                                    old_tp = position.take_profit
+                                    if did_partial:
+                                        profit_to_usd = self._currency_to_usd(
+                                            spec.currency_profit, quote.time_msc, live=False
+                                        )
+                                        part_pos = PaperPosition(
+                                            position_id=position.position_id,
+                                            symbol=position.symbol,
+                                            side=position.side,
+                                            volume=part_vol,
+                                            entry_price=position.entry_price,
+                                            stop_loss=position.stop_loss,
+                                            take_profit=position.take_profit,
+                                            opened_at_msc=position.opened_at_msc,
+                                            margin_used=Decimal("0"),
+                                        )
+                                        part_pnl = unrealized_pnl(part_pos, quote, spec, profit_to_usd)
+                                        self.store.realize_partial_close(
+                                            position.position_id, rem_vol, part_pnl, snapped_sl, snapped_tp
+                                        )
+                                    else:
+                                        self.store.update_position_protection(position.position_id, snapped_sl, snapped_tp)
+                                    tp_ext_counts[position.position_id] = ext_cnt + 1
+                                    if self.store.get_position_origin(position.position_id) != "manual":
+                                        settings_obj = getattr(self.market_data, "settings", None)
+                                        if settings_obj is not None:
+                                            from .notifier import notify_tp_extended
+
+                                            notify_tp_extended(
+                                                settings_obj,
+                                                position,
+                                                old_tp=old_tp,
+                                                new_tp=snapped_tp,
+                                                new_sl=snapped_sl,
+                                                step_note=ext_note,
+                                                partial_closed_vol=part_vol if did_partial else None,
+                                                remaining_vol=rem_vol if did_partial else None,
+                                            )
+                                elif ext_cnt == 0:
+                                    from .smc_risk import check_defensive_profit_lock
+
+                                    def_ok, def_sl, def_note = check_defensive_profit_lock(
+                                        side=position.side,
+                                        entry=position.entry_price,
+                                        current_sl=position.stop_loss,
+                                        current_tp=position.take_profit,
+                                        current_price=current_price,
+                                        frame_15m=frame_15m,
+                                    )
+                                    if def_ok and def_sl is not None:
+                                        snapped_def_sl = _snap_price(def_sl, spec)
+                                        self.store.update_position_stop_loss(position.position_id, snapped_def_sl)
+                                        if self.store.get_position_origin(position.position_id) != "manual":
+                                            settings_obj = getattr(self.market_data, "settings", None)
+                                            if settings_obj is not None:
+                                                from .notifier import notify_defensive_profit_lock
+
+                                                notify_defensive_profit_lock(
+                                                    settings_obj,
+                                                    position,
+                                                    new_sl=snapped_def_sl,
+                                                    note=def_note,
+                                                )
                     except Exception as be_exc:
-                        logger.warning("Lỗi xử lý Break-Even cho vị thế %s: %s", position.position_id, be_exc)
+                        logger.warning("Lỗi xử lý Break-Even/TP-Ext cho vị thế %s: %s", position.position_id, be_exc)
 
                 self.store.set_tick_cursor(quote.symbol, quote.cursor)
             except (PaperTradingError, TradingUnavailableError) as exc:
@@ -1074,14 +1233,25 @@ class PaperTradingService:
                 pnl = unrealized_pnl(position, quote, spec, profit_to_usd)
             except (PaperTradingError, TradingUnavailableError) as exc:
                 quote_error = str(exc)
+            try:
+                origin = self.store.get_position_origin(position.position_id)
+            except Exception:
+                origin = "manual"
             rows.append(
                 {
                     **_position_data(position),
+                    "origin": origin,
                     "unrealized_pnl": _decimal_text(pnl) if pnl is not None else None,
                     "quote_error": quote_error,
                 }
             )
         return rows
+
+    def pending_orders(self) -> list[dict[str, Any]]:
+        return []
+
+    def cancel_pending_order(self, order_id: str) -> dict[str, Any]:
+        raise PaperTradingError(f"Không tìm thấy lệnh chờ #{order_id} trong chế độ Paper.")
 
     def status(self) -> dict[str, Any]:
         quote_age = self.market_data.get_quote_age_seconds(self.selected_symbol)
@@ -1208,7 +1378,7 @@ class PaperTradingService:
 
     def _currency_to_usd(self, currency: str, as_of_msc: int, *, live: bool) -> Decimal:
         normalized = currency.upper()
-        if normalized == USD_CURRENCY:
+        if normalized in USD_EQUIVALENT_CURRENCIES:
             return Decimal("1")
 
         adjacency: dict[str, list[tuple[str, SymbolSpec, bool]]] = {}
@@ -1304,7 +1474,7 @@ class PaperTradingService:
 
     def _conversion_symbols(self, currency: str) -> set[str]:
         start = currency.upper()
-        if start == USD_CURRENCY:
+        if start in USD_EQUIVALENT_CURRENCIES:
             return set()
         adjacency: dict[str, list[tuple[str, str]]] = {}
         for spec in self._specs.values():
@@ -1655,6 +1825,22 @@ def get_positions(request: Request) -> list[dict[str, Any]]:
         raise _http_error(exc) from exc
 
 
+@router.get("/orders")
+def get_pending_orders(request: Request) -> list[dict[str, Any]]:
+    try:
+        return _service(request).pending_orders()
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_pending_order(order_id: str, request: Request) -> dict[str, Any]:
+    try:
+        return _service(request).cancel_pending_order(order_id)
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
 def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
     """Xuất toàn bộ lịch sử giao dịch thành file markdown trong thư mục reports/."""
     from pathlib import Path
@@ -1688,17 +1874,28 @@ def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
 
     reasons = {
         "take_profit": "Take Profit ✅",
+        "trailing_profit": "Trailing SL 🛡️",
+        "break_even": "Hòa vốn (BE) ⚖️",
         "stop_loss": "Stop Loss ❌",
         "manual": "Thủ công ✋",
         "protective_exit": "Thoát bảo vệ 🛡️",
     }
 
     if trades:
+        from .smc_risk import classify_close_outcome
+
         for idx, t in enumerate(trades, 1):
             closed_dt = datetime.fromtimestamp(t.closed_at_msc / 1000, tz=timezone.utc).astimezone(HCM)
             closed_str = closed_dt.strftime("%Y-%m-%d %H:%M:%S")
             side_str = "BUY" if t.position.side == "buy" else "SELL"
-            reason_str = reasons.get(t.reason, t.reason)
+            outcome = classify_close_outcome(
+                t.reason,
+                t.realized_pnl,
+                side=t.position.side,
+                entry_price=t.position.entry_price,
+                stop_loss=t.position.stop_loss,
+            )
+            reason_str = reasons.get(outcome, reasons.get(t.reason, t.reason))
             pnl_val = float(t.realized_pnl)
             pnl_str = f"**{pnl_val:+.2f}**" if pnl_val >= 0 else f"{pnl_val:+.2f}"
             sl_str = str(t.position.stop_loss) if t.position.stop_loss else "-"
@@ -1713,11 +1910,13 @@ def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
 
     lines.append("")
     content = "\n".join(lines)
-    file_path.write_text(content, encoding="utf-8")
+    if not file_path.exists() or file_path.read_text(encoding="utf-8", errors="ignore") != content:
+        file_path.write_text(content, encoding="utf-8")
 
     today_str = datetime.now(HCM).strftime("%Y-%m-%d")
     daily_file = target_dir / f"trade_history_{today_str}.md"
-    daily_file.write_text(content, encoding="utf-8")
+    if not daily_file.exists() or daily_file.read_text(encoding="utf-8", errors="ignore") != content:
+        daily_file.write_text(content, encoding="utf-8")
 
     return file_path
 
@@ -1805,11 +2004,21 @@ def _position_data(position: PaperPosition) -> dict[str, Any]:
 
 
 def _trade_data(trade: PaperTrade) -> dict[str, Any]:
+    from .smc_risk import classify_close_outcome
+
+    outcome = classify_close_outcome(
+        trade.reason,
+        trade.realized_pnl,
+        side=trade.position.side,
+        entry_price=trade.position.entry_price,
+        stop_loss=trade.position.stop_loss,
+    )
     return {
         **_position_data(trade.position),
         "exit_price": _decimal_text(trade.exit_price),
         "closed_at_msc": trade.closed_at_msc,
         "reason": trade.reason,
+        "outcome": outcome,
         "realized_pnl": _decimal_text(trade.realized_pnl),
     }
 

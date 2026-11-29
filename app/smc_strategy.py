@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Literal
 
 import pandas as pd
@@ -236,6 +237,206 @@ def find_order_blocks(
         )
 
     return zones
+
+
+@dataclass(frozen=True)
+class EnrichedPOI:
+    """Vùng cầu/cung Luồng 1 V2 đã chấm chất lượng dòng tiền tổ chức & độ tươi (Freshness)."""
+
+    zone: SMCZone
+    width_atr: float
+    has_imbalance_or_disp: bool   # OB có đi kèm FVG (>=0.10 ATR) hoặc nến phá vỡ >= 1.05x ATR
+    has_ob_fvg_overlap: bool      # Hợp lưu kép OB + FVG chồng lấn
+    dr_pos: float                 # Vị trí trong Dealing Range [0.0 = Đáy, 1.0 = Đỉnh]
+    prior_touches: int            # Số đợt giá quay lại chạm vùng trước nến hiện tại
+    deep_mitigated: bool          # Đã bị chọc xuyên qua mốc cân bằng 50% (CE) ở đợt chạm trước
+
+
+def find_institutional_pois(
+    frame: pd.DataFrame,
+    side: Bias,
+    left: int = 2,
+    *,
+    strong_ob_only: bool = True,
+    max_prior_touches: int = 1,
+    reject_deep_mitigated: bool = True,
+    is_counter_local: bool = False,
+    discount_pullback_cap: float = 0.55,
+) -> list[EnrichedPOI]:
+    """
+    Bộ máy lọc vùng POI chuẩn tổ chức cho Luồng 1 V2 (BTC/XAU):
+      1. Institutional OB: Loại bỏ OB yếu nhích qua đỉnh nếu nhịp phá không tạo FVG hoặc nến xung lực >= 1.05 ATR.
+      2. Fresh Unmitigated POI: Chỉ giữ vùng còn tươi (<= max_prior_touches đợt chạm trước và chưa lấp sâu >50% CE).
+      3. Smart Discount Pullback: Khi cấu trúc khung Setup đang hồi ngược chiều Macro (is_counter_local=True),
+         chỉ giữ lại các vùng nằm ở nửa chiết khấu/đầu sóng (<= 0.55 cho Buy, >= 0.45 cho Sell) để đón chân sóng gốc.
+    """
+    n = len(frame)
+    if n < 5:
+        return []
+
+    sub = frame.tail(65).reset_index(drop=True) if n > 65 else frame.reset_index(drop=True)
+    m = len(sub)
+    atr_series = atr(sub, period=14).to_numpy(float) if m >= 14 else (sub["high"] - sub["low"]).to_numpy(float)
+    valid_atrs = atr_series[pd.notna(atr_series) & (atr_series > 0)]
+    fallback_atr = float(valid_atrs[-1]) if len(valid_atrs) > 0 else max(float((sub["high"] - sub["low"]).mean()), 1e-9)
+
+    dr_win = sub.tail(45)
+    dr_hi = float(dr_win["high"].max())
+    dr_lo = float(dr_win["low"].min())
+    dr_span = max(dr_hi - dr_lo, 1e-9)
+
+    raw_fvgs = find_fvgs(sub, side)
+    all_swings = confirmed_swings(sub, left=left, right=left)
+
+    raw_times = [pd.Timestamp(ts) for ts in sub["datetime"]]
+    highs = sub["high"].to_numpy(float)
+    lows = sub["low"].to_numpy(float)
+    opens = sub["open"].to_numpy(float)
+    closes = sub["close"].to_numpy(float)
+
+    time_to_idx = {ts: idx for idx, ts in enumerate(raw_times)}
+
+    raw_obs: list[SMCZone] = []
+    ob_strong_map: dict[pd.Timestamp, bool] = {}
+    break_kind: SwingKind = "high" if side == "buy" else "low"
+    rel_swings = [s for s in all_swings if s.kind == break_kind]
+    processed_sw: set[int] = set()
+    sw_ptr = 0
+
+    for b_idx in range(m):
+        while sw_ptr < len(rel_swings) and rel_swings[sw_ptr].index + left <= b_idx:
+            sw_ptr += 1
+        if sw_ptr == 0:
+            continue
+        bsw = rel_swings[sw_ptr - 1]
+        if bsw.index in processed_sw:
+            continue
+        cl = closes[b_idx]
+        if (side == "buy" and cl <= bsw.price) or (side == "sell" and cl >= bsw.price):
+            continue
+        processed_sw.add(bsw.index)
+        src_idx = None
+        for j in range(b_idx - 1, bsw.index, -1):
+            is_opp = (closes[j] < opens[j]) if side == "buy" else (closes[j] > opens[j])
+            if is_opp:
+                src_idx = j
+                break
+        if src_idx is None:
+            continue
+        src_ts = raw_times[src_idx]
+        raw_obs.append(
+            SMCZone(
+                lower=float(lows[src_idx]),
+                upper=float(highs[src_idx]),
+                side=side,
+                kind="order_block",
+                formed_at=src_ts,
+            )
+        )
+        local_atr = (
+            float(atr_series[b_idx])
+            if b_idx < len(atr_series) and math.isfinite(float(atr_series[b_idx])) and float(atr_series[b_idx]) > 0
+            else fallback_atr
+        )
+        max_body_atr = 0.0
+        for k in range(src_idx + 1, b_idx + 1):
+            b_ratio = abs(closes[k] - opens[k]) / local_atr
+            if b_ratio > max_body_atr:
+                max_body_atr = b_ratio
+        has_leg_fvg = False
+        for k in range(max(0, src_idx), min(m - 2, b_idx)):
+            if side == "buy" and lows[k + 2] > highs[k] + 0.10 * local_atr:
+                has_leg_fvg = True
+                break
+            if side == "sell" and highs[k + 2] < lows[k] - 0.10 * local_atr:
+                has_leg_fvg = True
+                break
+        ob_strong_map[src_ts] = bool(has_leg_fvg or max_body_atr >= 1.05)
+
+    out: list[EnrichedPOI] = []
+    for z in raw_obs + raw_fvgs:
+        f_ts = pd.Timestamp(z.formed_at)
+        z_idx = time_to_idx.get(f_ts, -1)
+        if z_idx < 0 or z_idx >= m - 1:
+            continue
+
+        # Không lấy vùng đã bị đóng nến xuyên thủng trên bất kỳ cây nến sau nào
+        broken = False
+        for k in range(z_idx + 1, m):
+            if (side == "buy" and closes[k] < z.lower) or (side == "sell" and closes[k] > z.upper):
+                broken = True
+                break
+        if broken:
+            continue
+
+        is_strong = ob_strong_map.get(f_ts, False) if z.kind == "order_block" else True
+        if strong_ob_only and z.kind == "order_block" and not is_strong:
+            continue
+
+        # Tìm thời điểm sóng thực sự bứt thoát khỏi biên vùng cản để bắt đầu đếm các đợt hồi về
+        leave_idx = z_idx + 1
+        while leave_idx < m:
+            if side == "buy" and lows[leave_idx] > z.upper:
+                break
+            if side == "sell" and highs[leave_idx] < z.lower:
+                break
+            leave_idx += 1
+
+        touches = 0
+        in_touch = False
+        deep_mit = False
+        mid_px = 0.5 * (z.lower + z.upper)
+        for k in range(leave_idx, m - 1):
+            touching_k = (lows[k] <= z.upper) and (highs[k] >= z.lower)
+            if touching_k:
+                if not in_touch:
+                    touches += 1
+                    in_touch = True
+                if (side == "buy" and lows[k] <= mid_px) or (side == "sell" and highs[k] >= mid_px):
+                    deep_mit = True
+            else:
+                in_touch = False
+
+        if touches > max_prior_touches:
+            continue
+        if reject_deep_mitigated and deep_mit:
+            continue
+
+        local_a = (
+            float(atr_series[z_idx])
+            if z_idx < len(atr_series) and math.isfinite(float(atr_series[z_idx])) and float(atr_series[z_idx]) > 0
+            else fallback_atr
+        )
+        w_atr = (z.upper - z.lower) / local_a
+
+        entry_edge = z.upper if side == "buy" else z.lower
+        dr_pos = (entry_edge - dr_lo) / dr_span
+        if is_counter_local:
+            if side == "buy" and dr_pos > discount_pullback_cap:
+                continue
+            if side == "sell" and dr_pos < (1.0 - discount_pullback_cap):
+                continue
+
+        overlap = False
+        other_list = raw_fvgs if z.kind == "order_block" else raw_obs
+        for oz in other_list:
+            if min(z.upper, oz.upper) >= max(z.lower, oz.lower) - 0.15 * local_a:
+                overlap = True
+                break
+
+        out.append(
+            EnrichedPOI(
+                zone=z,
+                width_atr=w_atr,
+                has_imbalance_or_disp=is_strong,
+                has_ob_fvg_overlap=overlap,
+                dr_pos=dr_pos,
+                prior_touches=touches,
+                deep_mitigated=deep_mit,
+            )
+        )
+
+    return out
 
 
 def has_mss_displacement(
@@ -934,16 +1135,16 @@ def find_standalone_sfp_sweep(
     est_sl_dist = max(abs(c_close - sweep_extreme) + 0.45 * current_atr, 0.8 * current_atr)
     nearest_target = _select_opposing_pool_target(active_pools, bias, c_close, est_sl_dist)
 
-    # Kiểm tra quét trên các mỏ Key Liquidity hợp lệ (loại bỏ mỏ `internal` đơn lẻ khi kích hoạt L2)
+    # Kiểm tra quét trên các mỏ Key Liquidity hạng MAJOR thực thụ (trong đa khung, loại bỏ cả `internal` lẫn `micro` eqh/eql khung nhỏ)
     entry_pools = [
         p for p in active_pools
-        if p.side == bias and (p.tier != "internal" or not is_multi_tf)
+        if p.side == bias and (p.tier == "major" or not is_multi_tf)
     ]
 
     valid_pool_sweeps: list[tuple[LiquidityPool, float, float]] = []
     for p in entry_pools:
-        if p.tier == "internal":
-            continue  # mỏ minor_high/low đơn lẻ không bao giờ làm điểm vào lệnh độc lập
+        if p.tier == "internal" or (is_multi_tf and p.tier != "major"):
+            continue  # mỏ minor đơn lẻ và cụm micro eqh/eql khung Trigger không làm điểm vào lệnh độc lập
         eff_score = round(p.score + ctx_bonus, 2)
         if is_multi_tf and eff_score < min_pool_score:
             continue
@@ -998,8 +1199,8 @@ def find_standalone_sfp_sweep(
 
     # Trong chế độ đa khung thực chiến, nếu không đạt chuẩn Key Liquidity thì dừng ngay (không fallback swing lẻ)
     if is_multi_tf:
-        # Phục vụ hiển thị trạng thái "Rình quét" trên UI: gán mỏ mục tiêu gần nhất cùng chiều nếu có
-        watch_pools = [p for p in active_pools if p.side == bias and p.tier != "internal"]
+        # Phục vụ hiển thị trạng thái "Rình quét" trên UI: chỉ hiển thị mỏ hạng MAJOR gần nhất cùng chiều
+        watch_pools = [p for p in active_pools if p.side == bias and p.tier == "major"]
         watch_pool = min(watch_pools, key=lambda p: abs(p.price - c_close)) if watch_pools else None
         watch_swing = (
             SMCSwing(index=0, price=watch_pool.price, kind=("low" if bias == "buy" else "high"))
@@ -1074,3 +1275,148 @@ def find_standalone_sfp_sweep(
             )
 
     return default_res
+
+
+def check_smart_antitrap_shield(
+    symbol: str,
+    side: str,
+    flow: str,
+    frame_trigger: pd.DataFrame,
+    *,
+    atr_val: float | None = None,
+    confirm_time: pd.Timestamp | None = None,
+    has_mss: bool = False,
+    active_zone: SMCZone | None = None,
+    setup_frame: pd.DataFrame | None = None,
+    planned_stop: float | None = None,
+    swing_left: int = 2,
+    intact_obs: list[SMCZone] | None = None,
+    setup_atr: float | None = None,
+) -> tuple[str | None, str | None]:
+    """Khiên Chống Bẫy Thông Minh (Smart Anti-Trap Shield — Mức 2 Cân Bằng Vàng):
+    Chặn đúng 3 ổ bẫy kỳ vọng âm nặng nhất đã kiểm chứng trên dữ liệu đa khung:
+      1. `dead_rollover_session` / `weekend_crypto_no_mss`: Giờ giao phiên giãn spread (21:00–23:59 UTC = 04:00–07:00 VN)
+         và phiên cuối tuần Crypto vào Luồng 1 khi chưa có MSS phá cấu trúc.
+      2. `weak_doji_vs_impulse`: Nến kích hoạt Doji mỏng (< 0.08 ATR) hoặc đóng ngược màu đối đầu trực diện
+         cây nến xung lực ngược chiều (>= 0.65 ATR hoặc sóng 3 nến >= 1.20 ATR).
+      3. `fvg_inducement_under_ob`: Bẫy mồi nhử FVG nông nằm lọt dưới chân Order Block cực trị chưa chạm
+         (SL đặt lọt lòng OB phía trên/dưới) kèm nến yếu/thiếu MSS (áp dụng cho BTC & FX, miễn trừ cho XAU/GOLD).
+
+    Trả về `(trap_code, reason)` nếu bị chặn, hoặc `(None, None)` nếu tín hiệu an toàn.
+    """
+    sym_u = str(symbol or "").strip().upper()
+    side_l = str(side or "").strip().lower()
+    flow_u = str(flow or "").strip().upper()
+
+    # 1. Cổng phiên mỏng thanh khoản (Rollover 21:00-23:59 UTC & Crypto cuối tuần thiếu MSS)
+    if confirm_time is not None:
+        ts = pd.Timestamp(confirm_time)
+        ts_utc = ts.tz_convert("UTC") if ts.tzinfo is not None else ts.tz_localize("UTC")
+        hr_utc = int(ts_utc.hour)
+        wd = int(ts_utc.weekday())
+        if hr_utc in (21, 22, 23):
+            return (
+                "dead_rollover_session",
+                f"Khiên chống bẫy: Giờ giao phiên mỏng thanh khoản ({hr_utc:02d}:00 UTC / 04-07h VN).",
+            )
+        if any(k in sym_u for k in ("BTC", "ETH")) and wd in (5, 6) and flow_u == "L1" and not has_mss:
+            return (
+                "weekend_crypto_no_mss",
+                f"Khiên chống bẫy: {symbol} phiên cuối tuần Luồng 1 yêu cầu nến MSS phá cấu trúc (tránh râu đơn lẻ).",
+            )
+
+    if frame_trigger is None or len(frame_trigger) < 4:
+        return None, None
+
+    a = float(atr_val) if (atr_val is not None and math.isfinite(atr_val) and atr_val > 0) else 0.0
+    if a <= 0:
+        atr_s = atr(frame_trigger, 14)
+        if not atr_s.empty and pd.notna(atr_s.iloc[-1]) and float(atr_s.iloc[-1]) > 0:
+            a = float(atr_s.iloc[-1])
+    if a <= 0:
+        return None, None
+
+    o_last = float(frame_trigger["open"].iloc[-1])
+    c_last = float(frame_trigger["close"].iloc[-1])
+    o_prev = float(frame_trigger["open"].iloc[-2])
+    c_prev = float(frame_trigger["close"].iloc[-2])
+    c_prev3 = float(frame_trigger["close"].iloc[-4])
+
+    body_atr = abs(c_last - o_last) / a
+    dir_ok = (c_last > o_last) if side_l == "buy" else (c_last < o_last)
+    prev_counter_body = ((o_prev - c_prev) if side_l == "buy" else (c_prev - o_prev)) / a
+    prev3_counter_move = ((c_prev3 - c_last) if side_l == "buy" else (c_last - c_prev3)) / a
+
+    # 2. Cổng nến Doji mỏng / ngược màu đối đầu xung lực ngược chiều
+    if (not dir_ok or body_atr < 0.08) and (prev_counter_body >= 0.65 or prev3_counter_move >= 1.20):
+        return (
+            "weak_doji_vs_impulse",
+            f"Khiên chống bẫy: Nến kích hoạt mỏng/ngược màu (body={body_atr:.2f} ATR) đối đầu xung lực ngược chiều ({max(prev_counter_body, prev3_counter_move):.2f} ATR).",
+        )
+
+    # 3. Cổng Bẫy mồi nhử FVG nông dưới Order Block lớn (áp dụng cho BTC & FX, miễn trừ cho XAU/GOLD)
+    if (
+        "XAU" not in sym_u
+        and "GOLD" not in sym_u
+        and flow_u == "L1"
+        and active_zone is not None
+        and active_zone.kind == "fvg"
+        and planned_stop is not None
+        and (not has_mss or body_atr < 0.12 or not dir_ok)
+    ):
+        obs = intact_obs
+        s_sub = None
+        if obs is None and setup_frame is not None and len(setup_frame) >= 10:
+            s_sub = setup_frame.tail(60).reset_index(drop=True)
+            obs = find_order_blocks(s_sub, side_l, left=swing_left)  # type: ignore[arg-type]
+        elif setup_frame is not None and not setup_frame.empty:
+            s_sub = setup_frame
+
+        if obs:
+            s_a = float(setup_atr) if (setup_atr is not None and math.isfinite(setup_atr) and setup_atr > 0) else 0.0
+            if s_a <= 0 and s_sub is not None and len(s_sub) >= 14:
+                sa_series = atr(s_sub, 14)
+                if not sa_series.empty and pd.notna(sa_series.iloc[-1]) and float(sa_series.iloc[-1]) > 0:
+                    s_a = float(sa_series.iloc[-1])
+            if s_a <= 0:
+                s_a = a * 2.0
+
+            bar_raw = pd.Timestamp(frame_trigger["datetime"].iloc[-1])
+            bar_utc = bar_raw.tz_convert("UTC") if bar_raw.tzinfo is not None else bar_raw.tz_localize("UTC")
+            s_times = (
+                pd.to_datetime(s_sub["datetime"], utc=True)
+                if (s_sub is not None and "datetime" in s_sub.columns)
+                else None
+            )
+            s_closes = s_sub["close"].to_numpy(float) if s_sub is not None else None
+
+            for ob in obs:
+                if ob.side != side_l:
+                    continue
+                ob_ts = pd.Timestamp(ob.formed_at)
+                ob_utc = ob_ts.tz_convert("UTC") if ob_ts.tzinfo is not None else ob_ts.tz_localize("UTC")
+                if ob_utc >= bar_utc:
+                    continue
+                if s_times is not None and s_closes is not None:
+                    idx_after = int(s_times.searchsorted(ob_utc, side="right"))
+                    after_c = s_closes[idx_after:]
+                    if len(after_c) > 0:
+                        if side_l == "sell" and (after_c > ob.upper).any():
+                            continue
+                        if side_l == "buy" and (after_c < ob.lower).any():
+                            continue
+
+                if side_l == "sell" and ob.upper > active_zone.upper and (ob.upper - active_zone.upper) <= 3.0 * s_a:
+                    if float(planned_stop) <= ob.upper:
+                        return (
+                            "fvg_inducement_under_ob",
+                            f"Khiên chống bẫy: FVG ({active_zone.upper:g}) nằm lọt dưới Order Block [{ob.lower:g}-{ob.upper:g}] (SL {planned_stop:g} nằm trong lòng OB) kèm nến yếu.",
+                        )
+                elif side_l == "buy" and ob.lower < active_zone.lower and (active_zone.lower - ob.lower) <= 3.0 * s_a:
+                    if float(planned_stop) >= ob.lower:
+                        return (
+                            "fvg_inducement_under_ob",
+                            f"Khiên chống bẫy: FVG ({active_zone.lower:g}) nằm lọt trên Order Block [{ob.lower:g}-{ob.upper:g}] (SL {planned_stop:g} nằm trong lòng OB) kèm nến yếu.",
+                        )
+
+    return None, None

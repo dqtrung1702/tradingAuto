@@ -36,10 +36,51 @@
       });
     }
 
+    function activeSymCode() {
+      return paperStatus?.selected_symbol || snapshot?.symbol || document.getElementById('paperSymbol')?.value || 'BTCUSDc';
+    }
+
+    function symbolDigits(sym) {
+      const s = String(sym || activeSymCode()).toUpperCase();
+      if (s.includes('BTC') || s.includes('XAU') || s.includes('GOLD')) return 2;
+      if (s.includes('JPY')) return 3;
+      return 5;
+    }
+
+    function fmtPrice(val, sym) {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return '-';
+      return n.toFixed(symbolDigits(sym));
+    }
+
+    function symbolEmoji(sym) {
+      const s = String(sym || '').toLowerCase();
+      if (s.includes('btc')) return '🟡';
+      if (s.includes('eurusd')) return '💶';
+      if (s.includes('eurjpy')) return '💴';
+      if (s.includes('usdjpy')) return '💵';
+      return '🪙';
+    }
+
+    function manualSlTpOffset(sym) {
+      const s = String(sym || activeSymCode()).toUpperCase();
+      if (s.includes('BTC')) return 350.0;
+      if (s.includes('XAU') || s.includes('GOLD')) return 12.0;
+      if (s.includes('JPY')) return 0.250;
+      return 0.00200;
+    }
+
+    function applySeriesPriceFormat(series, sym) {
+      if (!series) return;
+      const digits = symbolDigits(sym);
+      const minMove = Number((10 ** (-digits)).toFixed(digits));
+      try {
+        series.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove } });
+      } catch (e) {}
+    }
+
     function enableWheelOnlyOnPriceScale(chartInstance, el) {
-      // Không chặn wheel để trang vẫn cuộn; zoom chỉ bật khi kéo trục giá (axisPressedMouseMove)
       if (!chartInstance || !el) return;
-      el.addEventListener('wheel', () => {}, { passive: true });
     }
 
     function initChart() {
@@ -70,6 +111,7 @@
 
     function setCandles(candles) {
       if (!candles || !candles.length) return;
+      applySeriesPriceFormat(candleSeries, activeSymCode());
       const effLimit = Number.isFinite(candleLimit)
         ? Math.max(10, Math.min(candles.length, candleLimit))
         : candles.length;
@@ -438,7 +480,7 @@
         const li = document.createElement('li');
         li.className = z.bias === 'buy' ? 'zone-buy' : z.bias === 'sell' ? 'zone-sell' : '';
         const biasText = z.bias === 'buy' ? 'mua' : z.bias === 'sell' ? 'bán' : 'trung lập';
-        li.textContent = `${z.lower.toFixed(2)}–${z.upper.toFixed(2)} ${z.label || z.kind} [${z.kind}] (${biasText})`;
+        li.textContent = `${fmtPrice(z.lower)}–${fmtPrice(z.upper)} ${z.label || z.kind} [${z.kind}] (${biasText})`;
         listEl.appendChild(li);
       });
     }
@@ -464,7 +506,7 @@
             }));
           }
           const li = document.createElement('li');
-          const ptxt = Number(f.price).toFixed(2);
+          const ptxt = fmtPrice(f.price);
           const reason = f.reason || describe(f.kind, ptxt);
           li.textContent = `${f.label}: ${ptxt} (${f.kind}) – ${reason}`;
           targetUl.appendChild(li);
@@ -488,7 +530,7 @@
           color,
           lineWidth: 3,
           lineStyle: LightweightCharts.LineStyle.Dashed,
-          title: `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${(Number(s.price)||0).toFixed(2)}`
+          title: `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${fmtPrice(s.price)}`
         }));
         if (listEl) {
           const li = document.createElement('li');
@@ -497,7 +539,7 @@
           li.style.border = `1px solid ${color}`;
           li.style.borderRadius = '8px';
           li.style.background = isSupport ? 'rgba(34,197,94,0.12)' : 'rgba(255,45,85,0.12)';
-          li.textContent = `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${(Number(s.price)||0).toFixed(2)} (${s.label||s.kind||''})`;
+          li.textContent = `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${fmtPrice(s.price)} (${s.label||s.kind||''})`;
           listEl.appendChild(li);
         }
       });
@@ -532,7 +574,7 @@
           scoreParts.push(`Ready: ${Number(rz.readiness_pct).toFixed(1)}%${rz.entry_ready ? ' ✅' : ''}`);
         }
         const scoreTxt = scoreParts.length ? ' • ' + scoreParts.join(' ') : '';
-        li.textContent = `Quan sát vùng: ${Number(rz.lower).toFixed(2)}–${Number(rz.upper).toFixed(2)} (${rz.label || rz.bias} | bias ${biasTxt})${scoreTxt}`;
+        li.textContent = `Quan sát vùng: ${fmtPrice(rz.lower)}–${fmtPrice(rz.upper)} (${rz.label || rz.bias} | bias ${biasTxt})${scoreTxt}`;
         li.style.color = '#7ce7ac';
         ul.appendChild(li);
       }
@@ -613,11 +655,10 @@
 
     function updateBadges(snap) {
       const liveBias = (latestAutoStatus && latestAutoStatus.bias) ? latestAutoStatus.bias : snap.bias;
+      const sym = snap.symbol || paperStatus?.selected_symbol || 'BTCUSDc';
       const symbolBadge = document.getElementById('activeSymbolBadge');
       if (symbolBadge) {
-        const sym = snap.symbol || paperStatus?.selected_symbol || 'BTCUSDc';
-        const isBtc = sym.toLowerCase().includes('btc');
-        symbolBadge.textContent = isBtc ? `🟡 Symbol: ${sym}` : `🪙 Symbol: ${sym}`;
+        symbolBadge.textContent = `${symbolEmoji(sym)} Symbol: ${sym}`;
       }
       const regimeTopBadge = document.getElementById('regimeBadge');
       if (regimeTopBadge) {
@@ -629,8 +670,10 @@
         rsiTopBadge.textContent = rsiVal !== null && rsiVal !== undefined ? `RSI(14): ${rsiVal}` : 'RSI(14): -';
       }
       document.getElementById('biasBadge').textContent = `Xu hướng chính: ${liveBias}`;
-      document.getElementById('trendBadge').textContent = `H4/H1: ${snap.trend_h4} / ${snap.trend_h1}`;
-      const price = snap.last_price ? Number(snap.last_price).toFixed(2) : '-';
+      if (!latestAutoStatus) {
+        document.getElementById('trendBadge').textContent = `H4/H1: ${snap.trend_h4} / ${snap.trend_h1}`;
+      }
+      const price = snap.last_price ? fmtPrice(snap.last_price, sym) : '-';
       document.getElementById('priceBadge').textContent = `Giá hiện tại: ${price}`;
       const sweepEl = document.getElementById('sweepNote');
       if (snap.sweep_note && snap.sweep_note.note) {
@@ -1043,9 +1086,9 @@
                 : '-';
             tr.innerHTML = `
               <td>${kindLabel}</td>
-              <td>${Number(p.lower).toFixed(2)}–${Number(p.upper).toFixed(2)}</td>
+              <td>${fmtPrice(p.lower)}–${fmtPrice(p.upper)}</td>
               <td>${biasMap[p.bias] || p.bias || '-'}</td>
-              <td>${Number(p.distance_abs || 0).toFixed(2)}</td>
+              <td>${fmtPrice(p.distance_abs || 0)}</td>
               <td>${distAtrTxt}</td>
               <td>${p.hit_count ?? 0}</td>
               <td>${p.in_range ? '<span style="color:#7ce7ac;font-weight:600;">Trong vùng</span>' : '<span class="muted">Chờ chạm</span>'}</td>
@@ -1057,10 +1100,10 @@
           const parts = [];
           if (poolTf) parts.push(`[${poolTf}]`);
           if (Number.isFinite(Number(state.last_price)) && Number(state.last_price) > 0) {
-            parts.push(`Giá: ${Number(state.last_price).toFixed(2)}`);
+            parts.push(`Giá: ${fmtPrice(state.last_price)}`);
           }
           if (Number.isFinite(Number(state.atr_current)) && Number(state.atr_current) > 0) {
-            parts.push(`ATR: ${Number(state.atr_current).toFixed(2)}`);
+            parts.push(`ATR: ${fmtPrice(state.atr_current)}`);
           }
           if (Number.isFinite(Number(state.tick_vs_avg)) && Number(state.tick_vs_avg) > 0) {
             parts.push(`Dòng tiền (Tick vs TB): ${Number(state.tick_vs_avg).toFixed(2)}x`);
@@ -1158,6 +1201,7 @@
         return;
       }
       initPoolChart();
+      applySeriesPriceFormat(poolCandle, activeSymCode());
       const effPoolLimit = Number.isFinite(candleLimit)
         ? Math.max(10, Math.min(candles.length, candleLimit))
         : candles.length;
@@ -1289,7 +1333,6 @@
       return response.json();
     }
 
-    const MANUAL_SL_TP_OFFSET = 10;
     let manualSlEdited = false;
     let manualTpEdited = false;
 
@@ -1305,12 +1348,13 @@
 
     function updateHeaderFromRealtime() {
       if (paperStatus) {
+        const sym = paperStatus.selected_symbol || activeSymCode();
         const bid = Number(paperStatus.bid);
         const ask = Number(paperStatus.ask);
         if (Number.isFinite(bid) && bid > 0) {
           const txt = Number.isFinite(ask) && ask > 0
-            ? `${bid.toFixed(2)} / ${ask.toFixed(2)}`
-            : bid.toFixed(2);
+            ? `${fmtPrice(bid, sym)} / ${fmtPrice(ask, sym)}`
+            : fmtPrice(bid, sym);
           document.getElementById('priceBadge').textContent = `Giá hiện tại: ${txt}`;
         }
       }
@@ -1326,17 +1370,20 @@
       if (!force && paperPreviewRequest) return;
       const refPrice = getCurrentManualReferencePrice();
       if (refPrice === null) return;
+      const sym = document.getElementById('paperSymbol')?.value || activeSymCode();
+      const offset = manualSlTpOffset(sym);
+      const digits = symbolDigits(sym);
       const side = document.getElementById('paperSide')?.value || 'buy';
       const slInput = document.getElementById('paperStopLoss');
       const tpInput = document.getElementById('paperTakeProfit');
       if (!slInput || !tpInput) return;
-      const sl = side === 'buy' ? refPrice - MANUAL_SL_TP_OFFSET : refPrice + MANUAL_SL_TP_OFFSET;
-      const tp = side === 'buy' ? refPrice + MANUAL_SL_TP_OFFSET : refPrice - MANUAL_SL_TP_OFFSET;
+      const sl = Math.max(0.00001, side === 'buy' ? refPrice - offset : refPrice + offset);
+      const tp = Math.max(0.00001, side === 'buy' ? refPrice + offset : refPrice - offset);
       if (force || !manualSlEdited || slInput.value.trim() === '') {
-        slInput.value = sl.toFixed(2);
+        slInput.value = sl.toFixed(digits);
       }
       if (force || !manualTpEdited || tpInput.value.trim() === '') {
-        tpInput.value = tp.toFixed(2);
+        tpInput.value = tp.toFixed(digits);
       }
     }
 
@@ -1417,15 +1464,23 @@
       updateSubtabButtons(selectedSymbol);
     }
 
+    function accountUnit() {
+      return (paperStatus?.trading_mode === 'live' && paperStatus?.account_currency)
+        ? String(paperStatus.account_currency).toUpperCase()
+        : 'USD';
+    }
+
     function renderPaperAccount(account) {
       const target = document.getElementById('paperAccount');
       target.replaceChildren();
+      const unit = accountUnit();
+      const isLive = paperStatus?.trading_mode === 'live';
       [
-        ['Số dư', account.balance],
-        ['Equity', account.equity],
-        ['Margin đã dùng', account.margin_used],
-        ['Margin khả dụng', account.margin_available],
-        ['Đòn bẩy ảo', `1:${account.leverage}`],
+        ['Số dư', `${account.balance} ${unit}`],
+        ['Equity', `${account.equity} ${unit}`],
+        ['Margin đã dùng', `${account.margin_used} ${unit}`],
+        ['Margin khả dụng', `${account.margin_available} ${unit}`],
+        [isLive ? 'Đòn bẩy MT5' : 'Đòn bẩy ảo', `1:${account.leverage}`],
       ].forEach(([label, value]) => {
         const stat = document.createElement('span');
         stat.className = 'stat';
@@ -1439,15 +1494,29 @@
     function renderPaperPositions(positions) {
       const body = document.getElementById('paperPositions');
       body.replaceChildren();
+      const unit = accountUnit();
       positions.forEach(position => {
         const row = document.createElement('tr');
         appendPaperCell(row, position.symbol);
-        appendPaperCell(row, position.side);
+        const originLabel = String(position.origin || '').startsWith('auto') ? '🤖 Auto' : '👤 Manual';
+        appendPaperCell(row, originLabel);
+        appendPaperCell(row, String(position.side || '').toUpperCase());
         appendPaperCell(row, position.volume);
         appendPaperCell(row, position.entry_price);
         appendPaperCell(row, position.stop_loss);
         appendPaperCell(row, position.take_profit);
-        appendPaperCell(row, position.unrealized_pnl ?? position.quote_error ?? '-');
+        let pnlDisplay = position.unrealized_pnl ?? position.quote_error ?? '-';
+        const pnlNum = Number(position.unrealized_pnl);
+        if (Number.isFinite(pnlNum)) {
+          pnlDisplay = (unit === 'USC' || unit === 'CENT')
+            ? `${pnlNum >= 0 ? '+' : ''}${pnlNum.toFixed(2)} USD (${pnlNum >= 0 ? '+' : ''}${Math.round(pnlNum * 100)} ${unit})`
+            : `${pnlNum >= 0 ? '+' : ''}${pnlNum.toFixed(2)} USD`;
+        }
+        const pnlCell = appendPaperCell(row, pnlDisplay);
+        if (Number.isFinite(pnlNum)) {
+          pnlCell.style.color = pnlNum >= 0 ? '#7ce7ac' : '#ff7e67';
+          pnlCell.style.fontWeight = '600';
+        }
         const action = document.createElement('td');
         const closeButton = document.createElement('button');
         closeButton.type = 'button';
@@ -1472,11 +1541,61 @@
       });
     }
 
+    function renderPendingOrders(orders) {
+      const section = document.getElementById('pendingOrdersSection');
+      const body = document.getElementById('paperPendingOrders');
+      if (!section || !body) return;
+      body.replaceChildren();
+      if (!Array.isArray(orders) || orders.length === 0) {
+        section.style.display = 'none';
+        return;
+      }
+      section.style.display = 'block';
+      orders.forEach(order => {
+        const row = document.createElement('tr');
+        appendPaperCell(row, order.symbol);
+        const originLabel = String(order.origin || '').startsWith('auto') ? '🤖 Auto' : '👤 Manual';
+        appendPaperCell(row, originLabel);
+        appendPaperCell(row, order.order_type || order.side);
+        appendPaperCell(row, order.volume);
+        appendPaperCell(row, order.price_open);
+        appendPaperCell(row, order.stop_loss);
+        appendPaperCell(row, order.take_profit);
+        const action = document.createElement('td');
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'paper-button danger';
+        cancelBtn.textContent = 'Hủy lệnh';
+        cancelBtn.addEventListener('click', async () => {
+          cancelBtn.disabled = true;
+          try {
+            await paperRequest(`/api/paper/orders/${encodeURIComponent(order.order_id)}/cancel`, {
+              method: 'POST',
+            });
+            document.getElementById('paperError').textContent = '';
+            await loadPaper();
+          } catch (error) {
+            document.getElementById('paperError').textContent = `Không hủy được lệnh chờ: ${error.message}`;
+            cancelBtn.disabled = false;
+          }
+        });
+        action.appendChild(cancelBtn);
+        row.appendChild(action);
+        body.appendChild(row);
+      });
+    }
+
     function renderPaperHistory(trades) {
       const body = document.getElementById('paperHistory');
       if (!body) return;
       body.replaceChildren();
-      const reasons = { manual: 'Đóng thủ công', stop_loss: 'Stop Loss', take_profit: 'Take Profit' };
+      const reasons = {
+        manual: 'Đóng thủ công',
+        stop_loss: 'Stop Loss',
+        take_profit: 'Take Profit',
+        trailing_profit: '🛡️ Khóa lãi (Trailing SL)',
+        break_even: '⚖️ Hòa vốn (BE)',
+      };
       trades.forEach(trade => {
         const row = document.createElement('tr');
         appendPaperCell(row, trade.symbol);
@@ -1484,7 +1603,8 @@
         appendPaperCell(row, trade.volume);
         appendPaperCell(row, trade.entry_price);
         appendPaperCell(row, trade.exit_price);
-        appendPaperCell(row, reasons[trade.reason] || trade.reason);
+        const key = trade.outcome || trade.reason;
+        appendPaperCell(row, reasons[key] || reasons[trade.reason] || trade.reason);
         appendPaperCell(row, trade.realized_pnl);
         body.appendChild(row);
       });
@@ -1501,14 +1621,46 @@
         const biasBadge = document.getElementById('biasBadge');
         if (biasBadge) biasBadge.textContent = `Xu hướng chính: ${status.bias}`;
       }
+      const unit = accountUnit();
+      const fmtGate = (g) => {
+        if (!g || typeof g !== 'object') return g || '-';
+        const badgeMap = {
+          antitrap_shield: '🛡️ Chặn Bẫy',
+          news_blackout: '📰 Khóa Tin Đỏ',
+          htf_wall_room: '🧱 Cản Cực Trị Tháng',
+          circuit_breaker: '⏸ Cắt Mạch Tạm Nghỉ',
+          filled: '⚡ Đã Khớp Lệnh',
+          risk_reward: '⚖️ R:R Hẹp',
+        };
+        const prefix = badgeMap[g.gate] || (g.gate ? `[${g.gate}]` : '');
+        const flow = g.measurements?.flow ? ` (${g.measurements.flow})` : '';
+        return `${prefix}${flow}: ${g.reason || '-'}`.trim();
+      };
+      const fmtFunnel = (fn) => {
+        if (!fn || typeof fn !== 'object') return '-';
+        const entries = Object.entries(fn).filter(([, v]) => Number(v) > 0);
+        return entries.length ? entries.map(([k, v]) => `${k}: ${v}`).join(' · ') : 'Chưa có thống kê phiên';
+      };
+      const fmtDiag = (dg) => {
+        if (!dg || typeof dg !== 'object') return '-';
+        if (Array.isArray(dg)) return dg.length ? `${dg.length} mục kiểm định OK` : 'Ổn định';
+        const parts = Object.entries(dg).slice(0, 4).map(([k, v]) => {
+          if (v && typeof v === 'object') {
+            const bars = v.clean_bars ?? v.bars ?? v.count;
+            return bars !== undefined ? `${k}: ${bars} nến` : `${k}: OK`;
+          }
+          return `${k}: ${v}`;
+        });
+        return parts.length ? parts.join(' · ') : 'Ổn định';
+      };
       [
         ['mode', status.mode],
         ['symbol', status.symbol],
         ['bias', status.bias],
         ['setup_stage', status.poi_status ? `${status.setup_stage.toUpperCase()} (${status.poi_status})` : status.setup_stage],
         ['sfp_status', status.sfp_status],
-        ['day_pnl', status.day_pnl],
-        ['daily_loss_limit', status.daily_loss_limit],
+        ['day_pnl', status.day_pnl !== null && status.day_pnl !== undefined ? `${status.day_pnl} ${unit}` : '-'],
+        ['daily_loss_limit', status.daily_loss_limit !== null && status.daily_loss_limit !== undefined ? `${status.daily_loss_limit} ${unit}` : '-'],
         ['entry_block_reason', status.entry_block_reason],
         ['history_state', status.history_state],
         ['history_attempt', status.history_attempt],
@@ -1518,11 +1670,10 @@
         ['displacement_mult', status.displacement_mult],
         ['buffer_atr_mult', status.buffer_atr_mult !== undefined ? `${status.buffer_atr_mult}x` : '0.8x'],
         ['swing_left', status.swing_left !== undefined ? `${status.swing_left} nến` : '2 nến'],
-        ['target_rr', '1:1.3 - 1:2.0'],
+        ['target_rr', '1:1.5 - 1:2.5 (Chốt 50% + Runner)'],
         ['trigger_atr', status.trigger_atr !== null && status.trigger_atr !== undefined ? `${status.trigger_atr} (${status.trigger_tf || '3m'})` : '-'],
         ['displacement_threshold', status.displacement_threshold !== null && status.displacement_threshold !== undefined ? `${status.displacement_threshold} giá (${status.displacement_mult}x ATR)` : '-'],
         ['setup_atr', status.setup_atr !== null && status.setup_atr !== undefined ? `${status.setup_atr} (${status.setup_tf || '9m'})` : '-'],
-        ['advisory_h4_bias', status.advisory_h4_bias],
         ['latest_gate', status.latest_gate],
         ['fills_per_hour', status.fills_per_hour],
         ['funnel_counts', status.funnel_counts],
@@ -1530,8 +1681,14 @@
       ].forEach(([field, value]) => {
         const el = document.getElementById(`auto-${field}`);
         if (el) {
-          if (field === 'latest_gate' && value && typeof value === 'object' && value.reason) {
-            el.textContent = value.reason;
+          if (field === 'latest_gate' && value && typeof value === 'object') {
+            el.textContent = fmtGate(value);
+            el.title = JSON.stringify(value);
+          } else if (field === 'funnel_counts' && value && typeof value === 'object') {
+            el.textContent = fmtFunnel(value);
+            el.title = JSON.stringify(value);
+          } else if (field === 'diagnostics' && value && typeof value === 'object') {
+            el.textContent = fmtDiag(value);
             el.title = JSON.stringify(value);
           } else {
             el.textContent =
@@ -1587,14 +1744,17 @@
       }
       const bypassStat = document.getElementById('auto-bypass_daily_loss');
       if (bypassStat) {
-        bypassStat.textContent = status.bypass_daily_loss ? 'BẬT (Bypass Session Loss & Reset $500)' : 'Tắt';
+        const isLiveMode = paperStatus?.trading_mode === 'live';
+        bypassStat.textContent = status.bypass_daily_loss
+          ? (isLiveMode ? 'BẬT (Bỏ qua giới hạn lỗ phiên Live)' : 'BẬT (Bypass & Reset $500 Paper)')
+          : 'Tắt';
         bypassStat.style.color = status.bypass_daily_loss ? '#e74c3c' : 'inherit';
         bypassStat.style.fontWeight = status.bypass_daily_loss ? 'bold' : 'normal';
       }
       const triggerSelect = document.getElementById('autoTriggerTf');
       const setupSelect = document.getElementById('autoSetupTf');
       const macroSelect = document.getElementById('autoMacroTf');
-      const applyTfBtn = document.getElementById('applyCustomTfBtn');
+      const presetSelect = document.getElementById('autoPresetSelect');
       if (triggerSelect && status.trigger_tf && !triggerSelect.matches(':focus')) {
         triggerSelect.value = status.trigger_tf;
       }
@@ -1604,12 +1764,17 @@
       if (macroSelect && status.macro_tf && !macroSelect.matches(':focus')) {
         macroSelect.value = status.macro_tf;
       }
+      if (presetSelect && status.timeframe_preset && !presetSelect.matches(':focus')) {
+        const hasOpt = Array.from(presetSelect.options).some(o => o.value === status.timeframe_preset);
+        presetSelect.value = hasOpt ? status.timeframe_preset : 'custom';
+      }
       const tfStatEl = document.getElementById('auto-timeframe_preset');
       if (tfStatEl) {
         const tr = status.trigger_tf || '3min';
         const st = status.setup_tf || '9min';
         const mc = status.macro_tf || '1h';
-        tfStatEl.textContent = `${tr} / ${st} / ${mc}`;
+        const lbl = status.timeframe_preset_label ? ` — ${status.timeframe_preset_label}` : '';
+        tfStatEl.textContent = `${tr} / ${st} / ${mc}${lbl}`;
       }
       const historyLabels = {
         checking: 'Đang kiểm tra',
@@ -1701,18 +1866,22 @@
         paperStatus = status;
         syncManualSlTp(false);
         const modeBadge = document.getElementById('tradingModeBadge');
+        const openBtnEl = document.getElementById('paperOpen');
         if (modeBadge) {
           if (status.trading_mode === 'live') {
             const acc = status.account_login ? ` #${status.account_login}` : '';
-            modeBadge.textContent = `🔴 LIVE TRADING (MT5${acc})`;
+            const ccy = status.account_currency ? ` · ${status.account_currency}` : '';
+            modeBadge.textContent = `🔴 LIVE TRADING (MT5${acc}${ccy})`;
             modeBadge.style.color = '#f87171';
             modeBadge.style.borderColor = '#ef4444';
             modeBadge.style.backgroundColor = 'rgba(239, 68, 68, 0.15)';
+            if (openBtnEl) openBtnEl.textContent = '🚀 Gửi lệnh Thị trường MT5 (Live)';
           } else {
-            modeBadge.textContent = '🟢 Paper Trading';
+            modeBadge.textContent = '🟢 Paper Trading (Giả lập)';
             modeBadge.style.color = '#34d399';
             modeBadge.style.borderColor = '#10b981';
             modeBadge.style.backgroundColor = 'rgba(16, 185, 129, 0.15)';
+            if (openBtnEl) openBtnEl.textContent = 'Xác nhận mở Paper Trade';
           }
         }
         const connection = document.getElementById('paperConnection');
@@ -1722,7 +1891,9 @@
           age === null || age === undefined ? 'Báo giá: chưa có' : `Báo giá: ${Number(age).toFixed(1)} giây`;
         document.getElementById('paperStatusMessage').textContent =
           status.recovery_error || status.symbol_error ||
-          (status.recovery_complete ? 'Paper trading sẵn sàng khi báo giá còn mới.' : 'Đang phục hồi lịch sử MT5.');
+          (status.recovery_complete
+            ? (status.trading_mode === 'live' ? 'Hệ thống Live MT5 sẵn sàng giao dịch 24/7.' : 'Paper trading sẵn sàng khi báo giá còn mới.')
+            : 'Đang phục hồi lịch sử MT5.');
         document.getElementById('paperPreview').disabled = !status.can_open;
         if (!status.can_open) clearPaperPreview();
 
@@ -1753,17 +1924,17 @@
         const autoStatusUrl = currentSym
           ? `/api/paper/auto/status?symbol=${encodeURIComponent(currentSym)}`
           : '/api/paper/auto/status';
-        const [accountResult, positionsResult, historyResult, autoStatusResult] =
+        const [accountResult, positionsResult, ordersResult, autoStatusResult] =
           await Promise.allSettled([
             paperRequest('/api/paper/account'),
             paperRequest('/api/paper/positions'),
-            paperRequest('/api/paper/history'),
+            paperRequest('/api/paper/orders'),
             paperRequest(autoStatusUrl),
           ]);
         if (revision !== paperSelectionRevision) return false;
         if (accountResult.status === 'fulfilled') renderPaperAccount(accountResult.value);
         if (positionsResult.status === 'fulfilled') renderPaperPositions(positionsResult.value);
-        if (historyResult.status === 'fulfilled') renderPaperHistory(historyResult.value);
+        if (ordersResult.status === 'fulfilled') renderPendingOrders(ordersResult.value);
         if (autoStatusResult.status === 'fulfilled') {
           if (
             autoStatusRevision === autoControlRevision &&
@@ -1780,7 +1951,7 @@
             `Không tải được trạng thái auto: ${autoStatusResult.reason.message}`;
         }
         updateHeaderFromRealtime();
-        [accountResult, positionsResult, historyResult].forEach(result => {
+        [accountResult, positionsResult].forEach(result => {
           if (result.status === 'rejected') errors.push(result.reason.message);
         });
         document.getElementById('paperError').textContent = errors.join(' · ');
@@ -1788,7 +1959,7 @@
       } catch (error) {
         if (revision !== paperSelectionRevision) return false;
         paperSymbolsReady = false;
-        document.getElementById('paperError').textContent = `Lỗi paper trading: ${error.message}`;
+        document.getElementById('paperError').textContent = `Lỗi kết nối giao dịch: ${error.message}`;
         return false;
       }
     }
@@ -1826,6 +1997,8 @@
         if (poolChart && poolChartEl && poolChartEl.clientWidth > 0) {
           poolChart.applyOptions({ width: poolChartEl.clientWidth });
         }
+      } else if (screen === 'plan') {
+        await loadPlanManager();
       }
     }
 
@@ -1889,6 +2062,8 @@
         } else if (activeScreen === 'pools') {
           await loadSnapshot();
           await loadPools(poolTf || activeTf || '9min');
+        } else if (activeScreen === 'plan') {
+          await loadPlanManager();
         }
       } catch (error) {
         if (revision !== paperSelectionRevision) return;
@@ -1913,13 +2088,35 @@
       'click',
       () => controlAuto('pause')
     );
+    const autoPresetSelectEl = document.getElementById('autoPresetSelect');
+    if (autoPresetSelectEl) {
+      const PRESET_MAP = {
+        '15m_1h_4h': ['15min', '1h', '4h'],
+        '9m_45m_3h': ['9min', '45min', '3h'],
+        '5m_15m_1h': ['5min', '15min', '1h'],
+        '5m_15m_4h': ['5min', '15min', '4h'],
+        '3m_9m_1h': ['3min', '9min', '1h'],
+      };
+      autoPresetSelectEl.addEventListener('change', () => {
+        const pair = PRESET_MAP[autoPresetSelectEl.value];
+        if (pair) {
+          document.getElementById('autoTriggerTf').value = pair[0];
+          document.getElementById('autoSetupTf').value = pair[1];
+          document.getElementById('autoMacroTf').value = pair[2];
+        }
+      });
+    }
+
     const bypassDailyLossToggle = document.getElementById('bypassDailyLossToggle');
     if (bypassDailyLossToggle) {
       bypassDailyLossToggle.addEventListener('change', async (e) => {
         const isBypass = e.target.checked;
+        const isLive = paperStatus?.trading_mode === 'live';
         const confirmMsg = isBypass
-          ? "Bạn có chắc chắn muốn BẬT Bypass Session Loss? Số dư tài khoản sẽ được đặt lại về 500 USD và giới hạn lỗ trong phiên sẽ được bỏ qua."
-          : "Tắt chế độ Bypass Session Loss? Hệ thống sẽ áp dụng lại Session Loss Limit bình thường.";
+          ? (isLive
+              ? "BẬT Bypass Session Loss trên tài khoản LIVE MT5? Bot sẽ tạm bỏ qua giới hạn lỗ phiên 8% để tiếp tục mở lệnh (số dư MT5 giữ nguyên)."
+              : "BẬT Bypass Session Loss (Paper)? Số dư giả lập sẽ được đặt lại về 500 USD và bỏ qua giới hạn lỗ phiên.")
+          : "Tắt chế độ Bypass Session Loss? Hệ thống sẽ áp dụng lại giới hạn lỗ phiên 8% bình thường.";
         if (!confirm(confirmMsg)) {
           e.target.checked = !isBypass;
           return;
@@ -1966,7 +2163,9 @@
       applyBtn.textContent = 'Đang nạp nến & đồng bộ...';
       applyBtn.disabled = true;
       const errBox = document.getElementById('autoError');
-      if (errBox) errBox.textContent = `Đang tải nến và đồng bộ cấu hình 2 luồng cho ${currentSymbol}...`;
+      const okBox = document.getElementById('autoSuccess');
+      if (errBox) errBox.textContent = '';
+      if (okBox) okBox.textContent = `⏳ Đang tải nến và đồng bộ cấu hình 2 luồng cho ${currentSymbol}...`;
       try {
         const status = await paperRequest('/api/paper/auto/timeframes', {
           method: 'POST',
@@ -1985,16 +2184,17 @@
           }),
         });
         renderAutoStatus(status);
-        if (errBox) {
-          errBox.textContent = `✓ Đã áp dụng thành công cho ${currentSymbol}! Xu hướng chính: ${status.bias || '-'}`;
+        if (okBox) {
+          okBox.textContent = `✓ Đã áp dụng thành công cho ${currentSymbol}! Xu hướng chính: ${status.bias || '-'}`;
           setTimeout(() => {
-            if (errBox && errBox.textContent.startsWith('✓')) errBox.textContent = '';
-          }, 4000);
+            if (okBox && okBox.textContent.startsWith('✓')) okBox.textContent = '';
+          }, 4500);
         }
         if (activeScreen === 'analysis') {
           loadSnapshot();
         }
       } catch (err) {
+        if (okBox) okBox.textContent = '';
         if (errBox) errBox.textContent = `Không thể áp dụng cấu hình: ${err.message}`;
       } finally {
         applyBtn.textContent = origText;
@@ -2037,7 +2237,7 @@
         }
         paperPreviewRequest = payload;
         document.getElementById('paperPreviewResult').textContent =
-          `Giá vào ${preview.entry_price} · SL ${preview.stop_loss} · TP ${preview.take_profit} · Margin ước tính ${preview.margin_required} USD`;
+          `Giá vào ${preview.entry_price} · SL ${preview.stop_loss} · TP ${preview.take_profit} · Margin ước tính ${preview.margin_required} ${accountUnit()}`;
         document.getElementById('paperOpen').disabled = !paperStatus?.can_open;
         document.getElementById('paperError').textContent = '';
       } catch (error) {
@@ -2060,7 +2260,7 @@
         await loadPaper();
         syncManualSlTp(true);
       } catch (error) {
-        document.getElementById('paperError').textContent = `Không mở được paper trade: ${error.message}`;
+        document.getElementById('paperError').textContent = `Không gửi được lệnh giao dịch: ${error.message}`;
       }
     });
 
@@ -2084,6 +2284,438 @@
       });
     }
 
+    // =====================================================================
+    // BẢNG QUẢN LÝ & CHỈNH SỬA PLAN THANH KHOẢN + KHIÊN TIN ĐỎ (TAB PLAN)
+    // =====================================================================
+    function currentPlanSymbol() {
+      const sel = document.getElementById('paperSymbol');
+      return (sel && sel.value) ? sel.value : (paperStatus?.selected_symbol || 'BTCUSDc');
+    }
+
+    function flashPlanMsg(msg, isErr = false) {
+      const box = document.getElementById('planFeedbackMsg');
+      if (!box) return;
+      box.style.color = isErr ? '#ff7e67' : '#7ce7ac';
+      box.textContent = msg;
+      if (!isErr) {
+        setTimeout(() => {
+          if (box.textContent === msg) box.textContent = '';
+        }, 4500);
+      }
+    }
+
+    function renderPlanData(data) {
+      if (!data) return;
+      const sym = data.symbol || currentPlanSymbol();
+      const titleEl = document.getElementById('planSymbolLevelsTitle');
+      if (titleEl) titleEl.textContent = `🎯 Mốc Key Liquidity của ${sym} (${(data.symbol_plan?.key_levels || []).length} mốc)`;
+
+      const metaEl = document.getElementById('planMetaSummary');
+      if (metaEl) {
+        const genTxt = data.generated_at ? new Date(data.generated_at).toLocaleString('vi-VN') : 'Chưa tạo';
+        metaEl.textContent = `Cập nhật gần nhất: ${genTxt} • ${data.macro_summary || ''}`;
+      }
+
+      const restoreBtn = document.getElementById('planRestoreHiddenBtn');
+      if (restoreBtn) {
+        if ((data.hidden_count || 0) > 0) {
+          restoreBtn.style.display = 'inline-flex';
+          restoreBtn.textContent = `♻️ Khôi phục ${data.hidden_count} mốc Auto đã ẩn`;
+        } else {
+          restoreBtn.style.display = 'none';
+        }
+      }
+
+      const drBar = document.getElementById('planDealingRangeBar');
+      const dr = data.symbol_plan?.dealing_range_4h || {};
+      if (drBar) {
+        drBar.innerHTML = dr.high
+          ? `📐 <b>Dealing Range 4H (${sym}):</b> Đáy <code>${dr.low}</code> — Cân bằng (EQ) <code>${dr.equilibrium}</code> — Đỉnh <code>${dr.high}</code> &nbsp;|&nbsp; Bias 4H: <b>${dr.bias_4h || 'neutral'}</b> / 1H: <b>${dr.bias_1h || 'neutral'}</b>`
+          : `📐 <b>${sym}:</b> Bấm <i>"🔄 Tự tính lại Plan 5 mã"</i> để nạp Dealing Range 4H & các mốc D1/W1/M1 mới nhất.`;
+      }
+
+      // Render Key Levels table
+      const lvBody = document.getElementById('planLevelsBody');
+      if (lvBody) {
+        lvBody.replaceChildren();
+        const kls = data.symbol_plan?.key_levels || [];
+        if (kls.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'Chưa có mốc Key Liquidity nào cho mã này.';
+          tr.appendChild(td);
+          lvBody.appendChild(tr);
+        }
+        const KIND_LABELS = {
+          weekly_sr_anchor: '🎯 Điểm Tựa Tuần',
+          climax_high: '💥 Râu Thanh Lý Đỉnh H1',
+          climax_low: '💥 Râu Thanh Lý Đáy H1',
+          pmh: 'Đỉnh Tháng Trước (PMH)',
+          pml: 'Đáy Tháng Trước (PML)',
+          pwh: 'Đỉnh Tuần Trước (PWH)',
+          pwl: 'Đáy Tuần Trước (PWL)',
+          pdh: 'Đỉnh Ngày Trước (PDH)',
+          pdl: 'Đáy Ngày Trước (PDL)',
+          asia_high: 'Đỉnh Phiên Á',
+          asia_low: 'Đáy Phiên Á',
+          london_high: 'Đỉnh Phiên Âu',
+          london_low: 'Đáy Phiên Âu',
+          custom_key: '📌 Cản Tùy Chỉnh',
+        };
+        const pxInputEl = document.getElementById('planNewPrice');
+        if (pxInputEl && data.symbol_plan?.last_price) {
+          pxInputEl.placeholder = `VD: ${fmtPrice(data.symbol_plan.last_price, sym)}`;
+        }
+        kls.forEach((kl, idx) => {
+          const enabled = kl.enabled !== false;
+          const tr = document.createElement('tr');
+          if (!enabled) tr.style.opacity = '0.45';
+
+          const isPers = Boolean(kl.persistent_sr) || kl.kind === 'weekly_sr_anchor';
+          const srcLabel = kl.manual
+            ? (isPers ? '📌🎯 Ghim Vòng lặp' : '📌 Thủ công')
+            : (isPers ? '🎯🔄 Điểm Tựa Tuần' : '🤖 Auto');
+          const srcCell = appendPaperCell(tr, srcLabel);
+          if (isPers) {
+            srcCell.style.color = '#fbbf24';
+            srcCell.style.fontWeight = '600';
+          }
+          const sideCell = appendPaperCell(tr, kl.side === 'sell' ? '🔴 BSL (Đỉnh)' : '🟢 SSL (Đáy)');
+          sideCell.style.color = kl.side === 'sell' ? '#ff7e67' : '#7ce7ac';
+          sideCell.style.fontWeight = '600';
+
+          const pxCell = appendPaperCell(tr, fmtPrice(kl.price, sym));
+          pxCell.style.fontFamily = 'monospace';
+          pxCell.style.fontWeight = '700';
+
+          const niceLbl = kl.label || KIND_LABELS[kl.kind] || kl.kind;
+          appendPaperCell(tr, `${niceLbl} [${kl.source_tf || '1d'}]`);
+          appendPaperCell(tr, `${kl.base_score ?? 3.2}đ`);
+
+          const actTd = document.createElement('td');
+          actTd.style.display = 'flex';
+          actTd.style.gap = '4px';
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'paper-button';
+          editBtn.style.padding = '3px 7px';
+          editBtn.style.fontSize = '11.5px';
+          editBtn.textContent = '✏️ Sửa';
+          editBtn.addEventListener('click', async () => {
+            const newPx = prompt(`Nhập mức giá mới cho "${niceLbl}":`, String(kl.price));
+            if (newPx === null) return;
+            const parsed = parseFloat(newPx);
+            if (!Number.isFinite(parsed) || parsed <= 0) return alert('Mức giá không hợp lệ!');
+            const newLbl = prompt('Nhãn ghi chú:', kl.label || '') ?? (kl.label || '');
+            try {
+              const updated = await paperRequest('/api/plan/key-level', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  symbol: sym,
+                  index: idx,
+                  kind: kl.kind || 'custom_key',
+                  side: kl.side,
+                  price: parsed,
+                  base_score: Number(kl.base_score || 3.3),
+                  label: newLbl,
+                  enabled,
+                  persistent_sr: isPers,
+                  touch_count: Number(kl.touch_count || (isPers ? 2 : 1)),
+                }),
+              });
+              renderPlanData(updated);
+              flashPlanMsg(`✓ Đã cập nhật & ghim mốc ${fmtPrice(parsed, sym)} cho ${sym}!`);
+            } catch (e) {
+              flashPlanMsg(e.message, true);
+            }
+          });
+
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'paper-button';
+          toggleBtn.style.padding = '3px 7px';
+          toggleBtn.style.fontSize = '11.5px';
+          toggleBtn.textContent = enabled ? '⏸ Tắt' : '▶ Bật';
+          toggleBtn.addEventListener('click', async () => {
+            try {
+              const updated = await paperRequest('/api/plan/key-level/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ symbol: sym, index: idx }),
+              });
+              renderPlanData(updated);
+            } catch (e) {
+              flashPlanMsg(e.message, true);
+            }
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'paper-button danger';
+          delBtn.style.padding = '3px 7px';
+          delBtn.style.fontSize = '11.5px';
+          delBtn.textContent = '✕';
+          delBtn.addEventListener('click', async () => {
+            try {
+              const updated = await paperRequest('/api/plan/key-level/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ symbol: sym, index: idx }),
+              });
+              renderPlanData(updated);
+              flashPlanMsg(`Đã xóa mốc ${kl.price}.`);
+            } catch (e) {
+              flashPlanMsg(e.message, true);
+            }
+          });
+
+          actTd.append(editBtn, toggleBtn, delBtn);
+          tr.appendChild(actTd);
+          lvBody.appendChild(tr);
+        });
+      }
+
+      // Render Avoid Zones
+      const azBox = document.getElementById('planAvoidZonesList');
+      if (azBox) {
+        const azs = data.symbol_plan?.avoid_zones || [];
+        azBox.replaceChildren();
+        if (azs.length === 0) {
+          azBox.textContent = 'Không có vùng Avoid Zone nào trên mã này.';
+        } else {
+          azs.forEach((az, idx) => {
+            const item = document.createElement('div');
+            item.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border:1px solid var(--border); border-radius:6px; margin-bottom:5px;';
+            const tag = az.manual ? '📌' : '🤖';
+            const txt = document.createElement('span');
+            txt.textContent = `${tag} [${az.lower} – ${az.upper}] (Điểm >= ${az.min_pool_score}đ) • ${az.reason || ''}`;
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'paper-button danger';
+            rm.style.padding = '2px 7px';
+            rm.textContent = 'Xóa';
+            rm.addEventListener('click', async () => {
+              const updated = await paperRequest('/api/plan/avoid-zone/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ symbol: sym, index: idx }),
+              });
+              renderPlanData(updated);
+            });
+            item.append(txt, rm);
+            azBox.appendChild(item);
+          });
+        }
+      }
+
+      // Render News Blackout Windows
+      const nwBody = document.getElementById('planNewsBody');
+      if (nwBody) {
+        nwBody.replaceChildren();
+        const wins = [
+          ...(data.news_blackout_windows || []).map(w => ({ ...w, _wtype: 'news' })),
+          ...(data.thin_liquidity_windows || []).map(w => ({ ...w, _wtype: 'thin' })),
+        ];
+        if (wins.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 6;
+          td.className = 'muted';
+          td.textContent = 'Hiện không có lịch khóa tin đỏ nào đang chờ.';
+          tr.appendChild(td);
+          nwBody.appendChild(tr);
+        }
+        wins.forEach(w => {
+          const tr = document.createElement('tr');
+          appendPaperCell(tr, w.manual ? '📌 Thủ công' : '🤖 Auto');
+          appendPaperCell(tr, w._wtype === 'thin' ? `🏖️ ${w.title}` : w.title);
+          appendPaperCell(tr, (w.currencies || []).join(', '));
+          appendPaperCell(tr, `${w.start_vn} → ${w.end_vn}`);
+          const stCell = appendPaperCell(tr, w.active_now ? '🔴 ĐANG KHÓA' : '⏳ Đã lên lịch');
+          stCell.style.color = w.active_now ? '#ff7e67' : '#fbbf24';
+          stCell.style.fontWeight = '600';
+
+          const delTd = document.createElement('td');
+          const dBtn = document.createElement('button');
+          dBtn.type = 'button';
+          dBtn.className = 'paper-button danger';
+          dBtn.style.padding = '3px 7px';
+          dBtn.textContent = '✕';
+          dBtn.addEventListener('click', async () => {
+            const updated = await paperRequest(`/api/plan/news-blackout/delete?symbol=${encodeURIComponent(sym)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ window_type: w._wtype, index: w._index }),
+            });
+            renderPlanData(updated);
+            flashPlanMsg('Đã gỡ cửa sổ khóa tin.');
+          });
+          delTd.appendChild(dBtn);
+          tr.appendChild(delTd);
+          nwBody.appendChild(tr);
+        });
+      }
+    }
+
+    async function loadPlanManager() {
+      try {
+        const sym = currentPlanSymbol();
+        const data = await paperRequest(`/api/plan?symbol=${encodeURIComponent(sym)}`);
+        renderPlanData(data);
+      } catch (e) {
+        flashPlanMsg(`Không tải được Plan: ${e.message}`, true);
+      }
+    }
+
+    const planAddLevelBtn = document.getElementById('planAddLevelBtn');
+    if (planAddLevelBtn) {
+      planAddLevelBtn.addEventListener('click', async () => {
+        const sym = currentPlanSymbol();
+        const side = document.getElementById('planNewSide').value;
+        const kindEl = document.getElementById('planNewKind');
+        const kind = kindEl ? kindEl.value : 'custom_key';
+        const isPers = kind === 'weekly_sr_anchor';
+        const price = parseFloat(document.getElementById('planNewPrice').value);
+        const score = parseFloat(document.getElementById('planNewScore').value) || (isPers ? 3.8 : 3.4);
+        const label = document.getElementById('planNewLabel').value.trim();
+        if (!Number.isFinite(price) || price <= 0) {
+          return flashPlanMsg('Vui lòng nhập mức giá hợp lệ (> 0).', true);
+        }
+        try {
+          const updated = await paperRequest('/api/plan/key-level', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              symbol: sym,
+              kind,
+              side,
+              price,
+              base_score: score,
+              label,
+              persistent_sr: isPers,
+              touch_count: isPers ? 2 : 1,
+            }),
+          });
+          document.getElementById('planNewPrice').value = '';
+          document.getElementById('planNewLabel').value = '';
+          renderPlanData(updated);
+          flashPlanMsg(`✓ Đã thêm & ghim mốc ${fmtPrice(price, sym)} cho ${sym} (Engine nhận nóng ngay lập tức)!`);
+        } catch (e) {
+          flashPlanMsg(e.message, true);
+        }
+      });
+    }
+
+    const planAddAzBtn = document.getElementById('planAddAzBtn');
+    if (planAddAzBtn) {
+      planAddAzBtn.addEventListener('click', async () => {
+        const sym = currentPlanSymbol();
+        const lower = parseFloat(document.getElementById('planAzLower').value);
+        const upper = parseFloat(document.getElementById('planAzUpper').value);
+        const minScore = parseFloat(document.getElementById('planAzScore').value) || 3.5;
+        const reason = document.getElementById('planAzReason').value.trim();
+        if (!Number.isFinite(lower) || !Number.isFinite(upper) || upper <= lower) {
+          return flashPlanMsg('Vui lòng nhập Giá dưới < Giá trên.', true);
+        }
+        try {
+          const updated = await paperRequest('/api/plan/avoid-zone', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ symbol: sym, lower, upper, min_pool_score: minScore, reason }),
+          });
+          document.getElementById('planAzLower').value = '';
+          document.getElementById('planAzUpper').value = '';
+          renderPlanData(updated);
+          flashPlanMsg(`✓ Đã ghim vùng Avoid Zone [${lower} – ${upper}] cho ${sym}!`);
+        } catch (e) {
+          flashPlanMsg(e.message, true);
+        }
+      });
+    }
+
+    document.querySelectorAll('[data-quick-lock]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const mins = parseInt(btn.getAttribute('data-quick-lock'), 10);
+        const ccyVal = document.getElementById('planQuickNewsCcy').value;
+        const ccys = ccyVal === 'USD' ? ['USD', 'XAU'] : [ccyVal];
+        const sym = currentPlanSymbol();
+        try {
+          const updated = await paperRequest(`/api/plan/news-blackout?symbol=${encodeURIComponent(sym)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: `⚡ Khóa Khẩn Cấp ${mins}p (${ccys.join(',')})`,
+              currencies: ccys,
+              duration_minutes: mins,
+            }),
+          });
+          renderPlanData(updated);
+          flashPlanMsg(`🛡️ ĐÃ BẬT KHIÊN TIN ĐỎ KHẨN CẤP (${ccys.join(', ')}) TRONG ${mins} PHÚT!`);
+        } catch (e) {
+          flashPlanMsg(e.message, true);
+        }
+      });
+    });
+
+    const planAddNewsBtn = document.getElementById('planAddNewsBtn');
+    if (planAddNewsBtn) {
+      planAddNewsBtn.addEventListener('click', async () => {
+        const sym = currentPlanSymbol();
+        const title = document.getElementById('planNewsTitle').value.trim() || '📌 Khóa Tin Hẹn Giờ';
+        const ccys = document.getElementById('planNewsCcys').value.split(',').map(s => s.trim()).filter(Boolean);
+        const startVn = document.getElementById('planNewsStart').value;
+        const endVn = document.getElementById('planNewsEnd').value;
+        if (!startVn || !endVn) {
+          return flashPlanMsg('Vui lòng chọn đủ Giờ bắt đầu và Giờ kết thúc (GMT+7).', true);
+        }
+        try {
+          const updated = await paperRequest(`/api/plan/news-blackout?symbol=${encodeURIComponent(sym)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, currencies: ccys, start_vn: startVn, end_vn: endVn }),
+          });
+          renderPlanData(updated);
+          flashPlanMsg(`✓ Đã hẹn giờ khóa tin "${title}" thành công!`);
+        } catch (e) {
+          flashPlanMsg(e.message, true);
+        }
+      });
+    }
+
+    const planRebuildAutoBtn = document.getElementById('planRebuildAutoBtn');
+    if (planRebuildAutoBtn) {
+      planRebuildAutoBtn.addEventListener('click', async () => {
+        const orig = planRebuildAutoBtn.textContent;
+        planRebuildAutoBtn.disabled = true;
+        planRebuildAutoBtn.textContent = '⏳ Đang tính lại 5 mã & quét lịch tin...';
+        try {
+          const sym = currentPlanSymbol();
+          const updated = await paperRequest(`/api/plan/rebuild?symbol=${encodeURIComponent(sym)}`, { method: 'POST' });
+          renderPlanData(updated);
+          flashPlanMsg('✓ Đã làm mới toàn bộ mốc Auto 5 mã (giữ nguyên 100% mốc Ghim 📌 của bạn)!');
+        } catch (e) {
+          flashPlanMsg(e.message, true);
+        } finally {
+          planRebuildAutoBtn.disabled = false;
+          planRebuildAutoBtn.textContent = orig;
+        }
+      });
+    }
+
+    const planRestoreHiddenBtn = document.getElementById('planRestoreHiddenBtn');
+    if (planRestoreHiddenBtn) {
+      planRestoreHiddenBtn.addEventListener('click', async () => {
+        const sym = currentPlanSymbol();
+        const updated = await paperRequest(`/api/plan/restore-hidden?symbol=${encodeURIComponent(sym)}`, { method: 'POST' });
+        renderPlanData(updated);
+        flashPlanMsg(`✓ Đã khôi phục các mốc Auto đã ẩn cho ${sym}!`);
+      });
+    }
+
     async function initializeDashboard() {
       const statusReady = await loadPaper();
       if (!statusReady) return;
@@ -2101,4 +2733,9 @@
       if (sharedSymbolReady) loadPaper();
       else initializeDashboard();
     }, 2000);
+    setInterval(() => {
+      if (sharedSymbolReady && activeScreen === 'plan') {
+        loadPlanManager();
+      }
+    }, 15000);
 

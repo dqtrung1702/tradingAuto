@@ -1,4 +1,4 @@
-"""Thành phần dùng chung cho bộ công cụ tinh chỉnh tham số SMC (Luồng 1 + Luồng 2) — Swing Intraday (Cửa sổ 14 ngày / 2 tuần).
+"""Thành phần dùng chung cho bộ công cụ tinh chỉnh tham số SMC (Luồng 1 + Luồng 2) — Hybrid Multi-Timeframe (Cửa sổ 14 ngày / 2 tuần).
 
 QUAN TRỌNG: các hằng số SL/TP/BE bên dưới PHẢN CHIẾU logic live trong
 `app/smc_auto.py::_stop_price`, `_try_mss_entry`, `app/smc_risk.py` (BE 1.2R) và `app/live_trading.py` (be_offset).
@@ -8,6 +8,8 @@ Nếu sửa logic live thì phải sửa ở đây (và tăng BUILDER_VERSION đ
 from __future__ import annotations
 
 import json
+import math
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = (
+    Path(os.getenv("RADAR_WORKSPACE_DIR")).resolve()
+    if os.getenv("RADAR_WORKSPACE_DIR")
+    else (Path.cwd() if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
+)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -29,30 +35,34 @@ PARAM_CHANGES_PATH = TUNING_DIR / "param_changes.jsonl"
 RECOMMENDATIONS_PATH = TUNING_DIR / "recommendations.json"
 REPORTS_DIR = ROOT / "reports"
 
-DEFAULT_WINDOW_DAYS = 14     # Chuẩn 2 tuần lịch (14 ngày cuốn chiếu cho Swing Intraday 15m/1h/4h)
-BUILDER_VERSION = 6          # v6: Key Liquidity & Confluence Scoring + Nearest [1.5R, 2.5R] Opposing Draw TP
-MAX_HOLD_BARS = 144          # 144 nến trigger 15m = 36 giờ cho Swing Intraday
+DEFAULT_WINDOW_DAYS = 14     # Chuẩn 2 tuần lịch (14 ngày cuốn chiếu cho đội hình Hybrid 5m/9m/15m)
+BUILDER_VERSION = 11         # v11: Luồng 1 V2 Institutional POI Stack (Strong OB + Fresh CE + 3-Zone Stack + Smart Discount Pullback)
+MAX_HOLD_BARS = 144          # 144 nến trigger 15m = 36 giờ cho Swing Intraday (5m/9m tự co giãn theo giờ thực)
 RR_LEVELS = (1.5, 1.8, 2.5)
 PRIMARY_RR = 1.8
 MIN_OPPOSING_RR = 1.5        # _try_mss_entry: min_reward = 1.5R
 MAX_OPPOSING_RR = 2.5        # _try_mss_entry: max_reward = 2.5R
 BE_TRIGGER_RR = 1.2          # check_break_even_trigger: dời SL về hòa vốn khi đạt 1.2R
 DEFAULT_MIN_POOL_SCORE = 2.5 # find_standalone_sfp_sweep: ngưỡng điểm hợp lưu Key Liquidity tối thiểu
+HIGH_CONVICTION_L2_SCORE = 3.4 # _try_mss_entry: L2 quét cản hạng nặng (>=3.4đ) ưu tiên trước L1 cùng nến
 LIVE_SFP_TRIGGER = (1.0, 1.5)   # Luồng 1: check_sfp_sweep_trigger đang hard-code (max_pen, min_wick)
 EFFECTIVE_BUFFER_CAP_ATR = 0.6  # _stop_price: local_buffer = min(buffer, 0.6 * ATR)
 
 # Quy tắc quyết định cứng (dùng chung cho báo cáo + prompt — chống đoán mò & chống overfit).
 RULES = {
     "window_days": DEFAULT_WINDOW_DAYS,
-    "min_trading_days": 9.0,      # >= 9.0 ngày giao dịch thực tế trong 2 tuần (~864 nến 15m cho FX/XAU, ~1344 cho BTC)
-    "min_trades": 12,             # tối thiểu 12 lệnh Swing Intraday đóng trong 2 tuần
+    "min_trading_days": 9.0,      # >= 9.0 ngày giao dịch thực tế trong 2 tuần
+    "min_trades": 12,             # tối thiểu 12 lệnh gộp đóng trong 2 tuần (hoặc min_flow_trades cho luồng chuyên biệt)
+    "min_flow_trades": 8,         # tối thiểu 8 lệnh riêng của Luồng 1 hoặc Luồng 2 khi xét cải thiện chuyên biệt từng luồng
     "min_affected_trades": 3,     # tham số mới phải thực sự làm thay đổi >= 3 lệnh so với live
-    "min_delta_exp_r": 0.12,      # kỳ vọng trung bình tăng >= +0.12R/lệnh
-    "min_delta_sum_r": 1.5,       # tổng R ròng trong 2 tuần tăng >= +1.5R (cấm cắt lệnh làm tụt tổng R)
+    "min_delta_exp_r": 0.12,      # kỳ vọng trung bình gộp tăng >= +0.12R/lệnh
+    "min_delta_flow_exp_r": 0.15, # hoặc kỳ vọng riêng của đúng luồng (L1/L2) tăng >= +0.15R/lệnh (chống pha loãng chéo)
+    "min_delta_sum_r": 1.5,       # tổng R ròng toàn danh mục trong 2 tuần tăng >= +1.5R (cấm cắt lệnh làm tụt tổng R)
     "half_tolerance_r": 0.05,     # cả tuần đầu lẫn tuần sau không kém live quá 0.05R
     "min_better_days": 2,         # cải thiện trên ít nhất 2 ngày khác nhau VÀ ngày tốt > ngày xấu
     "cooldown_days": 3,           # không chỉnh lại cùng (symbol, param) trong vòng 3 ngày
-    "max_changes_per_run": 1,     # tối đa 1 tham số / symbol / lần chạy
+    "max_changes_per_flow": 1,    # tối đa 1 tham số Luồng 1 + 1 tham số Luồng 2 / symbol / lần chạy (swing_left đi độc lập)
+    "max_changes_per_run": 2,     # trần tổng số tham số đổi trên 1 mã (1 L1 + 1 L2 song hành)
     "step_limit": {
         "displacement_mult": 0.2,
         "max_penetration_atr": 0.2,
@@ -71,16 +81,34 @@ def is_crypto_24_7(symbol: str) -> bool:
     return any(k in symbol.upper() for k in ("BTC", "ETH", "SOL", "BNB", "XRP"))
 
 
+def is_forex_l2_only_symbol(symbol: str) -> bool:
+    """Nhóm tiền tệ liên ngân hàng (EURUSD, USDJPY, EURJPY...) chỉ chạy Luồng 2 Sniper (tắt Luồng 1 chống bẫy cấu trúc FX)."""
+    s = symbol.strip().upper()
+    return bool(s) and not any(k in s for k in ("BTC", "ETH", "SOL", "BNB", "XRP", "XAU", "XAG", "GOLD", "SILVER"))
+
+
 def asset_spec(symbol: str) -> dict[str, float]:
-    """Sàn/trần SL, sàn/trần TP và be_offset (Swing Intraday 15m/1h/4h) — đúng thứ tự nhánh với live."""
+    """Sàn/trần SL, sàn/trần TP gốc (chuẩn 15m = 1.0x) và be_offset — đúng thứ tự nhánh với live."""
     s = symbol.upper()
     if "BTC" in s:
-        return {"min_dist": 280.0, "max_dist": 850.0, "tp_floor": 450.0, "tp_ceiling": 1700.0, "be_offset": 25.0}
+        return {
+            "abs_min_dist": 160.0, "min_dist": 280.0, "atr_floor_mult": 0.85,
+            "max_dist": 850.0, "tp_floor": 450.0, "tp_ceiling": 1700.0, "be_offset": 25.0,
+        }
     if "XAU" in s or "GOLD" in s:
-        return {"min_dist": 6.0, "max_dist": 18.0, "tp_floor": 10.0, "tp_ceiling": 36.0, "be_offset": 0.60}
+        return {
+            "abs_min_dist": 3.5, "min_dist": 6.0, "atr_floor_mult": 0.75,
+            "max_dist": 18.0, "tp_floor": 10.0, "tp_ceiling": 36.0, "be_offset": 0.60,
+        }
     if "JPY" in s:
-        return {"min_dist": 0.150, "max_dist": 0.450, "tp_floor": 0.220, "tp_ceiling": 0.900, "be_offset": 0.025}
-    return {"min_dist": 0.00080, "max_dist": 0.00250, "tp_floor": 0.00120, "tp_ceiling": 0.00550, "be_offset": 0.00020}
+        return {
+            "abs_min_dist": 0.065, "min_dist": 0.150, "atr_floor_mult": 0.80,
+            "max_dist": 0.450, "tp_floor": 0.220, "tp_ceiling": 0.900, "be_offset": 0.025,
+        }
+    return {
+        "abs_min_dist": 0.00050, "min_dist": 0.00080, "atr_floor_mult": 0.80,
+        "max_dist": 0.00250, "tp_floor": 0.00120, "tp_ceiling": 0.00550, "be_offset": 0.00020,
+    }
 
 
 def timeframe_minutes(tf: str) -> int:
@@ -113,14 +141,33 @@ def sl_distance(
     atr_value: float,
     buffer_mult: float,
     hour_utc: int,
+    trig_min: int | None = None,
+    zone_edge: float | None = None,
 ) -> tuple[float, str]:
-    """Khoảng cách SL đúng như live. Trả (dist, bound) với bound ∈ floor|structure|cap."""
+    """Khoảng cách SL đúng như live `_stop_price`. Trả (dist, bound) với bound ∈ floor|structure|cap.
+
+    Khi truyền `trig_min` (ví dụ 5, 9, 15 trong Hybrid pipeline), hàm áp dụng đúng co giãn
+    ATR động + `sqrt(trig_min / 15)` và bảo vệ biên ngoài `zone_edge` cho Luồng 1 (OB/FVG).
+    """
     spec = asset_spec(symbol)
-    factor = 1.25 if 14 <= hour_utc <= 21 else 1.0  # mở rộng phiên Mỹ như live
-    min_dist = spec["min_dist"] * factor
-    max_dist = spec["max_dist"] * factor
     local_buffer = min(atr_value * buffer_mult, atr_value * EFFECTIVE_BUFFER_CAP_ATR)
     stop = struct_extreme - local_buffer if side == "buy" else struct_extreme + local_buffer
+    if zone_edge is not None and math.isfinite(zone_edge):
+        zone_prot = zone_edge - local_buffer if side == "buy" else zone_edge + local_buffer
+        stop = min(stop, zone_prot) if side == "buy" else max(stop, zone_prot)
+
+    if trig_min is not None:
+        max_tf_scale = round(min(1.15, max(0.75, math.sqrt(max(trig_min, 1) / 15.0))), 3)
+        min_dist = max(spec["abs_min_dist"], min(spec["min_dist"], atr_value * spec["atr_floor_mult"]))
+        max_dist = spec["max_dist"] * max_tf_scale
+        if 14 <= hour_utc <= 21:
+            max_dist *= 1.25
+            min_dist = max(min_dist, min(max_dist * 0.35, atr_value * 0.95))
+    else:
+        factor = 1.25 if 14 <= hour_utc <= 21 else 1.0
+        min_dist = spec["min_dist"] * factor
+        max_dist = spec["max_dist"] * factor
+
     if side == "buy":
         if stop >= entry:
             return min_dist, "floor"
@@ -148,21 +195,28 @@ def simulate_trade(
     symbol: str,
     opposing_target: float | None = None,
     max_hold: int = MAX_HOLD_BARS,
+    trig_min: int | None = None,
 ) -> dict[str, Any]:
     """Mô phỏng 1 lệnh vào tại close nến idx. Bảo thủ: trong cùng 1 nến SL được xét trước TP.
 
-    Nếu là mức PRIMARY_RR và có `opposing_target` (Opposing Liquidity Pool của Luồng 2) cách entry >= MIN_OPPOSING_RR (1.5R)
-    đúng phía giao dịch, dùng `opposing_target` rồi kẹp [tp_floor, tp_ceiling] đúng như live `_try_mss_entry`.
-    Break-even dời SL về `entry ± be_offset` khi giá thuận lợi >= BE_TRIGGER_RR (1.2R).
+    Hỗ trợ co giãn `[tp_floor, tp_ceiling]` theo `sqrt(trig_min / 15)` cho đội hình Hybrid (`5m / 9m / 15m`),
+    mục tiêu `Opposing Liquidity Pool` `[1.5R, 2.5R]` cho Luồng 2, và Break-Even `1.2R`.
     """
     spec = asset_spec(symbol)
+    tf_scale = (
+        round(min(1.15, max(0.55, math.sqrt(max(trig_min, 1) / 15.0))), 3)
+        if trig_min is not None
+        else 1.0
+    )
+    tp_floor = spec["tp_floor"] * tf_scale
+    tp_ceiling = spec["tp_ceiling"] * tf_scale
     direction = 1.0 if side == "buy" else -1.0
     raw_tp_dist = sl_dist * rr
     if rr == PRIMARY_RR and opposing_target is not None and np.isfinite(opposing_target) and opposing_target > 0:
         opp_dist = direction * (float(opposing_target) - entry)
         if opp_dist >= MIN_OPPOSING_RR * sl_dist:
             raw_tp_dist = min(opp_dist, MAX_OPPOSING_RR * sl_dist)
-    tp_dist = min(max(raw_tp_dist, spec["tp_floor"]), spec["tp_ceiling"])
+    tp_dist = min(max(raw_tp_dist, tp_floor), tp_ceiling)
     tp_price = entry + direction * tp_dist
     sl_price = entry - direction * sl_dist
     be_active = False
@@ -239,8 +293,7 @@ def load_live_params(symbol: str) -> dict[str, Any]:
 
 
 def to_utc(df: pd.DataFrame) -> pd.DataFrame:
-    out = df.copy()
-    out["datetime"] = pd.to_datetime(out["datetime"], utc=True)
+    out = df.assign(datetime=pd.to_datetime(df["datetime"], utc=True))
     return out.sort_values("datetime").drop_duplicates("datetime").reset_index(drop=True)
 
 

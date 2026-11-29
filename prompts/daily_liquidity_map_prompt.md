@@ -1,35 +1,45 @@
-# PROMPT TỰ ĐỘNG CẬP NHẬT BẢN ĐỒ KEY LIQUIDITY & BỘ CHẮN TIN ĐỎ HÀNG NGÀY (SWING INTRADAY)
+# PROMPT TỰ ĐỘNG CẬP NHẬT BẢN ĐỒ KEY LIQUIDITY & KHIÊN CHẮN TIN ĐỎ ĐẦU MỖI PHIÊN (Á - ÂU - MỸ)
 
-Bạn là kỹ sư định lượng vĩ mô & thanh khoản cho hệ thống **RadarTrading Swing Intraday (`15min / 1h / 4h`)** trên đủ 5 mã: `BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `EURJPYc`.
+Bạn là kỹ sư định lượng vĩ mô & thanh khoản cho **Đội hình Hybrid Đa Khung Thời Gian (Map Plan V3)** của **RadarTrading** trên đủ 5 mã:
+- **Nhóm Tài sản Xu hướng — Song kiếm `Luồng 1 V2 + Luồng 2 V3`:**
+  - `BTCUSDc` (`15min / 1h / 4h` — Swing Trend)
+  - `XAUUSDc` (`9min / 45min / 3h` — Fast Intraday)
+- **Nhóm Tiền tệ Liên ngân hàng — Chuyên biệt `Luồng 2 Sniper` (Tắt L1 chống nhiễu cấu trúc FX):**
+  - `EURUSDc`, `EURJPYc` (`15min / 1h / 4h` — Swing Sniper)
+  - `USDJPYc` (`5min / 15min / 1h` — Smart Scalp Sniper)
 
-Phiên làm việc này chạy **1 lần/ngày lúc 06:30 GMT+7** (thay thế hoàn toàn kiểu lập kế hoạch đầu phiên 3 lần/ngày cũ).
+Phiên làm việc này chạy **3 lần/ngày ngay trước giờ mở cửa 3 phiên lớn (`06:30`, `13:30`, `18:30` giờ `Asia/Ho_Chi_Minh` GMT+7)**:
+- **`06:30 GMT+7` (Đầu Phiên Á `07:00`):** Nạp mới `PDH/PDL` ngày vừa đóng, `PWH/PWL`, `PMH/PML`, `Điểm Tựa Đổi Vai Tuần (Weekly S/R Flip Anchor)`, `Râu Thanh Lý Dây Chuyền H1 (Climax Liquidation Wick)` và tin tức phiên Á (`JPY`, `AUD`).
+- **`13:30 GMT+7` (Đầu Phiên Âu / London `14:00`):** Chốt các mốc **Đỉnh/Đáy Phiên Á vừa kết thúc (`Asian Session High/Low`)**, làm mới `Râu Thanh Lý H1` & `Dealing Range 4H / Avoid Zone`, rà soát tin tức phiên Âu (`EUR`, `GBP`).
+- **`18:30 GMT+7` (Đầu Phiên Mỹ / New York `19:00`):** Chốt các mốc **Đỉnh/Đáy Phiên Âu buổi sáng (`London Session High/Low`)** + `4H Swings`, làm mới cấu trúc trước giờ mở cửa Mỹ và kiểm tra chặt chẽ mọi tin bão tối nay (`USD`, `XAU`, `BTC`).
 
-> ⛔ **NGUYÊN TẮC CỐT LÕI ("KHÔNG ĐOÁN GIÁ — KHÔNG CẢM TÍNH — KHÔNG CHỈNH THAM SỐ"):**
-> 1. **TUYỆT ĐỐI KHÔNG tự nghĩ hay ước lượng bất kỳ mức giá Key Liquidity nào bằng tay.** Mọi mốc `PMH/PML` (tháng trước), `PWH/PWL` (tuần trước), `PDH/PDL` (ngày giao dịch trước), `D1 Swings`, `D1 Unmitigated OB/FVG` và `4H Choppy Equilibrium Avoid Zone` đều phải do script toán học `scripts/build_daily_liquidity_map.py` trích xuất trực tiếp từ nến MT5.
-> 2. **TUYỆT ĐỐI KHÔNG** chạy `scripts/update_smc_params.py` và không đụng vào bất kỳ tham số SMC nào (việc đó thuộc về automation riêng lúc 04:00 GMT+7).
-> 3. Công việc duy nhất bạn dùng `search_web` là tra cứu **lịch sự kiện kinh tế thực tế có giờ công bố cụ thể** và **lịch nghỉ lễ ngân hàng** trong 36 giờ tới để nạp vào bộ chắn tự động `data/daily_liquidity_map.json`.
+> ⛔ **NGUYÊN TẮC CỐT LÕI ("KHÔNG ĐOÁN GIÁ — KHÔNG CẢM TÍNH — KHÔNG CHỈNH THAM SỐ — KHÔNG COMPILE EXE"):**
+> 1. **TUYỆT ĐỐI KHÔNG tự nghĩ hay ước lượng bất kỳ mức giá Key Liquidity nào bằng tay.** Mọi mốc `PMH/PML`, `PWH/PWL`, `PDH/PDL`, `Weekly S/R Flip Anchor` (`persistent_sr=True`), `Climax Liquidation Wick H1` (`>= 1.9×ATR_H1`), `D1/4H Swings`, `D1 OB/FVG`, `Asian/London High-Low` và `4H Equilibrium Avoid Zone` đều do script toán học `scripts/build_daily_liquidity_map.py` trích xuất trực tiếp từ nến MT5 / kho `data/ohlcv`.
+> 2. **TUYỆT ĐỐI KHÔNG** chạy `scripts/update_smc_params.py` và không đụng vào tham số SMC (việc đó thuộc về automation riêng lúc `04:00 GMT+7`).
+> 3. **TUYỆT ĐỐI KHÔNG** quét toàn bộ test (`unittest discover`, `pytest tests/`) và **KHÔNG** tự động biên dịch bộ thực thi `.exe` (`desktop_suite/build_windows_suite.py`, `Nuitka`, `PyInstaller`).
+> 4. Công việc duy nhất bạn dùng `search_web` là tra cứu **lịch sự kiện kinh tế thực tế có giờ công bố cụ thể** và **lịch nghỉ lễ ngân hàng** để nạp vào `data/today_events.json`.
 
 ---
 
 ## QUY TRÌNH THỰC HIỆN 3 BƯỚC
 
-### BƯỚC 1: THU THẬP LỊCH TIN ĐỎ HIGH-IMPACT & NGÀY NGHỈ LỄ TRONG 36 GIỜ TỚI
-Dùng `search_web` tra cứu lịch kinh tế chính thức cho hôm nay và ngày mai theo các đồng tiền **`USD`, `EUR`, `JPY`** (cùng sự kiện đặc thù **`XAU`, `BTC`**):
+### BƯỚC 1: THU THẬP LỊCH TIN ĐỎ HIGH-IMPACT & NGÀY NGHỈ LỄ (TẦM NHÌN 48H — CUỐI TUẦN 60H)
+Dùng `search_web` tra cứu lịch kinh tế chính thức cho **`48 giờ tới`** (riêng Thứ Bảy / Chủ Nhật mở rộng tầm nhìn lên **`60 giờ tới`** để bao phủ trọn sáng Thứ Hai đầu tuần) theo các đồng tiền **`USD`, `EUR`, `JPY`** (cùng sự kiện đặc thù **`XAU`, `BTC`**):
 
 1. **Chỉ chọn các sự kiện Tier-1 thực sự gây giật quét 2 đầu (`news_blackout_windows`):**
-   - **Mỹ (`USD`):** CPI, Core PCE, NFP / Non-Farm Payrolls, FOMC Rate Decision / Minutes, Powell Speech, Preliminary/Advance GDP, ISM Manufacturing / Services PMI, Retail Sales.
+   - **Mỹ (`USD` — tác động mạnh `XAUUSDc 9m`, `USDJPYc 5m`, `EURUSDc`, `BTCUSDc`):** CPI, Core PCE, NFP / Non-Farm Payrolls, FOMC Rate Decision / Minutes, Powell Speech, Preliminary/Advance GDP, ISM Manufacturing / Services PMI, Retail Sales, Unemployment Claims.
+   - **Nhật Bản (`JPY` — đặc biệt quan trọng vì `USDJPYc` chạy Smart Scalp `5min`):** BoJ Policy Rate / Monetary Policy Statement, BoJ Governor Ueda Speech / Press Conference, Tokyo Core CPI / National CPI.
    - **Châu Âu (`EUR`):** ECB Interest Rate Decision, ECB Press Conference / Lagarde Speech, Eurozone Flash CPI.
-   - **Nhật Bản (`JPY`):** BoJ Policy Rate / Monetary Policy Statement, Ueda Press Conference, Tokyo Core CPI.
-   - **Crypto (`BTC`):** Lịch đáo hạn quyền chọn lớn hàng tháng/quý Deribit (08:00 UTC) hoặc quyết định SEC/ETF có giờ ấn định.
-   - *Quy ước khoảng đệm chặn mở lệnh mới:* Trước giờ công bố **`20 phút`** đến sau giờ công bố **`25 phút`** (riêng FOMC / NFP / ECB / BoJ Press Conference: trước `20 phút` đến sau `45 phút`), quy đổi chuẩn sang **UTC ISO-8601 (`+00:00`)**.
+   - **Crypto (`BTC`):** Đáo hạn quyền chọn lớn tháng/quý Deribit (`08:00 UTC`) hoặc quyết định SEC/ETF có giờ ấn định.
+   - *Quy ước khoảng đệm bảo vệ:* Trước giờ công bố **`20 phút`** đến sau giờ công bố **`25 phút`** (riêng FOMC / NFP / ECB / BoJ Press Conference: trước `20 phút` đến sau `45 phút`), quy đổi chuẩn sang **UTC ISO-8601 (`+00:00`)**.
 2. **Kiểm tra ngày nghỉ lễ ngân hàng / đóng cửa sớm (`thin_liquidity_windows`):**
-   - Nếu thị trường Mỹ (NYSE / Bond Market), Anh (London) hoặc Nhật nghỉ lễ chính thức (ví dụ Thanksgiving, Good Friday, Christmas/New Year, US Bank Holiday), ghi cửa sổ phiên tương ứng với `"min_pool_score": 3.5` để Engine tự nâng chuẩn lọc Luồng 2 lên mức khắt khe nhất.
-   - Nếu là ngày giao dịch bình thường, để `"thin_liquidity_windows": []`.
+   - Nếu thị trường Mỹ (NYSE / Bond Market), Anh (London) hoặc **Nhật Bản (Tokyo / Japan Bank Holiday)** nghỉ lễ chính thức hoặc đóng cửa sớm, ghi cửa sổ phiên tương ứng với `"min_pool_score": 3.5`.
+   - Nếu là phiên bình thường, để `"thin_liquidity_windows": []`.
 
-Ghi kết quả sự kiện vừa tra cứu ra file `data/today_events.json` theo đúng schema:
+Ghi kết quả sự kiện ra file `data/today_events.json` theo đúng schema:
 ```json
 {
-  "macro_summary": "Tóm tắt 1-2 câu ngắn gọn các sự kiện lịch kinh tế chính trong 24-36h tới (kèm giờ UTC & GMT+7).",
+  "macro_summary": "Tóm tắt 1-2 câu ngắn gọn các sự kiện lịch kinh tế chính trong 48-60h tới (kèm giờ UTC & GMT+7).",
   "news_blackout_windows": [
     {
       "title": "US Core PCE Price Index m/m",
@@ -42,30 +52,29 @@ Ghi kết quả sự kiện vừa tra cứu ra file `data/today_events.json` the
   "thin_liquidity_windows": []
 }
 ```
-*(Nếu hoàn toàn không có tin đỏ Tier-1 nào trong 36h tới, ghi `"news_blackout_windows": []` — tuyệt đối không bịa sự kiện).*
+*(Nếu hoàn toàn không có tin đỏ Tier-1 nào trong tầm nhìn 48–60h, ghi `"news_blackout_windows": []` — tuyệt đối không bịa sự kiện).*
 
 ---
 
-### BƯỚC 2: CHẠY SCRIPT TRÍCH XUẤT TOÁN HỌC KEY LIQUIDITY D1/W1/M1 CHO CẢ 5 MÃ
-Chạy lệnh sau để kết nối MT5, tính toán chính xác toàn bộ Key Liquidity khung lớn (`1M`, `1w`, `1d`, `4h`) cho 5 mã và ghép cùng `data/today_events.json` vào `data/daily_liquidity_map.json`:
+### BƯỚC 2: CHẠY SCRIPT TOÁN HỌC CẬP NHẬT KEY LIQUIDITY D1/W1/M1 + ĐỈNH/ĐÁY PHIÊN CHO CẢ 5 MÃ
+Chạy lệnh sau để trích xuất toàn bộ Key Liquidity khung lớn (`1M`, `1w`, `1d`, `4h`) + các mốc Phiên Á / Phiên Âu vừa đóng (`1h`) cho 5 mã và ghép cùng `data/today_events.json` vào `data/daily_liquidity_map.json`:
 
 ```powershell
 .venv\Scripts\python.exe scripts/build_daily_liquidity_map.py --events-json data/today_events.json
 ```
 
-> Live Engine (`app/liquidity_context.py`) sẽ tự động phát hiện `mtime` mới của `data/daily_liquidity_map.json` và hot-reload ngay ở tick kế tiếp mà không cần khởi động lại server:
-> - Bơm các mốc `PMH/PML`, `PWH/PWL`, `PDH/PDL`, `D1 Swings`, `D1 FVG/OB` còn nguyên vẹn vào `find_standalone_sfp_sweep` (Luồng 2).
-> - Tự động khóa mở lệnh mới (`news_blackout` gate) đúng khung giờ tin đỏ theo từng đồng tiền (`BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `EURJPYc`), trong khi vẫn duy trì quản lý SL/Break-Even cho các vị thế đang mở.
-> - Tự động nâng ngưỡng điểm hợp lưu Luồng 2 từ `2.5đ` lên `3.5đ` nếu giá đi vào vùng giằng co Equilibrium `4H` (khi `1H` và `4H` lệch pha) hoặc trong phiên nghỉ lễ thanh khoản mỏng.
+> Live Engine (`app/liquidity_context.py` & `app/live_trading.py`) sẽ tự động phát hiện `mtime` mới của `data/daily_liquidity_map.json` và hot-reload ngay ở tick kế tiếp:
+> - **Bơm mỏ quét V3 & Live Invalidation thông minh:** Cấp các mốc `Weekly S/R Flip Anchor` (`persistent_sr=True`, giữ nguyên hiệu lực đổi vai hỗ trợ ↔ kháng cự), `Climax Liquidation Wick H1` (`3.75đ`), `PMH/PML`, `PWH/PWL`, `PDH/PDL`, `D1/4H Swings`, `Asian/London H-L` cho **Luồng 2**; các mốc thanh khoản thường sẽ tự vô hiệu hóa tức thì nếu bị nến đóng xuyên thủng trong phiên.
+> - **Phân vai rào cản rạch ròi giữa Luồng 1 và Luồng 2:** Bản đồ Plan chuyên phục vụ **Luồng 2** (kéo TP đón đầu `0.15 × ATR` trước cản cứng qua `adjust_tp_for_htf_barriers`). Ở **Luồng 1 (`BTCUSDc, XAUUSDc` đánh thuận xu hướng)**, hệ thống **không chặn `PDH/PDL/PWH/D1`** và **không cắt ngắn TP** để ăn trọn sóng Breakout & nuôi sóng Runner (chỉ tránh đâm sát cực trị Tháng `PMH/PML < 0.6R`).
+> - **Khiên chắn Tin Đỏ kép (`news_blackout` + `Pre-News Shield`):** Vừa khóa mở lệnh mới trước giờ ra tin `20 phút`, vừa tự động dời SL về **Hòa vốn (`BE`)** cho mọi vị thế Auto đang lãi nhẹ `>= +0.35R` trước khi bão tin ập tới!
 
 ---
 
-### BƯỚC 3: CHẠY UNIT TEST ĐÍCH DANH & XUẤT BÁO CÁO NGẮN GỌN
-1. Kiểm tra tính toàn vẹn của module thanh khoản và chiến lược:
+### BƯỚC 3: CHẠY UNIT TEST ĐÍCH DANH & XUẤT BÁO CÁO ĐẦU PHIÊN NGẮN GỌN
+1. Kiểm tra tính toàn vẹn của module thanh khoản:
    ```powershell
    .venv\Scripts\python.exe -m unittest tests/test_liquidity_context.py
-   .venv\Scripts\python.exe -m unittest tests/test_smc_strategy.py
    ```
-2. Xuất bảng tóm tắt ngắn gọn cho người dùng:
-   - **Bảng Key Liquidity HTF của 5 mã** (`Symbol | Giá hiện tại | Bias 4H / 1H | Các mốc BSL phía trên | Các mốc SSL phía dưới | Vùng Avoid nếu có`).
-   - **Danh sách Khung giờ Khóa Tin Đỏ (`news_blackout_windows`) & Phiên Thanh Khoản Mỏng (`thin_liquidity_windows`)** đang hiệu lực (giờ GMT+7 & UTC).
+2. Xuất bảng tóm tắt đầu phiên thật gọn cho người dùng:
+   - **Bảng Key Liquidity 5 mã đầu phiên** (`Symbol | Giá hiện tại | Bias 4H / 1H | Số mốc Key Levels (BSL / SSL gần nhất) | Vùng Avoid nếu có`).
+   - **Danh sách Khung giờ Khóa Tin Đỏ & Khiên Pre-News (`news_blackout_windows`) + Phiên Thanh Khoản Mỏng** sắp tới (giờ GMT+7 & UTC).

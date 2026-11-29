@@ -566,6 +566,112 @@ class SignalZoneTests(unittest.TestCase):
         self.assertEqual(res_key.liquidity_pool.kind, "eql")
         self.assertGreaterEqual(res_key.liquidity_pool.score, 2.5)
 
+        # Case 3: Trigger có cụm Micro EQL (2 đáy 86.0 & 86.02 trên khung Trigger) -> BỊ CHẶN trong đa khung vì tier="micro"!
+        f_micro = frame_trig.copy()
+        f_micro.loc[6, "low"] = 86.0
+        f_micro.loc[15, "low"] = 86.02
+        f_micro.loc[24, ["open", "high", "low", "close"]] = [86.2, 87.0, 85.4, 86.5]
+        res_micro = find_standalone_sfp_sweep(f_micro, bias="buy", setup_frame=frame_setup, swing_left=2)
+        self.assertFalse(res_micro.is_sweep)
+
+    def test_smart_antitrap_shield_catches_three_core_traps_and_exempts_gold_fvg(self) -> None:
+        from app.smc_strategy import SMCZone, check_smart_antitrap_shield
+
+        times = pd.date_range("2026-11-26 10:00:00", periods=16, freq="15min", tz="UTC")
+        base_df = pd.DataFrame({
+            "datetime": times,
+            "open": [59100.0] * 16,
+            "high": [59200.0] * 16,
+            "low": [59000.0] * 16,
+            "close": [59100.0] * 16,
+        })
+
+        # 1. Bẫy 1: Nến Doji mỏng (< 0.08 ATR) ngay sau nến mua mạnh (>= 0.65 ATR) khi canh SELL -> BỊ CHẶN!
+        df_doji = base_df.copy()
+        df_doji.loc[14, ["open", "high", "low", "close"]] = [59100.0, 59260.0, 59100.0, 59258.0]  # Nến xanh mạnh +158$ (~0.8 ATR)
+        df_doji.loc[15, ["open", "high", "low", "close"]] = [59255.0, 59400.0, 59210.0, 59250.0]  # Doji thân 5$ (0.025 ATR)
+        code1, _ = check_smart_antitrap_shield(
+            "BTCUSDc", "sell", "L1", df_doji, confirm_time=pd.Timestamp("2026-11-26 14:00:00Z"), has_mss=False
+        )
+        self.assertEqual(code1, "weak_doji_vs_impulse")
+
+        # 2. Bẫy 2: Giờ chết giao phiên (22:00 UTC = 05:00 VN) & BTC cuối tuần thiếu MSS -> BỊ CHẶN!
+        code_dead, _ = check_smart_antitrap_shield(
+            "EURUSDc", "buy", "L2", base_df, confirm_time=pd.Timestamp("2026-11-26 22:15:00Z")
+        )
+        self.assertEqual(code_dead, "dead_rollover_session")
+
+        code_wknd, _ = check_smart_antitrap_shield(
+            "BTCUSDc", "sell", "L1", base_df, confirm_time=pd.Timestamp("2026-11-28 14:45:00Z"), has_mss=False
+        )
+        self.assertEqual(code_wknd, "weekend_crypto_no_mss")
+        # Nhưng nếu BTC cuối tuần CÓ nến MSS phá cấu trúc thực sự -> ĐƯỢC PHÉP VÀO!
+        code_wknd_mss, _ = check_smart_antitrap_shield(
+            "BTCUSDc", "sell", "L1", base_df, confirm_time=pd.Timestamp("2026-11-28 14:45:00Z"), has_mss=True
+        )
+        self.assertIsNone(code_wknd_mss)
+
+        # 3. Bẫy 3: FVG nông nằm dưới chân Order Block lớn (SL lọt lòng OB) kèm nến yếu -> Chặn BTC/FX, miễn trừ XAUUSDc!
+        fvg_z = SMCZone(lower=59240.0, upper=59460.0, side="sell", kind="fvg", formed_at=pd.Timestamp("2026-11-26 08:00:00Z"))
+        ob_z = SMCZone(lower=59120.0, upper=59810.0, side="sell", kind="order_block", formed_at=pd.Timestamp("2026-11-26 06:00:00Z"))
+        df_soft = base_df.copy()
+        df_soft.loc[15, ["open", "high", "low", "close"]] = [59260.0, 59400.0, 59230.0, 59245.0]  # body=15 / atr=200 = 0.075 < 0.12
+        code_fvg_btc, _ = check_smart_antitrap_shield(
+            "BTCUSDc", "sell", "L1", df_soft,
+            confirm_time=pd.Timestamp("2026-11-26 14:00:00Z"),
+            has_mss=False, active_zone=fvg_z, intact_obs=[ob_z], setup_atr=350.0, planned_stop=59528.0,
+        )
+        self.assertEqual(code_fvg_btc, "fvg_inducement_under_ob")
+
+        code_fvg_xau, _ = check_smart_antitrap_shield(
+            "XAUUSDc", "sell", "L1", df_soft,
+            confirm_time=pd.Timestamp("2026-11-26 14:00:00Z"),
+            has_mss=False, active_zone=fvg_z, intact_obs=[ob_z], setup_atr=350.0, planned_stop=59528.0,
+        )
+        self.assertIsNone(code_fvg_xau)
+
+    def test_institutional_pois_filters_weak_ob_and_deep_mitigated_zones(self) -> None:
+        from app.smc_strategy import find_institutional_pois
+
+        # Khung 20 nến cơ sở biên độ ~2.0 ATR
+        rows = []
+        t0 = pd.Timestamp("2026-11-20 00:00:00Z")
+        for idx in range(20):
+            rows.append({
+                "datetime": t0 + pd.Timedelta(minutes=45 * idx),
+                "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.2,
+            })
+        df = pd.DataFrame(rows)
+        # Swing high tại nến 3 (high=105.0)
+        df.loc[3, ["open", "high", "low", "close"]] = [101.0, 105.0, 100.0, 104.0]
+        # Nến đỏ nguồn OB tại nến 6 [99.0, 101.0]
+        df.loc[6, ["open", "high", "low", "close"]] = [100.8, 101.0, 99.0, 99.2]
+
+        # Trường hợp A: Nến 6..8 bò nhích qua 105.0 cực yếu (không tạo FVG, thân phá 0.15 << ATR) -> Bị loại bởi strong_ob_only!
+        df_weak = df.copy()
+        df_weak.loc[6, ["open", "high", "low", "close"]] = [104.7, 104.8, 103.8, 104.0]
+        df_weak.loc[7, ["open", "high", "low", "close"]] = [104.9, 105.2, 104.4, 105.05]
+        for k in range(8, 20):
+            df_weak.loc[k, ["open", "high", "low", "close"]] = [105.0, 105.6, 104.5, 105.3]
+        pois_weak = find_institutional_pois(df_weak, "buy", left=2, strong_ob_only=True)
+        self.assertEqual([p.zone.kind for p in pois_weak if p.zone.kind == "order_block"], [])
+
+        # Trường hợp B: Nến 7 phá mạnh bằng thân xung lực lớn + tạo FVG -> OB chuẩn tổ chức ĐƯỢC GIỮ!
+        df_strong = df.copy()
+        df_strong.loc[7, ["open", "high", "low", "close"]] = [100.0, 108.0, 99.8, 107.8]
+        for k in range(8, 20):
+            df_strong.loc[k, ["open", "high", "low", "close"]] = [108.0, 109.5, 107.0, 108.8]
+        pois_strong = find_institutional_pois(df_strong, "buy", left=2, strong_ob_only=True)
+        obs_strong = [p for p in pois_strong if p.zone.kind == "order_block"]
+        self.assertEqual(len(obs_strong), 1)
+        self.assertTrue(obs_strong[0].has_imbalance_or_disp)
+
+        # Trường hợp C: Nếu ở nến 12 giá đã quay về đâm sâu qua mốc 50% CE (99.5 < 100.0) rồi bật đi tiếp ở nến 15 -> Deep Mitigated -> BỊ LOẠI!
+        df_mit = df_strong.copy()
+        df_mit.loc[12, ["open", "high", "low", "close"]] = [107.0, 107.2, 99.4, 102.0]
+        pois_mit = find_institutional_pois(df_mit, "buy", left=2, strong_ob_only=True, reject_deep_mitigated=True)
+        self.assertEqual([p for p in pois_mit if p.zone.kind == "order_block"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

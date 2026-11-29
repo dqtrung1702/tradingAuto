@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -520,8 +520,8 @@ def _reaction_flags(
             if len(rng) >= 10:
                 mean_recent = float(rng.tail(10).mean())
                 mean_base = float(rng.tail(60).mean())
-            if mean_base > 0 and mean_recent / mean_base < 0.6:
-                flags["compression"] = True
+                if mean_base > 0 and mean_recent / mean_base < 0.6:
+                    flags["compression"] = True
         # Volume spike rồi hạ nhiệt (fade)
         if "tick_count" in window.columns and not window["tick_count"].empty:
             med_tick = window["tick_count"].median()
@@ -858,7 +858,7 @@ def _detect_divergences(
                     return pd.to_datetime(dt_col.iloc[idx]).to_pydatetime()
             except Exception:
                 pass
-        return datetime.utcnow()
+        return datetime.now(timezone.utc)
 
     # Kiểm tra phân kỳ đỉnh (Regular & Hidden Bearish)
     if len(highs) >= 2:

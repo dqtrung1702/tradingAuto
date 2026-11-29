@@ -34,3 +34,9 @@ Sau khi chỉnh sửa hoặc sửa lỗi ở module nào, AI **chỉ được ph
 ## 2. GIỚI HẠN THỜI GIAN (TIMEOUT BUDGET)
 - Toàn bộ các file unit test trong `tests/` đều gọn nhẹ (< 5 giây). Bất kỳ lệnh test nào chạy quá **10 giây** phải được dừng lại kiểm tra ngay.
 - Ưu tiên hiển thị kết quả kiểm tra ngắn gọn, tập trung vào tính đúng đắn của tính năng vừa sửa.
+
+---
+
+## 3. QUY TẮC BIÊN DỊCH BỘ THỰC THI C/C++ (`.EXE` / NUITKA / PYINSTALLER)
+- **TUYỆT ĐỐI KHÔNG** tự động chạy biên dịch bộ thực thi C/C++ (`desktop_suite/build_windows_suite.py`, `Nuitka`, `PyInstaller`) sau khi chỉnh sửa code.
+- Chỉ thực hiện compile bộ `.exe` **KHI VÀ CHỈ KHI** người dùng có yêu cầu rõ ràng bằng lời (ví dụ: *"compile lại bộ exe"*, *"đóng gói exe"*).
