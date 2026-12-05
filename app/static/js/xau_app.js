@@ -259,7 +259,7 @@
     const l2IsLive = Boolean(a.l2_enabled && a.l2_live_mode);
     const subL2 = document.getElementById('sub-L2');
     const dotL2 = document.getElementById('dot-L2');
-    if (subL2) subL2.innerHTML = `${esc(a.l2_trigger_tf || '-')}/${esc(a.l2_setup_tf || '-')}/${esc(a.l2_macro_tf || '-')} • ${l2Open > 0 ? l2Open + ' mở' : 'SFP'}${l2IsLive ? '<span class="tag-live">LIVE</span>' : ''}`;
+    if (subL2) subL2.innerHTML = `${esc(a.l2_trigger_tf || '-')}/${esc(a.l2_setup_tf || '-')}/${esc(a.l2_macro_tf || '-')} • ${l2Open > 0 ? l2Open + ' mở' : 'SFP'}${l2IsLive ? '<span class="tag-live">LIVE</span>' : (a.l2_enabled ? '<span style="margin-left:6px;font-size:10px;font-weight:700;color:#94a3b8;">PAPER · không gửi lệnh thật</span>' : '')}`;
     if (dotL2) dotL2.className = `flow-dot ${l2IsLive ? 'live' : (a.l2_enabled ? 'on' : '')}`;
 
     const expMap = new Map((state.expFlows || []).map(f => [f.flow_id, f]));
@@ -269,7 +269,7 @@
       const dot = document.getElementById(`dot-${fid}`);
       if (f) {
         const isLiveOn = Boolean(f.enabled && f.live_mode);
-        if (sub) sub.innerHTML = `${esc(f.trigger_tf)}/${esc(f.setup_tf)}/${esc(f.macro_tf)} • ${f.open_count > 0 ? f.open_count + ' mở' : esc(f.poi_kind)}${isLiveOn ? '<span class="tag-live">LIVE</span>' : ''}`;
+        if (sub) sub.innerHTML = `${esc(f.trigger_tf)}/${esc(f.setup_tf)}/${esc(f.macro_tf)} • ${f.open_count > 0 ? f.open_count + ' mở' : esc(f.poi_kind)}${isLiveOn ? '<span class="tag-live">LIVE</span>' : (f.enabled ? '<span style="margin-left:6px;font-size:10px;font-weight:700;color:#94a3b8;">PAPER</span>' : '')}`;
         if (dot) dot.className = `flow-dot ${isLiveOn ? 'live' : (f.enabled ? 'on' : '')}`;
       } else {
         if (sub) sub.textContent = 'Chưa nạp RAM • Cần reload server';
@@ -473,7 +473,7 @@
         title: '3. Quản trị Rủi ro & Hằng số SL/TP',
         rows: [
           ['Risk / Lệnh', `${tp.trade_risk_pct ?? 2}%`],
-          ['Max Vị thế Live', `${tp.max_concurrent_positions ?? 5} lệnh`],
+          ['Max Vị thế / luồng', `${tp.max_open_per_flow ?? 1} lệnh`],
           ['Target R:R (Chính/Min/Max)', `${tp.primary_rr ?? 1.6}R / ${tp.min_opposing_rr ?? 1.3}R / ${tp.max_opposing_rr ?? 2.0}R`],
           ['Break-Even Trigger', `${tp.break_even_trigger_r ?? 1.2}R`],
           ['Buffer Cap thực tế', `${tp.effective_buffer_cap_atr ?? 0.6}x ATR`],
@@ -651,7 +651,7 @@
         title: '3. Quản trị Rủi ro & Hằng số SL/TP',
         rows: [
           ['Risk / Lệnh', `${tp.trade_risk_pct ?? 2}%`],
-          [`Max Vị thế ${f2Code}`, `${tp.max_concurrent_positions ?? 5} lệnh`],
+          [`Max Vị thế / luồng ${f2Code}`, `${tp.max_open_per_flow ?? 1} lệnh`],
           [`SL Buffer ${f2Code}`, `${a.l2_buffer_atr_mult ?? 0.45}x ATR`],
           ['R:R (Primary/Min/Max)', `${a.l2_primary_rr ?? 1.6}R / ${a.l2_min_opposing_rr ?? 1.3}R / ${a.l2_max_opposing_rr ?? 2.0}R`],
           ['Break-Even Trigger', `${tp.break_even_trigger_r ?? 1.2}R`],

@@ -1,7 +1,7 @@
 # BA - PHÂN TÍCH NGHIỆP VỤ & YÊU CẦU HỆ THỐNG (BUSINESS ANALYSIS)
 
 > **Dự án:** RadarTrading — Hệ thống Giao dịch Định lượng Đa Khung Thời Gian Theo Trường Phái Smart Money Concepts (SMC).  
-> **Phiên bản:** `3.6` (Đa luồng SMC Hybrid — `13 Luồng Live` tách biệt rõ `XAU L1, L2, L4..L10` & `BTC L1, L2, B3..B5`).  
+> **Phiên bản:** `3.6` (Đa luồng SMC Hybrid — `13 Luồng Live` tách biệt rõ `XAU L1, L2, L4..L10` & `BTC B1..B5`).  
 > **Tài liệu tham chiếu:** [ARCHITECTURE.md](ARCHITECTURE.md) | [SMC_CONCEPT.md](SMC_CONCEPT.md) | [OPTIMIZATION.md](OPTIMIZATION.md) | [OPERATION.md](OPERATION.md) | [RadarTrading_Academic_Whitepaper.md](RadarTrading_Academic_Whitepaper.md)
 
 ---
@@ -21,7 +21,7 @@ Hệ thống vận hành trên 5 mã tài khoản **Exness Cent (`USC`)** và **
 
 | Mã Giao Dịch | Phân Lớp Tài Sản | Bộ Khung Gốc (`Trig / Setup / Macro`) | Phân Vai Chiến Lược | Hồ Sơ Plan & Điểm Nhấn Vi Cấu Trúc |
 | :--- | :--- | :---: | :--- | :--- |
-| **`BTCUSDc`** | Crypto Vĩ mô `24/7` | **`L1: 5m/1h/4h`<br>`L2: 5m/15m/4h`** | **Đa luồng `5 Luồng Live` (`L1, L2, B3, B4, B5`)** | `L1` (`SL [420..1000]`) & `L2` (`SL [320..800]`) đồng thuận Setup/Macro chống quét râu; 3 luồng BTC riêng `B3` EMA21 (`15m/1h/4h`), `B4` OB Breaker (`9m/20m/4h`), `B5` Disp FVG (`5m/1h/4h`). |
+| **`BTCUSDc`** | Crypto Vĩ mô `24/7` | **`B1: 5m/1h/4h`<br>`B2: 5m/15m/4h`** | **Đa luồng `5 Luồng Live` (`B1, B2, B3, B4, B5`)** | `B1` (`SL [420..1000]`) & `B2` (`SL [320..800]`) đồng thuận Setup/Macro chống quét râu; 3 luồng BTC riêng `B3` EMA21 (`15m/1h/4h`), `B4` OB Breaker (`9m/20m/4h`), `B5` Disp FVG (`5m/1h/4h`). |
 | **`XAUUSDc`** | Kim loại quý (Vàng) | **`L1: 9m/45m/3h`<br>`L2: 15m/1h/4h`** | **Đa luồng `8 Luồng Live` (`L1, L2, L4, L5, L7, L8, L9, L10`)** | `L1` chỉ lấy Strong OB; `L2` & `L8 (3m/9m/45m)` lọc mốc cứng `>= 3.0đ` (bỏ HTF Swing); `L4/L5/L7/L9/L10` chuyên trách Breaker, IFVG, Disp FVG, EMA21, Breakout-20. |
 | **`GBPUSDc`** | FX Biên độ Mở rộng (*Cable*) | **`15min / 1h / 4h`** *(Dual-Flow Swing)* | **Song kiếm `L1 V2 + L2 V3`** | `L1` chỉ lấy Strong OB (`l1_ob_only=True`), ưu tiên phiên `London 3.10đ` & Khiên tin Ngân hàng Anh (`BoE`). |
 | **`EURUSDc`** | FX Liên ngân hàng (*Fiber*) | **`15min / 1h / 4h`** *(Swing Sniper)* | **Chuyên biệt `Luồng 2 Sniper`** *(Tắt L1)* | Khóa L1 chống bẫy cấu trúc liên ngân hàng, ưu tiên phiên `Frankfurt/London 3.10đ` & tin `ECB`. |
@@ -45,11 +45,11 @@ Hệ thống vận hành trên 5 mã tài khoản **Exness Cent (`USC`)** và **
 | Cơ chế Bảo vệ | Quy tắc Nghiệp vụ Chuẩn Hóa |
 | :--- | :--- |
 | **Định cỡ Vị thế Động (`Dynamic Sizing`)** | Rủi ro chuẩn **`2%` Equity / lệnh**; khối lượng Lot tự co giãn chính xác theo khoảng cách SL thực tế và tỷ giá quy đổi tài khoản Cent/USD. |
-| **Trần Vị thế Mở Đồng thời** | Tối đa **`1` lệnh / mã** (không nhồi lệnh, không đè lên lệnh mở tay `Manual`) và tối đa **`5` lệnh Auto đồng thời** toàn danh mục. |
+| **Trần Vị thế Mở Đồng thời** | **Mỗi luồng chỉ được `1` lệnh mở**; các luồng **hoàn toàn độc lập** nhau (không có trần tổng danh mục, không trần cùng chiều, không khóa chống nhồi giữa các luồng). Không đè lên lệnh mở tay `Manual` trên cùng mã. XAU/BTC có ngắt mạch ngày UTC riêng từng luồng khi lỗ đã chốt của chính luồng đó chạm `-3.0R`. |
 | **Khóa Hòa vốn Tự động (`Auto Break-Even`)** | Khi lãi nổi đạt **`+1.2R`**, tự động dời SL về `Entry ± be_offset` bù đủ spread và phí. |
 | **Chốt lời `50%` & Nuôi Sóng `Runner` 3 Nấc** | Khi giá đạt **`>= 85%` quãng TP**: chốt trước **`50%` khối lượng** đút túi lãi; nếu xung lực `15m` mạnh thì nới TP tối đa `3` nấc, nếu xung lực yếu thì khóa lãi phòng thủ tại **`38%` quãng TP (`~ +0.68R`)**. |
 | **Khiên Tin Đỏ Kép (`News & Pre-News Shield`)** | Khóa mở lệnh mới trước `20 phút` đến sau `25–45 phút` quanh tin Tier-1 (`Fed, BoE, ECB, BoJ`); đồng thời mọi lệnh Auto đang lãi `>= +0.35R` được kéo SL về Hòa vốn ngay trước giờ ra tin. |
-| **Ngắt mạch & Trần Lỗ Phiên** | **Circuit Breaker:** Thua `2` lệnh liên tiếp trên một mã ➔ tạm nghỉ `120 phút` trên mã đó.<br>**Session Loss Limit:** Lỗ chạm **`8%` Equity** tính từ mốc đầu phiên (`00:00, 07:00, 14:00, 19:00 GMT+7`) ➔ khóa mở lệnh mới đến phiên kế tiếp. |
+| **Ngắt mạch & Trần Lỗ Phiên** *(⚠️ `Circuit Breaker` và `Session Loss Limit` đang TẠM BYPASS, chưa chặn lệnh; chỉ còn ngắt mạch ngày -3R riêng từng luồng ở XAU/BTC)* | **Circuit Breaker:** Thua `2` lệnh liên tiếp trên một mã ➔ tạm nghỉ `120 phút` trên mã đó.<br>**Session Loss Limit:** Lỗ chạm **`8%` Equity** tính từ mốc đầu phiên (`00:00, 07:00, 14:00, 19:00 GMT+7`) ➔ khóa mở lệnh mới đến phiên kế tiếp. |
 
 ---
 
@@ -65,6 +65,6 @@ Hệ thống vận hành trên 5 mã tài khoản **Exness Cent (`USC`)** và **
 
 - [x] **AC-1:** Cô lập trạng thái hoàn toàn giữa 5 mã trong `SMCAutoManager`; không có rò rỉ setup hoặc xung đột luồng dữ liệu chéo.
 - [x] **AC-2:** Mọi tín hiệu đều được xác nhận trên **nến đã đóng hoàn tất** (`0%` look-ahead bias) và vượt qua toàn bộ 6 tầng cổng lọc trước khi phát lệnh.
-- [x] **AC-3:** Bảo đảm tối đa `1` vị thế/mã (tôn trọng cả vị thế `Manual`), tối đa `5` vị thế Auto toàn danh mục, kẹp chặt SL/TP trong biên an toàn của `SymbolRiskProfile`.
+- [x] **AC-3:** Bảo đảm mỗi luồng chỉ giữ tối đa `1` vị thế, các luồng độc lập hoàn toàn (không trần tổng danh mục; tôn trọng vị thế `Manual`), kẹp chặt SL/TP trong biên an toàn của `SymbolRiskProfile`.
 - [x] **AC-4:** Hỗ trợ chỉnh sửa, ghim mốc thủ công (`📌`) và khóa tin khẩn cấp 1-click ngay trên giao diện Quản lý Plan mà không bị ghi đè khi chạy tự động đầu phiên.
 - [x] **AC-5:** Toàn bộ thông số Chiến lược, Plan, Rủi ro và Lịch Vĩ mô đọc từ nguồn chuẩn duy nhất `app/configs/`, kiểm chứng qua bộ Unit Test đích danh đạt `100% PASS`.

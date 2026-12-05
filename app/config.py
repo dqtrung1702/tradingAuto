@@ -73,10 +73,10 @@ if _HAS_PYDANTIC:
         notify_minutes: int = Field(default=45, description="Chu kỳ gửi thông báo Telegram (phút, dùng nếu notify_seconds không set).")
         notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
         #Mở ứng dụng Telegram, vào khung chat với @BotFather (bot có tích xanh chính chủ). Gửi lệnh:/mybots
-        telegram_bot_token: Optional[str] = Field(default="8283186591:AAEKWrM1rlzfKiW2AEqt-LSRL0bQAQZwuq8", description="Token bot Telegram mặc định.")
+        telegram_bot_token: Optional[str] = Field(default=None, description="Token bot Telegram mặc định.")
         telegram_bot_token_btc: Optional[str] = Field(default=None, description="Token bot Telegram cho BTCUSDc.")
         telegram_bot_token_xau: Optional[str] = Field(default=None, description="Token bot Telegram cho XAUUSDc.")
-        telegram_chat_id: Optional[str | int] = Field(default=934489265, description="Chat ID nhận thông báo mặc định.")
+        telegram_chat_id: Optional[str | int] = Field(default=None, description="Chat ID nhận thông báo mặc định.")
         telegram_chat_id_btc: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho BTCUSDc.")
         telegram_chat_id_eth: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho ETHUSDc.")
         telegram_chat_id_xau: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho XAUUSDc.")

@@ -39,17 +39,15 @@ CLI_FLAG = {
     "min_wick_body_ratio": "--min-wick-ratio",
     "eqh_tolerance_atr": "--eqh-tolerance",
     "swing_left": "--swing-left",
-    "l2_swing_left": "--l2-swing-left",
-    "l2_buffer_atr_mult": "--l2-sl-buffer",
 }
+# Lưu ý: `l2_swing_left` / `l2_buffer_atr_mult` KHÔNG nằm trong danh mục 5 tham số được phép tự động tinh chỉnh
+# (xem prompts/smc_param_tuning_prompt.md; `--sl-buffer` bị cấm). `update_smc_params.py` vẫn hỗ trợ để chỉnh tay.
 PARAM_FLOW = {
     "displacement_mult": "L1",
     "max_penetration_atr": "L2",
     "min_wick_body_ratio": "L2",
     "eqh_tolerance_atr": "L2",
     "swing_left": "L1",
-    "l2_swing_left": "L2",
-    "l2_buffer_atr_mult": "L2",
 }
 TAG = str(PRIMARY_RR).replace(".", "")
 

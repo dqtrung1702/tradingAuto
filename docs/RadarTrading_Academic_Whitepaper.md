@@ -277,7 +277,7 @@ Khối lượng vào lệnh $V$ (tính bằng *lot*) được xác định chặ
 
 $$V_{\text{raw}} = \min\!\left(V_{\max},\; \frac{E_t \cdot f_{\text{risk}}}{|P_{\text{entry}} - P_{\text{SL}}| \cdot C_{\text{contract}} \cdot \chi_{\text{profit}\to\text{USD}}}\right), \qquad V = V_{\min} + \left\lfloor \frac{V_{\text{raw}} - V_{\min}}{\Delta V_{\text{step}}} \right\rfloor \Delta V_{\text{step}}$$
 
-Toàn danh mục áp dụng giới hạn cứng: **tối đa `1` vị thế mở trên mỗi mã** và **tối đa `5` vị thế đồng thời toàn hệ thống**.
+Giới hạn cứng theo từng luồng: **mỗi luồng chỉ được `1` vị thế mở**, các luồng hoàn toàn độc lập nhau (không có trần tổng toàn hệ thống).
 
 ### 5.3. Máy Trạng thái Quản trị Vị thế Động 4 Giai đoạn (*Dynamic Trade Lifecycle*)
 
@@ -289,7 +289,7 @@ Sau khi khớp lệnh trên MT5, luồng giám sát thời gian thực ([smc_ris
    - Đồng thời kiểm định sức mạnh xu hướng trên khung `15m`: Giá nằm thuận ngoài $\text{EMA}_{20}$, $\text{RSI}_{14} \ge 54$ (Buy) hoặc $\le 46$ (Sell), xung lực thân nến $\ge 0.65\,\text{ATR}_{15\text{m}}$, râu từ chối ngược chiều $< 0.55\,\text{ATR}_{15\text{m}}$ và không có tường cản vĩ mô trong khoảng $0.35\,\text{ATR}$ phía trước.
    - Nếu đạt chuẩn xung lực, `TP` của $50\%$ khối lượng *Runner* còn lại được **nới xa thêm $\Delta_{\text{ext}} = \max(0.9\,R_0, \text{ATR}_{15\text{m}})$** (tối đa $3$ nấc liên tiếp), đồng thời kéo khóa `SL` lên mức bảo toàn lãi ($45\%$ quãng TP ở nấc 1 sau khi đã chốt nửa lệnh để chừa khoảng thở rộng $\ge 0.85\,\text{ATR}_{15\text{m}}$, và $75\%$ từ nấc 2 trở đi).
 3. **Giai đoạn 3 — Khóa Lãi Phòng thủ (`Defensive Profit Lock 38%`):** Nếu giá đã đi $\ge 85\%$ quãng `TP` nhưng xung lực suy yếu (xuất hiện râu từ chối dài hoặc sát tường cản HTF nên không đủ điều kiện nới `TP`), hệ thống giữ nguyên `TP` hiện tại nhưng kéo `SL` từ hòa vốn lên khóa cứng **$38\%$ quãng `TP` ($\approx +0.68R$)**, ngăn chặn kịch bản giá quay đầu trả lại toàn bộ lợi nhuận nổi.
-4. **Giai đoạn 4 — Ngắt Mạch Bảo vệ Tài khoản (`Circuit Breaker & Session Loss Limit`):**
+4. **Giai đoạn 4 — Ngắt Mạch Bảo vệ Tài khoản (`Circuit Breaker & Session Loss Limit`) — *hiện đang tạm bypass trong runtime*:**
    - **Circuit Breaker theo mã:** Nếu một mã chịu `2` lệnh đóng lỗ liên tiếp ($\text{PnL} < 0$), mã đó tự động vào chế độ nghỉ mát (*cooldown*) `120 phút`.
    - **Giới hạn lỗ theo Phiên (`Session Drawdown Cap`):** Nếu vốn chủ sở hữu sụt giảm chạm ngưỡng $8\%$ tính từ đầu mốc phiên (`00:00`, `07:00`, `14:00`, `19:00 GMT+7`), hệ thống tự động khóa mở lệnh mới cho tới mốc chuyển phiên kế tiếp.
 

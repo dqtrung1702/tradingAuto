@@ -16,7 +16,7 @@ from decimal import Decimal
 # 1. THAM SỐ QUẢN TRỊ VỐN & VÒNG ĐỜI LỆNH CẤP DANH MỤC (PORTFOLIO RISK)
 # ============================================================================
 DAILY_LOSS_FRACTION: Decimal = Decimal("0.08")         # Ngắt mạch phiên khi sụt giảm 8% vốn mốc đầu phiên
-MAX_CONCURRENT_AUTO_POSITIONS: int = 5                 # Tối đa 5 vị thế Auto mở đồng thời trên toàn danh mục
+MAX_OPEN_PER_FLOW: int = 1                             # Mỗi luồng chỉ được 1 lệnh mở; các luồng độc lập hoàn toàn, không có trần tổng danh mục
 MAX_QUOTE_AGE_SECONDS: float = 15.0                    # Tuổi báo giá tối đa cho phép khớp lệnh (chống rớt lệnh đóng nến đa khung)
 QUOTE_FRESHNESS_RETRY_SECONDS: float = 20.0            # Cửa sổ giữ tín hiệu chờ tick tươi kế tiếp khi vừa đóng nến
 SESSION_CHECKPOINT_HOURS_VN: tuple[int, ...] = (0, 7, 14, 19)

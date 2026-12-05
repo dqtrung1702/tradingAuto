@@ -33,7 +33,7 @@ from .configs import (
     L1_SFP_NEAR_POI_ATR,
     L2_PAPER_MODE,
     LIVE_SFP_TRIGGER,
-    MAX_CONCURRENT_AUTO_POSITIONS,
+    MAX_OPEN_PER_FLOW,
     MAX_OPPOSING_RR,
     MAX_QUOTE_AGE_SECONDS,
     MAX_SL_ATR_L1,
@@ -1323,7 +1323,7 @@ class SMCAutoEngine:
             "max_opposing_rr": float(MAX_OPPOSING_RR),
             "htf_wall_room_min_rr": 0.6,
             "trade_risk_pct": 2.0,
-            "max_concurrent_positions": int(MAX_CONCURRENT_AUTO_POSITIONS),
+            "max_open_per_flow": int(MAX_OPEN_PER_FLOW),
             "break_even_trigger_r": 1.2,
             "sl_abs_min_dist": float(l1_ov["sl_min_dist"] if l1_ov.get("sl_min_dist") is not None else risk_prof.abs_min_dist),
             "sl_min_dist": float(l1_ov["sl_min_dist"] if l1_ov.get("sl_min_dist") is not None else risk_prof.min_dist),
@@ -3654,8 +3654,6 @@ class SMCAutoEngine:
         ]
         if open_l2:
             return f"An L2 Paper position for {self.symbol} is already open."
-        if len(self._l2_store.get_open_positions()) >= MAX_CONCURRENT_AUTO_POSITIONS:
-            return f"L2 Paper risk budget reached: Maximum concurrent positions ({MAX_CONCURRENT_AUTO_POSITIONS})."
         return None
 
     def _try_l2_paper_entry(self, quote: Quote) -> None:
@@ -3859,30 +3857,14 @@ class SMCAutoEngine:
             want_is_l2 = ctx_flow in ("L2", "B2")
             want_origin = self._primary_origin_for_flow(is_l2=want_is_l2)
             matching_origins = self._matching_origins_for_flow(is_l2=want_is_l2)
-            is_multi_flow_live = (
-                getattr(self.settings, "trading_mode", "paper") == "live"
-                and ("XAU" in self.symbol.upper() or "BTC" in self.symbol.upper())
-            )
-            if is_multi_flow_live:
-                for p in positions:
-                    try:
-                        p_orig = self.store.get_position_origin(p.position_id)
-                    except Exception:
-                        p_orig = "auto_smc"
-                    if p_orig in matching_origins:
-                        return f"A paper position for {self.symbol} ({want_origin}) is already open."
-            else:
-                return f"A paper position for {self.symbol} is already open."
-        auto_positions = []
-        for p in self.store.get_open_positions():
-            try:
-                origin = self.store.get_position_origin(p.position_id)
-            except Exception:
-                origin = "auto_smc"
-            if origin != "manual":
-                auto_positions.append(p)
-        if len(auto_positions) >= MAX_CONCURRENT_AUTO_POSITIONS:
-            return f"Risk budget reached: Maximum concurrent positions ({MAX_CONCURRENT_AUTO_POSITIONS}) open across active symbols."
+            # Các luồng hoàn toàn độc lập: chỉ chặn khi CHÍNH luồng này đã có lệnh mở (1 luồng = 1 lệnh).
+            for p in positions:
+                try:
+                    p_orig = self.store.get_position_origin(p.position_id)
+                except Exception:
+                    p_orig = "auto_smc"
+                if p_orig in matching_origins:
+                    return f"A paper position for {self.symbol} ({want_origin}) is already open."
         return None
 
     def _select_target(

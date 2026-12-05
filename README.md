@@ -4,7 +4,7 @@
 >
 > **Kiến trúc Cá Thể Độc Lập — Chỉ Gom Nhóm Theo Mã Giao Dịch (`TRADING_MODE=live`, không có luồng chính hay luồng phụ):**
 > - **Nhóm `XAUUSDc` (`8` luồng độc lập ngang hàng):** `L1` Strong OB (`9m/45m/3h`), `L2` Key Liquidity SFP (`15m/1h/4h`), `L4` OB Breaker (`9m/45m/3h`), `L5` IFVG Aligned (`9m/45m/3h`), `L7` Displacement FVG (`9m/45m/3h`), `L8` Liquidity SFP Scalp (`3m/9m/45m`, SL/TP nới rộng chống quét râu phụ), `L9` EMA21 Pullback (`15m/1h/4h`), `L10` Range Breakout-20 (`15m/1h/4h`).
-> - **Nhóm `BTCUSDc` (`5` luồng độc lập ngang hàng):** `L1` Institutional OB+FVG Aligned (`5m/1h/4h`, `SL [420..1000]`), `L2` Key Liquidity SFP Aligned (`5m/15m/4h`, `SL [320..800]`), `B3` EMA21 Pullback (`15m/1h/4h`), `B4` OB Breaker (`9m/20m/4h`), `B5` Displacement FVG Aligned (`5m/1h/4h`).
+> - **Nhóm `BTCUSDc` (`5` luồng độc lập ngang hàng):** `B1` Institutional OB+FVG Aligned (`5m/1h/4h`, `SL [420..1000]`), `B2` Key Liquidity SFP Aligned (`5m/15m/4h`, `SL [320..800]`), `B3` EMA21 Pullback (`15m/1h/4h`), `B4` OB Breaker (`9m/20m/4h`), `B5` Displacement FVG Aligned (`5m/1h/4h`).
 > - **Nhóm Forex (`GBPUSDc, EURUSDc, USDJPYc`):** `GBPUSDc` (`L1, L2` trên `15m/1h/4h`), `EURUSDc` (`L2` trên `15m/1h/4h`), `USDJPYc` (`L2` trên `5m/15m/1h`).
 
 ---
@@ -13,7 +13,7 @@
 
 | Tài liệu | Nội dung chính |
 | :--- | :--- |
-| 🎯 **[BA.md](docs/BA.md)** | Phân tích nghiệp vụ, phân lớp tài sản, quy tắc quản trị vốn (`2% risk/lệnh`, trần `5` lệnh mở, lỗ ngày `8%`, Circuit Breaker `2 SL -> 120p`). |
+| 🎯 **[BA.md](docs/BA.md)** | Phân tích nghiệp vụ, phân lớp tài sản, quy tắc quản trị vốn (`2% risk/lệnh`, trần `1` lệnh mở mỗi luồng (luồng độc lập, không trần tổng), lỗ ngày `8%` và Circuit Breaker `2 SL -> 120p` *(hai cổng này đang tạm bypass)*). |
 | 🏗️ **[ARCHITECTURE.md](docs/ARCHITECTURE.md)** | Kiến trúc FastAPI + SQLite + Parquet Tick/OHLCV + MT5, `SMCAutoManager`, `ExperimentalFlowManager` (XAU `L4..L10` & BTC `B3..B5`) và cơ chế hot-reload. |
 | 🧠 **[SMC_CONCEPT.md](docs/SMC_CONCEPT.md)** | Nguyên lý `3-Zone Institutional POI Stack`, `Key Liquidity Sweep`, neo `50% CE` vùng dày và các mô hình `Breaker / IFVG / EMA21 / Breakout`. |
 | ⚡ **[OPTIMIZATION.md](docs/OPTIMIZATION.md)** | Hằng số `Builder v18`, bảng trần SL/TP động theo ATR, quy luật SL/TP cho khung thời gian nhỏ (`1m/3m/5m`) và 7 cổng kiểm định thống kê. |
@@ -43,7 +43,7 @@
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # 2. Chạy Backtest True Live-Parity (khớp 1:1 Tick bid/ask + toàn bộ Lifecycle Live)
-.venv\Scripts\python.exe -u scripts/backtest_live_parity.py --symbols XAUUSDc,BTCUSDc --flows L1,L2,L4,L5,L7,L8,L9,L10,B3,B4,B5 --full --compare-db
+.venv\Scripts\python.exe -u scripts/backtest_live_parity.py --symbols XAUUSDc,BTCUSDc --flows L1,L2,L4,L5,L7,L8,L9,L10,B1,B2,B3,B4,B5 --full --compare-db
 ```
 
 ---

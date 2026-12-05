@@ -116,17 +116,22 @@ def main() -> int:
     live_store = ParquetOHLCVStore(str(OHLCV_DIR.parent.parent.parent / settings.ohlcv_dir))
 
     print(f"=== TUNING BACKFILL (window={args.days}d + warmup) ===")
+    failed_symbols: list[str] = []
     for symbol in [s.strip() for s in args.symbols.split(",") if s.strip()]:
         try:
             cov = backfill_symbol(feed, store, symbol, args.days, live_store=live_store)
         except Exception as exc:  # noqa: BLE001
             print(f"[!] {symbol}: lỗi backfill: {exc}")
+            failed_symbols.append(symbol)
             continue
         for tf, c in cov.items():
             print(
                 f"{symbol:8s} {tf:6s} total={c['bars']:5d} win_{args.days}d={c['win_bars']:4d} "
                 f"(~{c['trading_days']:4.2f}d giao dịch) max_gap={c['max_gap_h']:5.1f}h last={c['last']}"
             )
+    if failed_symbols:
+        print(f"[!] Backfill thất bại cho: {failed_symbols} — trả mã lỗi để pipeline dừng fail-closed.")
+        return 1
     return 0
 
 
