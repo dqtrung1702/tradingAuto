@@ -153,16 +153,25 @@ class TuningPipelineUnitTests(unittest.TestCase):
     def test_forex_l2_only_locks_l1_param_and_high_score_l2_beats_l1_same_bar(self) -> None:
         import pandas as pd
 
+        self.assertEqual(
+            tc.LIVE_SYMBOLS,
+            ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"),
+        )
         self.assertTrue(tc.is_forex_l2_only_symbol("EURUSDc"))
         self.assertTrue(tc.is_forex_l2_only_symbol("USDJPYc"))
         self.assertTrue(tc.is_forex_l2_only_symbol("EURJPYc"))
         self.assertFalse(tc.is_forex_l2_only_symbol("BTCUSDc"))
         self.assertFalse(tc.is_forex_l2_only_symbol("XAUUSDc"))
+        self.assertFalse(tc.is_forex_l2_only_symbol("GBPUSDc"))
 
-        # Mã Forex không đề xuất chỉnh displacement_mult của Luồng 1
+        # Mã Forex hẹp (USDJPYc) không đề xuất chỉnh displacement_mult của Luồng 1
         d_fx = tr.decide("USDJPYc", "displacement_mult", 0.90, {0.90: {"n": 10}}, coverage_ok=True, cooldown_since=None)
         self.assertEqual(d_fx["decision"], "keep")
         self.assertIn("chuyên biệt Luồng 2", d_fx["reason"])
+
+        # Ngược lại GBPUSDc chạy Song kiếm L1 V2 + L2 V3 nên KHÔNG bị khóa bởi is_forex_l2_only_symbol
+        d_gu = tr.decide("GBPUSDc", "displacement_mult", 1.0, {1.0: {"n": 5}}, coverage_ok=True, cooldown_since=None)
+        self.assertNotIn("chuyên biệt Luồng 2", d_gu["reason"])
 
         # Trên cùng 1 nến của XAUUSDc: L2 quét cản hạng nặng (pool_score=3.8 >= 3.4) phải ưu tiên trước L1
         t0 = pd.Timestamp("2026-11-25 14:00:00+00:00")
@@ -173,6 +182,70 @@ class TuningPipelineUnitTests(unittest.TestCase):
         chosen = tr.greedy(ev)
         self.assertEqual(len(chosen), 1)
         self.assertEqual(chosen.iloc[0]["flow"], "L2")
+
+    def test_simulate_trade_bid_ask_spread_and_l1_l2_parity(self) -> None:
+        import pandas as pd
+
+        # SELL GBPUSDc: entry Bid = 1.30000, sl_dist = 0.00100 (10p) -> SL Ask = 1.30100 (nếu slip=0)
+        # Nến sau Bid high = 1.30092 (chưa tới 1.30100 theo giá Bid, nhưng Ask = 1.30092 + 0.00010 = 1.30102 >= 1.30100 => DÍNH SL!)
+        highs = np.array([1.30010, 1.30092])
+        lows = np.array([1.29990, 1.29750])
+        closes = np.array([1.30000, 1.29760])
+        no_spread = tc.simulate_trade(highs, lows, closes, 0, "sell", 1.30000, 0.00100, tc.PRIMARY_RR, "GBPUSDc")
+        with_spread = tc.simulate_trade(
+            highs, lows, closes, 0, "sell", 1.30000, 0.00100, tc.PRIMARY_RR, "GBPUSDc",
+            spread=0.00010, slippage=0.00003,
+        )
+        self.assertEqual(no_spread["outcome"], "WIN")
+        self.assertEqual(with_spread["outcome"], "LOSS")
+
+        # Kiểm tra l1_events khóa sfp_only, khóa nến dãn > 1.65 ATR, và khóa FVG trên XAUUSDc nhưng giữ trên BTCUSDc
+        t0 = pd.Timestamp("2026-11-28 10:00:00+00:00")
+        df_l1 = pd.DataFrame([
+            {"flow": "L1", "swing_left": 2, "entry_time": t0, "zone_id": "z1", "zone_kind": "fvg", "mss_ratio": np.nan, "sfp_flag": True},
+            {"flow": "L1", "swing_left": 2, "entry_time": t0 + pd.Timedelta(hours=1), "zone_id": "z2", "zone_kind": "order_block", "mss_ratio": 2.10, "sfp_flag": False},
+            {"flow": "L1", "swing_left": 2, "entry_time": t0 + pd.Timedelta(hours=2), "zone_id": "z3", "zone_kind": "fvg", "mss_ratio": 0.90, "sfp_flag": False},
+            {"flow": "L1", "swing_left": 2, "entry_time": t0 + pd.Timedelta(hours=3), "zone_id": "z4", "zone_kind": "order_block", "mss_ratio": 0.95, "sfp_flag": False},
+        ])
+        ev_xau = tr.l1_events(df_l1, 2, 0.60, symbol="XAUUSDc")
+        ev_btc = tr.l1_events(df_l1, 2, 0.60, symbol="BTCUSDc")
+        self.assertEqual(list(ev_xau["zone_id"]), ["z4"])
+        self.assertEqual(list(ev_btc["zone_id"]), ["z3", "z4"])
+
+    def test_intrabar_be_reversal_and_live_parity_tp_extension(self) -> None:
+        import pandas as pd
+        from decimal import Decimal
+        import backtest_live_parity as blp
+
+        # 1. Nến 1 vọt lên 3510.5 (>= 1.2R = 3509.6) nhưng rút râu đóng sập ở 3500.2 (<= BE 3500.60):
+        # Phải bắt dính BE ngay tại nến 1 thay vì sống sót giả tạo để nến 2 ăn TP 3516.0!
+        highs = np.array([3501.0, 3510.5, 3516.5])
+        lows = np.array([3499.0, 3500.1, 3505.0])
+        closes = np.array([3500.0, 3500.2, 3516.0])
+        res_pin = tc.simulate_trade(highs, lows, closes, 0, "buy", 3500.0, 8.0, tc.PRIMARY_RR, "XAUUSDc")
+        self.assertEqual(res_pin["outcome"], "BE")
+        self.assertEqual(res_pin["exit_idx"], 1)
+
+        # 2. Kiểm tra _sim_forward_live_parity: Pre-News Shield kéo BE sớm ở +0.4R (< 1.2R) rồi giá quay lại cắn BE
+        stream = blp.SymbolPriceStream.__new__(blp.SymbolPriceStream)
+        stream.symbol = "XAUUSDc"
+        stream.rp = tc.get_risk_profile("XAUUSDc")
+        stream.sub_msc = np.empty(0, dtype=np.int64)
+        stream.sub_bid = np.empty(0, dtype=np.float64)
+        stream.sub_ask = np.empty(0, dtype=np.float64)
+        t0 = 1_796_300_000_000
+        # Entry BUY @ 3600, SL=3580 (risk=20), TP=3636 -> +0.4R = 3608 kích hoạt Pre-News BE (3600.60), sau đó lùi về 3600.50
+        stream.tick_msc = np.array([t0 + 1000, t0 + 5000, t0 + 9000, t0 + 15000], dtype=np.int64)
+        stream.tick_bid = np.array([3600.0, 3608.5, 3600.5, 3640.0], dtype=np.float64)
+        stream.tick_ask = stream.tick_bid + 0.20
+
+        sim_news = blp._sim_forward_live_parity(
+            "XAUUSDc", stream, t0, "buy", 3600.0, 3580.0, 3636.0, 20.0, Decimal("0.01"),
+            momentum_df=pd.DataFrame(), momentum_close_msc=np.empty(0, dtype=np.int64),
+            opposing_walls=[], news_windows_msc=[(t0, t0 + 60_000, "USD Unemployment Claims")],
+        )
+        self.assertEqual(sim_news["outcome"], "BE")
+        self.assertAlmostEqual(sim_news["exit_px"], 3600.60, places=2)
 
 
 if __name__ == "__main__":

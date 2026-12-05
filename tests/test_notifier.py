@@ -10,60 +10,29 @@ from app import notifier
 from app.config import Settings
 
 
+MOCK_LIQUIDITY_MAP = {
+    "symbols": {
+        "XAUUSDc": {
+            "avoid_zones": [
+                {"lower": 3470.0, "upper": 3484.0, "zone_type": "buy", "label": "Vùng cầu XAU 3470-3484"},
+            ],
+            "key_levels": [
+                {"price": 3636.7, "side": "sell", "kind": "pdh", "label": "PDH 3636.7"},
+                {"price": 3600.0, "side": "sell", "kind": "weekly_sr_anchor", "label": "Điểm Tựa Tuần 3600"},
+                {"price": 3508.0, "side": "buy", "kind": "pdl", "label": "PDL 3508"},
+            ],
+        },
+        "BTCUSDc": {
+            "avoid_zones": [],
+            "key_levels": [
+                {"price": 60000.0, "side": "sell", "kind": "weekly_sr_anchor", "label": "Điểm Tựa Tuần BTC 60k"},
+            ],
+        },
+    }
+}
+
+
 class PeriodicNotifierTests(unittest.TestCase):
-    def test_snapshot_failure_is_logged_in_notify_cycle_step(self) -> None:
-        settings = Settings(
-            _env_file=None,
-            telegram_bot_token="test-token",
-            telegram_chat_id="test-chat",
-            notify_seconds=5,
-        )
-        with (
-            patch.object(
-                notifier.asyncio,
-                "to_thread",
-                new_callable=AsyncMock,
-                side_effect=RuntimeError("temporary analyzer failure"),
-            ),
-            patch.object(notifier.logger, "exception") as log_failure,
-        ):
-            coro = notifier.notify_cycle_step(settings)
-            result = None
-            try:
-                coro.send(None)
-            except StopIteration as exc:
-                result = exc.value
-            self.assertIsNone(result)
-            log_failure.assert_called_once()
-
-    def test_periodic_notify_loop_runs_and_cancels(self) -> None:
-        settings = Settings(
-            _env_file=None,
-            telegram_bot_token="test-token",
-            telegram_chat_id="test-chat",
-            notify_seconds=5,
-        )
-        with (
-            patch.object(
-                notifier,
-                "notify_cycle_step",
-                new_callable=AsyncMock,
-                side_effect=[None, None],
-            ) as mock_step,
-            patch.object(
-                notifier.asyncio,
-                "sleep",
-                new_callable=AsyncMock,
-                side_effect=[None, asyncio.CancelledError],
-            ),
-        ):
-            coro = notifier.periodic_notify(settings)
-            with self.assertRaises(asyncio.CancelledError):
-                try:
-                    coro.send(None)
-                except StopIteration:
-                    pass
-
     def test_format_position_opened_message(self) -> None:
         pos = SimpleNamespace(
             symbol="XAUUSDm",
@@ -160,22 +129,54 @@ class PeriodicNotifierTests(unittest.TestCase):
             service._notify_position_closed(trade)
             mock_close_notify.assert_called_once_with(mock_market_data.settings, trade)
 
+            # Isolated Paper flows (L2 Paper, L3..L10 Paper) MUST ALSO notify on entry, BE, and close
+            mock_open_notify.reset_mock()
+            mock_close_notify.reset_mock()
+            iso_l8 = PaperTradingService(mock_store, mock_market_data, isolated_paper_label="L8")
+            pos_iso = SimpleNamespace(position_id="p_iso_1", symbol="XAUUSDc", side="buy", volume=Decimal("0.01"), entry_price=Decimal("3600"), stop_loss=Decimal("3590"), take_profit=Decimal("3618"), opened_at_msc=1000)
+            trade_iso = SimpleNamespace(position=pos_iso, exit_price=Decimal("3618"), realized_pnl=Decimal("18.0"), reason="take_profit", closed_at_msc=2000)
+            iso_l8._notify_position_opened(pos_iso, "auto_smc")
+            mock_open_notify.assert_called_once_with(mock_market_data.settings, pos_iso, "paper_L8")
+            iso_l8._notify_position_closed(trade_iso)
+            mock_close_notify.assert_called_once_with(mock_market_data.settings, trade_iso, origin="paper_L8")
+
+            with patch("app.notifier.notify_break_even_triggered") as mock_be_notify:
+                iso_l8._notify_break_even(pos_iso, Decimal("3600.5"))
+                mock_be_notify.assert_called_once_with(
+                    mock_market_data.settings, pos_iso, Decimal("3600.5"), origin="paper_L8"
+                )
+
+            msg_l8 = notifier.format_position_opened_message(pos_iso, origin="paper_L8")
+            self.assertIn("Paper Trade • L8", msg_l8)
+            msg_live_xau = notifier.format_position_opened_message(pos_iso, origin="auto_l8")
+            self.assertIn("LIVE MT5 • XAU L8", msg_live_xau)
+            msg_live_btc = notifier.format_position_opened_message(pos_iso, origin="auto_b3")
+            self.assertIn("LIVE MT5 • BTC B3", msg_live_btc)
+            msg_l8_close = notifier.format_position_closed_message(trade_iso, origin="paper_L8")
+            self.assertIn("Paper Trade • L8", msg_l8_close)
+            msg_l8_be = notifier.format_break_even_message(pos_iso, Decimal("3600.5"), origin="paper_L8")
+            self.assertIn("Paper Trade • L8", msg_l8_be)
+            msg_l2_paper = notifier.format_position_opened_message(pos_iso, origin="paper_L2_XAUUSDC")
+            self.assertIn("Paper Trade • L2", msg_l2_paper)
+            msg_l2_live = notifier.format_position_opened_message(pos_iso, origin="auto_l2")
+            self.assertIn("LIVE MT5 • L2", msg_l2_live)
+
     def test_find_matching_plan_items_inside_zone(self) -> None:
-        # 3478 is inside BASE_BUY_ZONES for XAU (3470 - 3484)
-        matches = notifier._find_matching_plan_items(price=3478.0, symbol="XAUUSDc")
-        self.assertTrue(len(matches) > 0)
-        self.assertEqual(matches[0]["type"], "zone")
-        self.assertEqual(matches[0]["zone_type"], "buy")
+        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
+            matches = notifier._find_matching_plan_items(price=3478.0, symbol="XAUUSDc")
+            self.assertTrue(len(matches) > 0)
+            self.assertEqual(matches[0]["type"], "zone")
+            self.assertEqual(matches[0]["zone_type"], "buy")
 
     def test_find_matching_plan_items_touching_key(self) -> None:
-        # 3636.7 is a key level in PLAN_KEYS['sell']
-        matches = notifier._find_matching_plan_items(price=3636.9, buffer=1.0, symbol="XAUUSDc")
-        self.assertTrue(any(m["type"] == "key" and round(m["level"], 1) == 3636.7 for m in matches))
+        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
+            matches = notifier._find_matching_plan_items(price=3636.9, buffer=1.0, symbol="XAUUSDc")
+            self.assertTrue(any(m["type"] == "key" and round(m["level"], 1) == 3636.7 for m in matches))
 
     def test_find_matching_plan_items_no_match(self) -> None:
-        # 3750 is far from any zone or key
-        matches = notifier._find_matching_plan_items(price=3750.0, symbol="XAUUSDc")
-        self.assertEqual(len(matches), 0)
+        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
+            matches = notifier._find_matching_plan_items(price=3750.0, symbol="XAUUSDc")
+            self.assertEqual(len(matches), 0)
 
     def test_format_smc_plan_alert_message(self) -> None:
         setup = {
@@ -250,7 +251,10 @@ class PeriodicNotifierTests(unittest.TestCase):
             "macro_tf": "4h",
             "displacement_mult": 0.5,
         }
-        with patch.object(notifier, "_get_active_retest_setup", return_value=retest_setup):
+        with (
+            patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP),
+            patch.object(notifier, "_get_active_retest_setup", return_value=retest_setup),
+        ):
             # First call -> sends notification
             msg1 = notifier._check_and_format_smc_plan_alert(settings, snap)  # type: ignore[arg-type]
             self.assertIsNotNone(msg1)
@@ -273,7 +277,10 @@ class PeriodicNotifierTests(unittest.TestCase):
             "macro_tf": "20min",
             "displacement_mult": 0.75,
         }
-        with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+        with (
+            patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP),
+            patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch,
+        ):
             msg = notifier.check_and_dispatch_l4_plan_alert(settings, setup=retest_setup, last_price=3600.0)
             self.assertIsNotNone(msg)
             self.assertIn("Chờ nến 4min đóng cửa", msg)
@@ -313,20 +320,21 @@ class PeriodicNotifierTests(unittest.TestCase):
                 self.assertEqual(mock_dispatch.call_count, 1)
 
     def test_find_matching_plan_items_btc_vs_xau_isolation(self) -> None:
-        # BTC price (60000) matches BTC plan, but not XAU plan
-        btc_matches = notifier._find_matching_plan_items(price=60000.0, symbol="BTCUSDc")
-        self.assertTrue(len(btc_matches) > 0)
-        self.assertTrue(any(m.get("level") == 60000 or (m.get("type") == "zone" and m["range"][0] <= 60000 <= m["range"][1]) for m in btc_matches))
+        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
+            # BTC price (60000) matches BTC plan, but not XAU plan
+            btc_matches = notifier._find_matching_plan_items(price=60000.0, symbol="BTCUSDc")
+            self.assertTrue(len(btc_matches) > 0)
+            self.assertTrue(any(m.get("level") == 60000 or (m.get("type") == "zone" and m["range"][0] <= 60000 <= m["range"][1]) for m in btc_matches))
 
-        xau_matches_for_btc_price = notifier._find_matching_plan_items(price=60000.0, symbol="XAUUSDc")
-        self.assertEqual(len(xau_matches_for_btc_price), 0)
+            xau_matches_for_btc_price = notifier._find_matching_plan_items(price=60000.0, symbol="XAUUSDc")
+            self.assertEqual(len(xau_matches_for_btc_price), 0)
 
-        # XAU price (3508) matches XAU plan, but not BTC plan
-        xau_matches = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="XAUUSDc")
-        self.assertTrue(len(xau_matches) > 0)
+            # XAU price (3508) matches XAU plan, but not BTC plan
+            xau_matches = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="XAUUSDc")
+            self.assertTrue(len(xau_matches) > 0)
 
-        btc_matches_for_xau_price = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="BTCUSDc")
-        self.assertEqual(len(btc_matches_for_xau_price), 0)
+            btc_matches_for_xau_price = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="BTCUSDc")
+            self.assertEqual(len(btc_matches_for_xau_price), 0)
 
     def test_dispatch_l4_routes_to_correct_bot_token_and_chat_id(self) -> None:
         notifier.reset_smc_plan_alert_cache()
@@ -362,7 +370,10 @@ class PeriodicNotifierTests(unittest.TestCase):
             "displacement_mult": 0.5,
         }
 
-        with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+        with (
+            patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP),
+            patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch,
+        ):
             # 1. Dispatch BTC alert
             msg_btc = notifier.check_and_dispatch_l4_plan_alert(settings, setup=btc_setup, last_price=60000.0)
             self.assertIsNotNone(msg_btc)

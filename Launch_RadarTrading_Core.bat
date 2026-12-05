@@ -1,7 +1,4 @@
 @echo off
 cd /d "%~dp0"
-if exist "dist\RadarTrading_Core\RadarTrading_Core.exe" (
-    start "" "dist\RadarTrading_Core\RadarTrading_Core.exe"
-) else (
-    start "" ".venv\Scripts\pythonw.exe" "desktop_suite\core_app.py"
-)
+start "" "http://127.0.0.1:8000"
+".venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000

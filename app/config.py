@@ -80,7 +80,8 @@ if _HAS_PYDANTIC:
         telegram_chat_id_btc: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho BTCUSDc.")
         telegram_chat_id_eth: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho ETHUSDc.")
         telegram_chat_id_xau: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho XAUUSDc.")
-        telegram_chat_id_eur: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho EURUSDc/EURJPYc.")
+        telegram_chat_id_eur: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho EURUSDc.")
+        telegram_chat_id_gbp: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho GBPUSDc.")
         telegram_chat_id_jpy: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho USDJPYc.")
         paper_db_path: str = Field(default="data/paper_trading.sqlite3", description="Đường dẫn SQLite cho giao dịch giả lập.")
         trading_mode: str = Field(default="paper", description="Chế độ giao dịch ('paper' hoặc 'live').")
@@ -91,7 +92,7 @@ if _HAS_PYDANTIC:
         mt5_password: Optional[str] = Field(default=None, description="Password MT5.")
         mt5_server: Optional[str] = Field(default=None, description="Broker server.")
         mt5_terminal_path: Optional[str] = Field(default=None, description="Đường dẫn terminal64.exe nếu cần.")
-        bridge_api_key: Optional[str] = Field(default=None, description="Khóa bảo mật kết nối từ xa giữa RadarTrading Core và RadarQuant Studio.")
+        bridge_api_key: Optional[str] = Field(default=None, description="Khóa bảo mật kết nối từ xa cho REST Bridge API của RadarTrading WebApp.")
 else:
     class Settings:
         """Fallback tối giản nếu thiếu pydantic_settings."""
@@ -133,6 +134,7 @@ else:
             telegram_chat_id_eth: Optional[str | int] = None,
             telegram_chat_id_xau: Optional[str | int] = None,
             telegram_chat_id_eur: Optional[str | int] = None,
+            telegram_chat_id_gbp: Optional[str | int] = None,
             telegram_chat_id_jpy: Optional[str | int] = None,
             paper_db_path: str = "data/paper_trading.sqlite3",
             trading_mode: str = "paper",
@@ -178,6 +180,7 @@ else:
             self.telegram_chat_id_eth = telegram_chat_id_eth
             self.telegram_chat_id_xau = telegram_chat_id_xau
             self.telegram_chat_id_eur = telegram_chat_id_eur
+            self.telegram_chat_id_gbp = telegram_chat_id_gbp
             self.telegram_chat_id_jpy = telegram_chat_id_jpy
             self.paper_db_path = paper_db_path
             self.trading_mode = trading_mode

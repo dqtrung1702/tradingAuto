@@ -20,12 +20,40 @@ import pandas as pd
 ROOT = (
     Path(os.getenv("RADAR_WORKSPACE_DIR")).resolve()
     if os.getenv("RADAR_WORKSPACE_DIR")
-    else (Path.cwd() if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
+    else Path(__file__).resolve().parent.parent
 )
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-LIVE_SYMBOLS = ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "EURJPYc")
+from app.configs import (  # noqa: E402
+    BE_TRIGGER_RR,
+    BUILDER_VERSION,
+    DEFAULT_MIN_POOL_SCORE,
+    DEFAULT_TUNING_WINDOW_DAYS as DEFAULT_WINDOW_DAYS,
+    EFFECTIVE_BUFFER_CAP_ATR,
+    HIGH_CONVICTION_L2_SCORE,
+    L1_ALLOW_SFP_WITHOUT_MSS,
+    L1_EXPIRE_RUNAWAY_ATR,
+    L1_MAX_CHASE_ATR,
+    L1_MAX_MSS_BODY_ATR,
+    LIVE_SFP_TRIGGER,
+    LIVE_SYMBOLS,
+    MAX_COUNTER_EXT_POOL_SCORE,
+    MAX_HOLD_BARS_15M as MAX_HOLD_BARS,
+    MAX_OPPOSING_RR,
+    MAX_SL_ATR_L1,
+    MAX_SL_ATR_L2,
+    MIN_OPPOSING_RR,
+    MIN_SWEEP_PENETRATION_ATR,
+    PRIMARY_RR,
+    RR_LEVELS,
+    THICK_ZONE_CE_THRESHOLD_ATR,
+    TUNING_RULES as RULES,
+    get_risk_profile,
+    get_symbol_profile,
+    is_crypto_24_7,
+    is_forex_l2_only_symbol,
+)
 
 TUNING_DIR = ROOT / "data" / "tuning"
 OHLCV_DIR = TUNING_DIR / "ohlcv"
@@ -35,80 +63,14 @@ PARAM_CHANGES_PATH = TUNING_DIR / "param_changes.jsonl"
 RECOMMENDATIONS_PATH = TUNING_DIR / "recommendations.json"
 REPORTS_DIR = ROOT / "reports"
 
-DEFAULT_WINDOW_DAYS = 14     # Chuẩn 2 tuần lịch (14 ngày cuốn chiếu cho đội hình Hybrid 5m/9m/15m)
-BUILDER_VERSION = 11         # v11: Luồng 1 V2 Institutional POI Stack (Strong OB + Fresh CE + 3-Zone Stack + Smart Discount Pullback)
-MAX_HOLD_BARS = 144          # 144 nến trigger 15m = 36 giờ cho Swing Intraday (5m/9m tự co giãn theo giờ thực)
-RR_LEVELS = (1.5, 1.8, 2.5)
-PRIMARY_RR = 1.8
-MIN_OPPOSING_RR = 1.5        # _try_mss_entry: min_reward = 1.5R
-MAX_OPPOSING_RR = 2.5        # _try_mss_entry: max_reward = 2.5R
-BE_TRIGGER_RR = 1.2          # check_break_even_trigger: dời SL về hòa vốn khi đạt 1.2R
-DEFAULT_MIN_POOL_SCORE = 2.5 # find_standalone_sfp_sweep: ngưỡng điểm hợp lưu Key Liquidity tối thiểu
-HIGH_CONVICTION_L2_SCORE = 3.4 # _try_mss_entry: L2 quét cản hạng nặng (>=3.4đ) ưu tiên trước L1 cùng nến
-LIVE_SFP_TRIGGER = (1.0, 1.5)   # Luồng 1: check_sfp_sweep_trigger đang hard-code (max_pen, min_wick)
-EFFECTIVE_BUFFER_CAP_ATR = 0.6  # _stop_price: local_buffer = min(buffer, 0.6 * ATR)
-
-# Quy tắc quyết định cứng (dùng chung cho báo cáo + prompt — chống đoán mò & chống overfit).
-RULES = {
-    "window_days": DEFAULT_WINDOW_DAYS,
-    "min_trading_days": 9.0,      # >= 9.0 ngày giao dịch thực tế trong 2 tuần
-    "min_trades": 12,             # tối thiểu 12 lệnh gộp đóng trong 2 tuần (hoặc min_flow_trades cho luồng chuyên biệt)
-    "min_flow_trades": 8,         # tối thiểu 8 lệnh riêng của Luồng 1 hoặc Luồng 2 khi xét cải thiện chuyên biệt từng luồng
-    "min_affected_trades": 3,     # tham số mới phải thực sự làm thay đổi >= 3 lệnh so với live
-    "min_delta_exp_r": 0.12,      # kỳ vọng trung bình gộp tăng >= +0.12R/lệnh
-    "min_delta_flow_exp_r": 0.15, # hoặc kỳ vọng riêng của đúng luồng (L1/L2) tăng >= +0.15R/lệnh (chống pha loãng chéo)
-    "min_delta_sum_r": 1.5,       # tổng R ròng toàn danh mục trong 2 tuần tăng >= +1.5R (cấm cắt lệnh làm tụt tổng R)
-    "half_tolerance_r": 0.05,     # cả tuần đầu lẫn tuần sau không kém live quá 0.05R
-    "min_better_days": 2,         # cải thiện trên ít nhất 2 ngày khác nhau VÀ ngày tốt > ngày xấu
-    "cooldown_days": 3,           # không chỉnh lại cùng (symbol, param) trong vòng 3 ngày
-    "max_changes_per_flow": 1,    # tối đa 1 tham số Luồng 1 + 1 tham số Luồng 2 / symbol / lần chạy (swing_left đi độc lập)
-    "max_changes_per_run": 2,     # trần tổng số tham số đổi trên 1 mã (1 L1 + 1 L2 song hành)
-    "step_limit": {
-        "displacement_mult": 0.2,
-        "max_penetration_atr": 0.2,
-        "min_wick_body_ratio": 0.3,
-        "eqh_tolerance_atr": 0.04,
-        "swing_left": 1,
-    },
-}
-
 
 def clean_symbol(symbol: str) -> str:
     return symbol.strip().upper()
 
 
-def is_crypto_24_7(symbol: str) -> bool:
-    return any(k in symbol.upper() for k in ("BTC", "ETH", "SOL", "BNB", "XRP"))
-
-
-def is_forex_l2_only_symbol(symbol: str) -> bool:
-    """Nhóm tiền tệ liên ngân hàng (EURUSD, USDJPY, EURJPY...) chỉ chạy Luồng 2 Sniper (tắt Luồng 1 chống bẫy cấu trúc FX)."""
-    s = symbol.strip().upper()
-    return bool(s) and not any(k in s for k in ("BTC", "ETH", "SOL", "BNB", "XRP", "XAU", "XAG", "GOLD", "SILVER"))
-
-
 def asset_spec(symbol: str) -> dict[str, float]:
-    """Sàn/trần SL, sàn/trần TP gốc (chuẩn 15m = 1.0x) và be_offset — đúng thứ tự nhánh với live."""
-    s = symbol.upper()
-    if "BTC" in s:
-        return {
-            "abs_min_dist": 160.0, "min_dist": 280.0, "atr_floor_mult": 0.85,
-            "max_dist": 850.0, "tp_floor": 450.0, "tp_ceiling": 1700.0, "be_offset": 25.0,
-        }
-    if "XAU" in s or "GOLD" in s:
-        return {
-            "abs_min_dist": 3.5, "min_dist": 6.0, "atr_floor_mult": 0.75,
-            "max_dist": 18.0, "tp_floor": 10.0, "tp_ceiling": 36.0, "be_offset": 0.60,
-        }
-    if "JPY" in s:
-        return {
-            "abs_min_dist": 0.065, "min_dist": 0.150, "atr_floor_mult": 0.80,
-            "max_dist": 0.450, "tp_floor": 0.220, "tp_ceiling": 0.900, "be_offset": 0.025,
-        }
-    return {
-        "abs_min_dist": 0.00050, "min_dist": 0.00080, "atr_floor_mult": 0.80,
-        "max_dist": 0.00250, "tp_floor": 0.00120, "tp_ceiling": 0.00550, "be_offset": 0.00020,
-    }
+    """Đọc trực tiếp Sàn/Trần SL, Sàn/Trần TP gốc (15m) & be_offset từ `app.configs.risk_profiles`."""
+    return get_risk_profile(symbol).to_float_dict()
 
 
 def timeframe_minutes(tf: str) -> int:
@@ -143,14 +105,25 @@ def sl_distance(
     hour_utc: int,
     trig_min: int | None = None,
     zone_edge: float | None = None,
+    flow: str | None = None,
 ) -> tuple[float, str]:
     """Khoảng cách SL đúng như live `_stop_price`. Trả (dist, bound) với bound ∈ floor|structure|cap.
 
     Khi truyền `trig_min` (ví dụ 5, 9, 15 trong Hybrid pipeline), hàm áp dụng đúng co giãn
-    ATR động + `sqrt(trig_min / 15)` và bảo vệ biên ngoài `zone_edge` cho Luồng 1 (OB/FVG).
+    ATR động + `sqrt(trig_min / 15)` (hoặc override chống quét râu khung nhỏ từ `SymbolStrategyProfile`)
+    và bảo vệ biên ngoài `zone_edge` cho Luồng 1 (OB/FVG).
     """
     spec = asset_spec(symbol)
-    local_buffer = min(atr_value * buffer_mult, atr_value * EFFECTIVE_BUFFER_CAP_ATR)
+    is_l1 = (flow == "L1") if flow in ("L1", "L2") else (zone_edge is not None and math.isfinite(zone_edge))
+    sprof = get_symbol_profile(symbol) if trig_min is not None else None
+    pfx = "l1_" if is_l1 else "l2_"
+    ov_buf_cap = getattr(sprof, f"{pfx}buffer_cap_atr", None) if sprof is not None else None
+    ov_sl_min = getattr(sprof, f"{pfx}sl_min_dist", None) if sprof is not None else None
+    ov_sl_max = getattr(sprof, f"{pfx}sl_max_dist", None) if sprof is not None else None
+    ov_max_atr = getattr(sprof, f"{pfx}max_sl_atr", None) if sprof is not None else None
+
+    eff_buf_cap = float(ov_buf_cap) if ov_buf_cap is not None else EFFECTIVE_BUFFER_CAP_ATR
+    local_buffer = min(atr_value * buffer_mult, atr_value * eff_buf_cap)
     stop = struct_extreme - local_buffer if side == "buy" else struct_extreme + local_buffer
     if zone_edge is not None and math.isfinite(zone_edge):
         zone_prot = zone_edge - local_buffer if side == "buy" else zone_edge + local_buffer
@@ -158,11 +131,17 @@ def sl_distance(
 
     if trig_min is not None:
         max_tf_scale = round(min(1.15, max(0.75, math.sqrt(max(trig_min, 1) / 15.0))), 3)
-        min_dist = max(spec["abs_min_dist"], min(spec["min_dist"], atr_value * spec["atr_floor_mult"]))
-        max_dist = spec["max_dist"] * max_tf_scale
+        if ov_sl_min is not None:
+            min_dist = max(float(ov_sl_min), atr_value * spec["atr_floor_mult"])
+        else:
+            min_dist = max(spec["abs_min_dist"], min(spec["min_dist"], atr_value * spec["atr_floor_mult"]))
+        max_dist = float(ov_sl_max) if ov_sl_max is not None else (spec["max_dist"] * max_tf_scale)
         if 14 <= hour_utc <= 21:
             max_dist *= 1.25
             min_dist = max(min_dist, min(max_dist * 0.35, atr_value * 0.95))
+        eff_max_atr = float(ov_max_atr) if ov_max_atr is not None else (MAX_SL_ATR_L1 if is_l1 else MAX_SL_ATR_L2)
+        atr_cap = atr_value * eff_max_atr
+        max_dist = max(min_dist, min(max_dist, atr_cap))
     else:
         factor = 1.25 if 14 <= hour_utc <= 21 else 1.0
         min_dist = spec["min_dist"] * factor
@@ -196,11 +175,16 @@ def simulate_trade(
     opposing_target: float | None = None,
     max_hold: int = MAX_HOLD_BARS,
     trig_min: int | None = None,
+    spread: float = 0.0,
+    slippage: float = 0.0,
+    flow: str | None = None,
 ) -> dict[str, Any]:
-    """Mô phỏng 1 lệnh vào tại close nến idx. Bảo thủ: trong cùng 1 nến SL được xét trước TP.
+    """Mô phỏng 1 lệnh vào tại close nến idx (nến OHLCV của MT5 là giá Bid).
+    Bảo thủ: trong cùng 1 nến SL được xét trước TP.
 
-    Hỗ trợ co giãn `[tp_floor, tp_ceiling]` theo `sqrt(trig_min / 15)` cho đội hình Hybrid (`5m / 9m / 15m`),
-    mục tiêu `Opposing Liquidity Pool` `[1.5R, 2.5R]` cho Luồng 2, và Break-Even `1.2R`.
+    Khi truyền `spread > 0` / `slippage > 0` (từ `SymbolRiskProfile`), mô phỏng đúng vật lý khớp lệnh thực chiến Exness Cent:
+      - `BUY`: khớp tại `Ask + slippage = entry + spread + slippage`, thoát lệnh theo giá `Bid` (`highs`, `lows`, `closes`).
+      - `SELL`: khớp tại `Bid - slippage = entry - slippage`, thoát lệnh theo giá `Ask` (`highs + spread`, `lows + spread`, `closes + spread`).
     """
     spec = asset_spec(symbol)
     tf_scale = (
@@ -208,17 +192,26 @@ def simulate_trade(
         if trig_min is not None
         else 1.0
     )
-    tp_floor = spec["tp_floor"] * tf_scale
-    tp_ceiling = spec["tp_ceiling"] * tf_scale
+    sprof = get_symbol_profile(symbol) if (trig_min is not None and flow in ("L1", "L2")) else None
+    pfx = "l1_" if flow == "L1" else "l2_"
+    ov_tpf = getattr(sprof, f"{pfx}tp_floor", None) if sprof is not None else None
+    ov_tpc = getattr(sprof, f"{pfx}tp_ceiling", None) if sprof is not None else None
+    tp_floor = float(ov_tpf) if ov_tpf is not None else (spec["tp_floor"] * tf_scale)
+    tp_ceiling = float(ov_tpc) if ov_tpc is not None else (spec["tp_ceiling"] * tf_scale)
     direction = 1.0 if side == "buy" else -1.0
+    eff_spread = max(0.0, float(spread))
+    eff_slip = max(0.0, float(slippage))
+    fill_entry = (entry + eff_spread + eff_slip) if direction > 0 else (entry - eff_slip)
+    exit_ask_shift = 0.0 if direction > 0 else eff_spread
+
     raw_tp_dist = sl_dist * rr
     if rr == PRIMARY_RR and opposing_target is not None and np.isfinite(opposing_target) and opposing_target > 0:
-        opp_dist = direction * (float(opposing_target) - entry)
+        opp_dist = direction * (float(opposing_target) - fill_entry)
         if opp_dist >= MIN_OPPOSING_RR * sl_dist:
             raw_tp_dist = min(opp_dist, MAX_OPPOSING_RR * sl_dist)
     tp_dist = min(max(raw_tp_dist, tp_floor), tp_ceiling)
-    tp_price = entry + direction * tp_dist
-    sl_price = entry - direction * sl_dist
+    tp_price = fill_entry + direction * tp_dist
+    sl_price = fill_entry - direction * sl_dist
     be_active = False
     mfe = 0.0
     mae = 0.0
@@ -226,13 +219,14 @@ def simulate_trade(
     last = min(n - 1, idx + max_hold)
 
     for j in range(idx + 1, last + 1):
-        hi, lo = float(highs[j]), float(lows[j])
-        fav = (hi - entry) if direction > 0 else (entry - lo)
-        adv = (entry - lo) if direction > 0 else (hi - entry)
+        hi = float(highs[j]) + exit_ask_shift
+        lo = float(lows[j]) + exit_ask_shift
+        fav = (hi - fill_entry) if direction > 0 else (fill_entry - lo)
+        adv = (fill_entry - lo) if direction > 0 else (hi - fill_entry)
         sl_hit = lo <= sl_price if direction > 0 else hi >= sl_price
         if sl_hit:
             mae = max(mae, adv)
-            r = -1.0 if not be_active else (direction * (sl_price - entry)) / sl_dist
+            r = -1.0 if not be_active else (direction * (sl_price - fill_entry)) / sl_dist
             return {
                 "outcome": "BE" if be_active else "LOSS",
                 "r": r,
@@ -255,10 +249,25 @@ def simulate_trade(
             }
         if not be_active and fav >= BE_TRIGGER_RR * sl_dist:
             be_active = True
-            sl_price = entry + direction * spec["be_offset"]
+            sl_price = fill_entry + direction * spec["be_offset"]
+            # Nhân quả trong cùng cây nến j: giá đóng cửa luôn xảy ra SAU đỉnh/đáy của nến j.
+            # Nếu nến j vọt lên >= 1.2R (chưa chạm TP) rồi rút râu đóng ngược qua mức BE, vị thế chắc chắn đã cắn BE ngay trong nến j.
+            close_j = float(closes[j]) + exit_ask_shift
+            be_hit_same_bar = (close_j <= sl_price) if direction > 0 else (close_j >= sl_price)
+            if be_hit_same_bar:
+                r = (direction * (sl_price - fill_entry)) / sl_dist
+                return {
+                    "outcome": "BE",
+                    "r": r,
+                    "exit_idx": j,
+                    "hold_bars": j - idx,
+                    "mfe_r": mfe / sl_dist,
+                    "mae_r": mae / sl_dist,
+                }
 
     if idx + max_hold <= n - 1:
-        r = direction * (float(closes[last]) - entry) / sl_dist
+        close_exit = float(closes[last]) + exit_ask_shift
+        r = direction * (close_exit - fill_entry) / sl_dist
         return {
             "outcome": "TIMEOUT",
             "r": r,
@@ -289,6 +298,18 @@ def load_live_params(symbol: str) -> dict[str, Any]:
         "max_penetration_atr": float(getattr(st, "max_penetration_atr", 1.0)),
         "min_wick_body_ratio": float(getattr(st, "min_wick_body_ratio", 1.2)),
         "eqh_tolerance_atr": float(getattr(st, "eqh_tolerance_atr", 0.12)),
+        "l2_enabled": bool(getattr(st, "l2_enabled", True)),
+        "l2_trigger_tf": str(getattr(st, "l2_trigger_tf", st.trigger_tf)),
+        "l2_setup_tf": str(getattr(st, "l2_setup_tf", st.setup_tf)),
+        "l2_macro_tf": str(getattr(st, "l2_macro_tf", st.macro_tf)),
+        "l2_buffer_atr_mult": float(getattr(st, "l2_buffer_atr_mult", st.buffer_atr_mult)),
+        "l2_swing_left": int(getattr(st, "l2_swing_left", st.swing_left)),
+        "l2_min_penetration_atr": float(getattr(st, "l2_min_penetration_atr", 0.025)),
+        "l2_primary_rr": float(getattr(st, "l2_primary_rr", PRIMARY_RR)),
+        "l2_min_opposing_rr": float(getattr(st, "l2_min_opposing_rr", MIN_OPPOSING_RR)),
+        "l2_max_opposing_rr": float(getattr(st, "l2_max_opposing_rr", MAX_OPPOSING_RR)),
+        "l2_min_pool_score": getattr(st, "l2_min_pool_score", None),
+        "l2_allow_counter_setup": getattr(st, "l2_allow_counter_setup", None),
     }
 
 

@@ -1,0 +1,161 @@
+  <div class="screen-panel" id="screen-luong2" data-screen="luong2">
+  <section class="card paper-card" aria-labelledby="l2Title">
+    <div class="paper-toolbar">
+      <div class="section-title" id="l2Title" style="margin-right:auto; color:#00e676;">🌊 LUỒNG L2 ĐỘC LẬP: Key Liquidity SFP Sweep</div>
+      <span class="pill" style="font-weight:600; color:#34d399; border-color:#10b981; background:rgba(16,185,129,0.15);">⚡ LUỒNG ĐỘC LẬP NGANG HÀNG • Theo Mã Đang Chọn</span>
+      <button class="paper-button" id="refreshL2Btn" type="button" style="padding:5px 12px;">Làm mới L2</button>
+    </div>
+    <div class="muted" id="l2StatusMessage">Luồng L2 là cá thể độc lập ngang hàng theo từng mã (tắt/bật riêng, không phụ thuộc bất kỳ luồng nào khác).</div>
+    <div class="paper-error" id="l2Error" role="alert"></div>
+
+    <div class="paper-stats" id="l2AccountStats" style="margin-top:10px;"></div>
+
+    <div class="flow-config-card l2">
+      <div class="flow-config-header">
+        <span class="flow-config-title">🌊 Cấu hình Luồng L2 — Mã: <span id="l2ActiveSymbolLabel">BTCUSDc</span></span>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <label class="paper-toggle" title="Bật/tắt Luồng 2 riêng cho mã đang chọn (không ảnh hưởng Luồng 1)">
+            <input type="checkbox" id="l2EnabledToggle" checked />
+            <span class="paper-switch-track"><span class="paper-switch-thumb"></span></span>
+            <span class="paper-toggle-label">Bật Luồng 2</span>
+          </label>
+          <span class="flow-config-badge">Key Liquidity Sweep &amp; SFP</span>
+        </div>
+      </div>
+
+      <div class="flow-config-groups">
+        <div class="flow-config-group">
+          <div class="flow-config-group-title">1. Khung thời gian (L2)</div>
+          <div class="flow-config-fields">
+            <label class="paper-field" title="Chọn nhanh bộ 3 khung thời gian chuẩn cho Luồng 2" style="flex:1 1 160px;">Preset Khung
+              <select id="l2PresetSelect" aria-label="L2 timeframe preset">
+                <option value="custom">Tùy chỉnh (Custom)</option>
+                <option value="1h_4h_1d">1h - 4h - 1d (Macro Swing)</option>
+                <option value="15m_1h_4h">15m - 1h - 4h (Swing Chuẩn BTC/FX)</option>
+                <option value="9m_45m_3h">9m - 45m - 3h (Vàng Intraday)</option>
+                <option value="5m_1h_4h">5m - 1h - 4h (BTC Fast Retest)</option>
+                <option value="5m_15m_1h">5m - 15m - 1h (Smart Scalp USDJPY)</option>
+                <option value="5m_15m_4h">5m - 15m - 4h (Hybrid Trend)</option>
+                <option value="3m_9m_1h">3m - 9m - 1h (Medium Scalp)</option>
+                <option value="3m_9m_45m">3m - 9m - 45m (XAU Fast SFP)</option>
+              </select>
+            </label>
+            <label class="paper-field" title="Khung Trigger riêng của Luồng 2">Trigger TF
+              <select id="l2TriggerTf">
+                <option value="1min">1m</option><option value="2min">2m</option><option value="3min">3m</option>
+                <option value="5min">5m</option><option value="9min">9m</option><option value="15min">15m</option>
+                <option value="30min">30m</option><option value="45min">45m</option><option value="1h">1h</option>
+                <option value="3h">3h</option><option value="4h">4h</option>
+              </select>
+            </label>
+            <label class="paper-field" title="Khung Setup riêng của Luồng 2">Setup TF
+              <select id="l2SetupTf">
+                <option value="5min">5m</option><option value="9min">9m</option><option value="15min">15m</option>
+                <option value="20min">20m</option><option value="30min">30m</option><option value="45min">45m</option>
+                <option value="1h">1h</option><option value="3h">3h</option><option value="4h">4h</option>
+              </select>
+            </label>
+            <label class="paper-field" title="Khung Macro riêng của Luồng 2">Macro TF
+              <select id="l2MacroTf">
+                <option value="15min">15m</option><option value="30min">30m</option><option value="45min">45m</option>
+                <option value="1h">1h</option><option value="2h">2h</option><option value="3h">3h</option>
+                <option value="4h">4h</option><option value="1d">1d</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="flow-config-group">
+          <div class="flow-config-group-title">2. Bộ lọc Quét Râu &amp; Thanh khoản (L2)</div>
+          <div class="flow-config-fields">
+            <label class="paper-field" title="Số nến Swing Left riêng cho Luồng 2">Swing Left L2
+              <input type="number" id="l2SwingLeft" min="1" max="10" step="1" value="2" />
+            </label>
+            <label class="paper-field" title="Độ sâu râu nến tối đa qua cản thanh khoản (ATR)">Max Pen (ATR)
+              <input type="number" id="l2MaxPenetrationAtr" min="0.1" max="3.0" step="0.05" value="1.0" />
+            </label>
+            <label class="paper-field" title="Độ xuyên quét tối thiểu qua cản (ATR)">Min Pen (ATR)
+              <input type="number" id="l2MinPenetrationAtr" min="0.0" max="0.5" step="0.005" value="0.025" />
+            </label>
+            <label class="paper-field" title="Tỷ lệ râu từ chối tối thiểu so với thân nến">Min Wick/Body
+              <input type="number" id="l2MinWickBodyRatio" min="0.5" max="5.0" step="0.05" value="1.2" />
+            </label>
+            <label class="paper-field" title="Dung sai nhận diện 2 đỉnh/đáy bằng nhau EQH/EQL">EQH Tol (ATR)
+              <input type="number" id="l2EqhToleranceAtr" min="0.01" max="0.5" step="0.01" value="0.12" />
+            </label>
+          </div>
+        </div>
+
+        <div class="flow-config-group">
+          <div class="flow-config-group-title">3. Quản trị Lệnh, R:R &amp; Pool (L2)</div>
+          <div class="flow-config-fields">
+            <label class="paper-field" title="Hệ số đệm cắt lỗ SL Buffer riêng cho Luồng 2 (x ATR)">SL Buffer L2 (x ATR)
+              <input type="number" id="l2BufferAtrMult" min="0.1" max="3.0" step="0.05" value="0.8" />
+            </label>
+            <label class="paper-field" title="R:R mặc định riêng cho Luồng 2">Primary R:R
+              <input type="number" id="l2PrimaryRr" min="0.5" max="5.0" step="0.1" value="1.6" />
+            </label>
+            <label class="paper-field" title="R:R tối thiểu khi chốt tại Opposing Pool">Min Opp R:R
+              <input type="number" id="l2MinOpposingRr" min="0.5" max="5.0" step="0.1" value="1.3" />
+            </label>
+            <label class="paper-field" title="R:R tối đa khi chốt tại Opposing Pool">Max Opp R:R
+              <input type="number" id="l2MaxOpposingRr" min="0.5" max="8.0" step="0.1" value="2.0" />
+            </label>
+            <label class="paper-field" title="Ghi đè điểm Pool tối thiểu riêng L2 (để trống = dùng Plan Profile)">Min Pool Score
+              <input type="number" id="l2MinPoolScore" min="1.0" max="5.0" step="0.05" placeholder="Auto" />
+            </label>
+            <label class="paper-field" title="Cho phép L2 quét ngược Setup TF">Ngược Setup
+              <select id="l2AllowCounterSetup">
+                <option value="default">Mặc định mã</option>
+                <option value="true">Cho phép</option>
+                <option value="false">Cấm ngược</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="flow-config-footer">
+        <button class="paper-button primary" id="applyL2ParamsBtn" type="button">Áp dụng Luồng 2</button>
+        <span class="paper-success" id="l2SaveOk" style="margin:0;"></span>
+      </div>
+      <div style="margin-top:12px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.08);">
+        <div class="flow-config-group-title" style="margin-bottom:8px;">4. Toàn bộ Tham số Giao dịch Luồng 2 (<span id="l2ParamsSymbol">-</span>)</div>
+        <div id="l2AllParamsGrid" class="paper-stats" style="margin-top:0; gap:6px 10px;"></div>
+      </div>
+    </div>
+
+    <!-- Radar rình quét Luồng 2 trên cả 5 mã -->
+    <div class="section-title" style="margin-top:16px;">📡 Radar Rình Quét Thanh Khoản Luồng 2 (5 Mã Song Song)</div>
+    <div class="paper-table-wrap">
+      <table class="paper-table">
+        <thead>
+          <tr><th>Mã</th><th>Khung (L2)</th><th>Bias Macro / Setup</th><th>Trạng thái rình quét SFP &amp; Map Plan</th></tr>
+        </thead>
+        <tbody id="l2RadarBody"></tbody>
+      </table>
+    </div>
+
+    <!-- Vị thế Paper Luồng 2 đang mở -->
+    <div class="section-title" style="margin-top:16px;">🟢 Vị thế Luồng 2 Paper đang mở</div>
+    <div class="paper-table-wrap">
+      <table class="paper-table">
+        <thead>
+          <tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>SL</th><th>TP</th><th>P&amp;L (USC)</th><th></th></tr>
+        </thead>
+        <tbody id="l2OpenPositions"></tbody>
+      </table>
+    </div>
+
+    <!-- Lịch sử lệnh Paper Luồng 2 đã đóng -->
+    <div class="section-title" style="margin-top:16px;">📜 Lịch sử lệnh Luồng 2 Paper đã đóng (Forward Test)</div>
+    <div class="paper-table-wrap">
+      <table class="paper-table">
+        <thead>
+          <tr><th>Symbol</th><th>Chiều</th><th>Lot</th><th>Giá vào</th><th>Giá thoát</th><th>Lý do</th><th>P&amp;L (USC)</th><th>Đóng lúc</th></tr>
+        </thead>
+        <tbody id="l2ClosedHistory"></tbody>
+      </table>
+    </div>
+  </section>
+  </div>

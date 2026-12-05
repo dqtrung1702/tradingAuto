@@ -30,6 +30,13 @@ if str(ROOT) not in sys.path:
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from app.config import get_settings  # noqa: E402
+from app.configs import (  # noqa: E402
+    L1_DISCOUNT_PULLBACK_CAP,
+    L1_MAX_CHASE_ATR,
+    get_plan_profile,
+    get_risk_profile,
+)
+from app.indicators import atr  # noqa: E402
 from app.ohlcv_store import ParquetOHLCVStore  # noqa: E402
 from app.smc_risk import classify_close_outcome  # noqa: E402
 from tuning_common import (  # noqa: E402
@@ -40,6 +47,8 @@ from tuning_common import (  # noqa: E402
     PRIMARY_RR,
     REPORTS_DIR,
     TUNING_DIR,
+    dataset_path,
+    is_forex_l2_only_symbol,
     load_live_params,
     meta_path,
     read_json,
@@ -242,7 +251,13 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
             blocked_rows.append(ev)
 
     for t in auto_trades:
-        t["flow"] = fill_flow_map.get(t["position_id"], "UNKNOWN")
+        orig_raw = str(t.get("origin") or "").strip().lower()
+        if orig_raw.startswith("auto_b") and orig_raw[6:].isdigit():
+            t["flow"] = f"B{orig_raw[6:]}"
+        elif orig_raw.startswith("auto_l") and orig_raw[6:].isdigit():
+            t["flow"] = f"L{orig_raw[6:]}"
+        else:
+            t["flow"] = fill_flow_map.get(t["position_id"], "L1" if orig_raw == "auto_smc" else "UNKNOWN")
 
     overall_auto = compute_group_stats(auto_trades)
     overall_manual = compute_group_stats(manual_trades)
@@ -285,11 +300,25 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
                 f"trước khi kịp lên BE/Trailing — cần kiểm tra độ rộng SL hoặc nhiễu khung Trigger."
             )
 
-    # 2. Bảng theo Luồng (L1 vs L2) từ journal khớp thực tế
+    # 2. Bảng theo Luồng (L1, L2, nhóm XAU L4..L10 & nhóm BTC B3..B5) từ origin + journal khớp thực tế
     flow_rows: list[list[Any]] = []
-    for fl_key, fl_label in (("L1", "Luồng 1 (POI Retest)"), ("L2", "Luồng 2 (SFP Sweep)"), ("UNKNOWN", "Lệnh trước khi bật Journal")):
+    flow_catalog = (
+        ("L1", "Luồng 1 (POI Retest)"),
+        ("L2", "Luồng 2 (SFP Sweep)"),
+        ("L4", "XAU L4 (OB Breaker — XAUUSDc)"),
+        ("L5", "XAU L5 (FVG IFVG — XAUUSDc)"),
+        ("L7", "XAU L7 (FVG Displacement — XAUUSDc)"),
+        ("L8", "XAU L8 (SFP Scalp 3m — XAUUSDc)"),
+        ("L9", "XAU L9 (EMA21 Pullback — XAUUSDc)"),
+        ("L10", "XAU L10 (Range Breakout-20 — XAUUSDc)"),
+        ("B3", "BTC B3 (EMA21 Pullback — BTCUSDc)"),
+        ("B4", "BTC B4 (OB Breaker — BTCUSDc)"),
+        ("B5", "BTC B5 (FVG Displacement — BTCUSDc)"),
+        ("UNKNOWN", "Lệnh trước khi gắn nhãn luồng"),
+    )
+    for fl_key, fl_label in flow_catalog:
         sub_f = [t for t in auto_trades if t.get("flow") == fl_key]
-        if not sub_f and fl_key == "UNKNOWN":
+        if not sub_f and fl_key not in ("L1", "L2"):
             continue
         st_f = compute_group_stats(sub_f)
         flow_rows.append([
@@ -437,6 +466,160 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
             m.get("market_impulse", {}).get("dist", {}).get(">=1.0x", "-"),
         ])
 
+    # 6. Kiểm toán Hiệu chuẩn Chế độ Biến động Nhóm 2 (Group-2 Regime Calibration: ATR_15m 30d vs RiskProfile & PlanProfile)
+    live_ohlcv_g2 = ParquetOHLCVStore(settings.ohlcv_dir)
+    tune_ohlcv_g2 = ParquetOHLCVStore(str(OHLCV_DIR))
+    regime_atr_rows: list[list[Any]] = []
+    regime_plan_rows: list[list[Any]] = []
+    regime_calibration_map: dict[str, dict[str, Any]] = {}
+    tag_rr = str(PRIMARY_RR).replace(".", "")
+
+    for sym in LIVE_SYMBOLS:
+        nd = 2 if ("BTC" in sym.upper() or "XAU" in sym.upper()) else (3 if "JPY" in sym.upper() else 5)
+        rprof = get_risk_profile(sym)
+        pprof = get_plan_profile(sym)
+
+        # 6a. Đo Median & P85 ATR_15m thực tế trong cửa sổ `days` ngày
+        parts_15 = []
+        for st_src in (tune_ohlcv_g2, live_ohlcv_g2):
+            d15 = st_src.load_frame("15min", sym.upper())
+            if d15 is not None and not d15.empty:
+                parts_15.append(to_utc(d15))
+        df_15 = to_utc(pd.concat(parts_15, ignore_index=True)) if parts_15 else pd.DataFrame()
+        if not df_15.empty:
+            df_15_win = df_15[df_15["datetime"] >= pd.Timestamp(cutoff_dt)]
+            if len(df_15_win) < 40:
+                df_15_win = df_15.tail(400)
+            atr_s = atr(df_15_win.reset_index(drop=True), 14).dropna()
+        else:
+            atr_s = pd.Series(dtype=float)
+
+        med_atr15 = float(atr_s.median()) if not atr_s.empty else None
+        p85_atr15 = float(atr_s.quantile(0.85)) if not atr_s.empty else None
+        from app.configs import get_symbol_profile as _get_sprof
+        sprof = _get_sprof(sym)
+        eff_min_d = float(getattr(sprof, "l1_sl_min_dist", None) or rprof.min_dist)
+        eff_max_d = float(getattr(sprof, "l1_sl_max_dist", None) or rprof.max_dist)
+        min_ratio = (eff_min_d / med_atr15) if (med_atr15 and med_atr15 > 0) else None
+        max_ratio = (eff_max_d / p85_atr15) if (p85_atr15 and p85_atr15 > 0) else None
+
+        # Tỷ lệ chạm biên SL (floor / structure / cap) từ dataset gần nhất
+        ds_p = dataset_path(sym)
+        df_ds = pd.read_parquet(ds_p) if ds_p.exists() else pd.DataFrame()
+        bound_txt = "-"
+        floor_pct = cap_pct = 0.0
+        if not df_ds.empty and "sl_bound" in df_ds.columns:
+            vc = df_ds["sl_bound"].value_counts(normalize=True) * 100.0
+            floor_pct = float(vc.get("floor", 0.0))
+            cap_pct = float(vc.get("cap", 0.0))
+            struct_pct = float(vc.get("structure", 0.0))
+            bound_txt = f"F:{floor_pct:.0f}% / S:{struct_pct:.0f}% / C:{cap_pct:.0f}%"
+
+        has_tf_override = getattr(sprof, "l1_sl_min_dist", None) is not None
+        atr_status = "✅ Khớp chế độ (Wide Anti-Hunt)" if has_tf_override else "✅ Khớp chế độ"
+        rec_bounds: dict[str, float] | None = None
+        if (not has_tf_override) and min_ratio is not None and max_ratio is not None and med_atr15 and p85_atr15:
+            above_abs_floor = eff_min_d > (rprof.abs_min_dist * 1.05)
+            too_tight = (max_ratio < 1.65) or (cap_pct >= 38.0 and max_ratio < 2.20)
+            too_wide = above_abs_floor and ((min_ratio > 1.45) or (floor_pct >= 68.0 and min_ratio > 1.15))
+            if too_tight or too_wide:
+                rec_min = round(max(rprof.abs_min_dist, 0.85 * med_atr15), nd)
+                rec_max = round(max(rec_min * 2.2, 2.45 * p85_atr15), nd)
+                rel_min = abs(rec_min - eff_min_d) / max(eff_min_d, 1e-9)
+                rel_max = abs(rec_max - eff_max_d) / max(eff_max_d, 1e-9)
+                if max(rel_min, rel_max) >= 0.08:
+                    rec_tpf = round(rec_min * 1.45, nd)
+                    rec_tpc = round(rec_max * 2.10, nd)
+                    rec_bounds = {
+                        "min_dist": rec_min,
+                        "max_dist": rec_max,
+                        "tp_floor": rec_tpf,
+                        "tp_ceiling": rec_tpc,
+                    }
+                    atr_status = f"📐 Gợi ý: SL [{rec_min:.{nd}f}–{rec_max:.{nd}f}]"
+                    flags.append(
+                        f"📐 **[REGIME_ATR_DRIFT — {sym}]**: Biến động 30d (`Med ATR15={med_atr15:.{nd}f}`, `P85={p85_atr15:.{nd}f}`) "
+                        f"làm biên SL hiện tại `[{eff_min_d:.{nd}f}–{eff_max_d:.{nd}f}]` lệch chuẩn (`{bound_txt}`). "
+                        f"Gợi ý hiệu chuẩn `risk_profiles.py`: `min_dist={rec_min:.{nd}f}, max_dist={rec_max:.{nd}f}, "
+                        f"tp_floor={rec_tpf:.{nd}f}, tp_ceiling={rec_tpc:.{nd}f}`."
+                    )
+
+        regime_atr_rows.append([
+            sym,
+            f"{med_atr15:.{nd}f} / {p85_atr15:.{nd}f}" if (med_atr15 and p85_atr15) else "-",
+            f"[{eff_min_d:.{nd}f} – {eff_max_d:.{nd}f}]",
+            f"{_fmt(min_ratio)}x / {_fmt(max_ratio)}x",
+            bound_txt,
+            atr_status,
+        ])
+
+        # 6b. Đối chiếu bậc `base_min_pool_score` (2.50 / 2.75 / 3.00 / 3.25) & trạng thái PlanProfile
+        cur_sc = pprof.base_min_pool_score
+        tier_summary = "-"
+        rec_score: float | None = None
+        if not df_ds.empty and "pool_score" in df_ds.columns and f"r_{tag_rr}" in df_ds.columns:
+            try:
+                lp = load_live_params(sym)
+                sub_l2 = df_ds[
+                    (df_ds["flow"] == "L2")
+                    & (df_ds["swing_left"] == int(lp["swing_left"]))
+                    & (df_ds["pen_atr"] <= float(lp["max_penetration_atr"]))
+                    & ((df_ds["wick_ratio"] >= float(lp["min_wick_body_ratio"])) | (df_ds["wick_range"] >= 0.35))
+                    & (df_ds[f"out_{tag_rr}"] != "OPEN")
+                ].sort_values(["entry_time", "pool_score"], ascending=[True, False]).drop_duplicates("entry_time")
+                if not sub_l2.empty:
+                    t_parts = []
+                    cur_sub = sub_l2[sub_l2["pool_score"] >= cur_sc]
+                    cur_sum = float(cur_sub[f"r_{tag_rr}"].sum()) if not cur_sub.empty else 0.0
+                    cur_exp = float(cur_sub[f"r_{tag_rr}"].mean()) if not cur_sub.empty else 0.0
+                    best_sc_cand = (cur_sc, cur_exp, cur_sum, len(cur_sub))
+                    for sc_v in (2.50, 2.75, 3.00, 3.25):
+                        s_v = sub_l2[sub_l2["pool_score"] >= sc_v]
+                        n_v = len(s_v)
+                        sum_v = float(s_v[f"r_{tag_rr}"].sum()) if n_v else 0.0
+                        exp_v = float(s_v[f"r_{tag_rr}"].mean()) if n_v else 0.0
+                        mark = "*" if abs(sc_v - cur_sc) < 1e-6 else ""
+                        t_parts.append(f"{sc_v:.2f}{mark}:n={n_v}({sum_v:+.1f}R)")
+                        if (
+                            n_v >= 8
+                            and abs(sc_v - cur_sc) > 1e-6
+                            and (sum_v - cur_sum) >= 1.50
+                            and (exp_v - cur_exp) >= 0.12
+                            and sum_v > best_sc_cand[2]
+                        ):
+                            best_sc_cand = (sc_v, exp_v, sum_v, n_v)
+                    tier_summary = " • ".join(t_parts)
+                    if abs(best_sc_cand[0] - cur_sc) > 1e-6:
+                        rec_score = best_sc_cand[0]
+                        flags.append(
+                            f"🎯 **[PLAN_SCORE_CALIBRATION — {sym}]**: Ngưỡng `base_min_pool_score={best_sc_cand[0]:.2f}` "
+                            f"đạt `{best_sc_cand[2]:+.2f}R` (`n={best_sc_cand[3]}`, exp `{best_sc_cand[1]:+.2f}R`), "
+                            f"vượt cấu hình hiện tại `{cur_sc:.2f}` (`{cur_sum:+.2f}R`). Có thể cập nhật qua `configs/symbol_plan_overrides.json`."
+                        )
+            except Exception:
+                pass
+
+        da_lbl = f"Bật ({pprof.daily_anchor_zone_tf})" if pprof.enable_daily_anchor else "Tắt (FX)"
+        l1_lbl = "Tắt (L2 Sniper)" if is_forex_l2_only_symbol(sym) else f"Chase<={L1_MAX_CHASE_ATR}x / Disc<={int(L1_DISCOUNT_PULLBACK_CAP*100)}%"
+        regime_plan_rows.append([
+            sym,
+            f"{cur_sc:.2f}đ",
+            da_lbl,
+            l1_lbl,
+            tier_summary,
+            f"👉 Đổi sang {rec_score:.2f}đ" if rec_score is not None else "✅ Giữ nguyên",
+        ])
+        regime_calibration_map[sym] = {
+            "median_atr_15m": round(med_atr15, nd) if med_atr15 else None,
+            "p85_atr_15m": round(p85_atr15, nd) if p85_atr15 else None,
+            "sl_min_to_med_atr": round(min_ratio, 2) if min_ratio else None,
+            "sl_max_to_p85_atr": round(max_ratio, 2) if max_ratio else None,
+            "sl_bound_dist": bound_txt,
+            "recommended_risk_bounds": rec_bounds,
+            "current_min_pool_score": cur_sc,
+            "recommended_min_pool_score": rec_score,
+        }
+
     if overall_auto["n"] < 15:
         flags.insert(
             0,
@@ -485,7 +668,20 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         "## 5. Phễu Cấu trúc & Độ biến động từ Dataset Kiểm định Gần nhất",
         _md_table(["Symbol", "TF", "Ngày GD", "Ứng viên", "Phễu L1 (Zone→Retest→Trig)", "% Nến >=1.0x ATR"], ds_rows),
         "",
-        "## 6. Cờ Chẩn đoán Định lượng Tự động (R&D Evidence Flags)",
+        "## 6. Kiểm Toán Hiệu Chuẩn Hằng Số Chế Độ Nhóm 2 (`Group-2 Regime Calibration`)",
+        "### 📐 6.1. Độ Trôi Biên SL/TP so với Biến Động `ATR_15m` Thực Tế 30 Ngày (`SymbolRiskProfile`)",
+        _md_table(
+            ["Symbol", "Med / P85 ATR_15m", "Dải SL Hiện Tại", "min/Med & max/P85", "Phân Bổ Chạm Biên SL", "Khuyến Nghị Hiệu Chuẩn"],
+            regime_atr_rows,
+        ),
+        "",
+        "### 🎯 6.2. Đối Chiếu Ngưỡng Lọc `SymbolPlanProfile` & Chốt Chặn Luồng 1",
+        _md_table(
+            ["Symbol", "Min Score L2", "Điểm Tựa Ngày", "Chốt Chặn L1", "Phổ Kết Quả Theo Ngưỡng Điểm L2", "Khuyến Nghị Plan"],
+            regime_plan_rows,
+        ),
+        "",
+        "## 7. Cờ Chẩn đoán Định lượng Tự động (R&D Evidence Flags)",
         *[f"- {fl}" for fl in flags],
         "",
     ]
@@ -499,6 +695,7 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         "journal_signals": len(signal_meta_by_sym),
         "journal_blocked": len(blocked_rows),
         "antitrap_shield_by_symbol": shield_by_sym,
+        "regime_calibration_group2": regime_calibration_map,
         "param_changes_count": len(param_changes),
         "flags": flags,
     }

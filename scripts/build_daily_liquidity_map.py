@@ -1,12 +1,11 @@
-"""Script xây dựng & kiểm định Bản đồ Key Liquidity Hàng ngày (`data/daily_liquidity_map.json`) cho 5 mã.
+"""Script xây dựng & kiểm định Bản đồ Key Liquidity Chuyên Biệt Từng Mã (`data/daily_liquidity_map.json`) cho 5 mã.
 
-Nguyên tắc "KHÔNG ĐOÁN — KHÔNG CẢM TÍNH":
-  1. Toàn bộ các mốc Key Liquidity khung lớn (`PMH/PML` tháng trước, `PWH/PWL` tuần trước, `PDH/PDL` ngày giao dịch trước,
-     `D1 Confirmed Swings`, `D1 Unmitigated FVG/OB Proximal Edges`, `4h Choppy Mid-Range Avoid Zone`)
-     được trích xuất THUẦN TOÁN HỌC trực tiếp từ nến MT5 (`1M`, `1w`, `1d`, `4h`, `1h`).
-  2. Lịch tin tức High-Impact (`news_blackout_windows`) và ngày nghỉ lễ thanh khoản mỏng (`thin_liquidity_windows`)
-     được nạp qua `--events-json <file>` (hoặc giữ lại các sự kiện chưa hết hạn trong file hiện có), kèm kiểm tra định dạng
-     ISO-8601 UTC nghiêm ngặt.
+Nguyên tắc "KHÔNG ĐOÁN — KHÔNG CẢM TÍNH — CHUYÊN BIỆT HỒ SƠ TỪNG MÃ (`SymbolPlanProfile`)":
+  1. Mọi quy tắc khung thời gian, phiên thanh khoản tổ chức, Điểm Tựa Ngày/Tuần và ngưỡng lọc của từng mã được đọc
+     trực tiếp từ `app/configs/plan_profiles.py` (`get_plan_profile(symbol)`).
+  2. Toàn bộ các mốc Key Liquidity (`PMH/PML`, `PWH/PWL`, `PDH/PDL`, `D1 Swings & OB/FVG`, `Tokyo/London/NY/ETF Session H-L`,
+     `Mid-TF Swings` theo khung riêng `3h/1h/4h`, `Weekly S/R Flip Anchor`, `Daily Intact S/R Anchor`, `Climax Wick H1`
+     & `Dealing Range / Avoid Zone` theo bộ khung bản địa từng mã) được trích xuất THUẦN TOÁN HỌC từ nến MT5 / Parquet.
 
 Ví dụ chạy hàng ngày:
     .venv\\Scripts\\python.exe scripts/build_daily_liquidity_map.py
@@ -29,6 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.config import get_settings  # noqa: E402
+from app.configs import LIVE_SYMBOLS, get_plan_profile, is_crypto_24_7  # noqa: E402
 from app.indicators import atr  # noqa: E402
 from app.ohlcv_store import ParquetOHLCVStore  # noqa: E402
 from app.smc_strategy import (  # noqa: E402
@@ -38,8 +38,12 @@ from app.smc_strategy import (  # noqa: E402
     find_order_blocks,
 )
 
-LIVE_SYMBOLS = ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "EURJPYc")
 MAP_PATH = ROOT / "data" / "daily_liquidity_map.json"
+
+
+def required_tf_counts_for_symbol(symbol: str) -> dict[str, int]:
+    """Danh sách khung thời gian và số lượng nến cần nạp theo đúng Hồ sơ Plan riêng của từng mã."""
+    return get_plan_profile(symbol).required_tf_counts()
 
 
 def _to_utc(df: pd.DataFrame) -> pd.DataFrame:
@@ -51,13 +55,125 @@ def _to_utc(df: pd.DataFrame) -> pd.DataFrame:
 
 def _round_price(symbol: str, value: float) -> float:
     s = symbol.upper()
-    if "BTC" in s:
-        return round(float(value), 2)
-    if "XAU" in s or "GOLD" in s:
+    if "BTC" in s or "XAU" in s or "GOLD" in s:
         return round(float(value), 2)
     if "JPY" in s:
         return round(float(value), 3)
     return round(float(value), 5)
+
+
+_KIND_PRIORITY: dict[str, int] = {
+    "pmh": 100,
+    "pml": 100,
+    "pwh": 90,
+    "pwl": 90,
+    "pdh": 80,
+    "pdl": 80,
+    "d1_high": 70,
+    "d1_low": 70,
+    "d1_ob": 60,
+    "d1_fvg": 60,
+    "weekly_sr_anchor": 50,
+    "climax_high": 40,
+    "climax_low": 40,
+    "daily_sr_anchor": 30,
+}
+
+
+_KIND_DISPLAY_NAMES: dict[str, str] = {
+    "pmh": "PMH",
+    "pml": "PML",
+    "pwh": "PWH",
+    "pwl": "PWL",
+    "pdh": "PDH",
+    "pdl": "PDL",
+    "d1_high": "D1 High",
+    "d1_low": "D1 Low",
+    "d1_ob": "D1 OB",
+    "d1_fvg": "D1 FVG",
+    "weekly_sr_anchor": "Điểm Tựa Tuần",
+    "daily_sr_anchor": "Điểm Tựa Ngày",
+    "climax_high": "Râu Thanh Lý Đỉnh",
+    "climax_low": "Râu Thanh Lý Đáy",
+}
+
+
+def _format_kind_name(kind: str) -> str:
+    k = str(kind).strip().lower()
+    return _KIND_DISPLAY_NAMES.get(k, k.upper())
+
+
+def _cluster_key_levels(
+    symbol: str,
+    levels: list[dict[str, Any]],
+    cluster_tol: float,
+) -> list[dict[str, Any]]:
+    """Khử trùng lặp chính xác và gom cụm các mốc cùng `side` nằm sát nhau trong bán kính `cluster_tol`."""
+    deduped: list[dict[str, Any]] = []
+    seen: set[tuple[str, Any]] = set()
+    for kl in levels:
+        k = (str(kl.get("kind", "")), kl.get("price"))
+        if k not in seen:
+            seen.add(k)
+            deduped.append(kl)
+
+    if cluster_tol <= 0 or len(deduped) <= 1:
+        return deduped
+
+    merged_out: list[dict[str, Any]] = []
+    for side in ("sell", "buy"):
+        side_items = sorted(
+            [kl for kl in deduped if str(kl.get("side", "")).lower() == side],
+            key=lambda kl: float(kl.get("price") or 0.0),
+        )
+        clusters: list[list[dict[str, Any]]] = []
+        for item in side_items:
+            px = float(item.get("price") or 0.0)
+            if not clusters or (px - float(clusters[-1][0].get("price") or 0.0)) > cluster_tol:
+                clusters.append([item])
+            else:
+                clusters[-1].append(item)
+
+        for cluster in clusters:
+            if len(cluster) == 1:
+                merged_out.append(cluster[0])
+                continue
+            primary = max(
+                cluster,
+                key=lambda x: (
+                    _KIND_PRIORITY.get(str(x.get("kind", "")).lower(), 10),
+                    float(x.get("base_score", 0.0)),
+                ),
+            )
+            outer_px = (
+                max(float(x["price"]) for x in cluster)
+                if side == "sell"
+                else min(float(x["price"]) for x in cluster)
+            )
+            max_score = max(float(x.get("base_score", 3.0)) for x in cluster)
+            boosted_score = min(4.2, round(max_score + 0.35 * (len(cluster) - 1), 2))
+            max_touches = max(int(x.get("touch_count", 1)) for x in cluster) + (len(cluster) - 1)
+            merged = dict(primary)
+            merged["price"] = _round_price(symbol, outer_px)
+            merged["base_score"] = boosted_score
+            merged["touch_count"] = max_touches
+            merged["merged_count"] = len(cluster)
+            merged["merged_kinds"] = [str(x.get("kind", "")).lower() for x in cluster]
+            if any(x.get("persistent_sr") is True for x in cluster):
+                merged["persistent_sr"] = True
+            base_lbl = str(primary.get("label") or f"{str(primary.get('kind', '')).upper()} ({merged['price']:g})")
+            extras = [
+                f"{_format_kind_name(str(x.get('kind', '')))} ({_round_price(symbol, float(x['price'])):g})"
+                for x in cluster
+                if x is not primary
+            ]
+            merged["label"] = f"{base_lbl} [Hợp lưu: {', '.join(extras)}]"
+            merged_out.append(merged)
+
+    for kl in deduped:
+        if str(kl.get("side", "")).lower() not in ("sell", "buy"):
+            merged_out.append(kl)
+    return merged_out
 
 
 def _parse_iso_utc(val: str) -> str:
@@ -102,7 +218,7 @@ def _validate_windows(items: list[dict[str, Any]], *, is_thin: bool = False) -> 
 
 
 def _synthesize_htf_frames(frames: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """Dự phòng thuần toán học: nếu thiếu nến 1d / 1w / 1M (ví dụ chạy offline/sandbox trước khi kho kịp lưu),
+    """Dự phòng thuần toán học: nếu thiếu nến 3h / 4h / 1d / 1w (ví dụ chạy offline/unit test),
     tự tổng hợp chuẩn xác từ nến 1h hoặc 4h sẵn có."""
     out = dict(frames)
     base = _to_utc(out.get("1h", pd.DataFrame()))
@@ -116,6 +232,8 @@ def _synthesize_htf_frames(frames: dict[str, pd.DataFrame]) -> dict[str, pd.Data
     if "volume" in indexed.columns:
         agg["volume"] = "sum"
 
+    if _to_utc(out.get("3h", pd.DataFrame())).empty:
+        out["3h"] = indexed.resample("3h").agg(agg).dropna(subset=["close"]).reset_index()
     if _to_utc(out.get("4h", pd.DataFrame())).empty:
         out["4h"] = indexed.resample("4h").agg(agg).dropna(subset=["close"]).reset_index()
     if len(_to_utc(out.get("1d", pd.DataFrame()))) < 5:
@@ -129,20 +247,32 @@ def extract_symbol_map(
     symbol: str,
     frames: dict[str, pd.DataFrame],
 ) -> dict[str, Any]:
-    """Trích xuất toàn bộ Key Liquidity D1/W1/M1, Đỉnh/Đáy Phiên đã đóng & Dealing Range 4H bằng toán học thuần túy."""
+    """Trích xuất toàn bộ Key Liquidity & Dealing Range theo đúng `SymbolPlanProfile` chuyên biệt của từng mã."""
+    prof = get_plan_profile(symbol)
     frames = _synthesize_htf_frames(frames)
     df_1d = _to_utc(frames.get("1d", pd.DataFrame()))
     df_1w = _to_utc(frames.get("1w", pd.DataFrame()))
     df_1m = _to_utc(frames.get("1M", pd.DataFrame()))
     df_4h = _to_utc(frames.get("4h", pd.DataFrame()))
+    df_3h = _to_utc(frames.get("3h", pd.DataFrame()))
     df_1h = _to_utc(frames.get("1h", pd.DataFrame()))
+    df_45m = _to_utc(frames.get("45min", pd.DataFrame()))
+    df_15m = _to_utc(frames.get("15min", pd.DataFrame()))
+
+    tf_lookup: dict[str, pd.DataFrame] = {
+        "15min": df_15m,
+        "45min": df_45m,
+        "1h": df_1h,
+        "3h": df_3h,
+        "4h": df_4h,
+        "1d": df_1d,
+    }
 
     ref_df = df_1h if not df_1h.empty else (df_4h if not df_4h.empty else df_1d)
     if ref_df.empty:
         return {"symbol": symbol, "status": "missing_data", "key_levels": [], "avoid_zones": []}
 
     last_price = float(ref_df["close"].iloc[-1])
-    # Dùng các nến đã đóng của 1h/4h để kiểm tra tính nguyên vẹn (chưa bị đóng thủng)
     closed_check = ref_df.iloc[:-1] if len(ref_df) > 2 else ref_df
 
     def intact_since(price: float, side: str, formed_at: pd.Timestamp) -> bool:
@@ -197,7 +327,6 @@ def extract_symbol_map(
         d1_atr_s = atr(d1_closed, 14)
         d1_atr = float(d1_atr_s.iloc[-1]) if not d1_atr_s.empty and pd.notna(d1_atr_s.iloc[-1]) else 0.0
 
-        # PDH / PDL từ nến D1 đóng gần nhất (có thân/biên độ thực sự, bỏ qua nến Chủ Nhật mỏng nếu có)
         for k in range(len(d1_closed) - 1, -1, -1):
             row_d = d1_closed.iloc[k]
             if float(row_d["high"]) > float(row_d["low"]):
@@ -222,7 +351,6 @@ def extract_symbol_map(
             side = "sell" if sw.kind == "high" else "buy"
             if not intact_since(sw.price, side, sw_dt):
                 continue
-            # Chỉ giữ các mốc cách giá hiện tại <= 4 * ATR_D1 để không làm loãng danh sách
             if d1_atr > 0 and abs(sw.price - last_price) > 4.0 * d1_atr:
                 continue
             key_levels.append({
@@ -235,13 +363,11 @@ def extract_symbol_map(
                 "label": f"D1 Swing {'High' if sw.kind == 'high' else 'Low'} ({_round_price(symbol, sw.price):g})",
             })
 
-        # Unmitigated D1 Order Blocks / FVGs (mép gần giá nhất đóng vai trò mỏ hút thanh khoản / POI hợp lưu)
         for side_z in ("buy", "sell"):
             zones_d1 = find_order_blocks(d1_closed, side_z, left=2) + find_fvgs(d1_closed, side_z)
             for z in zones_d1[-6:]:
                 z_dt = pd.Timestamp(z.formed_at)
                 edge = z.upper if side_z == "buy" else z.lower
-                # Kiểm tra vùng D1 chưa bị giá đóng xuyên thủng hoàn toàn
                 after_z = d1_closed[d1_closed["datetime"] > z_dt]
                 if not after_z.empty:
                     if side_z == "buy" and (after_z["close"] < z.lower).any():
@@ -261,13 +387,14 @@ def extract_symbol_map(
                         "label": f"D1 {z.kind.upper()} Edge ({_round_price(symbol, edge):g})",
                     })
 
-    # 3b. Đỉnh/Đáy Phiên Á & Phiên Âu đã đóng trong ngày + 4H Confirmed Swings (phục vụ cập nhật đầu mỗi phiên)
+    # 3b. Đỉnh/Đáy Phiên Tổ Chức (Tokyo / London / US-NY-ETF) theo đúng trọng số Hồ sơ Plan của từng mã
     if len(df_1h) >= 8:
-        h1_closed = df_1h.iloc[:-1].tail(72).reset_index(drop=True)
+        h1_closed = df_1h.iloc[:-1].tail(120).reset_index(drop=True)
         last_h1_dt = pd.Timestamp(h1_closed["datetime"].iloc[-1])
         cur_day = last_h1_dt.floor("D")
         today_h1 = h1_closed[h1_closed["datetime"] >= cur_day]
-        # Phiên Á (00:00 - 07:00 UTC, tức 07:00 - 14:00 GMT+7): chốt xong khi đã sang >= 07:00 UTC (lượt chạy 13:30 / 18:30 GMT+7)
+
+        # Phiên Á / Tokyo (00:00 - 07:00 UTC)
         if last_h1_dt.hour >= 7 and not today_h1.empty:
             asia_bars = today_h1[today_h1["datetime"].dt.hour < 7]
             if len(asia_bars) >= 3:
@@ -277,16 +404,17 @@ def extract_symbol_map(
                     if intact_since(a_hi, "sell", a_end_dt):
                         key_levels.append({
                             "kind": "asia_high", "side": "sell", "price": _round_price(symbol, a_hi),
-                            "source_tf": "1h", "base_score": 2.9, "formed_at": a_end_dt.isoformat(),
+                            "source_tf": "1h", "base_score": prof.asia_session_score, "formed_at": a_end_dt.isoformat(),
                             "label": f"Asian Session High ({_round_price(symbol, a_hi):g})",
                         })
                     if intact_since(a_lo, "buy", a_end_dt):
                         key_levels.append({
                             "kind": "asia_low", "side": "buy", "price": _round_price(symbol, a_lo),
-                            "source_tf": "1h", "base_score": 2.9, "formed_at": a_end_dt.isoformat(),
+                            "source_tf": "1h", "base_score": prof.asia_session_score, "formed_at": a_end_dt.isoformat(),
                             "label": f"Asian Session Low ({_round_price(symbol, a_lo):g})",
                         })
-        # Phiên Âu buổi sáng (07:00 - 12:00 UTC, tức 14:00 - 19:00 GMT+7): chốt xong trước mở cửa Mỹ (lượt chạy 18:30 GMT+7)
+
+        # Phiên Âu / London (07:00 - 12:00 UTC)
         if last_h1_dt.hour >= 11 and not today_h1.empty:
             lon_bars = today_h1[(today_h1["datetime"].dt.hour >= 7) & (today_h1["datetime"].dt.hour < 12)]
             if len(lon_bars) >= 3:
@@ -296,48 +424,83 @@ def extract_symbol_map(
                     if intact_since(l_hi, "sell", l_end_dt):
                         key_levels.append({
                             "kind": "london_high", "side": "sell", "price": _round_price(symbol, l_hi),
-                            "source_tf": "1h", "base_score": 3.0, "formed_at": l_end_dt.isoformat(),
+                            "source_tf": "1h", "base_score": prof.london_session_score, "formed_at": l_end_dt.isoformat(),
                             "label": f"London Session High ({_round_price(symbol, l_hi):g})",
                         })
                     if intact_since(l_lo, "buy", l_end_dt):
                         key_levels.append({
                             "kind": "london_low", "side": "buy", "price": _round_price(symbol, l_lo),
-                            "source_tf": "1h", "base_score": 3.0, "formed_at": l_end_dt.isoformat(),
+                            "source_tf": "1h", "base_score": prof.london_session_score, "formed_at": l_end_dt.isoformat(),
                             "label": f"London Session Low ({_round_price(symbol, l_lo):g})",
                         })
 
-    if len(df_4h) >= 16:
-        h4_closed = df_4h.iloc[:-1].tail(45).reset_index(drop=True)
-        h4_atr_s = atr(h4_closed, 14)
-        h4_atr = float(h4_atr_s.iloc[-1]) if not h4_atr_s.empty and pd.notna(h4_atr_s.iloc[-1]) else 0.0
-        for sw4 in confirmed_swings(h4_closed, left=2, right=2)[-6:]:
-            sw4_dt = pd.Timestamp(h4_closed.iloc[sw4.index]["datetime"])
-            side4 = "sell" if sw4.kind == "high" else "buy"
-            if not intact_since(sw4.price, side4, sw4_dt):
+        # Phiên Mỹ / COMEX / US Spot ETF gần nhất đã đóng (phục vụ săn thanh khoản Phiên Á & Phiên Âu kế tiếp)
+        if prof.enable_prev_ny_session:
+            ny_h0, ny_h1 = prof.prev_ny_hours_utc
+            for back_days in range(0, 4):
+                d_ref = cur_day - pd.Timedelta(days=back_days)
+                if back_days == 0 and last_h1_dt.hour < ny_h1:
+                    continue
+                ny_bars = h1_closed[
+                    (h1_closed["datetime"] >= d_ref + pd.Timedelta(hours=ny_h0))
+                    & (h1_closed["datetime"] < d_ref + pd.Timedelta(hours=ny_h1))
+                ]
+                if len(ny_bars) >= 3:
+                    ny_hi, ny_lo = float(ny_bars["high"].max()), float(ny_bars["low"].min())
+                    ny_end_dt = pd.Timestamp(ny_bars["datetime"].iloc[-1])
+                    if ny_hi > ny_lo:
+                        if intact_since(ny_hi, "sell", ny_end_dt):
+                            key_levels.append({
+                                "kind": "ny_high", "side": "sell", "price": _round_price(symbol, ny_hi),
+                                "source_tf": "1h", "base_score": prof.prev_ny_session_score, "formed_at": ny_end_dt.isoformat(),
+                                "label": f"{prof.prev_ny_label_prefix} High ({_round_price(symbol, ny_hi):g})",
+                            })
+                        if intact_since(ny_lo, "buy", ny_end_dt):
+                            key_levels.append({
+                                "kind": "ny_low", "side": "buy", "price": _round_price(symbol, ny_lo),
+                                "source_tf": "1h", "base_score": prof.prev_ny_session_score, "formed_at": ny_end_dt.isoformat(),
+                                "label": f"{prof.prev_ny_label_prefix} Low ({_round_price(symbol, ny_lo):g})",
+                            })
+                    break
+
+    # Swings trung hạn theo đúng khung chuyên biệt của từng mã (`3h` cho XAUUSDc, `1h` cho USDJPYc, `4h` cho BTC/GBP/EUR)
+    mid_tf_name = prof.mid_swing_tf if len(tf_lookup.get(prof.mid_swing_tf, pd.DataFrame())) >= 16 else "4h"
+    df_mid = tf_lookup.get(mid_tf_name, df_4h)
+    if len(df_mid) >= 16:
+        mid_closed = df_mid.iloc[:-1].tail(45).reset_index(drop=True)
+        mid_atr_s = atr(mid_closed, 14)
+        mid_atr = float(mid_atr_s.iloc[-1]) if not mid_atr_s.empty and pd.notna(mid_atr_s.iloc[-1]) else 0.0
+        for swm in confirmed_swings(mid_closed, left=2, right=2)[-6:]:
+            swm_dt = pd.Timestamp(mid_closed.iloc[swm.index]["datetime"])
+            sidem = "sell" if swm.kind == "high" else "buy"
+            if not intact_since(swm.price, sidem, swm_dt):
                 continue
-            if h4_atr > 0 and abs(sw4.price - last_price) > 5.0 * h4_atr:
+            if mid_atr > 0 and abs(swm.price - last_price) > prof.mid_swing_atr_cap * mid_atr:
                 continue
             key_levels.append({
-                "kind": f"h4_{sw4.kind}",
-                "side": side4,
-                "price": _round_price(symbol, sw4.price),
-                "source_tf": "4h",
-                "base_score": 3.0,
-                "formed_at": sw4_dt.isoformat(),
-                "label": f"H4 Swing {'High' if sw4.kind == 'high' else 'Low'} ({_round_price(symbol, sw4.price):g})",
+                "kind": f"{mid_tf_name}_{swm.kind}",
+                "side": sidem,
+                "price": _round_price(symbol, swm.price),
+                "source_tf": mid_tf_name,
+                "base_score": prof.mid_swing_score,
+                "formed_at": swm_dt.isoformat(),
+                "label": f"{mid_tf_name.upper()} Swing {'High' if swm.kind == 'high' else 'Low'} ({_round_price(symbol, swm.price):g})",
             })
 
     # 3c. Điểm Tựa Vòng Lặp Đầu Tuần (Weekly S/R Anchor — Neo trước 00:00 UTC Thứ Hai + Lọc Cân Bằng 10 Ngày D1)
-    # Giữ cố định tối đa 3 vùng Mua chiết khấu (<= Equilibrium 10d) & 3 vùng Bán định giá cao (>= Equilibrium 10d) suốt tuần.
-    # Khi thị trường FX/Vàng đã đóng cửa tuần vào Thứ Sáu >= 21:00 UTC (xem trước bản đồ vào Thứ Bảy/Chủ Nhật), tự neo sang Thứ Hai tuần mới.
     ref_last_dt = pd.Timestamp(ref_df["datetime"].iloc[-1])
-    if symbol != "BTCUSDc" and ref_last_dt.weekday() == 4 and ref_last_dt.hour >= 21:
+    is_24_7 = is_crypto_24_7(symbol)
+    if not is_24_7 and ref_last_dt.weekday() == 4 and ref_last_dt.hour >= 21:
         mon_00 = (ref_last_dt + pd.Timedelta(days=3)).floor("D")
     else:
         mon_00 = (ref_last_dt - pd.Timedelta(days=ref_last_dt.weekday())).floor("D")
-    h1_wk = df_1h[df_1h["datetime"] < mon_00].tail(360).reset_index(drop=True)
-    h4_wk = df_4h[df_4h["datetime"] < mon_00].tail(90).reset_index(drop=True)
-    d1_wk = df_1d[df_1d["datetime"] < mon_00].tail(30).reset_index(drop=True)
+    wk_setup_tf = prof.dealing_range_setup_tf if not tf_lookup.get(prof.dealing_range_setup_tf, pd.DataFrame()).empty else "1h"
+    wk_macro_tf = prof.dealing_range_macro_tf if not tf_lookup.get(prof.dealing_range_macro_tf, pd.DataFrame()).empty else "4h"
+    wk_setup_df = tf_lookup.get(wk_setup_tf, df_1h)
+    wk_macro_df = tf_lookup.get(wk_macro_tf, df_4h)
+    h1_wk = wk_setup_df[wk_setup_df["datetime"] < mon_00].tail(360).reset_index(drop=True) if not wk_setup_df.empty else pd.DataFrame()
+    h4_wk = wk_macro_df[wk_macro_df["datetime"] < mon_00].tail(90).reset_index(drop=True) if not wk_macro_df.empty else pd.DataFrame()
+    d1_wk = df_1d[df_1d["datetime"] < mon_00].tail(30).reset_index(drop=True) if not df_1d.empty else pd.DataFrame()
 
     if len(h1_wk) >= 30 and len(d1_wk) >= 6:
         wk_ref_px = float(h1_wk["close"].iloc[-1])
@@ -346,8 +509,6 @@ def extract_symbol_map(
         if h1_wk_atr > 0:
             d10 = d1_wk.tail(10)
             eq_10d = float((d10["high"].max() + d10["low"].min()) / 2.0)
-            # Giữ nguyên vẹn trục cân bằng 10 ngày D1 (không kẹp theo giá đóng cửa Thứ Sáu) để bảo toàn tâm lý
-            # Đảo Vai Trò Kháng Cự <-> Hỗ Trợ (Role-Reversal / S/R Flip) khi giá bứt phá qua mốc đóng cửa tuần.
             buy_max_px = eq_10d
             sell_min_px = eq_10d
             buy_wk_cands: list[tuple[float, float, str]] = []
@@ -379,16 +540,16 @@ def extract_symbol_map(
                     be4 = max(float(r4["open"]), float(r4["close"])) if sw4.kind == "high" else min(float(r4["open"]), float(r4["close"]))
                     for px_v in (float(sw4.price), be4):
                         if px_v <= buy_max_px:
-                            buy_wk_cands.append((3.90, px_v, f"🎯 Điểm Tựa Tuần H4 Mua ({_round_price(symbol, px_v):g})"))
+                            buy_wk_cands.append((3.90, px_v, f"🎯 Điểm Tựa Tuần {wk_macro_tf.upper()} Mua ({_round_price(symbol, px_v):g})"))
                         if px_v >= sell_min_px:
-                            sell_wk_cands.append((3.90, px_v, f"🎯 Điểm Tựa Tuần H4 Bán ({_round_price(symbol, px_v):g})"))
+                            sell_wk_cands.append((3.90, px_v, f"🎯 Điểm Tựa Tuần {wk_macro_tf.upper()} Bán ({_round_price(symbol, px_v):g})"))
 
             for sw1 in confirmed_swings(h1_wk.tail(240).reset_index(drop=True), left=3, right=3):
                 px1 = float(sw1.price)
                 if px1 <= buy_max_px:
-                    buy_wk_cands.append((3.70, px1, f"🎯 Điểm Tựa Tuần H1 Mua ({_round_price(symbol, px1):g})"))
+                    buy_wk_cands.append((3.70, px1, f"🎯 Điểm Tựa Tuần {wk_setup_tf.upper()} Mua ({_round_price(symbol, px1):g})"))
                 if px1 >= sell_min_px:
-                    sell_wk_cands.append((3.70, px1, f"🎯 Điểm Tựa Tuần H1 Bán ({_round_price(symbol, px1):g})"))
+                    sell_wk_cands.append((3.70, px1, f"🎯 Điểm Tựa Tuần {wk_setup_tf.upper()} Bán ({_round_price(symbol, px1):g})"))
 
             for sd_wk, raw_wk, cond_wk in (
                 ("buy", buy_wk_cands, lambda x: x <= buy_max_px),
@@ -407,7 +568,7 @@ def extract_symbol_map(
                         "kind": "weekly_sr_anchor",
                         "side": sd_wk,
                         "price": _round_price(symbol, px),
-                        "source_tf": "1h",
+                        "source_tf": wk_setup_tf,
                         "base_score": round(sc, 2),
                         "touch_count": 2,
                         "persistent_sr": True,
@@ -415,11 +576,96 @@ def extract_symbol_map(
                         "label": lbl,
                     })
 
-    # 3d. Dấu Chân Hấp Thụ & Râu Thanh Lý Cực Đoan (Climax Liquidation Cascade Wick — Market Maker Psychology)
-    # Nến H1 giãn biên đột biến (>= 1.9 * ATR_H1) kèm râu rút chân >= 42% tổng biên độ đánh dấu điểm đám đông bị thanh lý/FOMO
-    # và tổ chức đặt tường Limit hấp thụ; khi giá quay lại quét mỏm râu này lần 2 tạo tín hiệu đảo chiều xác suất cao.
-    if len(df_1h) >= 24:
-        h1_clx_base = df_1h.iloc[:-1].tail(120).reset_index(drop=True)
+    # 3c-bis. Điểm Tựa Ngày Tự Hủy (Daily Intact S/R Anchor — điều khiển bởi `prof.enable_daily_anchor`)
+    if prof.enable_daily_anchor and not df_1h.empty:
+        if not is_24_7 and ref_last_dt.weekday() == 4 and ref_last_dt.hour >= 21:
+            day_00 = (ref_last_dt + pd.Timedelta(days=3)).floor("D")
+        else:
+            day_00 = ref_last_dt.floor("D")
+        pref_z_df = tf_lookup.get(prof.daily_anchor_zone_tf, pd.DataFrame())
+        use_pref_z = not pref_z_df.empty and len(pref_z_df[pref_z_df["datetime"] < day_00]) >= 20
+        zone_tf_name = prof.daily_anchor_zone_tf if use_pref_z else "1h"
+        df_zone_src = pref_z_df if use_pref_z else df_1h
+        z_pre = df_zone_src[df_zone_src["datetime"] < day_00].tail(96).reset_index(drop=True)
+        h1_day_pre = df_1h[df_1h["datetime"] < day_00].tail(96).reset_index(drop=True)
+        if len(z_pre) >= 20 and len(h1_day_pre) >= 24:
+            day_ref_px = float(h1_day_pre["close"].iloc[-1])
+            h1_day_atr_s = atr(h1_day_pre, 14)
+            h1_day_atr = float(h1_day_atr_s.iloc[-1]) if not h1_day_atr_s.empty and pd.notna(h1_day_atr_s.iloc[-1]) else 0.0
+            if h1_day_atr > 0:
+                eq_win = h1_day_pre.tail(max(12, prof.daily_anchor_eq_hours))
+                eq_48h = float((eq_win["high"].max() + eq_win["low"].min()) / 2.0)
+                buy_day_cands: list[tuple[float, float, str]] = []
+                sell_day_cands: list[tuple[float, float, str]] = []
+
+                for z in find_order_blocks(z_pre, "buy", left=2):
+                    after_z = z_pre[z_pre["datetime"] > z.formed_at]
+                    if after_z.empty or not (after_z["close"] < z.lower).any():
+                        buy_day_cands.append((3.35, float(z.upper), f"🎯 Điểm Tựa Ngày OB Mua ({_round_price(symbol, z.upper):g})"))
+                        buy_day_cands.append((3.45, float(z.lower), f"🎯 Điểm Tựa Ngày Đáy OB ({_round_price(symbol, z.lower):g})"))
+                for z in find_order_blocks(z_pre, "sell", left=2):
+                    after_z = z_pre[z_pre["datetime"] > z.formed_at]
+                    if after_z.empty or not (after_z["close"] > z.upper).any():
+                        sell_day_cands.append((3.35, float(z.lower), f"🎯 Điểm Tựa Ngày OB Bán ({_round_price(symbol, z.lower):g})"))
+                        sell_day_cands.append((3.45, float(z.upper), f"🎯 Điểm Tựa Ngày Đỉnh OB ({_round_price(symbol, z.upper):g})"))
+                for z in find_fvgs(z_pre, "buy")[-6:]:
+                    after_z = z_pre[z_pre["datetime"] > z.formed_at]
+                    if after_z.empty or not (after_z["close"] < z.lower).any():
+                        buy_day_cands.append((3.25, float(z.upper), f"🎯 Điểm Tựa Ngày FVG Mua ({_round_price(symbol, z.upper):g})"))
+                for z in find_fvgs(z_pre, "sell")[-6:]:
+                    after_z = z_pre[z_pre["datetime"] > z.formed_at]
+                    if after_z.empty or not (after_z["close"] > z.upper).any():
+                        sell_day_cands.append((3.25, float(z.lower), f"🎯 Điểm Tựa Ngày FVG Bán ({_round_price(symbol, z.lower):g})"))
+
+                h1_sw_48 = h1_day_pre.tail(48).reset_index(drop=True)
+                for sw1 in confirmed_swings(h1_sw_48, left=2, right=2):
+                    r1 = h1_sw_48.iloc[sw1.index]
+                    be1 = max(float(r1["open"]), float(r1["close"])) if sw1.kind == "high" else min(float(r1["open"]), float(r1["close"]))
+                    for px_d in (float(sw1.price), be1):
+                        if px_d <= eq_48h:
+                            buy_day_cands.append((3.40, px_d, f"🎯 Điểm Tựa Ngày H1 Mua ({_round_price(symbol, px_d):g})"))
+                        if px_d >= eq_48h:
+                            sell_day_cands.append((3.40, px_d, f"🎯 Điểm Tựa Ngày H1 Bán ({_round_price(symbol, px_d):g})"))
+
+                for sd_day, raw_day, cond_day in (
+                    ("buy", buy_day_cands, lambda x: x <= eq_48h),
+                    ("sell", sell_day_cands, lambda x: x >= eq_48h),
+                ):
+                    wk_same_px = [float(kl["price"]) for kl in key_levels if kl.get("kind") == "weekly_sr_anchor" and kl.get("side") == sd_day]
+                    flt_day = [
+                        (sc, px, lbl)
+                        for (sc, px, lbl) in raw_day
+                        if cond_day(px)
+                        and abs(px - day_ref_px) <= prof.daily_anchor_radius_atr * h1_day_atr
+                        and all(abs(px - wpx) >= 0.35 * h1_day_atr for wpx in wk_same_px)
+                    ]
+                    flt_day.sort(key=lambda x: (-x[0], abs(x[1] - day_ref_px)))
+                    picked_day: list[tuple[float, float, str]] = []
+                    for sc, px, lbl in flt_day:
+                        if all(abs(px - p[1]) >= prof.daily_anchor_gap_atr * h1_day_atr for p in picked_day):
+                            picked_day.append((sc, px, lbl))
+                        if len(picked_day) >= prof.daily_anchor_max_per_side:
+                            break
+                    for sc, px, lbl in picked_day:
+                        if not intact_since(px, sd_day, day_00):
+                            continue
+                        key_levels.append({
+                            "kind": "daily_sr_anchor",
+                            "side": sd_day,
+                            "price": _round_price(symbol, px),
+                            "source_tf": zone_tf_name,
+                            "base_score": round(sc, 2),
+                            "touch_count": 2,
+                            "persistent_sr": False,
+                            "formed_at": day_00.isoformat(),
+                            "label": lbl,
+                        })
+
+    # 3d. Râu Thanh Lý Dây Chuyền (Climax Liquidation Cascade Wick) theo Setup TF của từng mã
+    clx_tf_name = wk_setup_tf if len(wk_setup_df) >= 24 else "1h"
+    clx_src_df = wk_setup_df if len(wk_setup_df) >= 24 else df_1h
+    if len(clx_src_df) >= 24:
+        h1_clx_base = clx_src_df.iloc[:-1].tail(120).reset_index(drop=True)
         clx_atr_s = atr(h1_clx_base, 14)
         clx_atr = float(clx_atr_s.iloc[-1]) if not clx_atr_s.empty and pd.notna(clx_atr_s.iloc[-1]) else 0.0
         if clx_atr > 0:
@@ -430,54 +676,56 @@ def extract_symbol_map(
             hc = h1_clx["close"].to_numpy(float)
             for k in range(len(h1_clx) - 1):
                 rng_k = hh[k] - hl[k]
-                if rng_k < 1.9 * clx_atr:
+                if rng_k < prof.climax_range_atr_mult * clx_atr:
                     continue
                 k_dt = pd.Timestamp(h1_clx["datetime"].iloc[k])
                 up_w = hh[k] - max(ho[k], hc[k])
                 dn_w = min(ho[k], hc[k]) - hl[k]
                 after_c = hc[k + 1 :]
-                if up_w >= 0.42 * rng_k and (len(after_c) == 0 or not (after_c > hh[k]).any()) and abs(hh[k] - last_price) <= 6.5 * clx_atr:
+                if up_w >= prof.climax_wick_ratio * rng_k and (len(after_c) == 0 or not (after_c > hh[k]).any()) and abs(hh[k] - last_price) <= 6.5 * clx_atr:
                     px_hi = _round_price(symbol, float(hh[k]))
                     key_levels.append({
                         "kind": "climax_high",
                         "side": "sell",
                         "price": px_hi,
-                        "source_tf": "1h",
-                        "base_score": 3.75,
+                        "source_tf": clx_tf_name,
+                        "base_score": prof.climax_score,
                         "touch_count": 2,
                         "formed_at": k_dt.isoformat(),
-                        "label": f"💥 Râu Thanh Lý Đỉnh H1 ({px_hi:g})",
+                        "label": f"💥 Râu Thanh Lý Đỉnh {clx_tf_name.upper()} ({px_hi:g})",
                     })
-                if dn_w >= 0.42 * rng_k and (len(after_c) == 0 or not (after_c < hl[k]).any()) and abs(hl[k] - last_price) <= 6.5 * clx_atr:
+                if dn_w >= prof.climax_wick_ratio * rng_k and (len(after_c) == 0 or not (after_c < hl[k]).any()) and abs(hl[k] - last_price) <= 6.5 * clx_atr:
                     px_lo = _round_price(symbol, float(hl[k]))
                     key_levels.append({
                         "kind": "climax_low",
                         "side": "buy",
                         "price": px_lo,
-                        "source_tf": "1h",
-                        "base_score": 3.75,
+                        "source_tf": clx_tf_name,
+                        "base_score": prof.climax_score,
                         "touch_count": 2,
                         "formed_at": k_dt.isoformat(),
-                        "label": f"💥 Râu Thanh Lý Đáy H1 ({px_lo:g})",
+                        "label": f"💥 Râu Thanh Lý Đáy {clx_tf_name.upper()} ({px_lo:g})",
                     })
 
-    # Khử trùng lặp theo (kind, price)
-    dedup_levels: list[dict[str, Any]] = []
-    seen = set()
-    for kl in key_levels:
-        k = (kl["kind"], kl["price"])
-        if k not in seen:
-            seen.add(k)
-            dedup_levels.append(kl)
+    # Khử trùng lặp theo (kind, price) & gom cụm các mốc cùng side sát nhau theo ATR
+    cluster_atr_s = atr(ref_df.iloc[:-1].tail(60).reset_index(drop=True), 14) if len(ref_df) >= 16 else pd.Series(dtype=float)
+    cluster_atr = float(cluster_atr_s.iloc[-1]) if not cluster_atr_s.empty and pd.notna(cluster_atr_s.iloc[-1]) else 0.0
+    cluster_tol = 0.18 * cluster_atr if cluster_atr > 0 else 0.0
+    dedup_levels = _cluster_key_levels(symbol, key_levels, cluster_tol)
 
-    # 4. Dealing Range 4H & Vùng Nhiễu Giữa Biên (Choppy Equilibrium Dead-Zone)
+    # 4. Dealing Range & Vùng Nhiễu Giữa Biên theo đúng bộ khung Macro/Setup gốc của từng mã
     dealing_range: dict[str, Any] = {}
     avoid_zones: list[dict[str, Any]] = []
-    bias_4h = determine_structure_bias(df_4h.iloc[:-1].tail(60).reset_index(drop=True), left=2) if len(df_4h) >= 12 else None
-    bias_1h = determine_structure_bias(df_1h.iloc[:-1].tail(60).reset_index(drop=True), left=2) if len(df_1h) >= 12 else None
+    dr_m_tf = prof.dealing_range_macro_tf if len(tf_lookup.get(prof.dealing_range_macro_tf, pd.DataFrame())) >= 20 else "4h"
+    dr_s_tf = prof.dealing_range_setup_tf if len(tf_lookup.get(prof.dealing_range_setup_tf, pd.DataFrame())) >= 12 else "1h"
+    df_dr_m = tf_lookup.get(dr_m_tf, df_4h)
+    df_dr_s = tf_lookup.get(dr_s_tf, df_1h)
 
-    if len(df_4h) >= 20:
-        dr_sub = df_4h.iloc[:-1].tail(30)
+    bias_macro = determine_structure_bias(df_dr_m.iloc[:-1].tail(60).reset_index(drop=True), left=2) if len(df_dr_m) >= 12 else None
+    bias_setup = determine_structure_bias(df_dr_s.iloc[:-1].tail(60).reset_index(drop=True), left=2) if len(df_dr_s) >= 12 else None
+
+    if len(df_dr_m) >= 20:
+        dr_sub = df_dr_m.iloc[:-1].tail(30)
         dr_hi = float(dr_sub["high"].max())
         dr_lo = float(dr_sub["low"].min())
         dr_span = max(dr_hi - dr_lo, 1e-9)
@@ -486,23 +734,29 @@ def extract_symbol_map(
             "high": _round_price(symbol, dr_hi),
             "low": _round_price(symbol, dr_lo),
             "equilibrium": _round_price(symbol, dr_eq),
-            "bias_4h": bias_4h,
-            "bias_1h": bias_1h,
+            "macro_tf": dr_m_tf,
+            "setup_tf": dr_s_tf,
+            "bias_4h": bias_macro,
+            "bias_1h": bias_setup,
         }
-        # Khi 1h và 4h lệch pha (hoặc 4h không rõ xu hướng), dải trung tâm 46%–54% quanh Equilibrium là vùng giằng co R:R kém
-        if bias_4h is None or (bias_1h is not None and bias_1h != bias_4h):
+        if bias_macro is None or (bias_setup is not None and bias_setup != bias_macro):
             az_lo = _round_price(symbol, dr_lo + 0.46 * dr_span)
             az_hi = _round_price(symbol, dr_lo + 0.54 * dr_span)
             avoid_zones.append({
                 "lower": az_lo,
                 "upper": az_hi,
-                "min_pool_score": 3.05,
-                "reason": f"Vùng cân bằng giằng co 4H Equilibrium ({az_lo:g}–{az_hi:g}) khi cấu trúc 1H/4H lệch pha ({bias_1h}/{bias_4h})",
+                "min_pool_score": prof.avoid_zone_min_score,
+                "reason": (
+                    f"Vùng cân bằng giằng co {dr_m_tf.upper()} Equilibrium ({az_lo:g}–{az_hi:g}) "
+                    f"khi cấu trúc {dr_s_tf}/{dr_m_tf} lệch pha ({bias_setup}/{bias_macro})"
+                ),
             })
 
+    dedup_levels.sort(key=lambda kl: float(kl.get("price") or 0.0), reverse=True)
     return {
         "symbol": symbol,
         "last_price": _round_price(symbol, last_price),
+        "base_min_pool_score": prof.base_min_pool_score,
         "dealing_range_4h": dealing_range,
         "key_levels": dedup_levels,
         "avoid_zones": avoid_zones,
@@ -510,7 +764,7 @@ def extract_symbol_map(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Xây dựng bản đồ Key Liquidity HTF & Lịch tin đỏ cho 5 mã.")
+    parser = argparse.ArgumentParser(description="Xây dựng bản đồ Key Liquidity HTF & Lịch tin đỏ chuyên biệt cho 5 mã.")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
     parser.add_argument("--output", default=str(MAP_PATH))
     parser.add_argument("--events-json", default=None, help="File JSON chứa news_blackout_windows & thin_liquidity_windows.")
@@ -536,12 +790,11 @@ def main() -> int:
         except Exception as exc:
             print(f"[!] Không kết nối được MT5 ({exc}) -> Dùng kho OHLCV cục bộ.")
 
-    tf_counts = {"1M": 14, "1w": 28, "1d": 75, "4h": 150, "1h": 420}
     symbols_data: dict[str, Any] = {}
     for sym in [s.strip() for s in args.symbols.split(",") if s.strip()]:
         frames: dict[str, pd.DataFrame] = {}
         key = sym.strip().upper()
-        for tf, cnt in tf_counts.items():
+        for tf, cnt in required_tf_counts_for_symbol(sym).items():
             parts: list[pd.DataFrame] = []
             df_t = tuning_store.load_frame(tf, key)
             if df_t is not None and not df_t.empty:
@@ -564,9 +817,12 @@ def main() -> int:
         sym_map = extract_symbol_map(sym, frames)
         symbols_data[sym] = sym_map
         dr = sym_map.get("dealing_range_4h", {})
+        m_lbl = str(dr.get("macro_tf", "4h")).upper()
+        s_lbl = str(dr.get("setup_tf", "1h"))
         print(
-            f"[✓] {sym:8s} | price={sym_map.get('last_price')} | 4H={dr.get('bias_4h')}/1H={dr.get('bias_1h')} "
-            f"| key_levels={len(sym_map.get('key_levels', []))} | avoid_zones={len(sym_map.get('avoid_zones', []))}"
+            f"[✓] {sym:8s} | price={sym_map.get('last_price')} | {m_lbl}={dr.get('bias_4h')}/{s_lbl}={dr.get('bias_1h')} "
+            f"| min_score={sym_map.get('base_min_pool_score')} | key_levels={len(sym_map.get('key_levels', []))} "
+            f"| avoid_zones={len(sym_map.get('avoid_zones', []))}"
         )
 
     raw_news = existing.get("news_blackout_windows", [])

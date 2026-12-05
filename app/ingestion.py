@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -135,6 +136,7 @@ class MT5Feed:
         self._initialized = False
         self._selected_symbols: set[str] = set()
         self._symbol_names: dict[str, str] = {}
+        self._last_lag_warn_mono: dict[str, float] = {}
         self._mt5_lock = threading.RLock()
 
     def _require_mt5(self) -> Any:
@@ -199,8 +201,10 @@ class MT5Feed:
                     raise RuntimeError(f"Không thể chọn symbol {symbol}: {code} {message}")
                 self._selected_symbols.add(canonical)
 
+    MAX_LIVE_CATCHUP_SECONDS = 180
+
     def fetch_since(self, symbol: str, since_msc: Optional[int], *, lookback_seconds: int) -> List[Dict[str, Any]]:
-        """Lấy ticks mới từ MT5 kể từ mốc time_msc (millis)."""
+        """Lấy ticks mới từ MT5 kể từ mốc time_msc (millis), tự xử lý tràn 20k ticks và trễ dài."""
         with self._mt5_lock:
             self.ensure_ready(symbol)
             symbol = self.resolve_symbol(symbol)
@@ -209,17 +213,43 @@ class MT5Feed:
             if since_msc is None:
                 start_ts = now - timedelta(seconds=lookback_seconds)
             else:
-                start_ts = datetime.fromtimestamp(max((since_msc / 1000) - lookback_seconds, 0), tz=timezone.utc)
+                raw_start = datetime.fromtimestamp(max((since_msc / 1000) - lookback_seconds, 0), tz=timezone.utc)
+                max_window = max(self.MAX_LIVE_CATCHUP_SECONDS, lookback_seconds * 2)
+                min_allowed_start = now - timedelta(seconds=max_window)
+                if raw_start < min_allowed_start:
+                    now_mono = time.monotonic()
+                    last_warn = self._last_lag_warn_mono.get(symbol, -9999.0)
+                    if (now_mono - last_warn) >= 900.0:
+                        self._last_lag_warn_mono[symbol] = now_mono
+                        logger.warning(
+                            "Mốc tick %s trễ %.1fs (> %ds); trượt cửa sổ live về %ds gần nhất để tránh nghẽn batch.",
+                            symbol,
+                            (now - raw_start).total_seconds(),
+                            max_window,
+                            max_window,
+                        )
+                    start_ts = min_allowed_start
+                else:
+                    start_ts = raw_start
 
             batch_limit = 20_000
             raw = api.copy_ticks_from(symbol, start_ts.timestamp(), batch_limit, api.COPY_TICKS_ALL)
             if raw is None:
                 code, message = api.last_error()
                 raise RuntimeError(f"Không lấy được ticks từ MT5: {code} {message}")
-            if len(raw) == batch_limit:
-                raise RuntimeError(
-                    f"Batch ticks {symbol} chạm giới hạn {batch_limit}; "
-                    "không thể xác nhận đã nhận đủ lịch sử."
+            if len(raw) >= batch_limit:
+                start_sec = int(start_ts.timestamp())
+                end_sec = int(now.timestamp()) + 2
+                raw_range = api.copy_ticks_range(symbol, start_sec, end_sec, api.COPY_TICKS_ALL)
+                if raw_range is not None and len(raw_range) > 0:
+                    if len(raw_range) > 50_000:
+                        raw_range = raw_range[-50_000:]
+                    return [_parse_mt5_tick(tick) for tick in raw_range]
+                logger.warning(
+                    "Batch ticks %s chạm %d; dùng %d ticks nhận được để không làm kẹt mạch live.",
+                    symbol,
+                    batch_limit,
+                    len(raw),
                 )
             return [_parse_mt5_tick(tick) for tick in raw]
 
@@ -293,8 +323,7 @@ class MT5Feed:
             try:
                 frame = self.fetch_rates(symbol, tf, count=count)
                 if frame is not None and not frame.empty:
-                    store.save_frame(tf, symbol, frame)
-                    results[tf] = len(frame)
+                    results[tf] = store.merge_frame(tf, symbol, frame)
                 else:
                     results[tf] = 0
             except Exception as exc:
@@ -328,181 +357,3 @@ class MT5Feed:
                 self._initialized = False
                 self._selected_symbols.clear()
                 self._symbol_names.clear()
-
-
-async def ingest_live_ticks(settings: Settings, symbol: Optional[str] = None) -> None:
-    """Vòng lặp thu thập tick: min/max mỗi giây -> parquet, auto-purge 3 tháng."""
-    sym = (symbol or settings.symbol).upper()
-    store = ParquetTickStore(settings.parquet_dir)
-    feed = MT5Feed(settings)
-    last_msc = store.latest_time_msc_sync(sym)
-    purge_interval = timedelta(minutes=30)
-    next_purge = datetime.now(timezone.utc) + purge_interval
-    logger.info("Bắt đầu ingest %s vào %s (retention %s ngày)...", sym, store.base_dir, settings.retention_days)
-    try:
-        while True:
-            raw_ticks = feed.fetch_since(sym, last_msc, lookback_seconds=settings.batch_seconds)
-            fetched = len(raw_ticks)
-            condensed = downsample_per_second_extremes(raw_ticks)
-            for t in condensed:
-                t["symbol"] = sym
-            written = store.append_ticks_sync(condensed)
-            newest = max((t["time_msc"] for t in condensed), default=last_msc or 0)
-            if newest:
-                last_msc = newest
-            purge_count = 0
-            now = datetime.now(timezone.utc)
-            if now >= next_purge:
-                purge_count = store.purge_older_than(settings.retention_days, symbol=sym)
-                next_purge = now + purge_interval
-            logger.info(
-                "Ingest %s: fetched=%d condensed=%d written=%d latest=%s purge=%d",
-                sym,
-                fetched,
-                len(condensed),
-                written,
-                last_msc,
-                purge_count,
-            )
-            await asyncio.sleep(settings.poll_interval_seconds)
-    finally:
-        feed.close()
-
-
-async def backfill_range(
-    settings: Settings,
-    *,
-    symbol: Optional[str],
-    start: datetime,
-    end: datetime,
-    chunk_days: int = 5,
-) -> IngestStats:
-    """Backfill lịch sử MT5 (min/max per-second) vào parquet."""
-    sym = (symbol or settings.symbol).upper()
-    feed = MT5Feed(settings)
-    store = ParquetTickStore(settings.parquet_dir)
-    window_start = start
-    written_total = 0
-    fetched_total = 0
-    newest: Optional[int] = None
-    try:
-        while window_start < end:
-            window_end = min(window_start + timedelta(days=chunk_days), end)
-            feed.ensure_ready(sym)
-            raw = mt5.copy_ticks_range(sym, int(window_start.timestamp()), int(window_end.timestamp()), mt5.COPY_TICKS_ALL)
-            parsed = []
-            if raw is not None and len(raw) > 0:
-                for tick in raw:
-                    try:
-                        parsed.append(_parse_mt5_tick(tick))
-                    except Exception:
-                        continue
-            fetched_total += len(parsed)
-            condensed = downsample_per_second_extremes(parsed)
-            for t in condensed:
-                t["symbol"] = sym
-            written_total += store.append_ticks_sync(condensed)
-            newest = max((t["time_msc"] for t in condensed), default=newest or 0)
-            logger.info(
-                "Backfill %s: %s -> %s | fetched=%d condensed=%d total_written=%d",
-                sym,
-                window_start.isoformat(),
-                window_end.isoformat(),
-                len(parsed),
-                len(condensed),
-                written_total,
-            )
-            window_start = window_end
-    finally:
-        feed.close()
-    purge_files = store.purge_older_than(settings.retention_days, symbol=sym)
-    return IngestStats(written=written_total, fetched=fetched_total, newest_msc=newest, purge_files=purge_files)
-
-
-async def bootstrap_data_and_ingest(settings: Settings) -> None:
-    """Backfill thiếu (theo retention_days) rồi chạy ingest live."""
-    if mt5 is None:
-        logger.warning("MT5 library không khả dụng; bỏ qua ingest/backfill.")
-        return
-    sym = (settings.symbol or "XAUUSDm").upper()
-    store = ParquetTickStore(settings.parquet_dir)
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=settings.retention_days)
-
-    # Xác định những ngày còn thiếu trong cửa sổ retention và chỉ backfill những ngày đó
-    sym_dir = store._symbol_dir(sym)  # type: ignore[attr-defined]
-    existing_dates: List[date] = []
-    try:
-        for fname in os.listdir(sym_dir):
-            if not fname.endswith(".parquet"):
-                continue
-            try:
-                d = datetime.strptime(fname.replace(".parquet", ""), "%Y%m%d").date()
-            except ValueError:
-                continue
-            if d >= cutoff.date():
-                existing_dates.append(d)
-    except Exception as exc:  # pragma: no cover - guard
-        logger.warning("Không liệt kê được parquet: %s", exc)
-        existing_dates = []
-
-    existing_set = set(existing_dates)
-    if existing_dates:
-        min_d, max_d = min(existing_dates), max(existing_dates)
-        span_days = (max_d - min_d).days + 1
-        # Nếu dữ liệu đã phủ đủ số ngày retention (dù là tương lai) thì bỏ qua backfill
-        if span_days >= settings.retention_days:
-            logger.info(
-                "Đã có dữ liệu phủ %d ngày (%s -> %s), bỏ qua backfill theo retention %d ngày.",
-                span_days,
-                min_d,
-                max_d,
-                settings.retention_days,
-            )
-            missing_dates = []
-        else:
-            expected_dates = [cutoff.date() + timedelta(days=i) for i in range((now.date() - cutoff.date()).days + 1)]
-            missing_dates = [d for d in expected_dates if d not in existing_set]
-    else:
-        expected_dates = [cutoff.date() + timedelta(days=i) for i in range((now.date() - cutoff.date()).days + 1)]
-        missing_dates = expected_dates
-
-    if missing_dates:
-        logger.info("Thiếu %d ngày dữ liệu, sẽ backfill từng block.", len(missing_dates))
-        # Gom các ngày liên tiếp thành block để backfill giảm số lần gọi
-        block_start = missing_dates[0]
-        block_end = missing_dates[0]
-        for d in missing_dates[1:]:
-            if (d - block_end).days == 1:
-                block_end = d
-            else:
-                try:
-                    await backfill_range(
-                        settings,
-                        symbol=sym,
-                        start=datetime.combine(block_start, datetime.min.time(), tzinfo=timezone.utc),
-                        end=datetime.combine(block_end + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc),
-                        chunk_days=5,
-                    )
-                except Exception as exc:  # pragma: no cover - best effort
-                    logger.warning("Backfill block %s->%s thất bại: %s", block_start, block_end, exc)
-                block_start = d
-                block_end = d
-        # last block
-        try:
-            await backfill_range(
-                settings,
-                symbol=sym,
-                start=datetime.combine(block_start, datetime.min.time(), tzinfo=timezone.utc),
-                end=datetime.combine(block_end + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc),
-                chunk_days=5,
-            )
-        except Exception as exc:  # pragma: no cover
-            logger.warning("Backfill block %s->%s thất bại: %s", block_start, block_end, exc)
-    else:
-        logger.info("Không thiếu ngày nào trong %d ngày gần nhất, bỏ qua backfill.", settings.retention_days)
-
-    try:
-        asyncio.create_task(ingest_live_ticks(settings, symbol=sym))
-    except Exception as exc:  # pragma: no cover
-        logger.warning("Ingest live không khởi động được: %s", exc)

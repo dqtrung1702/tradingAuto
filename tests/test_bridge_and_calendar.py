@@ -13,7 +13,7 @@ from app import liquidity_context as lc
 from app.bridge_api import router as bridge_router
 from app.paper_store import PaperStore
 from app.plan_api import router as plan_router
-from desktop_suite.econ_calendar import transform_raw_calendar_events
+from app.econ_calendar import transform_raw_calendar_events
 
 
 class BridgeAndCalendarTests(unittest.TestCase):

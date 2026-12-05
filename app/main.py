@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 import json
+from decimal import Decimal
 import logging
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -14,8 +15,8 @@ from fastapi.encoders import jsonable_encoder
 from .analyzer import snapshot_from_store, liquidity_pools
 from .bridge_api import router as bridge_router
 from .config import get_settings
+from .configs import L2_PAPER_DB_PATH, L2_PAPER_INITIAL_BALANCE, L2_PAPER_MODE
 from .market_data import MT5MarketDataService
-from .notifier import periodic_notify
 from .paper_api import PaperTradingService, router as paper_router
 from .paper_store import PaperStore
 from .plan_api import router as plan_router
@@ -28,11 +29,29 @@ def _process_market_tick(
     trading_service: Any,
     auto_engine: SMCAutoEngine,
     quote: Any,
+    l2_paper_service: Any = None,
+    l2_paper_services: dict[str, Any] | None = None,
+    experimental_flows: Any = None,
 ) -> None:
     try:
         trading_service.process_tick(quote)
     except Exception as exc:
         logger.exception("Trading service process_tick failed: %s", exc)
+    target_l2_svc = (
+        l2_paper_services.get(str(getattr(quote, "symbol", "")).strip().casefold())
+        if l2_paper_services
+        else l2_paper_service
+    )
+    if target_l2_svc is not None:
+        try:
+            target_l2_svc.process_tick(quote)
+        except Exception as exc:
+            logger.debug("L2 Paper service process_tick failed: %s", exc)
+    if experimental_flows is not None:
+        try:
+            experimental_flows.process_tick(quote)
+        except Exception as exc:
+            logger.debug("Experimental flows process_tick failed: %s", exc)
     try:
         auto_engine.process_tick(quote)
     except Exception as exc:
@@ -80,15 +99,9 @@ def _setup_logging() -> None:
 _setup_logging()
 
 FAVICON_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
-  <defs>
-    <linearGradient id='g' x1='0%' y1='0%' x2='100%' y2='100%'>
-      <stop offset='0%' stop-color='#121b2e'/>
-      <stop offset='100%' stop-color='#2bd9a7'/>
-    </linearGradient>
-  </defs>
-  <rect width='64' height='64' rx='12' fill='url(#g)'/>
-  <path d='M18 42 L18 22 L28 22 L32 30 L36 22 L46 22 L46 42 L38 42 L38 30 L32 40 L26 30 L26 42 Z'
-        fill='#e8ecf7'/>
+  <rect width='64' height='64' rx='8' fill='#16100d' stroke='#d4a853' stroke-width='3'/>
+  <rect x='10' y='10' width='44' height='44' rx='4' fill='#9c3326' fill-opacity='0.28' stroke='#e05a47' stroke-width='2'/>
+  <text x='32' y='43' text-anchor='middle' font-family='Georgia, serif' font-size='30' font-weight='bold' fill='#f0e6d2'>印</text>
 </svg>"""
 
 @asynccontextmanager
@@ -131,15 +144,95 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
             settings.symbol = trading_service.selected_symbol
 
+        l2_paper_store: PaperStore | None = None
+        l2_paper_service: PaperTradingService | None = None
+        l2_stores_by_symbol: dict[str, PaperStore] = {}
+        l2_services_by_symbol: dict[str, PaperTradingService] = {}
+        l2_db_paths_by_symbol: dict[str, str] = {}
+        active_syms = ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"]
+        if L2_PAPER_MODE:
+            saved_sym = settings.symbol
+            for sym in active_syms:
+                sym_db = f"data/l2_{sym.lower()}_paper_trading.sqlite3"
+                sym_store = PaperStore(Path(sym_db))
+                sym_store.initialize(
+                    initial_balance=Decimal(str(L2_PAPER_INITIAL_BALANCE)),
+                    leverage=500,
+                )
+                iso_lbl = f"B2_{sym.upper()}" if "BTC" in sym.upper() else f"L2_{sym.upper()}"
+                sym_svc = PaperTradingService(
+                    sym_store, market_data, isolated_paper_label=iso_lbl
+                )
+                await sym_svc.recover()
+                l2_stores_by_symbol[sym.casefold()] = sym_store
+                l2_services_by_symbol[sym.casefold()] = sym_svc
+                l2_db_paths_by_symbol[sym.casefold()] = sym_db
+            l2_paper_store = l2_stores_by_symbol.get("xauusdc")
+            l2_paper_service = l2_services_by_symbol.get("xauusdc")
+            settings.symbol = saved_sym
+            if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
+                settings.symbol = trading_service.selected_symbol
+            if hasattr(market_data, "set_watchlist"):
+                market_data.set_watchlist(active_syms)
+            logger.info(
+                "🧪 [L2 PAPER] Đã khởi tạo 5 tài khoản Paper độc lập theo từng mã (vốn %s USC/mã).",
+                L2_PAPER_INITIAL_BALANCE,
+            )
+        application.state.l2_paper_store = l2_paper_store
+        application.state.l2_paper_service = l2_paper_service
+        application.state.l2_stores_by_symbol = l2_stores_by_symbol
+        application.state.l2_services_by_symbol = l2_services_by_symbol
+        application.state.l2_db_paths_by_symbol = l2_db_paths_by_symbol
+
+        from .experimental_flows import ExperimentalFlowManager
+        exp_live_exec = trading_service if getattr(settings, "trading_mode", "paper") == "live" else None
+        experimental_flows = ExperimentalFlowManager(market_data, settings, live_executor=exp_live_exec)
+        await experimental_flows.recover_all()
+        if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
+            settings.symbol = trading_service.selected_symbol
+        if hasattr(market_data, "set_watchlist"):
+            market_data.set_watchlist(active_syms)
+        application.state.experimental_flows = experimental_flows
+
         auto_engine = SMCAutoManager(
-            store, market_data, settings, trading_service, active_symbols=["BTCUSDc", "XAUUSDc", "EURUSDc", "EURJPYc", "USDJPYc"]
+            store,
+            market_data,
+            settings,
+            trading_service,
+            active_symbols=active_syms,
+            l2_executor=l2_paper_service,
+            l2_store=l2_paper_store,
+            l2_executors_by_symbol=l2_services_by_symbol,
+            l2_stores_by_symbol=l2_stores_by_symbol,
+            experimental_flows=experimental_flows,
         )
         auto_engine.initialize()
         auto_engine.schedule_history_warmup()
         application.state.smc_auto_engine = auto_engine
 
-        def process_tick(quote: Any) -> None:
-            _process_market_tick(trading_service, auto_engine, quote)
+        def _process_tick_batch(quotes: list[Any]) -> None:
+            for q in quotes:
+                _process_market_tick(
+                    trading_service,
+                    auto_engine,
+                    q,
+                    l2_paper_service=l2_paper_service,
+                    l2_paper_services=l2_services_by_symbol,
+                    experimental_flows=experimental_flows,
+                )
+
+        async def process_tick(quote: Any) -> None:
+            await asyncio.to_thread(
+                _process_market_tick,
+                trading_service,
+                auto_engine,
+                quote,
+                l2_paper_service=l2_paper_service,
+                l2_paper_services=l2_services_by_symbol,
+                experimental_flows=experimental_flows,
+            )
+
+        process_tick._batch_sync = _process_tick_batch  # type: ignore[attr-defined]
 
         runtime_task = asyncio.create_task(
             market_data.run(process_tick),
@@ -151,7 +244,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 try:
                     await asyncio.sleep(5)
                     if hasattr(auto_engine, "sync_from_db_if_changed"):
-                        auto_engine.sync_from_db_if_changed()
+                        await asyncio.to_thread(auto_engine.sync_from_db_if_changed)
+                    if hasattr(experimental_flows, "sync_from_disk_if_changed"):
+                        await asyncio.to_thread(experimental_flows.sync_from_disk_if_changed)
                     if hasattr(trading_service, "sync_positions_with_mt5"):
                         await asyncio.to_thread(trading_service.sync_positions_with_mt5)
                 except asyncio.CancelledError:
@@ -184,7 +279,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                                     try:
                                         df_r = fetch_fn(sym, tf, count=cnt)
                                         if df_r is not None and not df_r.empty:
-                                            ohlcv_store.save_frame(tf, key, df_r)
+                                            ohlcv_store.merge_frame(tf, key, df_r)
                                     except Exception:
                                         continue
 
@@ -232,6 +327,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         logger.exception("FastAPI startup or runtime failed.")
         raise
     finally:
+        await market_data.stop()
         tasks = [task for task in (runtime_task, sync_task, htf_ohlcv_task) if task is not None]
         auto_engine = getattr(application.state, "smc_auto_engine", None)
         if auto_engine is not None:
@@ -241,7 +337,6 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        await market_data.stop()
 
 
 app = FastAPI(title="RadarTrading", version="1.0.0", lifespan=lifespan)
@@ -267,6 +362,13 @@ def _to_dict(obj: Any) -> Any:
         return jsonable_encoder(obj)
 
 
+def _snapshot_dict_from_store(settings: Any, symbol: str) -> dict[str, Any] | None:
+    snap = snapshot_from_store(settings, symbol=symbol)
+    if snap is None:
+        return None
+    return _to_dict(snap)
+
+
 @app.get("/api/snapshot")
 async def api_snapshot() -> Any:
     settings = get_settings()
@@ -275,23 +377,142 @@ async def api_snapshot() -> Any:
 
     t0 = time.perf_counter()
     try:
-        snap = await asyncio.to_thread(snapshot_from_store, settings, symbol=symbol)
+        snap_dict = await asyncio.to_thread(_snapshot_dict_from_store, settings, symbol)
     except Exception as exc:  # pragma: no cover - runtime guard
         logger.exception("Snapshot error: %s", exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý snapshot, xem log server.")
-    if snap is None:
+    if snap_dict is None:
         raise HTTPException(
             status_code=404,
             detail=f"Không có dữ liệu tick cho symbol {symbol}.",
         )
     elapsed = time.perf_counter() - t0
     logger.info("api_snapshot success | elapsed=%.3fs", elapsed)
-    return _to_dict(snap)
+    return snap_dict
 
 
 @app.get("/favicon.ico")
 async def favicon() -> Response:
     return Response(content=FAVICON_SVG, media_type="image/svg+xml")
+
+
+@app.get("/api/l2-paper/status")
+async def api_l2_paper_status(symbol: str | None = None) -> Any:
+    target_sym = (symbol or _selected_symbol() or "XAUUSDc").strip()
+    sym_key = target_sym.casefold()
+    auto_mgr = getattr(app.state, "smc_auto_engine", None) or getattr(app.state, "auto_manager", None)
+    eng = auto_mgr.get_engine(target_sym) if auto_mgr is not None and hasattr(auto_mgr, "get_engine") else None
+    use_live = bool(
+        eng is not None
+        and getattr(eng, "_l2_live_mode", False)
+        and getattr(app.state, "trading_service", None) is not None
+        and getattr(get_settings(), "trading_mode", "paper").strip().lower() == "live"
+    )
+    if use_live:
+        live_svc = app.state.trading_service
+        live_store = getattr(live_svc, "store", None)
+        summary = live_svc.account_summary()
+        all_open = live_svc.open_positions() if hasattr(live_svc, "open_positions") else []
+        all_hist = live_store.get_history(limit=120) if live_store is not None else []
+        origins_map = (
+            live_store.get_position_origins_bulk(
+                [str(p.get("position_id", "")) for p in all_open]
+                + [t.position.position_id for t in all_hist]
+            )
+            if live_store is not None and hasattr(live_store, "get_position_origins_bulk")
+            else {}
+        )
+        expected_l2_origins = ("auto_b2", "auto_l2") if "btc" in sym_key else ("auto_l2",)
+        open_pos = [
+            p for p in all_open
+            if str(p.get("symbol", "")).strip().casefold() == sym_key
+            and (p.get("origin") or origins_map.get(str(p.get("position_id", "")))) in expected_l2_origins
+        ]
+        history = [
+            t for t in all_hist
+            if t.position.symbol.strip().casefold() == sym_key
+            and origins_map.get(t.position.position_id) in expected_l2_origins
+        ]
+        wins = sum(1 for t in history if t.realized_pnl > 0)
+        losses = sum(1 for t in history if t.realized_pnl < 0)
+        total_pnl = sum((t.realized_pnl for t in history), Decimal("0"))
+        return _to_dict({
+            "enabled": True,
+            "live_mode": True,
+            "symbol": target_sym,
+            "db_path": getattr(get_settings(), "paper_db_path", "data/paper_trading.sqlite3"),
+            "balance": summary.balance,
+            "equity": summary.equity,
+            "margin_used": summary.margin_used,
+            "margin_available": summary.margin_available,
+            "leverage": summary.leverage,
+            "open_positions": open_pos,
+            "closed_count": len(history),
+            "wins": wins,
+            "losses": losses,
+            "realized_pnl": total_pnl,
+            "recent_trades": history[:20],
+        })
+
+    svcs = getattr(app.state, "l2_services_by_symbol", {}) or {}
+    stores = getattr(app.state, "l2_stores_by_symbol", {}) or {}
+    db_paths = getattr(app.state, "l2_db_paths_by_symbol", {}) or {}
+    l2_svc = svcs.get(sym_key) or getattr(app.state, "l2_paper_service", None)
+    l2_store = stores.get(sym_key) or getattr(app.state, "l2_paper_store", None)
+    if l2_svc is None or l2_store is None:
+        return {"enabled": False, "mode": "disabled"}
+    summary = l2_svc.account_summary()
+    open_pos = l2_svc.open_positions() if hasattr(l2_svc, "open_positions") else l2_store.get_open_positions()
+    history = l2_store.get_history(limit=50)
+    wins = sum(1 for t in history if t.realized_pnl > 0)
+    losses = sum(1 for t in history if t.realized_pnl < 0)
+    total_pnl = sum((t.realized_pnl for t in history), Decimal("0"))
+    return _to_dict({
+        "enabled": True,
+        "live_mode": False,
+        "symbol": target_sym,
+        "db_path": db_paths.get(sym_key, L2_PAPER_DB_PATH),
+        "balance": summary.balance,
+        "equity": summary.equity,
+        "margin_used": summary.margin_used,
+        "margin_available": summary.margin_available,
+        "leverage": summary.leverage,
+        "open_positions": open_pos,
+        "closed_count": len(history),
+        "wins": wins,
+        "losses": losses,
+        "realized_pnl": total_pnl,
+        "recent_trades": history[:20],
+    })
+
+
+@app.post("/api/l2-paper/positions/{position_id}/close")
+async def api_l2_paper_close_position(position_id: str, symbol: str | None = None) -> Any:
+    target_sym = (symbol or _selected_symbol() or "XAUUSDc").strip()
+    sym_key = target_sym.casefold()
+    auto_mgr = getattr(app.state, "smc_auto_engine", None) or getattr(app.state, "auto_manager", None)
+    eng = auto_mgr.get_engine(target_sym) if auto_mgr is not None and hasattr(auto_mgr, "get_engine") else None
+    if (
+        eng is not None
+        and getattr(eng, "_l2_live_mode", False)
+        and getattr(app.state, "trading_service", None) is not None
+        and getattr(get_settings(), "trading_mode", "paper").strip().lower() == "live"
+    ):
+        try:
+            trade = app.state.trading_service.close_position(position_id)
+            return _to_dict({"status": "closed", "trade": trade})
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    svcs = getattr(app.state, "l2_services_by_symbol", {}) or {}
+    l2_svc = svcs.get(sym_key) or getattr(app.state, "l2_paper_service", None)
+    if l2_svc is None:
+        raise HTTPException(status_code=404, detail="L2 service chưa được kích hoạt.")
+    try:
+        trade = l2_svc.close_position(position_id)
+        return _to_dict({"status": "closed", "trade": trade})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/liquidity-pools")
@@ -320,6 +541,10 @@ def load_index_html() -> str:
     """Ghép các file template HTML, CSS và JS thành trang hoàn chỉnh."""
     index_tpl = (TEMPLATES_DIR / "index.html").read_text(encoding="utf-8")
     trading_panel = (TEMPLATES_DIR / "trading_panel.html").read_text(encoding="utf-8")
+    luong2_path = TEMPLATES_DIR / "luong2_panel.html"
+    luong2_panel = luong2_path.read_text(encoding="utf-8") if luong2_path.exists() else ""
+    exp_path = TEMPLATES_DIR / "experimental_panel.html"
+    exp_panel = exp_path.read_text(encoding="utf-8") if exp_path.exists() else ""
     analysis_panel = (TEMPLATES_DIR / "analysis_panel.html").read_text(encoding="utf-8")
     pools_panel = (TEMPLATES_DIR / "pools_panel.html").read_text(encoding="utf-8")
     plan_panel_path = TEMPLATES_DIR / "plan_panel.html"
@@ -331,6 +556,8 @@ def load_index_html() -> str:
         index_tpl
         .replace("<!-- {{STYLES}} -->", f"<style>\n{styles_css}\n</style>")
         .replace("<!-- {{TRADING_PANEL}} -->", trading_panel)
+        .replace("<!-- {{LUONG2_PANEL}} -->", luong2_panel)
+        .replace("<!-- {{EXPERIMENTAL_PANEL}} -->", exp_panel)
         .replace("<!-- {{ANALYSIS_PANEL}} -->", analysis_panel)
         .replace("<!-- {{POOLS_PANEL}} -->", pools_panel)
         .replace("<!-- {{PLAN_PANEL}} -->", plan_panel)
@@ -338,9 +565,20 @@ def load_index_html() -> str:
     )
 
 
+def load_xau_dashboard_html() -> str:
+    tpl = (TEMPLATES_DIR / "xau_dashboard.html").read_text(encoding="utf-8")
+    xau_js = (STATIC_DIR / "js" / "xau_app.js").read_text(encoding="utf-8")
+    return tpl.replace("<!-- {{SCRIPTS}} -->", f"<script>\n{xau_js}\n</script>")
+
+
 HTML_PAGE = load_index_html()
 
 
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
+    return HTMLResponse(content=load_xau_dashboard_html())
+
+
+@app.get("/classic", response_class=HTMLResponse)
+async def classic_index() -> HTMLResponse:
     return HTMLResponse(content=load_index_html())

@@ -1,129 +1,79 @@
-# SMC CONCEPT - NGUYÊN LÝ & MÔ HÌNH SMART MONEY CONCEPTS
+# SMC CONCEPT - CƠ SỞ LÝ THUYẾT & MÔ HÌNH TOÁN HỌC SMC ĐA LUỒNG
 
-> **Dự án:** RadarTrading - Hệ thống SMC 2 Luồng.  
-> **Mục tiêu:** Cung cấp tài liệu toàn diện về cơ sở lý thuyết, mô hình toán học và nguyên lý dòng tiền tổ chức (Smart Money Concepts) ứng dụng vào giao dịch định lượng.  
-> **Tài liệu tham chiếu:** [BA.md](BA.md) | [OPTIMIZATION.md](OPTIMIZATION.md) | [ARCHITECTURE.md](ARCHITECTURE.md) | [OPERATION.md](OPERATION.md)
-
----
-
-## 1. NGUYÊN LÝ DÒNG TIỀN THÔNG MINH (SMART MONEY CONCEPTS)
-
-Thị trường tài chính không vận hành ngẫu nhiên. Các tổ chức tài chính lớn (Market Makers, Quỹ đầu cơ, Ngân hàng trung ương) cần lượng thanh khoản khổng lồ để khớp các lệnh giao dịch quy mô hàng triệu USD.
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                      DÒNG CHẢY THANH KHOẢN (LIQUIDITY FLOW)            │
-├────────────────────────────────────────────────────────────────────────┤
-│ 1. Tích lũy (Accumulation): Gom hàng kín đáo tại vùng giá thấp         │
-│ 2. Săn thanh khoản (Manipulation / Sweep): Quét qua các đỉnh/đáy       │
-│    kích hoạt hàng loạt lệnh Stop Loss của nhỏ lẻ để hấp thụ vị thế     │
-│ 3. Đẩy giá (Distribution / Expansion): Bơm giá theo xu hướng chính     │
-└────────────────────────────────────────────────────────────────────────┘
-```
-
-Hệ thống SMC của RadarTrading được thiết kế để **không bao giờ đứng cùng phe với nhỏ lẻ bị quét SL**, mà **chờ đợi cú quét diễn ra xong mới tham gia theo chiều dòng tiền lớn**.
+> **Dự án:** RadarTrading — Hệ thống SMC Định lượng (`Luồng 1 V2 + Luồng 2 V3`).  
+> **Mục tiêu:** Trình bày trực quan nguyên lý vi cấu trúc dòng tiền tổ chức, động cơ cấu trúc 4 trạng thái, ngăn xếp `3-Zone Institutional POI Stack` của Luồng 1 V2 và bản đồ thanh khoản hành vi `Map Plan V3` của Luồng 2 V3.  
+> **Tài liệu tham chiếu:** [BA.md](BA.md) | [ARCHITECTURE.md](ARCHITECTURE.md) | [OPTIMIZATION.md](OPTIMIZATION.md) | [OPERATION.md](OPERATION.md) | [RadarTrading_Academic_Whitepaper.md](RadarTrading_Academic_Whitepaper.md)
 
 ---
 
-## 2. CẤU TRÚC THỊ TRƯỜNG & ĐỘNG CƠ 4 TRƯỜNG HỢP (4-CASES SMC ENGINE)
+## 1. TRIẾT LÝ VI CẤU TRÚC SỔ LỆNH (INSTITUTIONAL ORDER FLOW)
 
-Hệ thống sử dụng thuật toán xác định đỉnh đáy Swing Fractal (`swing_left = 2–3`, `swing_right = 2–3`) trên khung **Macro (1h / 4h)** để phân loại cấu trúc thị trường thành 4 trường hợp toàn diện:
+Các tổ chức lớn không thể khớp khối lượng hàng trăm triệu USD bằng lệnh thị trường đơn thuần mà không tự làm trượt giá bất lợi. Dòng tiền lớn luôn để lại **hai dấu chân định lượng cốt lõi** mà RadarTrading khai thác chuyên biệt:
+
+1. **Dấu chân Tiếp diễn Xu hướng (`Luồng 1 V2 — Institutional Imbalance & Order Block`):** Khi tổ chức đẩy giá phá vỡ cấu trúc bằng xung lực lớn, một phần lệnh chờ giới hạn (*Unfilled Limit Orders*) còn sót lại tại vùng khởi phát. Khi giá điều chỉnh quay về vùng chiết khấu này và xuất hiện phản ứng hấp thụ mới, sóng chính tiếp diễn.
+2. **Dấu chân Săn Thanh khoản Đảo chiều / Tiếp diễn (`Luồng 2 V3 — Behavioral Liquidity Sweep`):** Tổ chức đẩy giá chọc xuyên qua các mốc đỉnh/đáy phiên, ngày, tuần hoặc điểm tựa tâm lý để kích hoạt hàng loạt lệnh cắt lỗ (*Stop-Loss*) và lệnh chờ phá vỡ (*Breakout Stops*) của đám đông, hấp thụ toàn bộ thanh khoản đối ứng rồi đóng nến rút râu ngược lại (`Swing Failure Pattern — SFP`).
+
+---
+
+## 2. ĐỘNG CƠ XÁC ĐỊNH XU HƯỚNG VĨ MÔ 4 TRƯỜNG HỢP (`4-CASE MACRO ENGINE`)
+
+Trên khung `Macro_TF` (`4h` cho `BTC/GBP/EUR`, `3h` cho `XAU`, `1h` cho `USDJPY`), hàm `determine_structure_bias()` phân tích 2 đỉnh xoay ($H_1, H_2$) và 2 đáy xoay ($L_1, L_2$) đã xác nhận gần nhất (`confirmed_swings`, `0%` nhìn trước tương lai):
+
+| Trường hợp Hình học | Điều kiện Đỉnh / Đáy | Quy tắc Xử lý & Chuyển pha `ChoCH` |
+| :--- | :---: | :--- |
+| **1. Xu hướng Tăng (`Uptrend`)** | $H_2 > H_1 \;\land\; L_2 > L_1$ | Bias = **`BUY`**. Nếu nến hiện tại đóng xuyên xuống dưới $L_2$ ($C_t < L_2$) ➔ Đảo chiều tức thì sang **`SELL`** (`Bearish ChoCH`). |
+| **2. Xu hướng Giảm (`Downtrend`)** | $H_2 < H_1 \;\land\; L_2 < L_1$ | Bias = **`SELL`**. Nếu nến hiện tại đóng vượt lên trên $H_2$ ($C_t > H_2$) ➔ Đảo chiều tức thì sang **`BUY`** (`Bullish ChoCH`). |
+| **3. Tam giác Nén (`Compression`)** | $H_2 < H_1 \;\land\; L_2 > L_1$ | Giá bị ép hẹp biên độ ➔ Trả về **`None` (Đứng ngoài chống Whipsaw)** cho đến khi có nến đóng bứt phá hẳn qua $H_2$ hoặc $L_2$. |
+| **4. Loa kèn Mở rộng (`Broadening`)** | $H_2 > H_1 \;\land\; L_2 < L_1$ | Nếu nến đóng vượt biên thì theo chiều phá vỡ; nếu nằm trong biên thì bám theo cực trị vừa hình thành gần nhất. |
+
+---
+
+## 3. LUỒNG 1 V2: NGĂN XẾP ĐA VÙNG TỔ CHỨC (`3-ZONE INSTITUTIONAL POI STACK`)
+
+Kích hoạt trên nhóm tài sản biên độ mở rộng (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`), triển khai tại `find_institutional_pois()` và `_advance_setup()`:
 
 ```mermaid
-flowchart TD
-    A["Phân tích 2 Swing High & 2 Swing Low gần nhất"] --> B{"Hình thái cấu trúc?"}
-    B -->|"HH + HL (Đỉnh sau cao hơn, Đáy sau cao hơn)"| C["1. XU HƯỚNG TĂNG (Uptrend) -> Bias BUY"]
-    B -->|"LH + LL (Đỉnh sau thấp hơn, Đáy sau thấp hơn)"| D["2. XU HƯỚNG GIẢM (Downtrend) -> Bias SELL"]
-    B -->|"LH + HL (Tam giác nén / Consolidation)"| E["3. NÉN BIÊN ĐỘ -> Giữ None chờ Breakout"]
-    B -->|"HH + LL (Loa kèn / Broadening Wedge)"| F["4. MỞ RỘNG BIÊN ĐỘ -> Bám theo Swing gần nhất"]
+flowchart LR
+    A["Khung Setup (45m / 1h)"] --> B["Lọc Strong OB (>=1.05 ATR hoặc có FVG) & Fresh FVG"]
+    B --> C["Kiểm tra Độ tươi (Chạm <= 2 lần, chưa đóng thủng biên xa)"]
+    C --> D["Ngăn xếp 3-Zone Stack (2 Decisional + 1 Extreme Origin)"]
+    D --> E["Retest (Dung sai thở 0.35 ATR) & Chống đuổi giá (Chase <= 3.5 ATR)"]
+    E --> F["Trigger (9m / 15m): MSS Displacement HOẶC SFP cùng màu gần POI (<=0.6 ATR)"]
 ```
 
-### 2.1 Chi tiết 4 trường hợp:
-1. **Trường hợp 1 - Uptrend (HH + HL):**
-   - Cấu trúc đỉnh sau cao hơn đỉnh trước ($HH$), đáy sau cao hơn đáy trước ($HL$).
-   - **Primary Bias:** `BUY`.
-   - **Đảo chiều (ChoCH):** Khi có một nến đóng cửa **dưới** Swing Low gần nhất, cấu trúc tăng bị phá vỡ $\rightarrow$ Đảo bias sang `SELL`.
-2. **Trường hợp 2 - Downtrend (LH + LL):**
-   - Cấu trúc đỉnh sau thấp hơn đỉnh trước ($LH$), đáy sau thấp hơn đáy trước ($LL$).
-   - **Primary Bias:** `SELL`.
-   - **Đảo chiều (ChoCH):** Khi có một nến đóng cửa **trên** Swing High gần nhất, cấu trúc giảm bị phá vỡ $\rightarrow$ Đảo bias sang `BUY`.
-3. **Trường hợp 3 - Squeeze Triangle (LH + HL):**
-   - Giá nén trong biên độ hẹp (đỉnh thấp dần nhưng đáy cao dần).
-   - Hệ thống giữ Bias `None` bên trong vùng nén để tránh whipsaw. Khi có nến đóng nến bứt phá ra ngoài đỉnh/đáy nén $\rightarrow$ Kích hoạt `BUY` hoặc `SELL`.
-4. **Trường hợp 4 - Broadening Wedge (HH + LL):**
-   - Biên độ dao động mở rộng về hai phía.
-   - Nếu nến phá vỡ ra ngoài thì bám theo hướng phá vỡ; nếu dao động bên trong thì ưu tiên đồng pha theo hướng tạo swing gần nhất thay vì bị treo trạng thái.
+### Các Quy Tắc Lọc Chống Nhiễu & Chống Overfit Của Luồng 1 V2:
+1. **Khối lệnh Tổ chức Có Xung lực (`Strong Institutional OB`):** Cây nến ngược màu cuối cùng trước nhịp phá đỉnh/đáy chỉ được công nhận nếu sóng phá vỡ có thân nến $\ge 1.05 \times \text{ATR}_{14}$ **hoặc** để lại khoảng trống mất cân bằng `FVG` $\ge 0.10 \times \text{ATR}_{14}$.
+2. **Độ Tươi Cân Bằng (`De-Overfit Freshness`):** Giữ các vùng chưa bị đóng nến xuyên thủng biên bảo vệ và có số lần chạm rời rạc trước đó $\le 2$ (`L1_MAX_PRIOR_TOUCHES = 2`), không xóa oan các vùng cầu/cung mạnh vừa chạm nhẹ trung điểm `50% CE`.
+3. **Đón Sóng Hồi Chiết Khấu (`Smart Discount Pullback`):** Khi khung Setup đang điều chỉnh ngược chiều khung Macro, hệ thống không xóa trắng trạng thái chờ mà lọc giữ các vùng nằm sâu ở nửa chiết khấu ($\le 55\%$ biên độ `45` nến cho `BUY`, $\ge 45\%$ cho `SELL`).
+4. **Dung sai Thở Khi Retest (`0.35 × ATR_trig`):** Khi giá đang thử thách vùng cản khung lớn (`45m / 1h`), nến khung nhỏ chỉ làm hủy vùng nếu đóng xuyên qua biên xa quá `0.35 × ATR_trig`, tránh tự xóa mất kèo đẹp ngay nhịp quét râu biên vùng.
+5. **Chốt chặn Chống Mua/Bán Đuổi (`Max Chase Guard`):** Tự hủy vùng `retest` nếu giá đã chạy xa `> 4.5 × ATR_trig` mà không cho điểm vào; chỉ cho phép khớp lệnh khi giá đóng nến xác nhận cách mép vùng $\le 3.5 \times \text{ATR}_{\text{trig}}$.
+6. **Xác nhận Chuẩn Hóa trên Khung Trigger (`L1_ALLOW_SFP_WITHOUT_MSS = False`):**
+   - Bắt buộc xác nhận bằng **`MSS Displacement`** (nến đóng phá qua đỉnh/đáy swing cục bộ cùng chiều kèm thân nến $\ge \text{displacement\_mult} \times \text{ATR}_{14}$ và $\le 1.65 \times \text{ATR}_{14}$); đã khóa nhánh `Intra-POI SFP` không có MSS để chống bắt râu mỏng ngược lực.
+   - Trên **`XAUUSDc` & `GBPUSDc`**, Luồng 1 chỉ lấy `Strong OB` (`l1_ob_only = True`); trên **`BTCUSDc`**, Luồng 1 bắt buộc khung Setup đồng thuận khung Macro (`l1_align_setup = True`).
+   - Khi vùng POI dày $> 1.5 \times \text{ATR}_{\text{trig}}$, điểm neo bảo vệ SL tự động co về trung điểm **`50% Consequent Encroachment (CE)`** để không đội SL ra ngoài biên xa.
 
 ---
 
-## 3. VÙNG QUAN TÂM (POINTS OF INTEREST - POI)
+## 4. LUỒNG 2 V3: BẢN ĐỒ THANH KHOẢN HÀNH VI (`BEHAVIORAL LIQUIDITY MAP V3`)
 
-Vùng POI là những vùng giá trên khung **Setup (9m / 15m)** nơi dòng tiền lớn để lại dấu chân gom hàng chưa được khớp hết.
+Chạy trên cả 5 mã theo hồ sơ chuyên biệt [`app/configs/plan_profiles.py`](../app/configs/plan_profiles.py):
 
-### 3.1 Order Block (OB - Khối Lệnh Của Nhà Tạo Lập)
-- **Bullish Order Block (OB Mua):** Cây nến giảm cuối cùng trước con sóng tăng mạnh làm phá vỡ đỉnh cấu trúc gần nhất (Break of Structure - BOS).
-  - Biên trên: Giá High của nến giảm.
-  - Biên dưới: Giá Low của nến giảm.
-- **Bearish Order Block (OB Bán):** Cây nến tăng cuối cùng trước con sóng giảm mạnh làm phá vỡ đáy cấu trúc gần nhất.
-  - Biên trên: Giá High của nến tăng.
-  - Biên dưới: Giá Low của nến tăng.
-- **Quy tắc vô hiệu hóa (Invalidation):** Nếu giá đóng cửa xuyên thủng qua mép đối diện của Order Block, vùng OB đó lập tức bị hủy bỏ (Unmitigated $\rightarrow$ Invalidated).
+### 4.1 Hệ thống Mỏ Thanh khoản Đa Tầng & Sự Khác Biệt Giữa Điểm Tựa Tuần vs Điểm Tựa Ngày
 
-### 3.2 Fair Value Gap (FVG - Khoảng Trống Thanh Khoản)
-- Khoảng mất cân bằng giữa lệnh mua và lệnh bán (Imbalance) hình thành qua chuỗi 3 cây nến liên tiếp:
-  - **Bullish FVG:** Giá Low của nến 3 **cao hơn** giá High của nến 1. Khoảng cách giữa 2 mức này chính là vùng mất cân bằng thanh khoản.
-  - **Bearish FVG:** Giá High của nến 3 **thấp hơn** giá Low của nến 1.
+| Nhóm Mỏ Thanh Khoản | Điểm Cơ Sở ($S_{\text{base}}$) | Cơ Chế Vòng Đời & Ý Nghĩa Tâm Lý Học Hành Vi |
+| :--- | :---: | :--- |
+| **`🎯 Điểm Tựa Tuần` (`weekly_sr_anchor`)** | **`3.65 – 3.95đ`** | Neo trước `00:00 UTC` Thứ Hai quanh trục cân bằng `10 ngày D1`. **`persistent_sr = True`**: khối lượng tổ chức dày nên khi bị phá qua sẽ **đổi vai Hỗ trợ ↔ Kháng cự (`S/R Flip`)** suốt cả tuần. |
+| **`💥 Râu Thanh Lý H1` (`climax_high/low`)** | **`3.75đ`** | Nến H1 giãn biên cực đại ($\ge 1.9\,\text{ATR}_{\text{H1}}$) kèm râu từ chối $\ge 42\%$ toàn nến — dấu chân hấp thụ thanh lý *Margin Call*. |
+| **`🎯 Điểm Tựa Ngày` (`daily_sr_anchor`)** | **`3.25 – 3.45đ`** | Thu phóng tỷ lệ `1:5` từ Điểm Tựa Tuần quanh trục `48h H1`, chỉ bật trên **`XAUUSDc` (`45min`)** & **`BTCUSDc` (`1h`)**. **`persistent_sr = False`**: mỏng hơn cấp tuần nên **tự hủy tức thì (`Intact`)** ngay khi bị nến đóng xuyên thủng! |
+| **`PMH/PML`, `PWH/PWL`, `D1 Swing/OB/FVG`, `PDH/PDL`** | **`3.00 – 3.40đ`** | Các mốc tham chiếu tổ chức tháng/tuần/ngày trước; tự động vô hiệu hóa ngay khi bị đóng nến xuyên thủng. |
+| **Phiên Tổ chức (`Tokyo / London / NY / US ETF`)** | **`2.90 – 3.20đ`** | Trọng số cá nhân hóa theo từng mã: `Tokyo 3.15đ` cho `USDJPYc`, `London 3.10đ` cho `GBPUSDc/EURUSDc`, `US ETF 3.20đ` cho `BTCUSDc`, `COMEX NY 3.10đ` cho `XAUUSDc`. |
+| **Cụm Đỉnh/Đáy Bằng Nhau (`Macro/Setup EQH-EQL`)** | **`3.20đ`** | Hai hay nhiều đỉnh/đáy bằng nhau trong dung sai `eqh_tolerance_atr × ATR_TF` tạo "nam châm" hút giá đi săn dừng lỗ. |
 
----
+### 4.2 Công thức Chấm Điểm Hợp Lưu Động & Điều Kiện Nến Quét SFP
+Điểm hiệu dụng của mỗi mỏ `major` được tính khách quan tại thời điểm đóng nến Trigger:
+$$S_{\text{eff}} = S_{\text{base}} + 0.5\,\mathbb{I}_{\text{cluster}} + \begin{cases}+1.0 & \text{Setup đồng pha Macro} \\ -1.0 & \text{Setup ngược pha Macro} \\ 0 & \text{trung tính}\end{cases} + 0.5\,\mathbb{I}_{\text{thân thuận chiều}} + 0.3\,\mathbb{I}_{\text{Discount/Premium}}$$
 
-## 4. CHI TIẾT 2 LUỒNG SETUP THỰC CHIẾN
-
-```mermaid
-flowchart TD
-    subgraph DUAL_MODEL ["KIẾN TRÚC 2 LUỒNG SETUP SMC"]
-        Macro["Xác định Macro Bias (1h/4h)"] --> Decision{"Kiểm tra điều kiện vào lệnh"}
-        
-        Decision -->|"Luồng 1: Giá hồi vào POI"| L1["LUỒNG 1: POI RETEST"]
-        L1 --> L1_1["Setup Zone (OB/FVG 9m/15m)"]
-        L1_1 --> L1_2["Retest Zone thành công"]
-        L1_2 --> L1_3["Trigger MSS Displacement hoặc SFP"]
-        L1_3 --> Entry1["✅ Mở lệnh Luồng 1"]
-
-        Decision -->|"Luồng 2: Giá không vào POI"| L2["LUỒNG 2: STANDALONE SFP"]
-        L2 --> L2_1["Quét qua Đỉnh/Đáy (BSL/SSL 9m/15m/1h)"]
-        L2_1 --> L2_2["Rút râu mạnh (Wick/Body >= 1.5)"]
-        L2_2 --> L2_3["Nến đóng cửa thuận xu hướng"]
-        L2_3 --> Entry2["✅ Mở lệnh Luồng 2"]
-    end
-```
-
-### 4.1 Luồng 1: POI Retest Model
-Mô hình chuẩn cổ điển dành cho các nhịp hồi sâu (Deep Retracements):
-1. **Tầng 1 (Macro):** Bias 1H là `BUY`.
-2. **Tầng 2 (Setup):** Xuất hiện Bullish OB hoặc Bullish FVG trên 9m/15m.
-3. **Tầng 3 (Retest):** Giá rơi về chạm vào vùng OB/FVG này.
-4. **Tầng 4 (Trigger):** Trên khung 3m xuất hiện:
-   - **MSS (Market Structure Shift):** Nến 3m đóng vượt đỉnh swing 3m gần nhất kèm độ dài thân nến $\ge \text{displacement\_mult} \times \text{ATR}(14)$.
-   - HOẶC **SFP:** Nến 3m rút râu từ chối bên trong zone.
-5. **Entry & SL:** Entry tại giá đóng nến, SL đặt dưới đáy râu nến gần nhất (kèm ATR buffer).
-
-### 4.2 Luồng 2: Standalone SFP Liquidity Sweep Model
-Mô hình hiện đại dành cho các nhịp hồi nông săn thanh khoản (Liquidity Grabs):
-1. **Tầng 1 (Macro):** Bias 1H là `BUY`.
-2. **Tầng 2 (Không có POI):** Giá không chạm vào bất kỳ OB hay FVG nào ở Tầng 2 & 3.
-3. **Tầng 3 (Quét thanh khoản):**
-   - Giá đâm xuyên qua một **Đáy Swing Low (SSL)** của khung Setup (9m/15m) hoặc Macro (1h).
-   - Độ sâu thọc râu không quá $1.0 \times \text{ATR}(14)$ (chứng minh chỉ là quét râu chứ không phải phá vỡ thật).
-   - Râu nến rút lại gấp ít nhất $1.5$ lần thân nến.
-   - Cây nến quét râu phải đóng nến **Xanh** (hoặc đóng cửa ở nửa trên của cây nến).
-4. **Entry & SL:** Entry ngay khi nến 3m đóng cửa. SL đặt dưới đáy râu vừa quét.
-
----
-
-## 5. PHÂN TÍCH ĐA KHUNG THỜI GIAN (TOP-DOWN ALIGNMENT)
-
-| Khung thời gian | Tên gọi | Nhiệm vụ chính trong hệ thống SMC |
-| :--- | :--- | :--- |
-| **Macro TF (1H / 4H)** | **Trend Director** | Xác định hướng đi của dòng tiền lớn. Nghiêm cấm vào lệnh ngược pha Macro Bias. |
-| **Setup TF (9m / 15m)** | **Structure & POI** | Xác định vùng tích lũy, các khối OB/FVG và các mốc thanh khoản BSL/SSL trung hạn. |
-| **Trigger TF (2m / 3m / 5m)** | **Execution & Risk** | Nơi nổ tín hiệu MSS/SFP. Giúp bóp nghẹt khoảng cách Stop Loss xuống mức tối thiểu để đạt R:R cao. |
+Tín hiệu **Luồng 2** kích hoạt khi đồng thời thỏa mãn:
+1. $S_{\text{eff}} \ge S_{\min}(\text{symbol}, t, P_t)$ — với $S_{\min} = 2.5\text{đ}$ trên `XAU/BTC` ngày thường, **`3.0đ` trên toàn bộ nhóm FX (`GBPUSDc, EURUSDc, USDJPYc`) và `BTCUSDc` cuối tuần**, `3.05–3.25đ` trong `Avoid Zone`, `3.50đ` vào ngày nghỉ lễ ngân hàng.
+2. Râu nến đâm qua mức giá mỏ thanh khoản rồi **đóng cửa rút ngược vào trong** với độ xuyên $0 < \text{Penetration} \le \text{max\_penetration\_atr} \times \text{ATR}_{14}$.
+3. Tỷ lệ râu từ chối đạt $\text{Wick}/\text{Body} \ge \text{min\_wick\_body\_ratio}$ **hoặc** chiếm $\ge 35\%$ tổng chiều dài cây nến.

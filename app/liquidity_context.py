@@ -1,11 +1,11 @@
 """Quản lý Bản đồ Key Liquidity Đích danh (D1/W1/M1) & Bộ chắn Tin Đỏ / Thanh khoản Mỏng (Trụ cột 2).
 
 Đọc trực tiếp file cấu trúc `data/daily_liquidity_map.json` với cơ chế hot-reload theo `mtime` (0ms I/O khi file không đổi).
-Phục vụ cả 5 mã giao dịch (`BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `EURJPYc`):
+Phục vụ cả 5 mã giao dịch (`BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `GBPUSDc`):
   1. `get_external_liquidity_pools(symbol)`: Cấp các mốc Key Liquidity khung lớn (`PMH/PML`, `PWH/PWL`, `D1 Swing`,
      `D1 FVG/OB Edge`) cho Luồng 2 (`find_standalone_sfp_sweep`).
   2. `check_news_blackout(symbol, at_time)`: Chặn mở vị thế mới trong cửa sổ tin tức vĩ mô High-Impact
-     theo đúng đồng tiền cấu thành (`USD`, `EUR`, `JPY`, `XAU`, `BTC`).
+     theo đúng đồng tiền cấu thành (`USD`, `EUR`, `GBP`, `JPY`, `XAU`, `BTC`).
   3. `get_effective_min_pool_score(symbol, price, at_time, base_score)`: Tự động nâng ngưỡng điểm hợp lưu Luồng 2
      khi thị trường rơi vào phiên nghỉ lễ thanh khoản mỏng (`thin_liquidity_windows`) hoặc vùng nhiễu giữa biên (`avoid_zones`).
 """
@@ -23,6 +23,11 @@ from typing import Any
 
 import pandas as pd
 
+from .configs import (
+    PRE_NEWS_SHIELD_MIN_PROFIT_R,
+    get_plan_profile,
+    resolve_symbol_currencies,
+)
 from .smc_strategy import LiquidityPool
 
 logger = logging.getLogger(__name__)
@@ -30,7 +35,7 @@ logger = logging.getLogger(__name__)
 ROOT_DIR = (
     Path(os.getenv("RADAR_WORKSPACE_DIR")).resolve()
     if os.getenv("RADAR_WORKSPACE_DIR")
-    else (Path.cwd() if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
+    else Path(__file__).resolve().parent.parent
 )
 DEFAULT_MAP_PATH = ROOT_DIR / "data" / "daily_liquidity_map.json"
 
@@ -41,17 +46,7 @@ _CACHE_DATA: dict[str, Any] = {}
 
 def symbol_currencies(symbol: str) -> set[str]:
     """Trả về tập mã tiền tệ / tài sản vĩ mô tác động trực tiếp lên symbol."""
-    s = symbol.strip().upper()
-    out: set[str] = set()
-    for code in ("BTC", "ETH", "XAU", "EUR", "GBP", "AUD", "NZD", "USD", "JPY", "CHF", "CAD"):
-        if code in s:
-            out.add(code)
-    if "GOLD" in s:
-        out.add("XAU")
-        out.add("USD")
-    if not out:
-        out.add("USD")
-    return out
+    return resolve_symbol_currencies(symbol)
 
 
 def _to_utc_dt(ts: datetime | pd.Timestamp | str | None) -> datetime | None:
@@ -157,8 +152,9 @@ def get_external_liquidity_pools(
     htf_frame: pd.DataFrame | None = None,
     map_path: Path | None = None,
 ) -> list[LiquidityPool]:
-    """Chuyển các mốc Key Liquidity HTF (`PMH/PML`, `PWH/PWL`, `D1 Swing`, `D1 FVG/OB`, `Session H/L`) thành `LiquidityPool`
-    kèm kiểm tra Live Invalidation theo `htf_frame` (nếu có)."""
+    """Chuyển các mốc Key Liquidity HTF (`PMH/PML`, `PWH/PWL`, `PDH/PDL`, `Weekly S/R Anchor`, `Daily Intact S/R Anchor`,
+    `Climax Wick H1`, `D1/4H Swing`, `D1 FVG/OB`, `Session H/L`) thành `LiquidityPool` kèm kiểm tra Live Invalidation
+    theo `htf_frame` (tự động vô hiệu hóa các mốc `persistent_sr=False` như `daily_sr_anchor` khi nến đóng xuyên thủng)."""
     data = load_liquidity_map(map_path)
     entry = _find_symbol_entry(data, symbol)
     raw_levels = entry.get("key_levels")
@@ -252,17 +248,25 @@ def get_effective_min_pool_score(
     price: float | None,
     at_time: datetime | pd.Timestamp | str | None = None,
     *,
-    base_score: float = 2.5,
+    base_score: float | None = None,
     map_path: Path | None = None,
 ) -> tuple[float, str | None]:
-    """Tính ngưỡng điểm tối thiểu của Luồng 2 dựa trên phiên thanh khoản mỏng (Bank Holiday) và vùng nhiễu giữa biên."""
-    data = load_liquidity_map(map_path)
-    if not data:
-        return base_score, None
-
-    req = float(base_score)
+    """Tính ngưỡng điểm tối thiểu của Luồng 2 dựa trên `SymbolPlanProfile` riêng từng mã,
+    phiên cuối tuần Crypto, phiên thanh khoản mỏng (Bank Holiday) và vùng nhiễu giữa biên."""
+    plan_prof = get_plan_profile(symbol)
+    req = float(base_score) if base_score is not None else float(plan_prof.base_min_pool_score)
     reasons: list[str] = []
     ref = _to_utc_dt(at_time) or datetime.now(timezone.utc)
+
+    # 0. Nâng ngưỡng lọc cuối tuần Thứ Bảy - Chủ Nhật cho tài sản 24/7 (khi gọi ở chế độ mặc định không ép base_score cứng)
+    if base_score is None and plan_prof.weekend_min_pool_score > req and ref.weekday() >= 5:
+        req = float(plan_prof.weekend_min_pool_score)
+        reasons.append("weekend_thin_book")
+
+    data = load_liquidity_map(map_path)
+    if not data:
+        return req, (", ".join(reasons) if reasons else None)
+
     sym_ccys = symbol_currencies(symbol)
     sym_up = symbol.strip().upper()
 

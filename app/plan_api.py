@@ -21,11 +21,11 @@ from pydantic import BaseModel, ConfigDict
 
 from . import liquidity_context
 from .config import get_settings
+from .configs import LIVE_SYMBOLS
 from .ohlcv_store import ParquetOHLCVStore
 
 router = APIRouter(prefix="/api/plan", tags=["plan"])
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
-LIVE_SYMBOLS = ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "EURJPYc")
 
 
 def _atomic_save_map(data: dict[str, Any]) -> dict[str, Any]:
@@ -33,6 +33,9 @@ def _atomic_save_map(data: dict[str, Any]) -> dict[str, Any]:
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
     if not data.get("generated_at"):
         data["generated_at"] = data["updated_at"]
+    for sym_bucket in (data.get("symbols") or {}).values():
+        if isinstance(sym_bucket, dict) and isinstance(sym_bucket.get("key_levels"), list):
+            sym_bucket["key_levels"].sort(key=lambda kl: float(kl.get("price") or 0.0), reverse=True)
     target = liquidity_context.DEFAULT_MAP_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".json.tmp")
@@ -174,7 +177,12 @@ async def upsert_key_level(req: UpsertKeyLevelRequest) -> dict[str, Any]:
     req_kind = req.kind.strip().lower() or "custom_key"
     is_pers = bool(req.persistent_sr) if req.persistent_sr is not None else (req_kind == "weekly_sr_anchor")
     side_tag = "BSL Kháng cự" if req.side == "sell" else "SSL Hỗ trợ"
-    default_prefix = "🎯 Điểm Tựa Tuần" if is_pers else "📌 Thủ công"
+    if is_pers:
+        default_prefix = "🎯 Điểm Tựa Tuần"
+    elif req_kind == "daily_sr_anchor":
+        default_prefix = "🎯 Điểm Tựa Ngày"
+    else:
+        default_prefix = "📌 Thủ công"
     lbl = req.label.strip() or f"{default_prefix} {side_tag} ({px:g})"
     item: dict[str, Any] = {
         "id": str(uuid4())[:8],
@@ -339,8 +347,8 @@ async def rebuild_plan(request: Request, symbol: str = Query(default="BTCUSDc"))
 
 
 async def _do_rebuild_plan(symbol: str, market_data: Any = None) -> dict[str, Any]:
-    from desktop_suite.econ_calendar import fetch_and_update_events
-    from scripts.build_daily_liquidity_map import _to_utc, extract_symbol_map
+    from .econ_calendar import fetch_and_update_events
+    from scripts.build_daily_liquidity_map import _to_utc, extract_symbol_map, required_tf_counts_for_symbol
 
     settings = get_settings()
     feed = getattr(market_data, "feed", None) if market_data is not None else None
@@ -350,12 +358,11 @@ async def _do_rebuild_plan(symbol: str, market_data: Any = None) -> dict[str, An
         ev_info = fetch_and_update_events(data_dir)
         live_store = ParquetOHLCVStore(settings.ohlcv_dir)
         tuning_store = ParquetOHLCVStore(str(data_dir / "tuning" / "ohlcv"))
-        tf_counts = {"1M": 14, "1w": 28, "1d": 75, "4h": 150, "1h": 420}
         symbols_data: dict[str, Any] = {}
         for sym in LIVE_SYMBOLS:
             frames: dict[str, pd.DataFrame] = {}
             key = sym.upper()
-            for tf, cnt in tf_counts.items():
+            for tf, cnt in required_tf_counts_for_symbol(sym).items():
                 parts: list[pd.DataFrame] = []
                 dft = tuning_store.load_frame(tf, key)
                 if dft is not None and not dft.empty:

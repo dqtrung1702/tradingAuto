@@ -595,11 +595,15 @@ class SignalZoneTests(unittest.TestCase):
         )
         self.assertEqual(code1, "weak_doji_vs_impulse")
 
-        # 2. Bẫy 2: Giờ chết giao phiên (22:00 UTC = 05:00 VN) & BTC cuối tuần thiếu MSS -> BỊ CHẶN!
+        # 2. Bẫy 2: Giờ chết giao phiên (22:00 UTC & 00:15 UTC = 07:15 VN) & BTC cuối tuần thiếu MSS -> BỊ CHẶN!
         code_dead, _ = check_smart_antitrap_shield(
             "EURUSDc", "buy", "L2", base_df, confirm_time=pd.Timestamp("2026-11-26 22:15:00Z")
         )
         self.assertEqual(code_dead, "dead_rollover_session")
+        code_dead_0015, _ = check_smart_antitrap_shield(
+            "GBPUSDc", "buy", "L2", base_df, confirm_time=pd.Timestamp("2026-11-30 00:15:00Z")
+        )
+        self.assertEqual(code_dead_0015, "dead_rollover_session")
 
         code_wknd, _ = check_smart_antitrap_shield(
             "BTCUSDc", "sell", "L1", base_df, confirm_time=pd.Timestamp("2026-11-28 14:45:00Z"), has_mss=False
@@ -671,6 +675,106 @@ class SignalZoneTests(unittest.TestCase):
         df_mit.loc[12, ["open", "high", "low", "close"]] = [107.0, 107.2, 99.4, 102.0]
         pois_mit = find_institutional_pois(df_mit, "buy", left=2, strong_ob_only=True, reject_deep_mitigated=True)
         self.assertEqual([p for p in pois_mit if p.zone.kind == "order_block"], [])
+
+    def test_l2_counter_setup_guards_and_min_penetration_floor(self) -> None:
+        from app.smc_strategy import LiquidityPool, find_standalone_sfp_sweep
+
+        t_times = pd.date_range("2026-11-28 00:00:00", periods=20, freq="15min", tz="UTC")
+        frame_trig = pd.DataFrame({
+            "datetime": t_times,
+            "open": [100.0] * 20,
+            "high": [102.0] * 20,
+            "low": [98.0] * 20,
+            "close": [100.0] * 20,
+        })
+        # Setup 1H đang tăng rõ rệt (HH & HL -> s_bias = "buy"), trong khi Macro canh "sell" -> 1h_counter!
+        frame_setup = ohlc_frame(
+            [90, 92, 95, 93, 92, 91, 98, 95, 94, 93],
+            [88, 87, 89, 88, 85, 88, 87, 86, 87, 88],
+        )
+        ext_anchor = LiquidityPool(
+            kind="weekly_sr_anchor",
+            price=105.0,
+            side="sell",
+            formed_at=pd.Timestamp("2026-11-20 00:00:00Z"),
+            score=3.95,
+            tier="major",
+            name="Weekly Anchor",
+            confluence_tags=("ext:weekly_sr_anchor",),
+            source_tf="1w",
+        )
+
+        # 1. Cú liếm vi mô (< 0.025 ATR: ATR ~ 4.0 => 0.025*4 = 0.10; high=105.03 => pen=0.03 < 0.10) -> BỊ CHẶN!
+        df_graze = frame_trig.copy()
+        df_graze.loc[19, ["open", "high", "low", "close"]] = [104.8, 105.03, 103.5, 104.2]
+        res_graze = find_standalone_sfp_sweep(
+            df_graze, bias="sell", setup_frame=frame_setup, external_pools=[ext_anchor], min_pool_score=2.0
+        )
+        self.assertFalse(res_graze.is_sweep)
+
+        # 2. Quét đủ sâu (high=105.6 => pen=0.6 = 0.15 ATR), nến đỏ thuận chiều, nhưng allow_counter_setup=False (BTC/XAU/GU) -> BỊ CHẶN!
+        df_counter = frame_trig.copy()
+        df_counter.loc[19, ["open", "high", "low", "close"]] = [104.8, 105.6, 103.8, 104.4]
+        res_no_counter = find_standalone_sfp_sweep(
+            df_counter, bias="sell", setup_frame=frame_setup, external_pools=[ext_anchor],
+            min_pool_score=2.0, allow_counter_setup=False,
+        )
+        self.assertFalse(res_no_counter.is_sweep)
+
+        # 3. Ngay cả khi allow_counter_setup=True (FX Range), nếu nến XANH ngược chiều (open=104.0 -> close=104.6) -> BỊ CHẶN!
+        df_green = frame_trig.copy()
+        df_green.loc[19, ["open", "high", "low", "close"]] = [104.0, 105.6, 103.8, 104.6]
+        res_opp_body = find_standalone_sfp_sweep(
+            df_green, bias="sell", setup_frame=frame_setup, external_pools=[ext_anchor],
+            min_pool_score=2.0, allow_counter_setup=True,
+        )
+        self.assertFalse(res_opp_body.is_sweep)
+
+        # 4. Trần điểm ext:* khi 1h_counter: score 3.95 bị kẹp còn 3.15 => 3.15 - 1.0 (counter) + 0.5 (dir_body) + 0.3 (ote_pd) = 2.95 (< 3.1)
+        res_capped = find_standalone_sfp_sweep(
+            df_counter, bias="sell", setup_frame=frame_setup, external_pools=[ext_anchor],
+            min_pool_score=3.1, allow_counter_setup=True,
+        )
+        self.assertFalse(res_capped.is_sweep)
+
+    def test_experimental_poi_detectors_ifvg_bpr_breaker_displacement(self) -> None:
+        from app.smc_strategy import (
+            detect_poi_zones_by_kind,
+            find_bpr_fvgs,
+            find_displacement_fvgs,
+            find_displacement_order_blocks,
+            find_inversion_fvgs,
+        )
+
+        # Tạo khung 25 nến với FVG giảm bị đóng xuyên lên (tạo Bullish IFVG) + FVG tăng chồng (tạo Bullish BPR)
+        highs = [102.0] * 25
+        lows = [100.0] * 25
+        frame = ohlc_frame(highs, lows)
+        # Bearish FVG tại nến 15-17: bar[15].low = 104.0, bar[17].high = 101.0 -> zone [101.0, 104.0]
+        frame.loc[15, ["open", "high", "low", "close"]] = [105.0, 106.0, 104.0, 104.5]
+        frame.loc[16, ["open", "high", "low", "close"]] = [104.0, 104.2, 100.5, 101.0]
+        frame.loc[17, ["open", "high", "low", "close"]] = [101.0, 101.5, 99.5, 100.0]
+        # Nến 18-20: Đẩy mạnh lên tạo Bullish FVG [101.5, 103.5] chồng lên [101.0, 104.0] và đóng > 104.0
+        frame.loc[18, ["open", "high", "low", "close"]] = [100.0, 101.5, 99.5, 101.2]
+        frame.loc[19, ["open", "high", "low", "close"]] = [101.2, 105.5, 101.0, 105.2]
+        frame.loc[20, ["open", "high", "low", "close"]] = [105.0, 106.5, 103.5, 106.0]
+
+        ifvgs = find_inversion_fvgs(frame, "buy")
+        self.assertGreaterEqual(len(ifvgs), 1)
+        self.assertEqual(ifvgs[0].kind, "ifvg")
+
+        bprs = find_bpr_fvgs(frame, "buy")
+        self.assertGreaterEqual(len(bprs), 1)
+        self.assertEqual(bprs[0].kind, "bpr_fvg")
+
+        disp_fvgs = find_displacement_fvgs(frame, "buy", min_body_atr=1.0, min_gap_atr=0.25)
+        self.assertGreaterEqual(len(disp_fvgs), 1)
+        self.assertEqual(disp_fvgs[0].kind, "displacement_fvg")
+
+        # Kiểm tra dispatcher trả về đúng loại zone
+        self.assertEqual(detect_poi_zones_by_kind(frame, "buy", "ifvg")[0].kind, "ifvg")
+        self.assertIsInstance(find_displacement_order_blocks(frame, "buy", left=2), list)
+        self.assertIsInstance(detect_poi_zones_by_kind(frame, "buy", "breaker_ob"), list)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from decimal import Decimal
 import json
 import logging
 import math
+import time as _time
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
@@ -15,17 +16,54 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 from .config import Settings
+from .configs import (
+    DAILY_LOSS_FRACTION,
+    EFFECTIVE_BUFFER_CAP_ATR,
+    ENABLE_LUONG_2,
+    HIGH_CONVICTION_L2_SCORE,
+    L1_ALLOW_SFP_WITHOUT_MSS,
+    L1_DISCOUNT_PULLBACK_CAP,
+    L1_EXPIRE_RUNAWAY_ATR,
+    L1_MAX_CHASE_ATR,
+    L1_MAX_MSS_BODY_ATR,
+    L1_MAX_PRIOR_TOUCHES,
+    L1_POI_STACK_SIZE,
+    L1_REJECT_DEEP_MITIGATED,
+    L1_RETEST_BREATHING_ATR,
+    L1_SFP_NEAR_POI_ATR,
+    L2_PAPER_MODE,
+    LIVE_SFP_TRIGGER,
+    MAX_CONCURRENT_AUTO_POSITIONS,
+    MAX_OPPOSING_RR,
+    MAX_QUOTE_AGE_SECONDS,
+    MAX_SL_ATR_L1,
+    MAX_SL_ATR_L2,
+    MAX_SL_CHASE_ATR_L1,
+    MAX_SL_CHASE_ATR_L2,
+    MIN_OPPOSING_RR,
+    MIN_SWEEP_PENETRATION_ATR,
+    PRIMARY_RR,
+    QUOTE_FRESHNESS_RETRY_SECONDS,
+    THICK_ZONE_CE_THRESHOLD_ATR,
+    TIMEFRAME_PRESETS,
+    US_SESSION_HOURS_UTC,
+    US_SESSION_MAX_SL_MULT,
+    get_plan_profile,
+    get_risk_profile,
+    get_symbol_profile,
+    is_forex_l2_only_symbol,
+)
 from . import liquidity_context
 from . import tuning_journal
 from .indicators import atr, resample_ticks
 from .liquidity import build_pools_for_frame
 from .market_data import HistoryUnavailableError, MT5MarketDataService
 from .models import LiquidityPool, Zone
-from .paper_store import PaperAutoState, PaperScalpCycle, PaperStore
+from .paper_store import PaperAutoState, PaperStore
 from .paper_trading import PaperPosition, Quote, Side, entry_price
 from .parquet_store import ParquetTickStore, downsample_per_second_extremes
 from .ohlcv_store import ParquetOHLCVStore
-from .smc_risk import check_consecutive_losses, daily_loss_reached, get_current_session_checkpoint
+from .smc_risk import get_current_session_checkpoint
 from .smc_data_quality import filter_strategy_bars, _TIMEFRAME_MIN_CLEAN
 from .smc_strategy import (
     Bias,
@@ -45,12 +83,9 @@ from .smc_strategy import (
 )
 
 
-AutoStrategyMode = Literal["smc", "scalp_9m_3m"]
+AutoStrategyMode = Literal["smc"]
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
-DAILY_LOSS_FRACTION = Decimal("0.08")
-MAX_CONCURRENT_AUTO_POSITIONS = 5
-MAX_QUOTE_AGE_SECONDS = 5.0
 TIMEFRAMES = {
     "1min": pd.Timedelta(minutes=1),
     "2min": pd.Timedelta(minutes=2),
@@ -76,67 +111,6 @@ TIMEFRAMES = {
     "1w": pd.Timedelta(days=7),
     "1M": pd.Timedelta(days=30),
 }
-
-TIMEFRAME_PRESETS: dict[str, dict[str, str]] = {
-    "3m_9m_1h": {
-        "label": "3m - 9m - 1h (Medium Scalp - Mặc định)",
-        "trigger": "3min",
-        "setup": "9min",
-        "macro": "1h",
-    },
-    "1m_5m_15m": {
-        "label": "1m - 5m - 15m (Fast Scalp)",
-        "trigger": "1min",
-        "setup": "5min",
-        "macro": "15min",
-    },
-    "5m_15m_1h": {
-        "label": "5m - 15m - 1h (Smart Scalp)",
-        "trigger": "5min",
-        "setup": "15min",
-        "macro": "1h",
-    },
-    "5m_15m_4h": {
-        "label": "5m - 15m - 4h (Standard Intraday)",
-        "trigger": "5min",
-        "setup": "15min",
-        "macro": "4h",
-    },
-    "9m_20m_4h": {
-        "label": "9m - 20m - 4h (Swing Scalp)",
-        "trigger": "9min",
-        "setup": "20min",
-        "macro": "4h",
-    },
-    "9m_45m_3h": {
-        "label": "9m - 45m - 3h (Fast Intraday)",
-        "trigger": "9min",
-        "setup": "45min",
-        "macro": "3h",
-    },
-    "15m_1h_4h": {
-        "label": "15m - 1h - 4h (Swing Trend)",
-        "trigger": "15min",
-        "setup": "1h",
-        "macro": "4h",
-    },
-    "custom": {
-        "label": "Tùy chỉnh (Custom)",
-        "trigger": "3min",
-        "setup": "9min",
-        "macro": "1h",
-    },
-}
-
-HIGH_CONVICTION_L2_SCORE = 3.4
-L1_POI_STACK_SIZE = 3
-L1_DISCOUNT_PULLBACK_CAP = 0.55
-
-
-def is_forex_l2_only_symbol(symbol: str) -> bool:
-    """Nhóm tiền tệ liên ngân hàng (EURUSD, USDJPY, EURJPY...) chuyên biệt Luồng 2 Sniper (tắt Luồng 1 chống bẫy cấu trúc FX)."""
-    s = symbol.strip().upper()
-    return bool(s) and not any(k in s for k in ("BTC", "ETH", "SOL", "BNB", "XRP", "XAU", "XAG", "GOLD", "SILVER"))
 
 
 @dataclass(frozen=True)
@@ -178,9 +152,31 @@ class AutoTradingStatus:
     bypass_daily_loss: bool = False
     buffer_atr_mult: float = 0.8
     swing_left: int = 2
+    primary_rr: float = PRIMARY_RR
+    max_chase_atr: float = L1_MAX_CHASE_ATR
+    max_mss_body_atr: float = L1_MAX_MSS_BODY_ATR
     max_penetration_atr: float = 1.0
     min_wick_body_ratio: float = 1.2
     eqh_tolerance_atr: float = 0.12
+    # Tham số độc lập Luồng 2
+    l2_enabled: bool = True
+    l2_timeframe_preset: str = "3m_9m_1h"
+    l2_trigger_tf: str = "3min"
+    l2_setup_tf: str = "9min"
+    l2_macro_tf: str = "1h"
+    l2_buffer_atr_mult: float = 0.8
+    l2_swing_left: int = 2
+    l2_min_penetration_atr: float = MIN_SWEEP_PENETRATION_ATR
+    l2_primary_rr: float = PRIMARY_RR
+    l2_min_opposing_rr: float = MIN_OPPOSING_RR
+    l2_max_opposing_rr: float = MAX_OPPOSING_RR
+    l2_min_pool_score: float | None = None
+    l2_allow_counter_setup: bool | None = None
+    l2_bias: Bias | None = None
+    l2_live_mode: bool = False
+    enabled: bool = True
+    paused: bool = False
+    trading_params: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -207,22 +203,6 @@ class AutoPaperExecutor(Protocol):
         take_profit: Decimal,
     ) -> PaperPosition: ...
 
-    def open_scalp_cycle_with_risk(
-        self, symbol: str, side: Side, stop_loss: Decimal, frozen_atr: Decimal
-    ) -> tuple[PaperScalpCycle, PaperPosition]: ...
-
-    def preview_scalp_cycle_add_with_risk(
-        self, cycle_id: str
-    ) -> tuple[Decimal, Decimal]: ...
-
-    def add_scalp_cycle_position_with_risk(
-        self, cycle_id: str, take_profit: Decimal
-    ) -> PaperPosition: ...
-
-    def scalp_cycle_take_profit(
-        self, cycle_id: str, average_entry: Decimal
-    ) -> Decimal: ...
-
 
 @dataclass
 class _PendingSetup:
@@ -241,11 +221,17 @@ class SMCAutoEngine:
         settings: Settings,
         executor: AutoPaperExecutor,
         symbol: str | None = None,
+        l2_executor: AutoPaperExecutor | None = None,
+        l2_store: PaperStore | None = None,
+        experimental_flows: Any | None = None,
     ) -> None:
         self.store = store
         self.market_data = market_data
         self.settings = settings
         self.executor = executor
+        self._l2_executor = l2_executor
+        self._l2_store = l2_store
+        self._experimental_flows = experimental_flows
         self.symbol = (symbol or getattr(executor, "selected_symbol", "BTCUSDc")).strip()
         self._ticks = pd.DataFrame()
         self._last_resample_time_msc: int | None = None
@@ -268,8 +254,22 @@ class SMCAutoEngine:
         self._baseline_equity: Decimal | None = None
         self._entry_block_reason: str | None = None
         self._ready_to_open: tuple[Bias, Decimal, Decimal] | None = None
+        self._ready_deadline_mono: float = 0.0
+        self._ready_stale_logged: bool = False
+        self._pending_l1_setup: _PendingSetup | None = None
+        self._l2_ready_to_open: tuple[Bias, Decimal, Decimal] | None = None
+        self._l2_ready_deadline_mono: float = 0.0
+        self._l2_ready_stale_logged: bool = False
+        self._l2_ready_ctx: dict[str, object] | None = None
+        self._l2_entry_block_reason: str | None = None
+        _sym_prof_init = get_symbol_profile(self.symbol)
+        self._l2_live_mode: bool = bool(getattr(_sym_prof_init, "l2_live_mode", False))
+        self._l2_exclude_htf_swing: bool = bool(getattr(_sym_prof_init, "l2_exclude_htf_swing", False))
         self._strategy_mode: AutoStrategyMode = "smc"
         self._displacement_mult: float = 0.5
+        self._primary_rr: float = float(getattr(_sym_prof_init, "default_primary_rr", PRIMARY_RR) or PRIMARY_RR)
+        self._max_chase_atr: float = float(L1_MAX_CHASE_ATR)
+        self._max_mss_body_atr: float = float(L1_MAX_MSS_BODY_ATR)
         self._local_bias: Bias | None = None
         self._advisory_h4_bias: Bias | None = None
         self._advisory_h1_bias: Bias | None = None
@@ -280,7 +280,6 @@ class SMCAutoEngine:
         self._funnel_counts: dict[str, int] = {
             "closed_bar_decisions": 0,
             "fills": 0,
-            "cycles": 0,
             "local_bias": 0,
             "zone": 0,
             "retest": 0,
@@ -295,8 +294,6 @@ class SMCAutoEngine:
             "data_quality": 0,
         }
         self._latest_sfp_status: str = "Đang rình quét..."
-        self._ready_scalp_action: tuple[Bias, Decimal, Decimal] | None = None
-        self._observed_cycle_id: str | None = None
         self._timeframe_preset: str = "3m_9m_1h"
         self._trigger_timeframe: str = "3min"
         self._setup_timeframe: str = "9min"
@@ -308,6 +305,24 @@ class SMCAutoEngine:
         self._max_penetration_atr: float = 1.0
         self._min_wick_body_ratio: float = 1.2
         self._eqh_tolerance_atr: float = 0.12
+        # Tham số & trạng thái độc lập hoàn toàn cho Luồng 2
+        self._l2_enabled: bool = True
+        self._l2_timeframe_preset: str = "3m_9m_1h"
+        self._l2_trigger_timeframe: str = "3min"
+        self._l2_setup_timeframe: str = "9min"
+        self._l2_macro_timeframe: str = "1h"
+        self._l2_buffer_atr_mult: float = 0.8
+        self._l2_swing_left: int = 2
+        self._l2_min_penetration_atr: float = MIN_SWEEP_PENETRATION_ATR
+        self._l2_primary_rr: float = float(getattr(_sym_prof_init, "l2_default_primary_rr", None) or PRIMARY_RR)
+        self._l2_min_opposing_rr: float = MIN_OPPOSING_RR
+        self._l2_max_opposing_rr: float = MAX_OPPOSING_RR
+        self._l2_min_pool_score: float | None = None
+        self._l2_allow_counter_setup: bool | None = None
+        self._l2_bias: Bias | None = None
+        self._l2_local_bias: Bias | None = None
+        self._l2_macro_bias: Bias | None = None
+        self._l2_last_trigger_at: pd.Timestamp | None = None
 
     @property
     def _trigger_tf(self) -> str:
@@ -320,6 +335,25 @@ class SMCAutoEngine:
     @property
     def _macro_tf(self) -> str:
         return self._macro_timeframe
+
+    @property
+    def _l2_trigger_tf(self) -> str:
+        return self._l2_trigger_timeframe
+
+    @property
+    def _l2_setup_tf(self) -> str:
+        return self._l2_setup_timeframe
+
+    @property
+    def _l2_macro_tf(self) -> str:
+        return self._l2_macro_timeframe
+
+    def _uses_independent_l2_timeframes(self) -> bool:
+        return (
+            self._l2_trigger_timeframe != self._trigger_timeframe
+            or self._l2_setup_timeframe != self._setup_timeframe
+            or self._l2_macro_timeframe != self._macro_timeframe
+        )
 
     def initialize(self) -> None:
         auto_state = self.store.get_auto_state(self.symbol)
@@ -346,14 +380,43 @@ class SMCAutoEngine:
         self._max_penetration_atr = float(getattr(auto_state, "max_penetration_atr", 1.0) or 1.0)
         self._min_wick_body_ratio = float(getattr(auto_state, "min_wick_body_ratio", 1.2) or 1.2)
         self._eqh_tolerance_atr = float(getattr(auto_state, "eqh_tolerance_atr", 0.12) or 0.12)
-        active_cycle = self.store.get_active_scalp_cycle()
-        if (
-            active_cycle is not None
-            and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold()
-        ):
-            self._observed_cycle_id = active_cycle.cycle_id
-        else:
-            self._observed_cycle_id = None
+        # Nạp cấu hình độc lập Luồng 2
+        self._l2_enabled = bool(getattr(auto_state, "l2_enabled", True))
+        self._l2_timeframe_preset = getattr(auto_state, "l2_timeframe_preset", None) or self._timeframe_preset
+        if self._l2_timeframe_preset not in TIMEFRAME_PRESETS:
+            self._l2_timeframe_preset = "custom"
+        self._l2_trigger_timeframe = getattr(auto_state, "l2_trigger_tf", None) or self._trigger_timeframe
+        self._l2_setup_timeframe = getattr(auto_state, "l2_setup_tf", None) or self._setup_timeframe
+        self._l2_macro_timeframe = getattr(auto_state, "l2_macro_tf", None) or self._macro_timeframe
+        if self._l2_trigger_timeframe not in TIMEFRAMES:
+            self._l2_trigger_timeframe = self._trigger_timeframe
+        if self._l2_setup_timeframe not in TIMEFRAMES:
+            self._l2_setup_timeframe = self._setup_timeframe
+        if self._l2_macro_timeframe not in TIMEFRAMES:
+            self._l2_macro_timeframe = self._macro_timeframe
+        self._l2_buffer_atr_mult = float(getattr(auto_state, "l2_buffer_atr_mult", self._buffer_atr_mult) or self._buffer_atr_mult)
+        self._l2_swing_left = int(getattr(auto_state, "l2_swing_left", self._swing_left) or self._swing_left)
+        self._l2_min_penetration_atr = float(getattr(auto_state, "l2_min_penetration_atr", MIN_SWEEP_PENETRATION_ATR) or MIN_SWEEP_PENETRATION_ATR)
+        self._l2_primary_rr = float(getattr(auto_state, "l2_primary_rr", PRIMARY_RR) or PRIMARY_RR)
+        self._l2_min_opposing_rr = float(getattr(auto_state, "l2_min_opposing_rr", MIN_OPPOSING_RR) or MIN_OPPOSING_RR)
+        self._l2_max_opposing_rr = float(getattr(auto_state, "l2_max_opposing_rr", MAX_OPPOSING_RR) or MAX_OPPOSING_RR)
+        l2_pool_raw = getattr(auto_state, "l2_min_pool_score", None)
+        _prof_cur = get_symbol_profile(self.symbol)
+        _prof_l2_pool = getattr(_prof_cur, "l2_default_min_pool_score", None)
+        self._l2_min_pool_score = (
+            float(l2_pool_raw)
+            if l2_pool_raw is not None
+            else (float(_prof_l2_pool) if _prof_l2_pool is not None else None)
+        )
+        self._l2_exclude_htf_swing = bool(getattr(_prof_cur, "l2_exclude_htf_swing", False))
+        l2_live_raw = getattr(auto_state, "l2_live_mode", None)
+        self._l2_live_mode = (
+            bool(l2_live_raw)
+            if l2_live_raw is not None
+            else bool(getattr(_prof_cur, "l2_live_mode", False))
+        )
+        l2_counter_raw = getattr(auto_state, "l2_allow_counter_setup", None)
+        self._l2_allow_counter_setup = None if l2_counter_raw is None else bool(l2_counter_raw)
         self._restore_setup(auto_state.setup_json)
 
         now_msc = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -396,9 +459,21 @@ class SMCAutoEngine:
 
         self._last_quote = quote
         self._entry_block_reason = None
-        self._ready_to_open = None
-        self._ready_scalp_action = None
-        self._sync_cycle_transition()
+        now_mono = _time.monotonic()
+        if not (
+            getattr(self, "_ready_stale_logged", False)
+            and now_mono <= getattr(self, "_ready_deadline_mono", 0.0)
+        ):
+            self._ready_to_open = None
+            self._pending_l1_setup = None
+            self._ready_stale_logged = False
+        if not (
+            getattr(self, "_l2_ready_stale_logged", False)
+            and now_mono <= getattr(self, "_l2_ready_deadline_mono", 0.0)
+        ):
+            self._l2_ready_to_open = None
+            self._l2_ready_stale_logged = False
+        self._l2_entry_block_reason = None
 
         now_msc = quote.time_msc
         last_sync = getattr(self, "_last_db_sync_msc", 0)
@@ -409,14 +484,21 @@ class SMCAutoEngine:
         self._append_tick(quote)
         should_refresh = self._should_refresh_frames(quote.time_msc)
         if should_refresh:
+            crossed_tfs = self._crossed_timeframes(quote.time_msc)
             self._flush_tick_buffer()
-            self._refresh_frames()
+            self._refresh_frames(crossed_tfs=crossed_tfs)
             self._last_resample_time_msc = quote.time_msc
             self._process_closed_frames(quote)
         elif self._bias is None:
             self._process_closed_frames(quote)
 
-        if self._enabled and not self._paused:
+        # Mỗi luồng là một cá thể độc lập: tắt/tạm dừng L1 KHÔNG khóa L2 (cả Paper lẫn Live MT5) và ngược lại
+        if self._uses_isolated_l2_paper() and self._is_l2_enabled():
+            self._try_l2_paper_entry(quote)
+
+        l1_active = bool(self._enabled and not self._paused)
+        l2_live_active = bool(self._is_l2_enabled() and not self._uses_isolated_l2_paper())
+        if l1_active or l2_live_active:
             try:
                 self._ensure_baseline(quote.time_msc)
             except Exception as exc:
@@ -498,21 +580,13 @@ class SMCAutoEngine:
         return self.status()
 
     def set_strategy_mode(self, mode: AutoStrategyMode) -> AutoTradingStatus:
-        if mode not in ("smc", "scalp_9m_3m"):
+        if mode != "smc":
             raise ValueError(f"Unsupported auto strategy mode: {mode!r}.")
-        active_cycle = self.store.get_active_scalp_cycle()
-        if (
-            mode != self._strategy_mode
-            and active_cycle is not None
-            and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold()
-        ):
-            raise ValueError(f"Cannot change strategy mode while an active scalp cycle is open for {self.symbol}.")
         if mode == self._strategy_mode:
             return self.status()
-        self._strategy_mode = mode
+        self._strategy_mode = "smc"
         self._setup = None
         self._ready_to_open = None
-        self._ready_scalp_action = None
         self._entry_block_reason = None
         self._persist_state()
         return self.status()
@@ -550,8 +624,32 @@ class SMCAutoEngine:
         max_penetration_atr: float | None = None,
         min_wick_body_ratio: float | None = None,
         eqh_tolerance_atr: float | None = None,
+        primary_rr: float | None = None,
+        max_chase_atr: float | None = None,
+        max_mss_body_atr: float | None = None,
     ) -> AutoTradingStatus:
         extra_changed = False
+        if primary_rr is not None:
+            if primary_rr <= 0 or not math.isfinite(primary_rr):
+                raise ValueError("Primary RR phải là số dương > 0.")
+            new_rr = round(float(primary_rr), 2)
+            if new_rr != self._primary_rr:
+                self._primary_rr = new_rr
+                extra_changed = True
+        if max_chase_atr is not None:
+            if max_chase_atr <= 0 or not math.isfinite(max_chase_atr):
+                raise ValueError("Max Chase ATR phải là số dương > 0.")
+            new_chase = round(float(max_chase_atr), 2)
+            if new_chase != self._max_chase_atr:
+                self._max_chase_atr = new_chase
+                extra_changed = True
+        if max_mss_body_atr is not None:
+            if max_mss_body_atr <= 0 or not math.isfinite(max_mss_body_atr):
+                raise ValueError("Max MSS Body ATR phải là số dương > 0.")
+            new_mss_body = round(float(max_mss_body_atr), 2)
+            if new_mss_body != self._max_mss_body_atr:
+                self._max_mss_body_atr = new_mss_body
+                extra_changed = True
         if displacement_mult is not None:
             if displacement_mult <= 0 or not math.isfinite(displacement_mult):
                 raise ValueError("Displacement ATR multiplier phải là số dương lớn hơn 0.")
@@ -617,21 +715,12 @@ class SMCAutoEngine:
             or setup_tf != self._setup_timeframe
             or macro_tf != self._macro_timeframe
         )
-        active_cycle = self.store.get_active_scalp_cycle()
-        if (
-            changed
-            and active_cycle is not None
-            and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold()
-        ):
-            raise ValueError(
-                f"Không thể đổi khung thời gian khi đang có chu kỳ Scalp Cycle hoạt động ({self.symbol})."
-            )
         open_positions = [
             p for p in self.store.get_open_positions()
             if p.symbol.strip().casefold() == self.symbol.strip().casefold()
         ]
         if changed and any(
-            self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp")
+            str(self.store.get_position_origin(p.position_id)).startswith("auto")
             for p in open_positions
         ):
             raise ValueError(
@@ -670,7 +759,6 @@ class SMCAutoEngine:
         self._setup = None
         self._setup_stack.clear()
         self._ready_to_open = None
-        self._ready_scalp_action = None
         self._entry_block_reason = None
         self._last_closed_at.clear()
         self._persist_state()
@@ -722,6 +810,146 @@ class SMCAutoEngine:
             preset=preset,
         )
 
+    def set_l2_config(
+        self,
+        *,
+        l2_enabled: bool | None = None,
+        l2_timeframe_preset: str | None = None,
+        l2_trigger_tf: str | None = None,
+        l2_setup_tf: str | None = None,
+        l2_macro_tf: str | None = None,
+        l2_buffer_atr_mult: float | None = None,
+        l2_swing_left: int | None = None,
+        max_penetration_atr: float | None = None,
+        min_wick_body_ratio: float | None = None,
+        eqh_tolerance_atr: float | None = None,
+        l2_min_penetration_atr: float | None = None,
+        l2_primary_rr: float | None = None,
+        l2_min_opposing_rr: float | None = None,
+        l2_max_opposing_rr: float | None = None,
+        l2_min_pool_score: float | None = None,
+        clear_l2_min_pool_score: bool = False,
+        l2_allow_counter_setup: bool | None = None,
+        clear_l2_allow_counter_setup: bool = False,
+        l2_live_mode: bool | None = None,
+    ) -> AutoTradingStatus:
+        """Cập nhật độc lập hoàn toàn các tham số của Luồng 2 (không đụng chạm Luồng 1)."""
+        if l2_timeframe_preset is not None and not (l2_trigger_tf and l2_setup_tf and l2_macro_tf):
+            if l2_timeframe_preset not in TIMEFRAME_PRESETS:
+                raise ValueError(
+                    f"Unsupported L2 timeframe preset: {l2_timeframe_preset!r}."
+                )
+            cfg = TIMEFRAME_PRESETS[l2_timeframe_preset]
+            l2_trigger_tf = cfg["trigger"]
+            l2_setup_tf = cfg["setup"]
+            l2_macro_tf = cfg["macro"]
+
+        next_trig = l2_trigger_tf or self._l2_trigger_timeframe
+        next_setup = l2_setup_tf or self._l2_setup_timeframe
+        next_macro = l2_macro_tf or self._l2_macro_timeframe
+        if next_trig not in TIMEFRAMES:
+            raise ValueError(f"Unsupported L2 trigger timeframe: {next_trig!r}.")
+        if next_setup not in TIMEFRAMES:
+            raise ValueError(f"Unsupported L2 setup timeframe: {next_setup!r}.")
+        if next_macro not in TIMEFRAMES:
+            raise ValueError(f"Unsupported L2 macro timeframe: {next_macro!r}.")
+        if TIMEFRAMES[next_trig] >= TIMEFRAMES[next_setup]:
+            raise ValueError(f"L2 Trigger timeframe ({next_trig}) phải nhỏ hơn L2 Setup timeframe ({next_setup}).")
+        if TIMEFRAMES[next_setup] > TIMEFRAMES[next_macro]:
+            raise ValueError(f"L2 Setup timeframe ({next_setup}) phải nhỏ hơn hoặc bằng L2 Macro timeframe ({next_macro}).")
+
+        if l2_buffer_atr_mult is not None:
+            if l2_buffer_atr_mult <= 0 or not math.isfinite(l2_buffer_atr_mult):
+                raise ValueError("L2 Buffer ATR multiplier phải là số dương > 0.")
+            self._l2_buffer_atr_mult = round(float(l2_buffer_atr_mult), 2)
+        if l2_swing_left is not None:
+            if int(l2_swing_left) < 1:
+                raise ValueError("L2 Swing Left phải là số nguyên >= 1.")
+            self._l2_swing_left = int(l2_swing_left)
+        if max_penetration_atr is not None:
+            if max_penetration_atr <= 0 or not math.isfinite(max_penetration_atr):
+                raise ValueError("L2 Max Penetration ATR phải > 0.")
+            self._max_penetration_atr = round(float(max_penetration_atr), 2)
+        if min_wick_body_ratio is not None:
+            if min_wick_body_ratio <= 0 or not math.isfinite(min_wick_body_ratio):
+                raise ValueError("L2 Min Wick/Body Ratio phải > 0.")
+            self._min_wick_body_ratio = round(float(min_wick_body_ratio), 2)
+        if eqh_tolerance_atr is not None:
+            if eqh_tolerance_atr <= 0 or not math.isfinite(eqh_tolerance_atr):
+                raise ValueError("L2 EQH Tolerance ATR phải > 0.")
+            self._eqh_tolerance_atr = round(float(eqh_tolerance_atr), 3)
+        if l2_min_penetration_atr is not None:
+            if l2_min_penetration_atr < 0 or not math.isfinite(l2_min_penetration_atr):
+                raise ValueError("L2 Min Penetration ATR phải >= 0.")
+            self._l2_min_penetration_atr = round(float(l2_min_penetration_atr), 4)
+        if l2_primary_rr is not None:
+            if l2_primary_rr <= 0 or not math.isfinite(l2_primary_rr):
+                raise ValueError("L2 Primary RR phải > 0.")
+            self._l2_primary_rr = round(float(l2_primary_rr), 2)
+        if l2_min_opposing_rr is not None:
+            if l2_min_opposing_rr <= 0 or not math.isfinite(l2_min_opposing_rr):
+                raise ValueError("L2 Min Opposing RR phải > 0.")
+            self._l2_min_opposing_rr = round(float(l2_min_opposing_rr), 2)
+        if l2_max_opposing_rr is not None:
+            if l2_max_opposing_rr <= 0 or not math.isfinite(l2_max_opposing_rr):
+                raise ValueError("L2 Max Opposing RR phải > 0.")
+            self._l2_max_opposing_rr = round(float(l2_max_opposing_rr), 2)
+        if self._l2_min_opposing_rr > self._l2_max_opposing_rr:
+            raise ValueError("L2 Min Opposing RR không được lớn hơn L2 Max Opposing RR.")
+
+        if l2_enabled is not None:
+            self._l2_enabled = bool(l2_enabled)
+        if l2_live_mode is not None:
+            self._l2_live_mode = bool(l2_live_mode)
+        if clear_l2_min_pool_score:
+            self._l2_min_pool_score = None
+        elif l2_min_pool_score is not None:
+            if l2_min_pool_score <= 0 or not math.isfinite(l2_min_pool_score):
+                raise ValueError("L2 Min Pool Score phải > 0.")
+            self._l2_min_pool_score = round(float(l2_min_pool_score), 2)
+        if clear_l2_allow_counter_setup:
+            self._l2_allow_counter_setup = None
+        elif l2_allow_counter_setup is not None:
+            self._l2_allow_counter_setup = bool(l2_allow_counter_setup)
+
+        tf_changed = (
+            next_trig != self._l2_trigger_timeframe
+            or next_setup != self._l2_setup_timeframe
+            or next_macro != self._l2_macro_timeframe
+        )
+        matched_preset = "custom"
+        for p_name, p_cfg in TIMEFRAME_PRESETS.items():
+            if p_name != "custom" and p_cfg["trigger"] == next_trig and p_cfg["setup"] == next_setup and p_cfg["macro"] == next_macro:
+                matched_preset = p_name
+                break
+        if l2_timeframe_preset and l2_timeframe_preset in TIMEFRAME_PRESETS and l2_timeframe_preset != "custom":
+            matched_preset = l2_timeframe_preset
+
+        self._l2_timeframe_preset = matched_preset
+        self._l2_trigger_timeframe = next_trig
+        self._l2_setup_timeframe = next_setup
+        self._l2_macro_timeframe = next_macro
+
+        if tf_changed:
+            self._l2_ready_to_open = None
+            self._l2_last_trigger_at = None
+            self._sync_rates_from_mt5_or_store(self.symbol)
+            needed = {next_trig, next_setup, next_macro}
+            if not self._ticks.empty:
+                recent_ticks = self._ticks.tail(20_000) if len(self._ticks) > 20_000 else self._ticks
+                for tf in needed:
+                    if tf not in self._frames or self._frames[tf].empty:
+                        self._frames[tf] = resample_ticks(recent_ticks, tf).tail(300).reset_index(drop=True)
+            now_msc = (
+                self._last_quote.time_msc
+                if self._last_quote is not None
+                else int(datetime.now(timezone.utc).timestamp() * 1000)
+            )
+            self._warm_up_closed_frames(now_msc)
+
+        self._persist_state()
+        return self.status()
+
     def sync_from_db_if_changed(self) -> bool:
         """Kiểm tra SQLite DB và tự động nạp các tham số mới nếu có thay đổi từ script hoặc công cụ ngoài."""
         try:
@@ -735,14 +963,102 @@ class SMCAutoEngine:
             new_trig = str(getattr(state, "trigger_tf", "3min") or "3min").strip()
             new_setup = str(getattr(state, "setup_tf", "9min") or "9min").strip()
             new_macro = str(getattr(state, "macro_tf", "1h") or "1h").strip()
+            new_base_eq = getattr(state, "baseline_equity", None)
+            new_base_dt = getattr(state, "baseline_date", None)
+            new_bypass = bool(getattr(state, "bypass_daily_loss", False))
+
+            baseline_changed = (
+                new_base_eq != self._baseline_equity
+                or new_base_dt != self._baseline_date
+                or new_bypass != self._bypass_daily_loss
+            )
+            if baseline_changed:
+                self._baseline_equity = new_base_eq
+                self._baseline_date = new_base_dt
+                self._bypass_daily_loss = new_bypass
+                if self._entry_block_reason and any(
+                    kw in self._entry_block_reason.casefold()
+                    for kw in ("loss limit", "daily baseline", "circuit breaker")
+                ):
+                    self._entry_block_reason = None
+                logger.info(
+                    "[%s] Tự động hot-reload baseline vốn từ DB vào Live Engine: baseline_equity=%s, baseline_date=%s, bypass=%s",
+                    self.symbol, new_base_eq, new_base_dt, new_bypass,
+                )
+
+            new_l2_enabled = bool(getattr(state, "l2_enabled", True))
+            new_l2_preset = str(getattr(state, "l2_timeframe_preset", None) or getattr(state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h").strip()
+            new_l2_trig = str(getattr(state, "l2_trigger_tf", None) or new_trig).strip()
+            new_l2_setup = str(getattr(state, "l2_setup_tf", None) or new_setup).strip()
+            new_l2_macro = str(getattr(state, "l2_macro_tf", None) or new_macro).strip()
+            new_l2_buf = round(float(getattr(state, "l2_buffer_atr_mult", new_buf) or new_buf), 2)
+            new_l2_swing = int(getattr(state, "l2_swing_left", new_swing) or new_swing)
+            new_l2_min_pen = round(float(getattr(state, "l2_min_penetration_atr", MIN_SWEEP_PENETRATION_ATR) or MIN_SWEEP_PENETRATION_ATR), 4)
+            new_l2_prim_rr = round(float(getattr(state, "l2_primary_rr", PRIMARY_RR) or PRIMARY_RR), 2)
+            new_l2_min_opp_rr = round(float(getattr(state, "l2_min_opposing_rr", MIN_OPPOSING_RR) or MIN_OPPOSING_RR), 2)
+            new_l2_max_opp_rr = round(float(getattr(state, "l2_max_opposing_rr", MAX_OPPOSING_RR) or MAX_OPPOSING_RR), 2)
+            l2_pool_raw = getattr(state, "l2_min_pool_score", None)
+            _prof_l2_pool_sync = getattr(get_symbol_profile(self.symbol), "l2_default_min_pool_score", None)
+            new_l2_pool = (
+                round(float(l2_pool_raw), 2)
+                if l2_pool_raw is not None
+                else (round(float(_prof_l2_pool_sync), 2) if _prof_l2_pool_sync is not None else None)
+            )
+            l2_counter_raw = getattr(state, "l2_allow_counter_setup", None)
+            new_l2_counter = None if l2_counter_raw is None else bool(l2_counter_raw)
+            l2_live_raw = getattr(state, "l2_live_mode", None)
+            new_l2_live = (
+                bool(l2_live_raw)
+                if l2_live_raw is not None
+                else bool(getattr(get_symbol_profile(self.symbol), "l2_live_mode", False))
+            )
+
+            l2_changed = (
+                new_l2_enabled != self._l2_enabled
+                or new_l2_live != self._l2_live_mode
+                or new_l2_preset != self._l2_timeframe_preset
+                or new_l2_trig != self._l2_trigger_timeframe
+                or new_l2_setup != self._l2_setup_timeframe
+                or new_l2_macro != self._l2_macro_timeframe
+                or new_l2_buf != self._l2_buffer_atr_mult
+                or new_l2_swing != self._l2_swing_left
+                or new_pen != self._max_penetration_atr
+                or new_wick != self._min_wick_body_ratio
+                or new_eqh != self._eqh_tolerance_atr
+                or new_l2_min_pen != self._l2_min_penetration_atr
+                or new_l2_prim_rr != self._l2_primary_rr
+                or new_l2_min_opp_rr != self._l2_min_opposing_rr
+                or new_l2_max_opp_rr != self._l2_max_opposing_rr
+                or new_l2_pool != self._l2_min_pool_score
+                or new_l2_counter != self._l2_allow_counter_setup
+            )
+            if l2_changed:
+                self.set_l2_config(
+                    l2_enabled=new_l2_enabled,
+                    l2_live_mode=new_l2_live,
+                    l2_timeframe_preset=new_l2_preset,
+                    l2_trigger_tf=new_l2_trig,
+                    l2_setup_tf=new_l2_setup,
+                    l2_macro_tf=new_l2_macro,
+                    l2_buffer_atr_mult=new_l2_buf,
+                    l2_swing_left=new_l2_swing,
+                    max_penetration_atr=new_pen,
+                    min_wick_body_ratio=new_wick,
+                    eqh_tolerance_atr=new_eqh,
+                    l2_min_penetration_atr=new_l2_min_pen,
+                    l2_primary_rr=new_l2_prim_rr,
+                    l2_min_opposing_rr=new_l2_min_opp_rr,
+                    l2_max_opposing_rr=new_l2_max_opp_rr,
+                    l2_min_pool_score=new_l2_pool,
+                    clear_l2_min_pool_score=(new_l2_pool is None),
+                    l2_allow_counter_setup=new_l2_counter,
+                    clear_l2_allow_counter_setup=(new_l2_counter is None),
+                )
 
             params_changed = (
                 new_disp != self._displacement_mult
                 or new_buf != self._buffer_atr_mult
                 or new_swing != self._swing_left
-                or new_pen != self._max_penetration_atr
-                or new_wick != self._min_wick_body_ratio
-                or new_eqh != self._eqh_tolerance_atr
             )
             tf_changed = (
                 new_trig != self._trigger_timeframe
@@ -751,14 +1067,14 @@ class SMCAutoEngine:
             )
 
             if not params_changed and not tf_changed:
-                return False
+                return baseline_changed or l2_changed
 
             open_positions = [
                 p for p in self.store.get_open_positions()
                 if p.symbol.strip().casefold() == self.symbol.strip().casefold()
             ]
             has_auto_pos = any(
-                self.store.get_position_origin(p.position_id) in ("auto_smc", "auto_scalp")
+                str(self.store.get_position_origin(p.position_id)).startswith("auto")
                 for p in open_positions
             )
 
@@ -799,6 +1115,67 @@ class SMCAutoEngine:
 
     def _is_forex_l2_only_symbol(self) -> bool:
         return is_forex_l2_only_symbol(self.symbol)
+
+    def _is_l1_ob_only_symbol(self) -> bool:
+        prof = get_symbol_profile(self.symbol)
+        return bool(prof is not None and prof.l1_ob_only)
+
+    def _requires_l1_setup_alignment(self) -> bool:
+        prof = get_symbol_profile(self.symbol)
+        return bool(prof is not None and getattr(prof, "l1_align_setup", False))
+
+    def _allows_l2_counter_setup(self) -> bool:
+        if self._l2_allow_counter_setup is not None:
+            return bool(self._l2_allow_counter_setup)
+        prof = get_symbol_profile(self.symbol)
+        return bool(prof.allow_l2_counter_setup) if prof is not None else True
+
+    def _flow_sl_tp_overrides(self, is_l2: bool) -> dict[str, float | None]:
+        prof = get_symbol_profile(self.symbol)
+        if prof is None:
+            return {}
+        prefix = "l2_" if is_l2 else "l1_"
+        return {
+            "buffer_cap_atr": getattr(prof, f"{prefix}buffer_cap_atr", None),
+            "sl_min_dist": getattr(prof, f"{prefix}sl_min_dist", None),
+            "sl_max_dist": getattr(prof, f"{prefix}sl_max_dist", None),
+            "max_sl_atr": getattr(prof, f"{prefix}max_sl_atr", None),
+            "max_sl_chase_atr": getattr(prof, f"{prefix}max_sl_chase_atr", None),
+            "tp_floor": getattr(prof, f"{prefix}tp_floor", None),
+            "tp_ceiling": getattr(prof, f"{prefix}tp_ceiling", None),
+        }
+
+    def _is_l2_enabled(self) -> bool:
+        if not ENABLE_LUONG_2 or not self._l2_enabled:
+            return False
+        prof = get_symbol_profile(self.symbol)
+        return bool(prof.enable_luong_2 if prof is not None else True)
+
+    def _is_btc_symbol(self) -> bool:
+        return "BTC" in self.symbol.strip().upper()
+
+    def _primary_origin_for_flow(self, is_l2: bool) -> str:
+        if self._is_btc_symbol():
+            return "auto_b2" if is_l2 else "auto_b1"
+        return "auto_l2" if is_l2 else "auto_smc"
+
+    def _matching_origins_for_flow(self, is_l2: bool) -> tuple[str, ...]:
+        if self._is_btc_symbol():
+            return ("auto_b2", "auto_l2") if is_l2 else ("auto_b1", "auto_smc")
+        return ("auto_l2",) if is_l2 else ("auto_smc",)
+
+    def _public_flow_label(self, is_l2: bool) -> str:
+        if self._is_btc_symbol():
+            return "B2" if is_l2 else "B1"
+        return "L2" if is_l2 else "L1"
+
+    def _uses_isolated_l2_paper(self) -> bool:
+        return bool(
+            L2_PAPER_MODE
+            and (not getattr(self, "_l2_live_mode", False))
+            and self._l2_executor is not None
+            and self._l2_store is not None
+        )
 
     def _sync_primary_setup(self) -> None:
         """Đồng bộ self._setup trỏ vào vùng ưu tiên nhất trong _setup_stack (ưu tiên đang retest + OB+FVG + Discount sâu)."""
@@ -894,6 +1271,84 @@ class SMCAutoEngine:
         else:
             poi_status = "idle (Chưa có Fresh OB/FVG)"
 
+        sym_prof = get_symbol_profile(self.symbol)
+        risk_prof = get_risk_profile(self.symbol)
+        plan_prof = get_plan_profile(self.symbol)
+        l1_trig_frame = self._frames.get(self._trigger_tf, pd.DataFrame())
+        l1_trigger_bias = (
+            self._determine_local_bias(l1_trig_frame.tail(80).reset_index(drop=True), swing_left=self._swing_left)
+            if not l1_trig_frame.empty and len(l1_trig_frame) >= 6
+            else None
+        )
+        l1_setup_bias = self._local_bias
+        l1_macro_bias = self._advisory_h1_bias or self._advisory_h4_bias or self._bias
+        if self._uses_independent_l2_timeframes():
+            l2_trig_frame = self._frames.get(self._l2_trigger_tf, pd.DataFrame())
+            l2_trigger_bias = (
+                self._determine_local_bias(l2_trig_frame.tail(80).reset_index(drop=True), swing_left=self._l2_swing_left)
+                if not l2_trig_frame.empty and len(l2_trig_frame) >= 6
+                else None
+            )
+            l2_setup_bias = self._l2_local_bias
+            l2_macro_bias = self._l2_macro_bias
+        else:
+            l2_trigger_bias = l1_trigger_bias
+            l2_setup_bias = l1_setup_bias
+            l2_macro_bias = l1_macro_bias
+        l1_ov = self._flow_sl_tp_overrides(False)
+        l2_ov = self._flow_sl_tp_overrides(True)
+        trading_params: dict[str, object] = {
+            "trigger_bias": l1_trigger_bias,
+            "setup_bias": l1_setup_bias,
+            "macro_bias": l1_macro_bias,
+            "l2_trigger_bias": l2_trigger_bias,
+            "l2_setup_bias": l2_setup_bias,
+            "l2_macro_bias": l2_macro_bias,
+            "enable_luong_1": bool(sym_prof.enable_luong_1) if sym_prof is not None else True,
+            "l1_ob_only": bool(sym_prof.l1_ob_only) if sym_prof is not None else False,
+            "enable_fvg_inducement_shield": bool(sym_prof.enable_fvg_inducement_shield) if sym_prof is not None else True,
+            "weekend_require_mss": bool(sym_prof.weekend_require_mss) if sym_prof is not None else False,
+            "l1_max_chase_atr": float(self._max_chase_atr),
+            "l1_max_mss_body_atr": float(self._max_mss_body_atr),
+            "l1_discount_pullback_cap": float(L1_DISCOUNT_PULLBACK_CAP),
+            "l1_max_prior_touches": int(L1_MAX_PRIOR_TOUCHES),
+            "l1_poi_stack_size": int(L1_POI_STACK_SIZE),
+            "l1_retest_breathing_atr": float(L1_RETEST_BREATHING_ATR),
+            "l1_expire_runaway_atr": float(L1_EXPIRE_RUNAWAY_ATR),
+            "l1_allow_sfp_without_mss": bool(L1_ALLOW_SFP_WITHOUT_MSS),
+            "l1_align_setup": bool(self._requires_l1_setup_alignment()),
+            "effective_buffer_cap_atr": float(l1_ov["buffer_cap_atr"] if l1_ov.get("buffer_cap_atr") is not None else EFFECTIVE_BUFFER_CAP_ATR),
+            "primary_rr": float(self._primary_rr),
+            "min_opposing_rr": float(MIN_OPPOSING_RR),
+            "max_opposing_rr": float(MAX_OPPOSING_RR),
+            "htf_wall_room_min_rr": 0.6,
+            "trade_risk_pct": 2.0,
+            "max_concurrent_positions": int(MAX_CONCURRENT_AUTO_POSITIONS),
+            "break_even_trigger_r": 1.2,
+            "sl_abs_min_dist": float(l1_ov["sl_min_dist"] if l1_ov.get("sl_min_dist") is not None else risk_prof.abs_min_dist),
+            "sl_min_dist": float(l1_ov["sl_min_dist"] if l1_ov.get("sl_min_dist") is not None else risk_prof.min_dist),
+            "sl_max_dist": float(l1_ov["sl_max_dist"] if l1_ov.get("sl_max_dist") is not None else risk_prof.max_dist),
+            "tp_floor": float(l1_ov["tp_floor"] if l1_ov.get("tp_floor") is not None else risk_prof.tp_floor),
+            "tp_ceiling": float(l1_ov["tp_ceiling"] if l1_ov.get("tp_ceiling") is not None else risk_prof.tp_ceiling),
+            "l2_effective_buffer_cap_atr": float(l2_ov["buffer_cap_atr"] if l2_ov.get("buffer_cap_atr") is not None else EFFECTIVE_BUFFER_CAP_ATR),
+            "l2_sl_abs_min_dist": float(l2_ov["sl_min_dist"] if l2_ov.get("sl_min_dist") is not None else risk_prof.abs_min_dist),
+            "l2_sl_min_dist": float(l2_ov["sl_min_dist"] if l2_ov.get("sl_min_dist") is not None else risk_prof.min_dist),
+            "l2_sl_max_dist": float(l2_ov["sl_max_dist"] if l2_ov.get("sl_max_dist") is not None else risk_prof.max_dist),
+            "l2_tp_floor": float(l2_ov["tp_floor"] if l2_ov.get("tp_floor") is not None else risk_prof.tp_floor),
+            "l2_tp_ceiling": float(l2_ov["tp_ceiling"] if l2_ov.get("tp_ceiling") is not None else risk_prof.tp_ceiling),
+            "us_session_max_sl_mult": float(US_SESSION_MAX_SL_MULT),
+            "live_antitrap_shield": True,
+            "live_news_blackout": True,
+            "paper_antitrap_shield": False,
+            "paper_news_blackout": False,
+            "dead_rollover_utc": "21:00-00:29 UTC",
+            "l2_enabled": bool(self._is_l2_enabled()),
+            "l2_execution_mode": "Paper Độc Lập" if self._uses_isolated_l2_paper() else "Live",
+            "l2_base_min_pool_score": float(plan_prof.base_min_pool_score),
+            "l2_avoid_zone_min_score": float(plan_prof.avoid_zone_min_score),
+            "l2_allow_counter_setup": bool(self._allows_l2_counter_setup()),
+        }
+
         return AutoTradingStatus(
             mode=mode,
             symbol=self.symbol,
@@ -912,9 +1367,9 @@ class SMCAutoEngine:
             advisory_h4_bias=self._advisory_h1_bias or self._advisory_h4_bias,
             advisory_h1_bias=self._advisory_h1_bias or self._advisory_h4_bias,
             latest_gate=None if self._latest_gate is None else dict(self._latest_gate),
-            cycle_snapshot=self._cycle_snapshot(),
+            cycle_snapshot=None,
             fills_per_hour=self._rolling_fill_count(),
-            cycles_per_hour=self._rolling_cycle_count(),
+            cycles_per_hour=0,
             funnel_counts=dict(self._funnel_counts),
             diagnostics=tuple(
                 {key: value for key, value in item.items() if key != "key"}
@@ -939,9 +1394,30 @@ class SMCAutoEngine:
             bypass_daily_loss=self._bypass_daily_loss,
             buffer_atr_mult=self._buffer_atr_mult,
             swing_left=self._swing_left,
+            primary_rr=self._primary_rr,
+            max_chase_atr=self._max_chase_atr,
+            max_mss_body_atr=self._max_mss_body_atr,
             max_penetration_atr=self._max_penetration_atr,
             min_wick_body_ratio=self._min_wick_body_ratio,
             eqh_tolerance_atr=self._eqh_tolerance_atr,
+            l2_enabled=self._l2_enabled,
+            l2_timeframe_preset=self._l2_timeframe_preset,
+            l2_trigger_tf=self._l2_trigger_timeframe,
+            l2_setup_tf=self._l2_setup_timeframe,
+            l2_macro_tf=self._l2_macro_timeframe,
+            l2_buffer_atr_mult=self._l2_buffer_atr_mult,
+            l2_swing_left=self._l2_swing_left,
+            l2_min_penetration_atr=self._l2_min_penetration_atr,
+            l2_primary_rr=self._l2_primary_rr,
+            l2_min_opposing_rr=self._l2_min_opposing_rr,
+            l2_max_opposing_rr=self._l2_max_opposing_rr,
+            l2_min_pool_score=self._l2_min_pool_score,
+            l2_allow_counter_setup=self._l2_allow_counter_setup,
+            l2_bias=self._l2_bias if self._uses_independent_l2_timeframes() else self._bias,
+            l2_live_mode=getattr(self, "_l2_live_mode", False),
+            enabled=bool(self._enabled),
+            paused=bool(self._paused),
+            trading_params=trading_params,
         )
 
     def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = True) -> AutoTradingStatus:
@@ -1217,17 +1693,17 @@ class SMCAutoEngine:
         )
 
     def _append_tick(self, quote: Quote) -> None:
-        row = {
-            "time_msc": quote.time_msc,
-            "symbol": quote.symbol,
-            "bid": float(quote.bid),
-            "ask": float(quote.ask),
-            "last": 0.0,
-            "volume": 0.0,
-            "volume_real": 0.0,
-            "datetime": pd.to_datetime(quote.time_msc, unit="ms", utc=True),
-        }
-        self._tick_buffer.append(row)
+        self._tick_buffer.append(
+            {
+                "time_msc": int(quote.time_msc),
+                "symbol": quote.symbol,
+                "bid": float(quote.bid),
+                "ask": float(quote.ask),
+                "last": 0.0,
+                "volume": 0.0,
+                "volume_real": 0.0,
+            }
+        )
         if len(self._tick_buffer) >= 200:
             self._flush_tick_buffer()
 
@@ -1236,6 +1712,7 @@ class SMCAutoEngine:
             return
         new_df = pd.DataFrame(self._tick_buffer)
         self._tick_buffer.clear()
+        new_df["datetime"] = pd.to_datetime(new_df["time_msc"], unit="ms", utc=True)
         if self._ticks.empty:
             self._ticks = new_df
         else:
@@ -1245,7 +1722,22 @@ class SMCAutoEngine:
 
     @property
     def _active_timeframes(self) -> set[str]:
-        return {self._trigger_tf, self._setup_tf, self._macro_tf, "1h", "4h"}
+        base = {
+            self._trigger_tf,
+            self._setup_tf,
+            self._macro_tf,
+            self._l2_trigger_tf,
+            self._l2_setup_tf,
+            self._l2_macro_tf,
+            "1h",
+            "4h",
+        }
+        if self._experimental_flows is not None:
+            try:
+                base |= set(self._experimental_flows.required_timeframes(self.symbol))
+            except Exception:
+                pass
+        return base
 
     def _sync_rates_from_mt5_or_store(self, symbol: str) -> bool:
         """Đồng bộ OHLCV cho active timeframes. Ưu tiên nạp từ ParquetOHLCVStore cục bộ cực nhanh (<2ms),
@@ -1304,22 +1796,88 @@ class SMCAutoEngine:
         self._rates_synced = (synced_count == len(active))
         return self._rates_synced
 
-    def _refresh_frames(self) -> None:
+    @staticmethod
+    def _merge_ohlc_frames(existing: pd.DataFrame, incoming: pd.DataFrame, *, incoming_authoritative: bool = False) -> pd.DataFrame:
+        """Gộp nến an toàn theo `datetime`: bảo toàn `open/high/low` của nến HTF khi `recent_ticks` chỉ phủ cuối nến."""
+        ex = existing.copy()
+        inc = incoming.copy()
+        ex["datetime"] = pd.to_datetime(ex["datetime"], utc=True)
+        inc["datetime"] = pd.to_datetime(inc["datetime"], utc=True)
+        if incoming_authoritative:
+            combined = pd.concat([ex, inc], ignore_index=True)
+            combined = combined.drop_duplicates(subset=["datetime"], keep="last")
+            return combined.sort_values("datetime").tail(300).reset_index(drop=True)
+        combined = pd.concat([ex, inc], ignore_index=True).sort_values("datetime", kind="mergesort")
+        agg_map: dict[str, str] = {"open": "first", "high": "max", "low": "min", "close": "last"}
+        for col in combined.columns:
+            if col not in agg_map and col != "datetime":
+                agg_map[col] = "last"
+        merged = combined.groupby("datetime", as_index=False, sort=True).agg(agg_map)
+        return merged.tail(300).reset_index(drop=True)
+
+    def _crossed_timeframes(self, now_msc: int) -> set[str]:
+        if self._last_resample_time_msc is None:
+            return set()
+        last = self._last_resample_time_msc
+        return {
+            duration
+            for duration in self._active_timeframes
+            if duration in TIMEFRAMES
+            and (last // int(TIMEFRAMES[duration].total_seconds() * 1000))
+            != (now_msc // int(TIMEFRAMES[duration].total_seconds() * 1000))
+        }
+
+    def _refresh_frames(self, crossed_tfs: set[str] | None = None) -> None:
         self._flush_tick_buffer()
+        active = self._active_timeframes
+        synced_from_mt5: set[str] = set()
+        if crossed_tfs and getattr(self.market_data, "connected", None) is True:
+            fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
+            if callable(fetch_sync):
+                ohlcv_store = ParquetOHLCVStore(self.settings.ohlcv_dir)
+                for tf in crossed_tfs:
+                    if tf not in active:
+                        continue
+                    try:
+                        fetched = fetch_sync(self.symbol, tf, count=6)
+                        if isinstance(fetched, pd.DataFrame) and not fetched.empty and "datetime" in fetched.columns:
+                            existing_tf = self._frames.get(tf)
+                            if existing_tf is not None and not existing_tf.empty and "datetime" in existing_tf.columns:
+                                self._frames[tf] = self._merge_ohlc_frames(
+                                    existing_tf, fetched, incoming_authoritative=True
+                                )
+                            else:
+                                f_clean = fetched.copy()
+                                f_clean["datetime"] = pd.to_datetime(f_clean["datetime"], utc=True)
+                                self._frames[tf] = f_clean.sort_values("datetime").tail(300).reset_index(drop=True)
+                            ohlcv_store.merge_frame(tf, self.symbol, fetched)
+                            synced_from_mt5.add(tf)
+                    except Exception as exc:
+                        logger.debug("[%s] Không thể làm mới nến đóng %s từ MT5: %s", self.symbol, tf, exc)
+
         if self._ticks.empty:
             return
-        active = self._active_timeframes
         recent_ticks = self._ticks.tail(20_000) if len(self._ticks) > 20_000 else self._ticks
         for timeframe in active:
+            if timeframe in synced_from_mt5:
+                continue
+            existing = self._frames.get(timeframe)
+            # Nếu đây là lần refresh do chuyển ranh giới nến (crossed_tfs != None),
+            # các khung lớn chưa qua ranh giới nến đóng và đã có sẵn dữ liệu thì bỏ qua resample thừa
+            if (
+                crossed_tfs is not None
+                and timeframe not in crossed_tfs
+                and existing is not None
+                and not existing.empty
+            ):
+                continue
             resampled = resample_ticks(recent_ticks, timeframe)
             if resampled.empty:
                 continue
-            existing = self._frames.get(timeframe)
             if self._rates_synced and existing is not None and not existing.empty and "datetime" in existing.columns and "datetime" in resampled.columns:
-                combined = pd.concat([existing, resampled], ignore_index=True)
-                combined = combined.drop_duplicates(subset=["datetime"], keep="last")
-                combined = combined.sort_values("datetime").reset_index(drop=True)
-                self._frames[timeframe] = combined.tail(300).reset_index(drop=True)
+                self._frames[timeframe] = self._merge_ohlc_frames(
+                    existing, resampled, incoming_authoritative=False
+                )
             else:
                 self._frames[timeframe] = resampled.tail(300).reset_index(drop=True)
 
@@ -1388,22 +1946,28 @@ class SMCAutoEngine:
                 return "buy"
         return None
 
-    def _determine_macro_bias(self, frame: pd.DataFrame, timeframe: str) -> Bias | None:
+    def _determine_macro_bias(
+        self,
+        frame: pd.DataFrame,
+        timeframe: str,
+        swing_left: int | None = None,
+    ) -> Bias | None:
+        left_val = self._swing_left if swing_left is None else int(swing_left)
         # 1. Kiểm tra qua bộ nhận diện chuyên biệt theo timeframe
         if timeframe == "1h":
-            bias = determine_h1_bias(frame, left=self._swing_left)
+            bias = determine_h1_bias(frame, left=left_val)
             if bias is not None:
                 return bias
             h4_frame = self._frames.get("4h", frame)
-            bias = determine_h4_bias(h4_frame, left=self._swing_left)
+            bias = determine_h4_bias(h4_frame, left=left_val)
             if bias is not None:
                 return bias
         elif timeframe == "4h":
-            bias = determine_h4_bias(frame, left=self._swing_left)
+            bias = determine_h4_bias(frame, left=left_val)
             if bias is not None:
                 return bias
         else:
-            bias = determine_structure_bias(frame, left=self._swing_left)
+            bias = determine_structure_bias(frame, left=left_val)
             if bias is not None:
                 return bias
 
@@ -1419,11 +1983,11 @@ class SMCAutoEngine:
                 fb_frame = self._frames.get(fb_tf)
                 if fb_frame is not None and not fb_frame.empty:
                     if fb_tf == "1h":
-                        fb_bias = determine_h1_bias(fb_frame, left=self._swing_left)
+                        fb_bias = determine_h1_bias(fb_frame, left=left_val)
                     elif fb_tf == "4h":
-                        fb_bias = determine_h4_bias(fb_frame, left=self._swing_left)
+                        fb_bias = determine_h4_bias(fb_frame, left=left_val)
                     else:
-                        fb_bias = determine_structure_bias(fb_frame, left=self._swing_left)
+                        fb_bias = determine_structure_bias(fb_frame, left=left_val)
                     if fb_bias is None:
                         fb_bias = self._determine_frame_bias(fb_frame)
                     if fb_bias is not None:
@@ -1431,10 +1995,11 @@ class SMCAutoEngine:
 
         return None
 
-    def _determine_local_bias(self, frame: pd.DataFrame) -> Bias | None:
+    def _determine_local_bias(self, frame: pd.DataFrame, swing_left: int | None = None) -> Bias | None:
         if frame.empty:
             return None
-        bias = determine_structure_bias(frame, left=self._swing_left)
+        left_val = self._swing_left if swing_left is None else int(swing_left)
+        bias = determine_structure_bias(frame, left=left_val)
         if bias is not None:
             return bias
         bias = self._determine_frame_bias(frame)
@@ -1452,10 +2017,14 @@ class SMCAutoEngine:
         macro_tf = self._macro_tf if self._macro_tf in raw_closed and not raw_closed[self._macro_tf].empty else ("1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h")
         trigger_tf = self._trigger_tf
         setup_tf = self._setup_tf
-        quality_timeframes = [tf for tf in (trigger_tf, setup_tf, macro_tf) if tf in raw_closed]
+        l2_macro_tf = self._l2_macro_tf if self._l2_macro_tf in raw_closed and not raw_closed[self._l2_macro_tf].empty else macro_tf
+        quality_tfs_set: list[str] = []
+        for tf in (trigger_tf, setup_tf, macro_tf, self._l2_trigger_tf, self._l2_setup_tf, l2_macro_tf):
+            if tf in raw_closed and tf not in quality_tfs_set:
+                quality_tfs_set.append(tf)
         quality = {
             timeframe: filter_strategy_bars(raw_closed[timeframe], timeframe)
-            for timeframe in quality_timeframes
+            for timeframe in quality_tfs_set
         }
         self._quality_results = quality
         for timeframe, result in quality.items():
@@ -1490,8 +2059,41 @@ class SMCAutoEngine:
             self._bias = self._local_bias
         if self._bias is None and self._setup is not None:
             self._bias = self._setup.zone.side
-        if self._strategy_mode == "scalp_9m_3m":
-            self._bias = self._local_bias
+
+        # Khởi tạo bias độc lập cho Luồng 2
+        if self._uses_independent_l2_timeframes():
+            l2_macro_frame = self._frames.get(l2_macro_tf, pd.DataFrame())
+            l2_setup_frame = self._frames.get(self._l2_setup_tf, pd.DataFrame())
+            l2_trig_frame = self._frames.get(self._l2_trigger_tf, pd.DataFrame())
+            self._l2_macro_bias = (
+                self._determine_macro_bias(l2_macro_frame, l2_macro_tf, swing_left=self._l2_swing_left)
+                if not l2_macro_frame.empty
+                else None
+            )
+            self._l2_local_bias = (
+                self._determine_local_bias(l2_setup_frame, swing_left=self._l2_swing_left)
+                if not l2_setup_frame.empty
+                else None
+            )
+            self._l2_bias = self._l2_macro_bias if self._l2_macro_bias is not None else self._l2_local_bias
+            if not l2_trig_frame.empty:
+                self._l2_last_trigger_at = pd.Timestamp(l2_trig_frame.iloc[-1]["datetime"])
+        else:
+            self._l2_macro_bias = macro_bias
+            self._l2_local_bias = self._local_bias
+            self._l2_bias = self._bias
+            if not frame_trigger.empty:
+                self._l2_last_trigger_at = pd.Timestamp(frame_trigger.iloc[-1]["datetime"])
+
+        if self._experimental_flows is not None and hasattr(self._experimental_flows, "warm_up"):
+            try:
+                exp_closed = {
+                    tf: self._frames.get(tf, pd.DataFrame())
+                    for tf in self._experimental_flows.required_timeframes(self.symbol)
+                }
+                self._experimental_flows.warm_up(self.symbol, {**self._frames, **exp_closed})
+            except Exception as exc:
+                logger.debug("[%s] experimental_flows warm_up error: %s", self.symbol, exc)
 
         if not all(result.ready for result in quality.values()):
             return
@@ -1511,10 +2113,7 @@ class SMCAutoEngine:
                 if invalidated:
                     self._setup = None
                     self._persist_state()
-            if self._strategy_mode == "scalp_9m_3m":
-                self._advance_scalp_setup(frame_setup)
-            else:
-                self._advance_setup(frame_setup)
+            self._advance_setup(frame_setup)
             if self._setup is not None and self._setup.stage == "candidate":
                 self._maybe_promote_3m_retest(frame_trigger)
 
@@ -1528,19 +2127,44 @@ class SMCAutoEngine:
         return frame.loc[starts + duration <= now].copy().reset_index(drop=True)
 
     def _process_closed_frames(self, quote: Quote) -> None:
+        exp_tfs: set[str] = set()
+        if self._experimental_flows is not None:
+            try:
+                exp_tfs = set(self._experimental_flows.required_timeframes(self.symbol))
+            except Exception:
+                exp_tfs = set()
+        needed_tfs = {
+            tf for tf in (
+                self._trigger_tf,
+                self._setup_tf,
+                self._macro_tf,
+                self._l2_trigger_tf,
+                self._l2_setup_tf,
+                self._l2_macro_tf,
+                "1h",
+                "4h",
+                *exp_tfs,
+            )
+            if tf in TIMEFRAMES
+        }
         raw_closed = {
             timeframe: self._closed_frame(timeframe, quote.time_msc)
-            for timeframe in TIMEFRAMES
+            for timeframe in needed_tfs
         }
         macro_tf = (
             self._macro_tf
             if self._macro_tf in raw_closed and not raw_closed[self._macro_tf].empty
             else ("1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h")
         )
-        quality_timeframes = [
-            tf for tf in (self._trigger_tf, self._setup_tf, macro_tf)
-            if tf in raw_closed
-        ]
+        l2_macro_tf = (
+            self._l2_macro_tf
+            if self._l2_macro_tf in raw_closed and not raw_closed[self._l2_macro_tf].empty
+            else macro_tf
+        )
+        quality_timeframes: list[str] = []
+        for tf in (self._trigger_tf, self._setup_tf, macro_tf, self._l2_trigger_tf, self._l2_setup_tf, l2_macro_tf, *sorted(exp_tfs)):
+            if tf in raw_closed and tf not in quality_timeframes:
+                quality_timeframes.append(tf)
         quality = {
             timeframe: filter_strategy_bars(raw_closed[timeframe], timeframe)
             for timeframe in quality_timeframes
@@ -1549,6 +2173,13 @@ class SMCAutoEngine:
         closed = {**raw_closed, **{key: result.frame for key, result in quality.items()}}
         for timeframe, frame in closed.items():
             self._frames[timeframe] = frame
+
+        # Cho phép 5 luồng thử nghiệm (L3..L7) nhận nến đóng độc lập, không bị khóa theo trạng thái L1
+        if self._experimental_flows is not None:
+            try:
+                self._experimental_flows.on_quote(quote, closed)
+            except Exception as exc:
+                logger.debug("[%s] experimental_flows on_quote error: %s", self.symbol, exc)
 
         raw_latest = {
             timeframe: (
@@ -1566,22 +2197,57 @@ class SMCAutoEngine:
                     key=("outlier", timeframe, pd.Timestamp(flagged).isoformat()),
                 )
 
+        # Kiểm định chất lượng nến độc lập cho L2 khi L2 chạy bộ khung riêng
+        l2_tfs = {self._l2_trigger_tf, self._l2_setup_tf, l2_macro_tf}
+        l2_ready = all(quality[tf].ready for tf in l2_tfs if tf in quality) and not any(
+            raw_latest.get(tf) is not None and raw_latest.get(tf) in quality[tf].flagged_timestamps
+            for tf in l2_tfs if tf in quality
+        )
+        if self._uses_independent_l2_timeframes() and l2_ready:
+            l2_macro_frame = closed.get(l2_macro_tf, pd.DataFrame())
+            l2_setup_frame = closed.get(self._l2_setup_tf, pd.DataFrame())
+            l2_trig_frame = closed.get(self._l2_trigger_tf, pd.DataFrame())
+            if not l2_macro_frame.empty:
+                self._l2_macro_bias = self._determine_macro_bias(l2_macro_frame, l2_macro_tf, swing_left=self._l2_swing_left)
+            if not l2_setup_frame.empty:
+                self._l2_local_bias = self._determine_local_bias(l2_setup_frame, swing_left=self._l2_swing_left)
+            eff_l2_bias = self._l2_macro_bias if self._l2_macro_bias is not None else self._l2_local_bias
+            if eff_l2_bias is not None:
+                self._l2_bias = eff_l2_bias
+            if not l2_trig_frame.empty:
+                l2_starts = pd.to_datetime(l2_trig_frame["datetime"], utc=True, errors="coerce")
+                l2_prev = self._l2_last_trigger_at
+                l2_new_indexes = [
+                    idx for idx, ts in l2_starts.items()
+                    if l2_prev is None or ts > l2_prev
+                ]
+                for idx in l2_new_indexes:
+                    self._try_l2_independent_entry(
+                        quote,
+                        l2_trig_frame.iloc[: idx + 1],
+                        l2_setup_frame,
+                        l2_macro_frame,
+                    )
+                    self._l2_last_trigger_at = pd.Timestamp(l2_trig_frame.iloc[idx]["datetime"])
+
+        l1_tfs = {self._trigger_tf, self._setup_tf, macro_tf}
+        l1_quality = {tf: quality[tf] for tf in l1_tfs if tf in quality}
         new_bar = (
             raw_latest.get(self._trigger_tf) is not None
             and self._last_closed_at.get(self._trigger_tf) != raw_latest.get(self._trigger_tf)
         )
         latest_trigger = raw_latest.get(self._trigger_tf)
-        if not all(result.ready for result in quality.values()):
+        if not all(result.ready for result in l1_quality.values()):
             if new_bar:
                 reasons = [
                     f"{timeframe}: {result.reason}"
-                    for timeframe, result in quality.items()
+                    for timeframe, result in l1_quality.items()
                     if not result.ready
                 ]
                 latest_is_outlier = any(
                     raw_latest.get(timeframe) is not None
                     and raw_latest.get(timeframe) in result.flagged_timestamps
-                    for timeframe, result in quality.items()
+                    for timeframe, result in l1_quality.items()
                 )
                 self._record_gate(
                     "outlier" if latest_is_outlier else "data_quality",
@@ -1591,11 +2257,11 @@ class SMCAutoEngine:
                     ),
                     latest_trigger,
                     {
-                        "readiness": {key: result.ready for key, result in quality.items()},
-                        "clean_bars": {key: len(result.frame) for key, result in quality.items()},
+                        "readiness": {key: result.ready for key, result in l1_quality.items()},
+                        "clean_bars": {key: len(result.frame) for key, result in l1_quality.items()},
                         "flagged_bars": {
                             key: [stamp.isoformat() for stamp in result.flagged_timestamps]
-                            for key, result in quality.items()
+                            for key, result in l1_quality.items()
                         },
                     },
                 )
@@ -1607,7 +2273,7 @@ class SMCAutoEngine:
         latest_flagged = any(
             raw_latest.get(timeframe) is not None
             and raw_latest.get(timeframe) in result.flagged_timestamps
-            for timeframe, result in quality.items()
+            for timeframe, result in l1_quality.items()
         )
         if latest_flagged:
             if new_bar:
@@ -1637,15 +2303,14 @@ class SMCAutoEngine:
             new_macro_bias = self._determine_macro_bias(macro_frame, macro_tf)
             self._advisory_h1_bias = new_macro_bias
             self._advisory_h4_bias = new_macro_bias
-            if self._strategy_mode == "smc":
-                effective_bias = (
-                    new_macro_bias if new_macro_bias is not None else self._local_bias
-                )
-                if effective_bias is not None and effective_bias != self._bias:
-                    self._bias = effective_bias
-                    self._setup = None
-                    self._setup_stack.clear()
-                    self._persist_state()
+            effective_bias = (
+                new_macro_bias if new_macro_bias is not None else self._local_bias
+            )
+            if effective_bias is not None and effective_bias != self._bias:
+                self._bias = effective_bias
+                self._setup = None
+                self._setup_stack.clear()
+                self._persist_state()
             self._mark_latest(macro_tf, macro_frame)
 
         frame9 = closed.get(self._setup_tf, pd.DataFrame())
@@ -1658,24 +2323,20 @@ class SMCAutoEngine:
             ]
             for index in new_indexes:
                 prefix = frame9.iloc[: index + 1]
-                if self._strategy_mode == "smc":
-                    self._local_bias = self._determine_local_bias(prefix)
-                    effective_bias = (
-                        self._advisory_h1_bias
-                        if self._advisory_h1_bias is not None
-                        else self._local_bias
-                    )
-                    if effective_bias is None and self._setup is not None:
-                        effective_bias = self._setup.zone.side
-                    if effective_bias != self._bias:
-                        self._bias = effective_bias
-                        self._setup = None
-                        self._setup_stack.clear()
-                        self._persist_state()
-                if self._strategy_mode == "scalp_9m_3m":
-                    self._advance_scalp_setup(prefix)
-                else:
-                    self._advance_setup(prefix)
+                self._local_bias = self._determine_local_bias(prefix)
+                effective_bias = (
+                    self._advisory_h1_bias
+                    if self._advisory_h1_bias is not None
+                    else self._local_bias
+                )
+                if effective_bias is None and self._setup is not None:
+                    effective_bias = self._setup.zone.side
+                if effective_bias != self._bias:
+                    self._bias = effective_bias
+                    self._setup = None
+                    self._setup_stack.clear()
+                    self._persist_state()
+                self._advance_setup(prefix)
             self._mark_latest(self._setup_tf, frame9)
 
         frame3 = closed.get(self._trigger_tf, pd.DataFrame())
@@ -1688,18 +2349,12 @@ class SMCAutoEngine:
             ]
             for index in new_indexes:
                 self._funnel_counts["closed_bar_decisions"] += 1
-                latest = pd.Timestamp(frame3.iloc[index]["datetime"])
-                if self._strategy_mode == "scalp_9m_3m":
-                    self._try_scalp_decision(
-                        quote, frame3.iloc[: index + 1], frame9, latest
-                    )
-                else:
-                    self._try_mss_entry(
-                        quote,
-                        frame3.iloc[: index + 1],
-                        frame9,
-                        macro_frame,
-                    )
+                self._try_mss_entry(
+                    quote,
+                    frame3.iloc[: index + 1],
+                    frame9,
+                    macro_frame,
+                )
             self._mark_latest(self._trigger_tf, frame3)
 
     def _on_retest_promoted(self) -> None:
@@ -1729,81 +2384,6 @@ class SMCAutoEngine:
         except Exception as exc:
             logger.debug("Lỗi khi gửi thông báo L3->L4: %s", exc)
 
-    def _advance_scalp_setup(self, frame9: pd.DataFrame) -> None:
-        if frame9.empty:
-            return
-        self._local_bias = self._determine_local_bias(frame9)
-        last = frame9.iloc[-1]
-        last_time = pd.Timestamp(last["datetime"])
-        if self._local_bias is None:
-            self._setup = None
-            self._record_gate(
-                "local_bias",
-                f"Confirmed {self._setup_tf} structure does not establish a local direction.",
-                last_time,
-                {f"clean_{self._setup_tf}_bars": len(frame9)},
-            )
-            return
-        if self._setup is not None:
-            zone = self._setup.zone
-            invalidated = (
-                (zone.side == "buy" and float(last["close"]) < zone.lower)
-                or (zone.side == "sell" and float(last["close"]) > zone.upper)
-            )
-            if invalidated or zone.side != self._local_bias:
-                self._setup = None
-                self._persist_state()
-            elif self._setup.stage == "candidate" and last_time > zone.formed_at:
-                intersects = (
-                    float(last["low"]) <= zone.upper
-                    and float(last["high"]) >= zone.lower
-                )
-                if intersects:
-                    self._setup.stage = "retest"
-                    self._setup.retest_at = last_time
-                    self._persist_state()
-                    self._on_retest_promoted()
-        zones = find_order_blocks(frame9, self._local_bias, left=self._swing_left) + find_fvgs(
-            frame9, self._local_bias
-        )
-        eligible = [
-            zone for zone in zones
-            if zone.side == self._local_bias
-            and pd.Timestamp(zone.formed_at) < last_time
-            and not (
-                (zone.side == "buy" and float(last["close"]) < zone.lower)
-                or (zone.side == "sell" and float(last["close"]) > zone.upper)
-            )
-        ]
-        if self._setup is not None and self._setup.stage == "retest":
-            still_touching = (
-                float(last["low"]) <= self._setup.zone.upper
-                and float(last["high"]) >= self._setup.zone.lower
-            )
-            if still_touching or not eligible:
-                return
-            latest_zone = max(eligible, key=lambda zone: pd.Timestamp(zone.formed_at))
-            if pd.Timestamp(latest_zone.formed_at) <= pd.Timestamp(self._setup.zone.formed_at):
-                return
-        if eligible:
-            latest_zone = max(eligible, key=lambda zone: pd.Timestamp(zone.formed_at))
-            if (
-                self._setup is None
-                or pd.Timestamp(latest_zone.formed_at) > pd.Timestamp(self._setup.zone.formed_at)
-            ):
-                self._setup = _PendingSetup(
-                    zone=latest_zone,
-                    stage="candidate",
-                )
-                self._persist_state()
-        elif self._setup is None:
-            self._record_gate(
-                "zone",
-                f"No valid {self._setup_tf} order block or fair-value gap matches local structure.",
-                last_time,
-                {"local_bias": self._local_bias, f"clean_{self._setup_tf}_bars": len(frame9)},
-            )
-
     def _maybe_promote_3m_retest(self, frame3: pd.DataFrame) -> None:
         if frame3.empty:
             return
@@ -1813,17 +2393,24 @@ class SMCAutoEngine:
         if last_setup_time is not None and last3_time < last_setup_time + TIMEFRAMES[self._setup_tf]:
             return
 
-        if self._strategy_mode != "scalp_9m_3m" and self._setup_stack:
+        if self._setup_stack:
             surviving: list[_PendingSetup] = []
             promoted = False
             removed = False
             c_last = float(last3["close"])
             l_last = float(last3["low"])
             h_last = float(last3["high"])
+            trig_a = float(atr(frame3, period=14).iloc[-1]) if len(frame3) >= 14 else 0.0
+            tol_inv = L1_RETEST_BREATHING_ATR * trig_a if (math.isfinite(trig_a) and trig_a > 0) else 0.0
             for item in self._setup_stack:
                 z = item.zone
                 if last3_time > pd.Timestamp(z.formed_at):
-                    invalidated = (z.side == "buy" and c_last < z.lower) or (z.side == "sell" and c_last > z.upper)
+                    # Chỉ xóa vùng khung lớn (1H/45m) trên khung nhỏ nếu nến Trigger đóng đâm lủng sâu > 0.35 ATR qua biên xa
+                    # (tránh xóa nhầm khi nến 15m vừa nhô nhẹ quét thanh khoản biên vùng 1H rồi rút chân sập xuống).
+                    invalidated = (
+                        (z.side == "buy" and c_last < z.lower - tol_inv)
+                        or (z.side == "sell" and c_last > z.upper + tol_inv)
+                    )
                     if invalidated:
                         removed = True
                         continue
@@ -1859,88 +2446,6 @@ class SMCAutoEngine:
             self._setup.retest_at = last3_time
             self._persist_state()
             self._on_retest_promoted()
-
-    def _try_scalp_decision(
-        self,
-        quote: Quote,
-        frame3: pd.DataFrame,
-        frame9: pd.DataFrame,
-        decision_at: pd.Timestamp,
-    ) -> None:
-        self._maybe_promote_3m_retest(frame3)
-        setup = self._setup
-        if setup is None:
-            gate = "local_bias" if self._local_bias is None else "zone"
-            reason = (
-                f"Confirmed {self._setup_tf} structure does not establish a local direction."
-                if gate == "local_bias"
-                else f"No valid {self._setup_tf} setup is active."
-            )
-            self._record_gate(gate, reason, decision_at, {"local_bias": self._local_bias})
-            return
-        if setup.stage != "retest" or setup.retest_at is None:
-            self._record_gate(
-                "retest", f"Waiting for a closed {self._setup_tf}/{self._trigger_tf} retest of the setup zone.",
-                decision_at, {"zone": [setup.zone.lower, setup.zone.upper]},
-            )
-            return
-        confirmation_close = pd.Timestamp(frame3.iloc[-1]["datetime"]) + TIMEFRAMES[self._trigger_tf]
-        if confirmation_close <= setup.retest_at:
-            self._record_gate(
-                "retest", f"{self._trigger_tf} confirmation must close after the retest starts.",
-                decision_at, {"retest_at": setup.retest_at.isoformat()},
-            )
-            return
-        if not has_mss_displacement(
-            frame3,
-            setup.zone.side,
-            displacement_atr=self._displacement_mult,
-            swing_window=self._swing_left,
-        ):
-            self._record_gate(
-                "mss_displacement",
-                f"No same-side {self._trigger_tf} MSS/displacement at the {self._displacement_mult:.2f} x ATR(14) threshold.",
-                decision_at,
-                {"confirmation_at": confirmation_close.isoformat(), "displacement_mult": self._displacement_mult},
-            )
-            return
-        if len(frame3) < 14:
-            self._record_gate(
-                "data_quality", f"{self._trigger_tf} ATR(14) requires 14 clean closed bars.",
-                decision_at, {f"clean_{self._trigger_tf}_bars": len(frame3)},
-            )
-            return
-        current_atr = float(atr(frame3, period=14).iloc[-1])
-        if pd.isna(current_atr) or current_atr <= 0:
-            self._record_gate(
-                "data_quality", f"{self._trigger_tf} ATR(14) is unavailable from clean closed bars.",
-                decision_at, {},
-            )
-            return
-        spread = quote.ask - quote.bid
-        if spread <= 0:
-            self._record_gate(
-                "spread_floor", "A positive current spread is required for scalp TP sizing.",
-                decision_at, {"spread": str(spread)},
-            )
-            return
-        self._record_gate(
-            "signal_ready",
-            f"Closed {self._setup_tf} setup/retest and same-side {self._trigger_tf} confirmation are ready.",
-            decision_at,
-            {
-                "side": setup.zone.side,
-                f"atr_{self._trigger_tf}": current_atr,
-                "spread": str(spread),
-                "confirmation_at": confirmation_close.isoformat(),
-            },
-        )
-        scalp_entry = entry_price(setup.zone.side, quote)
-        self._ready_scalp_action = (
-            setup.zone.side,
-            self._stop_price(setup.zone, frame3, entry=scalp_entry),
-            Decimal(str(current_atr)),
-        )
 
     def _record_gate(
         self,
@@ -2021,6 +2526,7 @@ class SMCAutoEngine:
         l_last = float(last["low"])
         h_last = float(last["high"])
         is_counter_local = bool(self._local_bias is not None and self._local_bias != self._bias)
+        ob_only = self._is_l1_ob_only_symbol()
 
         # 1. Cập nhật vòng đời các vùng đang theo dõi trong Stack (loại vùng thủng, nâng hạng vùng vừa chạm)
         surviving: list[_PendingSetup] = []
@@ -2032,6 +2538,7 @@ class SMCAutoEngine:
                 (z.side == "buy" and c_last < z.lower)
                 or (z.side == "sell" and c_last > z.upper)
                 or (self._bias != z.side)
+                or (ob_only and z.kind != "order_block")
             )
             if invalidated:
                 state_changed = True
@@ -2063,19 +2570,20 @@ class SMCAutoEngine:
             )
             return
 
-        # 2. Quét bộ vùng POI chuẩn tổ chức Luồng 1 V2 (Strong Institutional OB + Fresh CE + Smart Discount Pullback)
+        # 2. Quét bộ vùng POI chuẩn tổ chức Luồng 1 V2 (Strong Institutional OB + Unbroken Fresh POI + Smart Discount Pullback)
         enriched_pois: list[EnrichedPOI] = [
             ep for ep in find_institutional_pois(
                 frame9,
                 self._bias,
                 left=self._swing_left,
                 strong_ob_only=True,
-                max_prior_touches=1,
-                reject_deep_mitigated=True,
+                max_prior_touches=L1_MAX_PRIOR_TOUCHES,
+                reject_deep_mitigated=L1_REJECT_DEEP_MITIGATED,
                 is_counter_local=is_counter_local,
                 discount_pullback_cap=L1_DISCOUNT_PULLBACK_CAP,
             )
             if pd.Timestamp(ep.zone.formed_at) < last_time
+            and (not ob_only or ep.zone.kind == "order_block")
         ]
 
         existing_map = {(it.zone.kind, pd.Timestamp(it.zone.formed_at)): it for it in surviving}
@@ -2151,11 +2659,476 @@ class SMCAutoEngine:
                 {"macro_bias": self._bias, "local_bias": self._local_bias, "clean_bars": len(frame9)},
             )
         else:
+            zone_label = "Order Block" if ob_only else "OB/FVG"
             self._record_gate(
                 "zone",
-                f"No fresh institutional {self._setup_tf} OB/FVG matches {self._bias} bias.",
+                f"No fresh institutional {self._setup_tf} {zone_label} matches {self._bias} bias.",
                 last_time,
                 {"bias": self._bias, f"clean_{self._setup_tf}_bars": len(frame9)},
+            )
+
+    def _evaluate_candidate_order(
+        self,
+        flow_tag: str,
+        cand_zone: SMCZone,
+        cand_opp_tp: Decimal | None,
+        quote: Quote,
+        frame3: pd.DataFrame,
+        frame9: pd.DataFrame,
+        frame_macro: pd.DataFrame,
+        macro_label: str,
+        confirmation_close: pd.Timestamp | None,
+        *,
+        l1_has_mss: bool,
+        record_gates: bool = True,
+    ) -> tuple[Bias, Decimal, Decimal, Decimal, Decimal] | None:
+        """Kiểm định SL, Room HTF, Anti-Trap Shield & tính TP chuẩn cho 1 ứng viên (L1 hoặc L2)."""
+        cand_side = cand_zone.side
+        cand_entry = entry_price(cand_side, quote)
+        is_l2 = flow_tag == "L2"
+        swing_left_used = self._l2_swing_left if is_l2 else self._swing_left
+        trig_tf_used = self._l2_trigger_tf if is_l2 else self._trigger_tf
+        min_opp_rr = self._l2_min_opposing_rr if is_l2 else MIN_OPPOSING_RR
+        max_opp_rr = self._l2_max_opposing_rr if is_l2 else MAX_OPPOSING_RR
+        prim_rr = self._l2_primary_rr if is_l2 else self._primary_rr
+        ov = self._flow_sl_tp_overrides(is_l2)
+        try:
+            raw_cand_stop = self._raw_structural_stop(cand_zone, frame3, flow_tag=flow_tag)
+            if len(frame3) >= 14:
+                cur_trig_atr = float(atr(frame3, period=14).iloc[-1])
+                if math.isfinite(cur_trig_atr) and cur_trig_atr > 0:
+                    raw_dist_f = (
+                        float(cand_entry - raw_cand_stop)
+                        if cand_side == "buy"
+                        else float(raw_cand_stop - cand_entry)
+                    )
+                    max_chase_sl_mult = (
+                        float(ov["max_sl_chase_atr"])
+                        if ov.get("max_sl_chase_atr") is not None
+                        else (MAX_SL_CHASE_ATR_L2 if is_l2 else MAX_SL_CHASE_ATR_L1)
+                    )
+                    if raw_dist_f > max_chase_sl_mult * cur_trig_atr:
+                        chase_msg = (
+                            f"SL cấu trúc quá rộng ({raw_dist_f / cur_trig_atr:.2f}x ATR > {max_chase_sl_mult:.2f}x ATR) "
+                            "— lọc bỏ không mua/bán đuổi."
+                        )
+                        if record_gates:
+                            self._entry_block_reason = chase_msg
+                            details = {"raw_sl_atr": round(raw_dist_f / cur_trig_atr, 2), "flow": flow_tag}
+                            self._record_gate("sl_chase_filter", chase_msg, confirmation_close, details)
+                            self._record_candidate_rejection("sl_chase_filter", chase_msg, confirmation_close, details)
+                        return None
+            cand_stop = self._stop_price(cand_zone, frame3, entry=cand_entry, flow_tag=flow_tag)
+        except ValueError as exc:
+            if record_gates:
+                self._entry_block_reason = str(exc)
+                self._record_gate("data_quality", str(exc), confirmation_close, {"flow": flow_tag})
+                self._record_candidate_rejection("data_quality", str(exc), confirmation_close, {"flow": flow_tag})
+            return None
+
+        cand_risk = abs(cand_entry - cand_stop)
+        if cand_risk <= 0:
+            if record_gates:
+                self._entry_block_reason = "Risk/reward is below 1:1."
+                details = {"risk": str(cand_risk), "reward": "0", "flow": flow_tag}
+                self._record_gate("risk_reward", self._entry_block_reason, confirmation_close, details)
+                self._record_candidate_rejection("risk_reward", self._entry_block_reason, confirmation_close, details)
+            return None
+
+        if flow_tag == "L1":
+            wall_block = liquidity_context.check_htf_wall_room_gate(
+                self.symbol,
+                cand_side,
+                cand_entry,
+                cand_risk,
+                min_room_rr=Decimal("0.6"),
+                htf_frame=frame9,
+            )
+            if wall_block:
+                if record_gates:
+                    self._entry_block_reason = wall_block
+                    details = {"side": cand_side, "entry": str(cand_entry), "risk": str(cand_risk), "flow": flow_tag}
+                    self._record_gate("htf_wall_room", wall_block, confirmation_close, details)
+                    self._record_candidate_rejection("htf_wall_room", wall_block, confirmation_close, details)
+                return None
+
+        if is_l2 and self._uses_isolated_l2_paper():
+            trap_code, trap_reason = None, None
+        else:
+            trap_code, trap_reason = check_smart_antitrap_shield(
+                self.symbol,
+                cand_side,
+                flow_tag,
+                frame3,
+                confirm_time=confirmation_close,
+                has_mss=l1_has_mss if flow_tag == "L1" else False,
+                active_zone=cand_zone if flow_tag == "L1" else None,
+                setup_frame=frame9,
+                planned_stop=float(cand_stop),
+                swing_left=swing_left_used,
+            )
+        if trap_code and trap_reason:
+            bar_iso = pd.Timestamp(frame3.iloc[-1]["datetime"]).isoformat() if not frame3.empty else None
+            details = {
+                "trap_code": trap_code,
+                "flow": self._public_flow_label(is_l2),
+                "side": cand_side,
+                "entry": str(cand_entry),
+                "stop": str(cand_stop),
+                "sl_dist": str(cand_risk),
+            }
+            if record_gates:
+                self._entry_block_reason = trap_reason
+                self._record_gate("antitrap_shield", trap_reason, confirmation_close, details)
+                self._record_candidate_rejection("antitrap_shield", trap_reason, confirmation_close, details)
+            try:
+                tuning_journal.append_event(
+                    "blocked",
+                    {
+                        "symbol": self.symbol,
+                        "gate": "antitrap_shield",
+                        "reason": trap_reason,
+                        "bar_time": bar_iso,
+                        **details,
+                    },
+                )
+            except Exception:
+                pass
+            return None
+
+        min_reward = cand_risk * Decimal(str(min_opp_rr))
+        max_reward = cand_risk * Decimal(str(max_opp_rr))
+        trig_atr_val_tp = float(atr(frame3, period=14).iloc[-1]) if (not frame3.empty and len(frame3) >= 14) else 0.0
+        if math.isfinite(trig_atr_val_tp) and trig_atr_val_tp > 0:
+            atr_tp_cap = Decimal(str(round(trig_atr_val_tp * 2.5, 6)))
+            max_reward = min(max_reward, max(min_reward, atr_tp_cap))
+        setup_tf_used = self._l2_setup_tf if is_l2 else self._setup_tf
+        target = self._select_target(
+            cand_side,
+            cand_entry,
+            frame9,
+            frame_macro,
+            macro_label,
+            min_reward=min_reward,
+            max_reward=max_reward,
+            frame_trigger=frame3,
+            setup_tf=setup_tf_used,
+            trigger_tf=trig_tf_used,
+            swing_left=swing_left_used,
+        )
+        default_reward = cand_risk * Decimal(str(prim_rr))
+        if cand_opp_tp is not None and abs(cand_opp_tp - cand_entry) >= min_reward:
+            opp_reward = abs(cand_opp_tp - cand_entry)
+            if opp_reward > max_reward:
+                target = cand_entry + max_reward if cand_side == "buy" else cand_entry - max_reward
+            else:
+                target = cand_opp_tp
+        elif target is None:
+            target = cand_entry + default_reward if cand_side == "buy" else cand_entry - default_reward
+        else:
+            reward = abs(target - cand_entry)
+            if reward > max_reward:
+                target = cand_entry + max_reward if cand_side == "buy" else cand_entry - max_reward
+            elif reward < min_reward:
+                target = cand_entry + min_reward if cand_side == "buy" else cand_entry - min_reward
+
+        tf_mins = TIMEFRAMES.get(trig_tf_used, pd.Timedelta(minutes=15)).total_seconds() / 60.0
+        tf_scale = Decimal(str(round(min(1.15, max(0.55, math.sqrt(tf_mins / 15.0))), 3)))
+        sym_upper = self.symbol.strip().upper()
+        if any(c in sym_upper for c in ("BTC", "ETH", "XAU", "GOLD", "JPY", "EUR", "GBP", "AUD", "NZD", "USD")):
+            rprof = get_risk_profile(sym_upper)
+            tp_ceiling = (
+                Decimal(str(ov["tp_ceiling"]))
+                if ov.get("tp_ceiling") is not None
+                else Decimal(str(rprof.tp_ceiling)) * tf_scale
+            )
+            tp_floor = (
+                Decimal(str(ov["tp_floor"]))
+                if ov.get("tp_floor") is not None
+                else Decimal(str(rprof.tp_floor)) * tf_scale
+            )
+        else:
+            tp_ceiling = cand_risk * Decimal("2.2")
+            tp_floor = cand_risk * Decimal("1.3")
+
+        reward = abs(target - cand_entry)
+        if reward > tp_ceiling:
+            target = cand_entry + tp_ceiling if cand_side == "buy" else cand_entry - tp_ceiling
+        elif reward < tp_floor:
+            target = cand_entry + tp_floor if cand_side == "buy" else cand_entry - tp_floor
+
+        # Bật co TP trước cản cứng HTF (PDH/PDL, PWH/PWL, Session H/L) cho CẢ Luồng 1 lẫn Luồng 2
+        if (not frame3.empty) and len(frame3) >= 14:
+            try:
+                trig_atr_val = float(atr(frame3, period=14).iloc[-1])
+                if trig_atr_val > 0:
+                    target = liquidity_context.adjust_tp_for_htf_barriers(
+                        self.symbol,
+                        cand_side,
+                        cand_entry,
+                        target,
+                        trig_atr_val,
+                        min_reward=cand_risk * Decimal("1.2"),
+                        htf_frame=frame9,
+                    )
+            except Exception:
+                pass
+        return cand_side, cand_entry, cand_stop, cand_risk, target
+
+    def _flow_params_dict(self, flow: str) -> dict[str, object]:
+        if str(flow).upper() in ("L2", "B2"):
+            return {
+                "trigger_tf": self._l2_trigger_tf,
+                "setup_tf": self._l2_setup_tf,
+                "macro_tf": self._l2_macro_tf,
+                "buffer_atr_mult": self._l2_buffer_atr_mult,
+                "swing_left": self._l2_swing_left,
+                "max_penetration_atr": self._max_penetration_atr,
+                "min_wick_body_ratio": self._min_wick_body_ratio,
+                "eqh_tolerance_atr": self._eqh_tolerance_atr,
+                "min_penetration_atr": self._l2_min_penetration_atr,
+                "primary_rr": self._l2_primary_rr,
+                "min_opposing_rr": self._l2_min_opposing_rr,
+                "max_opposing_rr": self._l2_max_opposing_rr,
+                "min_pool_score": self._l2_min_pool_score,
+            }
+        return {
+            "trigger_tf": self._trigger_tf,
+            "setup_tf": self._setup_tf,
+            "macro_tf": self._macro_tf,
+            "displacement_mult": self._displacement_mult,
+            "buffer_atr_mult": self._buffer_atr_mult,
+            "swing_left": self._swing_left,
+        }
+
+    def _build_signal_ctx(
+        self,
+        flow: str,
+        side: str,
+        entry: Decimal,
+        stop: Decimal,
+        target: Decimal,
+        frame3: pd.DataFrame,
+        standalone_sfp: object,
+        setup: object,
+        decision_at: pd.Timestamp | None,
+        *,
+        execution_mode: str = "live_or_default",
+    ) -> dict[str, object] | None:
+        try:
+            last = frame3.iloc[-1]
+            atr_val = float(atr(frame3, period=14).iloc[-1])
+            body = abs(float(last["close"]) - float(last["open"]))
+            is_l2_flow = str(flow).upper() in ("L2", "B2")
+            pub_flow = self._public_flow_label(is_l2_flow)
+            ctx: dict[str, object] = {
+                "symbol": self.symbol,
+                "flow": pub_flow,
+                "mode": execution_mode,
+                "side": side,
+                "bar_time": None if decision_at is None else pd.Timestamp(decision_at).isoformat(),
+                "entry": entry,
+                "stop": stop,
+                "target": target,
+                "sl_dist": abs(entry - stop),
+                "atr": atr_val,
+                "body_atr": (body / atr_val) if atr_val > 0 else None,
+                "params": self._flow_params_dict(flow),
+            }
+            if is_l2_flow and standalone_sfp is not None and atr_val > 0:
+                swept = getattr(standalone_sfp, "swept_swing", None)
+                pool = getattr(standalone_sfp, "liquidity_pool", None)
+                body_safe = max(float(getattr(standalone_sfp, "body", 0.0)), 1e-9)
+                ctx["pool_kind"] = None if pool is None else pool.kind
+                ctx["tier"] = None if pool is None else pool.tier
+                ctx["pool_score"] = None if pool is None else getattr(pool, "score", None)
+                ctx["confluence_tags"] = [] if pool is None else list(getattr(pool, "confluence_tags", ()))
+                if swept is not None:
+                    ctx["pool_price"] = swept.price
+                    ctx["pen_atr"] = abs(float(standalone_sfp.sweep_price) - float(swept.price)) / atr_val
+                ctx["wick_ratio"] = float(standalone_sfp.rejection_wick) / body_safe
+            if (not is_l2_flow) and setup is not None:
+                zone = setup.zone
+                ctx["zone_kind"] = zone.kind
+                ctx["zone_lower"] = zone.lower
+                ctx["zone_upper"] = zone.upper
+            return ctx
+        except Exception:
+            return None
+
+    def _evaluate_l2_sweep(
+        self,
+        *,
+        frame3: pd.DataFrame,
+        frame9: pd.DataFrame,
+        frame_macro: pd.DataFrame,
+        bias: Bias | None,
+        confirmation_close: pd.Timestamp | None,
+        decision_at: pd.Timestamp | None,
+        px_dec: int,
+        allow_l2_counter: bool,
+    ) -> tuple[bool, float, SMCZone | None, object | None, Decimal | None]:
+        """Đánh giá mô hình Luồng 2 bằng bộ tham số độc lập hoàn toàn của Luồng 2."""
+        l2_candidate = False
+        l2_score = 0.0
+        l2_zone: SMCZone | None = None
+        standalone_sfp = None
+        l2_target_opposing: Decimal | None = None
+        if not self._is_l2_enabled():
+            self._latest_sfp_status = "⏸️ Luồng 2 đang tạm dừng"
+            return l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing
+        if frame3.empty or bias is None:
+            return l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing
+
+        c_last_price = float(frame3.iloc[-1]["close"])
+        ext_pools = liquidity_context.get_external_liquidity_pools(self.symbol, htf_frame=frame9)
+        req_pool_score, ctx_guard_note = liquidity_context.get_effective_min_pool_score(
+            self.symbol, c_last_price, confirmation_close
+        )
+        if self._l2_min_pool_score is not None:
+            req_pool_score = max(float(self._l2_min_pool_score), float(req_pool_score) if ctx_guard_note else 0.0)
+        standalone_sfp = find_standalone_sfp_sweep(
+            frame_trigger=frame3,
+            bias=bias,
+            setup_frame=frame9,
+            macro_frame=frame_macro,
+            swing_left=self._l2_swing_left,
+            max_penetration_atr=self._max_penetration_atr,
+            min_wick_body_ratio=self._min_wick_body_ratio,
+            eqh_tolerance_atr=self._eqh_tolerance_atr,
+            min_pool_score=req_pool_score,
+            external_pools=ext_pools,
+            min_penetration_atr=self._l2_min_penetration_atr,
+            allow_counter_setup=allow_l2_counter,
+        )
+        tier_tag = (
+            f"[{standalone_sfp.liquidity_pool.tier.upper()} {standalone_sfp.liquidity_pool.score:.1f}đ] "
+            if standalone_sfp.liquidity_pool
+            else ""
+        )
+        pool_info = (
+            f"{tier_tag}{standalone_sfp.liquidity_pool.name}"
+            if standalone_sfp.liquidity_pool
+            else ("SSL (đáy)" if bias == "buy" else "BSL (đỉnh)")
+        )
+        target_kind = "SSL (đáy)" if bias == "buy" else "BSL (đỉnh)"
+        if standalone_sfp.is_sweep and standalone_sfp.swept_swing:
+            if (
+                self._l2_exclude_htf_swing
+                and standalone_sfp.liquidity_pool
+                and "HTF Swing" in (standalone_sfp.liquidity_pool.name or "")
+            ):
+                self._latest_sfp_status = (
+                    f"🛡️ Bỏ qua {standalone_sfp.liquidity_pool.name} (chỉ bắt mốc cứng Map/Session)"
+                )
+                return l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing
+            self._latest_sfp_status = (
+                f"✅ ĐÃ QUÉT {pool_info} {standalone_sfp.swept_swing.price:.{px_dec}f} "
+                f"(Râu={standalone_sfp.rejection_wick:.{px_dec}f}) -> Kích hoạt SFP!"
+            )
+            if standalone_sfp.side == bias:
+                l2_candidate = True
+                l2_score = float(standalone_sfp.liquidity_pool.score) if standalone_sfp.liquidity_pool else 0.0
+                self._funnel_counts["sfp_sweep"] = self._funnel_counts.get("sfp_sweep", 0) + 1
+                l2_zone = SMCZone(
+                    lower=standalone_sfp.sweep_price if standalone_sfp.side == "buy" else standalone_sfp.swept_swing.price,
+                    upper=standalone_sfp.swept_swing.price if standalone_sfp.side == "buy" else standalone_sfp.sweep_price,
+                    side=standalone_sfp.side,
+                    kind="sfp_sweep",
+                    formed_at=decision_at or pd.Timestamp.now(tz="UTC"),
+                )
+                if standalone_sfp.target_swing is not None and standalone_sfp.target_swing.price > 0:
+                    l2_target_opposing = Decimal(str(round(standalone_sfp.target_swing.price, 5)))
+        else:
+            guard_suffix = f" | Guard:{ctx_guard_note} (>={req_pool_score:.1f}đ)" if ctx_guard_note else ""
+            if standalone_sfp.target_swing is not None:
+                dist = abs(c_last_price - standalone_sfp.target_swing.price)
+                target_label = (
+                    f"{tier_tag}{standalone_sfp.liquidity_pool.name}"
+                    if standalone_sfp.liquidity_pool
+                    else target_kind
+                )
+                self._latest_sfp_status = (
+                    f"👀 Rình quét {target_label} {standalone_sfp.target_swing.price:.{px_dec}f} "
+                    f"(cách {dist:.{px_dec}f} giá){guard_suffix}"
+                )
+            else:
+                self._latest_sfp_status = (
+                    f"🔍 Rình quét {target_kind} khung {self._l2_setup_tf}/{self._l2_macro_tf}{guard_suffix}"
+                )
+        return l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing
+
+    def _try_l2_independent_entry(
+        self,
+        quote: Quote,
+        l2_frame3: pd.DataFrame,
+        l2_frame9: pd.DataFrame,
+        l2_frame_macro: pd.DataFrame,
+    ) -> None:
+        """Chạy Luồng 2 trên bộ khung thời gian riêng biệt khi L2 dùng TF khác L1."""
+        if l2_frame3.empty or self._l2_bias is None:
+            return
+        decision_at = pd.Timestamp(l2_frame3.iloc[-1]["datetime"])
+        confirmation_close = decision_at + TIMEFRAMES[self._l2_trigger_tf]
+        sym_upper_fmt = self.symbol.strip().upper()
+        px_dec = 2 if ("BTC" in sym_upper_fmt or "XAU" in sym_upper_fmt or "GOLD" in sym_upper_fmt) else (3 if "JPY" in sym_upper_fmt else 5)
+        l2_macro_label = self._l2_macro_tf.upper() if not l2_frame_macro.empty else "H1"
+        l2_candidate, _, l2_zone, standalone_sfp, l2_target_opposing = self._evaluate_l2_sweep(
+            frame3=l2_frame3,
+            frame9=l2_frame9,
+            frame_macro=l2_frame_macro,
+            bias=self._l2_bias,
+            confirmation_close=confirmation_close,
+            decision_at=decision_at,
+            px_dec=px_dec,
+            allow_l2_counter=self._allows_l2_counter_setup(),
+        )
+        if not l2_candidate or l2_zone is None:
+            return
+        l2_eval = self._evaluate_candidate_order(
+            "L2",
+            l2_zone,
+            l2_target_opposing,
+            quote,
+            l2_frame3,
+            l2_frame9,
+            l2_frame_macro,
+            l2_macro_label,
+            confirmation_close,
+            l1_has_mss=False,
+            record_gates=not self._uses_isolated_l2_paper(),
+        )
+        if l2_eval is None:
+            return
+        l2_side, l2_entry, l2_stop, _, l2_target = l2_eval
+        if self._uses_isolated_l2_paper():
+            self._l2_ready_to_open = (l2_side, l2_stop, l2_target)
+            self._l2_ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+            self._l2_ready_stale_logged = False
+            l2_ctx = self._build_signal_ctx(
+                "L2", l2_side, l2_entry, l2_stop, l2_target, l2_frame3, standalone_sfp, None,
+                confirmation_close, execution_mode="paper_b2" if self._is_btc_symbol() else "paper_l2",
+            )
+            self._l2_ready_ctx = l2_ctx
+            if l2_ctx is not None:
+                try:
+                    tuning_journal.append_event("signal", l2_ctx)
+                except Exception:
+                    pass
+        else:
+            self._entry_block_reason = None
+            self._record_gate(
+                "signal_ready",
+                f"SMC Standalone SFP Liquidity Sweep signal on {self._l2_trigger_tf} is ready.",
+                confirmation_close,
+                {"side": l2_side, "entry": str(l2_entry), "target": str(l2_target), "model": "standalone_sfp"},
+            )
+            self._ready_to_open = (l2_side, l2_stop, l2_target)
+            self._ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+            self._ready_stale_logged = False
+            self._pending_l1_setup = None
+            self._journal_signal(
+                "L2", l2_side, l2_entry, l2_stop, l2_target, l2_frame3, standalone_sfp, None, confirmation_close,
             )
 
     def _try_mss_entry(
@@ -2194,30 +3167,97 @@ class SMCAutoEngine:
         sym_upper_fmt = self.symbol.strip().upper()
         px_dec = 2 if ("BTC" in sym_upper_fmt or "XAU" in sym_upper_fmt or "GOLD" in sym_upper_fmt) else (3 if "JPY" in sym_upper_fmt else 5)
         forex_l2_only = self._is_forex_l2_only_symbol()
+        ob_only = self._is_l1_ob_only_symbol()
+        allow_l2_counter = self._allows_l2_counter_setup()
 
         # =========================================================================
-        # LUỒNG 1 V2: Institutional POI Stack (Strong OB + Fresh CE + 3-Zone Stack)
-        # (Chỉ kích hoạt trên tài sản xu hướng BTC/XAU; nhóm Forex chuyên biệt Luồng 2)
+        # LUỒNG 1 V2: Institutional POI Stack (Strong OB + Mandatory MSS + Max Chase/Body Guard)
+        # (Kích hoạt trên tài sản biên độ mở rộng BTC/XAU/GBPUSD; XAU/GBPUSD khóa chặt chỉ đánh Order Block)
         # =========================================================================
         l1_candidate = False
         l1_has_mss = False
         l1_zone: SMCZone | None = None
         l1_selected_setup: _PendingSetup | None = None
+        l1_chased_too_far = False
+        l1_exhausted_mss = False
+        l1_setup_misaligned = False
+        if not forex_l2_only and self._requires_l1_setup_alignment():
+            setup_struct_bias = (
+                determine_structure_bias(frame9.tail(60).reset_index(drop=True), left=self._swing_left)
+                if not frame9.empty
+                else None
+            )
+            if setup_struct_bias != self._bias:
+                l1_setup_misaligned = True
 
-        if not forex_l2_only and not frame3.empty and confirmation_close is not None:
-            active_setups = list(self._setup_stack) if self._setup_stack else ([setup] if setup is not None else [])
+        l1_runtime_allowed = (not self._initialized) or bool(self._enabled and not self._paused)
+        if not forex_l2_only and l1_runtime_allowed and not frame3.empty and confirmation_close is not None:
+            if not self._setup_stack and setup is not None:
+                self._setup_stack = [setup]
             c3_last = float(frame3.iloc[-1]["close"])
-            retested_setups = [
-                s for s in active_setups
-                if s.stage == "retest"
-                and self._bias == s.zone.side
-                and s.retest_at is not None
-                and confirmation_close > s.retest_at
-                and not (
-                    (s.zone.side == "buy" and c3_last < s.zone.lower)
-                    or (s.zone.side == "sell" and c3_last > s.zone.upper)
-                )
-            ]
+            trig_atr_l1 = float(atr(frame3, period=14).iloc[-1]) if len(frame3) >= 14 else float("nan")
+
+            # Hủy các vùng retest cũ đã chạy xa > L1_EXPIRE_RUNAWAY_ATR (4.5x ATR) mà không cho điểm vào,
+            # vừa chống đu đỉnh cuối sóng vừa giải phóng slot trong 3-Zone Stack cho vùng POI mới.
+            if self._setup_stack and math.isfinite(trig_atr_l1) and trig_atr_l1 > 0:
+                kept_stack: list[_PendingSetup] = []
+                expired_any = False
+                for s_it in self._setup_stack:
+                    if ob_only and s_it.zone.kind != "order_block":
+                        expired_any = True
+                        continue
+                    if (
+                        s_it.stage == "retest"
+                        and s_it.retest_at is not None
+                        and confirmation_close > s_it.retest_at
+                    ):
+                        z_it = s_it.zone
+                        run_atr = (
+                            (c3_last - z_it.upper) / trig_atr_l1
+                            if z_it.side == "buy"
+                            else (z_it.lower - c3_last) / trig_atr_l1
+                        )
+                        if run_atr > L1_EXPIRE_RUNAWAY_ATR:
+                            expired_any = True
+                            continue
+                    kept_stack.append(s_it)
+                if expired_any:
+                    self._setup_stack = kept_stack
+                    self._sync_primary_setup()
+                    self._persist_state()
+                    setup = self._setup
+
+            active_setups = (
+                []
+                if l1_setup_misaligned
+                else (list(self._setup_stack) if self._setup_stack else ([setup] if setup is not None else []))
+            )
+            retested_setups: list[_PendingSetup] = []
+            for s in active_setups:
+                if ob_only and s.zone.kind != "order_block":
+                    continue
+                if not (
+                    s.stage == "retest"
+                    and self._bias == s.zone.side
+                    and s.retest_at is not None
+                    and confirmation_close > s.retest_at
+                    and not (
+                        (s.zone.side == "buy" and c3_last < s.zone.lower)
+                        or (s.zone.side == "sell" and c3_last > s.zone.upper)
+                    )
+                ):
+                    continue
+                if math.isfinite(trig_atr_l1) and trig_atr_l1 > 0:
+                    chase_atr = (
+                        (c3_last - s.zone.upper) / trig_atr_l1
+                        if s.zone.side == "buy"
+                        else (s.zone.lower - c3_last) / trig_atr_l1
+                    )
+                    if chase_atr > self._max_chase_atr:
+                        l1_chased_too_far = True
+                        continue
+                retested_setups.append(s)
+
             if retested_setups:
                 retested_setups.sort(
                     key=lambda s: (
@@ -2235,11 +3275,38 @@ class SMCAutoEngine:
                 sfp_res = check_sfp_sweep_trigger(
                     frame3,
                     swing_left=self._swing_left,
-                    max_penetration_atr=1.0,
-                    min_wick_body_ratio=1.5,
+                    max_penetration_atr=LIVE_SFP_TRIGGER[0],
+                    min_wick_body_ratio=LIVE_SFP_TRIGGER[1],
                 )
-                has_sfp = sfp_res.is_sweep and sfp_res.side == chosen_s.zone.side
-                if has_mss or has_sfp:
+                o3_last = float(frame3.iloc[-1]["open"])
+                l3_last = float(frame3.iloc[-1]["low"])
+                h3_last = float(frame3.iloc[-1]["high"])
+                body_atr_l1 = (
+                    abs(c3_last - o3_last) / trig_atr_l1
+                    if (math.isfinite(trig_atr_l1) and trig_atr_l1 > 0)
+                    else 0.0
+                )
+                mss_not_exhausted = (not math.isfinite(body_atr_l1)) or (body_atr_l1 <= self._max_mss_body_atr)
+                if has_mss and not mss_not_exhausted:
+                    l1_exhausted_mss = True
+
+                sfp_dir_ok = (c3_last >= o3_last) if chosen_s.zone.side == "buy" else (c3_last <= o3_last)
+                if math.isfinite(trig_atr_l1) and trig_atr_l1 > 0:
+                    sfp_near_poi = (
+                        (l3_last <= chosen_s.zone.upper + L1_SFP_NEAR_POI_ATR * trig_atr_l1)
+                        if chosen_s.zone.side == "buy"
+                        else (h3_last >= chosen_s.zone.lower - L1_SFP_NEAR_POI_ATR * trig_atr_l1)
+                    )
+                else:
+                    sfp_near_poi = True
+                has_sfp = bool(
+                    L1_ALLOW_SFP_WITHOUT_MSS
+                    and sfp_res.is_sweep
+                    and sfp_res.side == chosen_s.zone.side
+                    and sfp_dir_ok
+                    and sfp_near_poi
+                )
+                if (has_mss and mss_not_exhausted) or has_sfp:
                     l1_candidate = True
                     l1_has_mss = bool(has_mss)
                     l1_zone = chosen_s.zone
@@ -2247,92 +3314,51 @@ class SMCAutoEngine:
 
         # =========================================================================
         # LUỒNG 2: Standalone SFP Liquidity Sweep Model (Key Liquidity & Confluence)
-        # (Luôn đánh giá độc lập — không để L1 nuốt mất L2 cùng nến)
+        # (Khi L2 dùng chung TF với L1 thì đánh giá cùng nhịp; nếu L2 dùng TF riêng sẽ chạy ở _try_l2_independent_entry)
         # =========================================================================
         l2_candidate = False
         l2_score = 0.0
         l2_zone: SMCZone | None = None
         standalone_sfp = None
         l2_target_opposing: Decimal | None = None
-        if not frame3.empty:
-            c_last_price = float(frame3.iloc[-1]["close"])
-            ext_pools = liquidity_context.get_external_liquidity_pools(self.symbol, htf_frame=frame9)
-            req_pool_score, ctx_guard_note = liquidity_context.get_effective_min_pool_score(
-                self.symbol, c_last_price, confirmation_close, base_score=2.5
-            )
-            standalone_sfp = find_standalone_sfp_sweep(
-                frame_trigger=frame3,
+        if not self._uses_independent_l2_timeframes():
+            l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing = self._evaluate_l2_sweep(
+                frame3=frame3,
+                frame9=frame9,
+                frame_macro=frame_macro,
                 bias=self._bias,
-                setup_frame=frame9,
-                macro_frame=frame_macro,
-                swing_left=self._swing_left,
-                max_penetration_atr=self._max_penetration_atr,
-                min_wick_body_ratio=self._min_wick_body_ratio,
-                eqh_tolerance_atr=self._eqh_tolerance_atr,
-                min_pool_score=req_pool_score,
-                external_pools=ext_pools,
+                confirmation_close=confirmation_close,
+                decision_at=decision_at,
+                px_dec=px_dec,
+                allow_l2_counter=allow_l2_counter,
             )
-            tier_tag = (
-                f"[{standalone_sfp.liquidity_pool.tier.upper()} {standalone_sfp.liquidity_pool.score:.1f}đ] "
-                if standalone_sfp.liquidity_pool
-                else ""
-            )
-            pool_info = (
-                f"{tier_tag}{standalone_sfp.liquidity_pool.name}"
-                if standalone_sfp.liquidity_pool
-                else ("SSL (đáy)" if self._bias == "buy" else "BSL (đỉnh)")
-            )
-            target_kind = "SSL (đáy)" if self._bias == "buy" else "BSL (đỉnh)"
-            if standalone_sfp.is_sweep and standalone_sfp.swept_swing:
-                self._latest_sfp_status = (
-                    f"✅ ĐÃ QUÉT {pool_info} {standalone_sfp.swept_swing.price:.{px_dec}f} "
-                    f"(Râu={standalone_sfp.rejection_wick:.{px_dec}f}) -> Kích hoạt SFP!"
-                )
-                if standalone_sfp.side == self._bias:
-                    l2_candidate = True
-                    l2_score = float(standalone_sfp.liquidity_pool.score) if standalone_sfp.liquidity_pool else 0.0
-                    self._funnel_counts["sfp_sweep"] = self._funnel_counts.get("sfp_sweep", 0) + 1
-                    l2_zone = SMCZone(
-                        lower=standalone_sfp.sweep_price if standalone_sfp.side == "buy" else standalone_sfp.swept_swing.price,
-                        upper=standalone_sfp.swept_swing.price if standalone_sfp.side == "buy" else standalone_sfp.sweep_price,
-                        side=standalone_sfp.side,
-                        kind="sfp_sweep",
-                        formed_at=decision_at or pd.Timestamp.now(tz="UTC"),
-                    )
-                    if standalone_sfp.target_swing is not None and standalone_sfp.target_swing.price > 0:
-                        l2_target_opposing = Decimal(str(round(standalone_sfp.target_swing.price, 5)))
-            else:
-                guard_suffix = f" | Guard:{ctx_guard_note} (>={req_pool_score:.1f}đ)" if ctx_guard_note else ""
-                if standalone_sfp.target_swing is not None:
-                    dist = abs(c_last_price - standalone_sfp.target_swing.price)
-                    target_label = (
-                        f"{tier_tag}{standalone_sfp.liquidity_pool.name}"
-                        if standalone_sfp.liquidity_pool
-                        else target_kind
-                    )
-                    self._latest_sfp_status = (
-                        f"👀 Rình quét {target_label} {standalone_sfp.target_swing.price:.{px_dec}f} "
-                        f"(cách {dist:.{px_dec}f} giá){guard_suffix}"
-                    )
-                else:
-                    self._latest_sfp_status = (
-                        f"🔍 Rình quét {target_kind} khung {self._setup_tf}/{self._macro_tf}{guard_suffix}"
-                    )
 
         # Nếu không có ứng viên nào kích hoạt: ghi log gate phù hợp và dừng
         if not l1_candidate and not l2_candidate:
             if forex_l2_only:
                 gate_key = "retest"
                 l1_info = "Tắt trên Forex (Chuyên biệt L2)"
+            elif l1_setup_misaligned:
+                gate_key = "local_bias"
+                l1_info = f"Chờ cấu trúc {self._setup_tf} đồng pha với {self._macro_tf} ({self._bias})"
             elif setup is None:
                 gate_key = "zone"
-                l1_info = f"Chờ tạo {self._setup_tf} OB/FVG"
+                l1_info = f"Chờ tạo {self._setup_tf} {'Order Block' if ob_only else 'OB/FVG'}"
             elif setup.stage != "retest" or self._bias != setup.zone.side:
                 gate_key = "retest"
                 l1_info = f"Chờ retest {setup.zone.kind.upper()} [{setup.zone.lower:.{px_dec}f} - {setup.zone.upper:.{px_dec}f}]"
+            elif l1_chased_too_far:
+                gate_key = "retest"
+                l1_info = f"Giá rời xa {setup.zone.kind.upper()} (>3.5 ATR), chống đu đỉnh — chờ hồi lại POI"
+            elif l1_exhausted_mss:
+                gate_key = "mss_displacement"
+                l1_info = (
+                    f"Nến MSS tại {setup.zone.kind.upper()} dãn biên cực đại (>{self._max_mss_body_atr:.2f} ATR) "
+                    "— chống khớp Market đu đỉnh/bán đáy"
+                )
             else:
                 gate_key = "mss_displacement"
-                l1_info = f"Đang retest {setup.zone.kind.upper()}, chờ nến xác nhận"
+                l1_info = f"Đang retest {setup.zone.kind.upper()}, chờ đóng nến MSS phá cấu trúc"
 
             l2_info = self._latest_sfp_status
             gate_msg = f"Chuyên biệt L2: {l2_info}" if forex_l2_only else f"Song song: L1 ({l1_info}) | L2 ({l2_info})"
@@ -2351,9 +3377,55 @@ class SMCAutoEngine:
             )
             return
 
-        # Sắp xếp thứ tự ưu tiên thông minh khi L1 và L2 nổ cùng 1 nến:
-        # - Nếu L2 quét trúng cản hạng nặng (Key Map / Điểm Tựa Tuần / Râu Thanh Lý H1 / PDH/PDL >= 3.4đ) -> L2 ưu tiên trước L1!
-        # - Nếu ứng viên ưu tiên bị Khiên Chống Bẫy chặn, tự động chuyển sang ứng viên còn lại trên cùng nến (không nuốt mất L2).
+        if self._uses_isolated_l2_paper():
+            # Chế độ tách luồng độc lập:
+            # - Luồng 1 đánh giá và đẩy sang tài khoản chính (Live MT5)
+            # - Luồng 2 đánh giá và đẩy sang tài khoản Paper riêng biệt (không gửi lên MT5, không xung đột L1)
+            if l2_candidate and l2_zone is not None:
+                l2_eval = self._evaluate_candidate_order(
+                    "L2", l2_zone, l2_target_opposing, quote, frame3, frame9, frame_macro,
+                    macro_label, confirmation_close, l1_has_mss=False, record_gates=not l1_candidate,
+                )
+                if l2_eval is not None:
+                    l2_side, l2_entry, l2_stop, _, l2_target = l2_eval
+                    self._l2_ready_to_open = (l2_side, l2_stop, l2_target)
+                    self._l2_ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+                    self._l2_ready_stale_logged = False
+                    l2_ctx = self._build_signal_ctx(
+                        "L2", l2_side, l2_entry, l2_stop, l2_target, frame3, standalone_sfp, setup,
+                        confirmation_close, execution_mode="paper_l2",
+                    )
+                    self._l2_ready_ctx = l2_ctx
+                    if l2_ctx is not None:
+                        try:
+                            tuning_journal.append_event("signal", l2_ctx)
+                        except Exception:
+                            pass
+
+            if l1_candidate and l1_zone is not None:
+                l1_eval = self._evaluate_candidate_order(
+                    "L1", l1_zone, None, quote, frame3, frame9, frame_macro,
+                    macro_label, confirmation_close, l1_has_mss=l1_has_mss, record_gates=True,
+                )
+                if l1_eval is not None:
+                    trade_side, entry, stop, _, target = l1_eval
+                    self._entry_block_reason = None
+                    self._record_gate(
+                        "signal_ready",
+                        f"SMC POI Retest Confirmation signal on {self._trigger_tf} is ready.",
+                        confirmation_close,
+                        {"side": trade_side, "entry": str(entry), "target": str(target), "model": "poi_retest"},
+                    )
+                    self._ready_to_open = (trade_side, stop, target)
+                    self._ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+                    self._ready_stale_logged = False
+                    self._pending_l1_setup = l1_selected_setup
+                    self._journal_signal(
+                        "L1", trade_side, entry, stop, target, frame3, standalone_sfp, l1_selected_setup, confirmation_close,
+                    )
+            return
+
+        # Chế độ gộp (mặc định khi không tách L2 Paper): L2 >= 3.4đ ưu tiên trước L1 cùng nến
         candidate_queue: list[tuple[str, SMCZone, Decimal | None]] = []
         if l1_candidate and l2_candidate and l1_zone is not None and l2_zone is not None:
             if l2_score >= HIGH_CONVICTION_L2_SCORE:
@@ -2370,187 +3442,25 @@ class SMCAutoEngine:
         trade_side: Bias = "buy"
         entry = Decimal("0")
         stop = Decimal("0")
-        risk = Decimal("0")
-        target_sfp_opposing: Decimal | None = None
+        target = Decimal("0")
 
         for flow_tag, cand_zone, cand_opp_tp in candidate_queue:
-            cand_side = cand_zone.side
-            cand_entry = entry_price(cand_side, quote)
-            try:
-                cand_stop = self._stop_price(cand_zone, frame3, entry=cand_entry)
-            except ValueError as exc:
-                self._entry_block_reason = str(exc)
-                self._record_gate("data_quality", str(exc), confirmation_close, {"flow": flow_tag})
-                self._record_candidate_rejection("data_quality", str(exc), confirmation_close, {"flow": flow_tag})
-                continue
-
-            cand_risk = abs(cand_entry - cand_stop)
-            if cand_risk <= 0:
-                self._entry_block_reason = "Risk/reward is below 1:1."
-                details = {"risk": str(cand_risk), "reward": "0", "flow": flow_tag}
-                self._record_gate("risk_reward", self._entry_block_reason, confirmation_close, details)
-                self._record_candidate_rejection(
-                    "risk_reward", self._entry_block_reason, confirmation_close, details
-                )
-                continue
-
-            # Bản đồ Plan chuyên phục vụ Luồng 2 (Liquidity Sweep) + Khiên Tin Đỏ;
-            # ở Luồng 1 (thuận xu hướng vĩ mô 4H), không chặn PDH/PDL/PWH/D1 để không lỡ sóng Breakout, chỉ tránh đâm sát cực trị Tháng (PMH/PML < 0.6R).
-            if flow_tag == "L1":
-                wall_block = liquidity_context.check_htf_wall_room_gate(
-                    self.symbol,
-                    cand_side,
-                    cand_entry,
-                    cand_risk,
-                    min_room_rr=Decimal("0.6"),
-                    htf_frame=frame9,
-                )
-                if wall_block:
-                    self._entry_block_reason = wall_block
-                    details = {"side": cand_side, "entry": str(cand_entry), "risk": str(cand_risk), "flow": flow_tag}
-                    self._record_gate("htf_wall_room", wall_block, confirmation_close, details)
-                    self._record_candidate_rejection(
-                        "htf_wall_room", wall_block, confirmation_close, details
-                    )
-                    continue
-
-            # Khiên Chống Bẫy Thông Minh 24/7 (Doji ngược xung lực, Giờ chết giao phiên / Cuối tuần thiếu MSS, FVG mồi nhử dưới OB)
-            trap_code, trap_reason = check_smart_antitrap_shield(
-                self.symbol,
-                cand_side,
-                flow_tag,
-                frame3,
-                confirm_time=confirmation_close,
-                has_mss=l1_has_mss if flow_tag == "L1" else False,
-                active_zone=cand_zone if flow_tag == "L1" else None,
-                setup_frame=frame9,
-                planned_stop=float(cand_stop),
-                swing_left=self._swing_left,
+            res_eval = self._evaluate_candidate_order(
+                flow_tag, cand_zone, cand_opp_tp, quote, frame3, frame9, frame_macro,
+                macro_label, confirmation_close, l1_has_mss=l1_has_mss, record_gates=True,
             )
-            if trap_code and trap_reason:
-                self._entry_block_reason = trap_reason
-                bar_iso = pd.Timestamp(frame3.iloc[-1]["datetime"]).isoformat() if not frame3.empty else None
-                details = {
-                    "trap_code": trap_code,
-                    "flow": flow_tag,
-                    "side": cand_side,
-                    "entry": str(cand_entry),
-                    "stop": str(cand_stop),
-                    "sl_dist": str(cand_risk),
-                }
-                self._record_gate("antitrap_shield", trap_reason, confirmation_close, details)
-                self._record_candidate_rejection("antitrap_shield", trap_reason, confirmation_close, details)
-                try:
-                    tuning_journal.append_event(
-                        "blocked",
-                        {
-                            "symbol": self.symbol,
-                            "gate": "antitrap_shield",
-                            "trap_code": trap_code,
-                            "reason": trap_reason,
-                            "flow": flow_tag,
-                            "side": cand_side,
-                            "bar_time": bar_iso,
-                            "entry": str(cand_entry),
-                            "stop": str(cand_stop),
-                            "sl_dist": str(cand_risk),
-                        },
-                    )
-                except Exception:
-                    pass
+            if res_eval is None:
                 continue
-
-            # Ứng viên hợp lệ vượt toàn bộ cổng an toàn!
             self._entry_block_reason = None
             selected_flow = flow_tag
             active_zone = cand_zone
-            trade_side = cand_side
-            entry = cand_entry
-            stop = cand_stop
-            risk = cand_risk
-            target_sfp_opposing = cand_opp_tp
+            trade_side, entry, stop, _, target = res_eval
             break
 
         if selected_flow is None or active_zone is None:
             return
 
         model_1_triggered = selected_flow == "L1"
-        model_2_triggered = selected_flow == "L2"
-
-        min_reward = risk * Decimal("1.5")
-        max_reward = risk * Decimal("2.5")
-        target = self._select_target(
-            trade_side,
-            entry,
-            frame9,
-            frame_macro,
-            macro_label,
-            min_reward=min_reward,
-            max_reward=max_reward,
-            frame_trigger=frame3,
-        )
-        default_reward = risk * Decimal("1.8")
-        if target_sfp_opposing is not None and abs(target_sfp_opposing - entry) >= min_reward:
-            opp_reward = abs(target_sfp_opposing - entry)
-            if opp_reward > max_reward:
-                target = entry + max_reward if trade_side == "buy" else entry - max_reward
-            else:
-                target = target_sfp_opposing
-        elif target is None:
-            target = entry + default_reward if trade_side == "buy" else entry - default_reward
-        else:
-            reward = abs(target - entry)
-            if reward > max_reward:
-                target = entry + max_reward if trade_side == "buy" else entry - max_reward
-            elif reward < min_reward:
-                target = entry + min_reward if trade_side == "buy" else entry - min_reward
-
-        # Khống chế sàn/trần TP tự động co giãn theo căn bậc 2 của khung Trigger thực tế (chuẩn hóa gốc 15m = 1.0)
-        tf_mins = TIMEFRAMES.get(self._trigger_tf, pd.Timedelta(minutes=15)).total_seconds() / 60.0
-        tf_scale = Decimal(str(round(min(1.15, max(0.55, math.sqrt(tf_mins / 15.0))), 3)))
-
-        sym_upper = self.symbol.strip().upper()
-        if "BTC" in sym_upper:
-            tp_ceiling = Decimal("1700.0") * tf_scale
-            tp_floor = Decimal("450.0") * tf_scale
-        elif "XAU" in sym_upper or "GOLD" in sym_upper:
-            tp_ceiling = Decimal("36.0") * tf_scale
-            tp_floor = Decimal("10.0") * tf_scale
-        elif "JPY" in sym_upper:
-            tp_ceiling = Decimal("0.900") * tf_scale   # 15m: 90p | 5m Smart Scalp (~0.577x): ~52p
-            tp_floor = Decimal("0.220") * tf_scale     # 15m: 22p | 5m Smart Scalp (~0.577x): ~12.7p
-        elif any(c in sym_upper for c in ("EUR", "GBP", "AUD", "NZD", "USD")):
-            tp_ceiling = Decimal("0.00550") * tf_scale
-            tp_floor = Decimal("0.00120") * tf_scale
-        else:
-            tp_ceiling = risk * Decimal("3.0")
-            tp_floor = risk * Decimal("1.5")
-
-        reward = abs(target - entry)
-        if reward > tp_ceiling:
-            target = entry + tp_ceiling if trade_side == "buy" else entry - tp_ceiling
-        elif reward < tp_floor:
-            target = entry + tp_floor if trade_side == "buy" else entry - tp_floor
-
-        # Đón đầu (front-run 0.15x ATR) trước các cản cứng HTF chỉ áp dụng cho Luồng 2 (đảo chiều/quét thanh khoản);
-        # Luồng 1 đánh thuận xu hướng vĩ mô 4H giữ nguyên TP để ăn trọn nhịp phá vỡ (Breakout) & nuôi sóng Runner.
-        if (not model_1_triggered) and (not frame3.empty) and len(frame3) >= 14:
-            try:
-                trig_atr_val = float(atr(frame3, period=14).iloc[-1])
-                if trig_atr_val > 0:
-                    target = liquidity_context.adjust_tp_for_htf_barriers(
-                        self.symbol,
-                        trade_side,
-                        entry,
-                        target,
-                        trig_atr_val,
-                        min_reward=risk * Decimal("1.2"),
-                        htf_frame=frame9,
-                    )
-            except Exception:
-                pass
-        reward = abs(target - entry)
-
         model_name = "POI Retest Confirmation" if model_1_triggered else "Standalone SFP Liquidity Sweep"
         self._record_gate(
             "signal_ready",
@@ -2564,16 +3474,13 @@ class SMCAutoEngine:
             },
         )
         self._ready_to_open = (trade_side, stop, target)
+        self._ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+        self._ready_stale_logged = False
+        self._pending_l1_setup = l1_selected_setup if model_1_triggered else None
         self._journal_signal(
             "L1" if model_1_triggered else "L2", trade_side, entry, stop, target,
             frame3, standalone_sfp, l1_selected_setup if model_1_triggered else setup, confirmation_close,
         )
-        if model_1_triggered and l1_selected_setup is not None and self._setup_stack:
-            self._setup_stack = [it for it in self._setup_stack if it is not l1_selected_setup]
-            self._sync_primary_setup()
-        else:
-            self._setup = None
-            self._setup_stack.clear()
 
     def _journal_signal(
         self,
@@ -2593,19 +3500,16 @@ class SMCAutoEngine:
             last = frame3.iloc[-1]
             atr_val = float(atr(frame3, period=14).iloc[-1])
             body = abs(float(last["close"]) - float(last["open"]))
+            is_l2_flow = str(flow).upper() in ("L2", "B2")
+            pub_flow = self._public_flow_label(is_l2_flow)
             ctx: dict[str, object] = {
-                "symbol": self.symbol, "flow": flow, "side": side,
+                "symbol": self.symbol, "flow": pub_flow, "side": side,
                 "bar_time": None if decision_at is None else pd.Timestamp(decision_at).isoformat(),
                 "entry": entry, "stop": stop, "target": target, "sl_dist": abs(entry - stop),
                 "atr": atr_val, "body_atr": (body / atr_val) if atr_val > 0 else None,
-                "params": {
-                    "trigger_tf": self._trigger_tf, "setup_tf": self._setup_tf, "macro_tf": self._macro_tf,
-                    "displacement_mult": self._displacement_mult, "buffer_atr_mult": self._buffer_atr_mult,
-                    "swing_left": self._swing_left, "max_penetration_atr": self._max_penetration_atr,
-                    "min_wick_body_ratio": self._min_wick_body_ratio, "eqh_tolerance_atr": self._eqh_tolerance_atr,
-                },
+                "params": self._flow_params_dict(flow),
             }
-            if flow == "L2" and standalone_sfp is not None and atr_val > 0:
+            if is_l2_flow and standalone_sfp is not None and atr_val > 0:
                 swept = getattr(standalone_sfp, "swept_swing", None)
                 pool = getattr(standalone_sfp, "liquidity_pool", None)
                 body_safe = max(float(getattr(standalone_sfp, "body", 0.0)), 1e-9)
@@ -2617,7 +3521,7 @@ class SMCAutoEngine:
                     ctx["pool_price"] = swept.price
                     ctx["pen_atr"] = abs(float(standalone_sfp.sweep_price) - float(swept.price)) / atr_val
                 ctx["wick_ratio"] = float(standalone_sfp.rejection_wick) / body_safe
-            if flow == "L1" and setup is not None:
+            if (not is_l2_flow) and setup is not None:
                 zone = setup.zone
                 ctx["zone_kind"] = zone.kind
                 ctx["zone_lower"] = zone.lower
@@ -2628,12 +3532,20 @@ class SMCAutoEngine:
             self._ready_ctx = None
 
     def _try_entry(self, quote: Quote) -> None:
-        if self._strategy_mode == "scalp_9m_3m":
-            self._try_scalp_entry(quote)
-            return
+        self._try_l2_paper_entry(quote)
         prepared = getattr(self, "_ready_to_open", None)
+        pending_l1 = getattr(self, "_pending_l1_setup", None)
         self._ready_to_open = None
+        self._pending_l1_setup = None
         if prepared is None:
+            return
+        _ctx_gate = getattr(self, "_ready_ctx", None) or {}
+        if str(_ctx_gate.get("flow") or "").upper() in ("L2", "B2"):
+            if not self._is_l2_enabled():
+                self._ready_ctx = None
+                return
+        elif self._initialized and not (self._enabled and not self._paused):
+            self._ready_ctx = None
             return
         side, stop, target = prepared
         reason = self._entry_gate_reason(quote)
@@ -2642,11 +3554,28 @@ class SMCAutoEngine:
             gate_name = self._entry_gate_name(reason)
             self._record_gate(gate_name, reason, self._latest_gate_timestamp(), {})
             self._record_candidate_rejection(gate_name, reason, self._latest_gate_timestamp(), {})
+            can_retry_fresh = (
+                gate_name == "quote_freshness"
+                and reason == "A fresh quote is required."
+                and _time.monotonic() <= getattr(self, "_ready_deadline_mono", 0.0)
+            )
+            if can_retry_fresh:
+                self._ready_to_open = prepared
+                self._pending_l1_setup = pending_l1
+                if not getattr(self, "_ready_stale_logged", False):
+                    ctx = getattr(self, "_ready_ctx", None) or {}
+                    tuning_journal.append_event(
+                        "blocked",
+                        {"symbol": self.symbol, "gate": gate_name, "reason": reason, "flow": ctx.get("flow"), "side": ctx.get("side"), "retrying": True},
+                    )
+                    self._ready_stale_logged = True
+                return
             ctx = getattr(self, "_ready_ctx", None) or {}
             tuning_journal.append_event(
                 "blocked",
                 {"symbol": self.symbol, "gate": gate_name, "reason": reason, "flow": ctx.get("flow"), "side": ctx.get("side")},
             )
+            self._ready_ctx = None
             if gate_name == "circuit_breaker":
                 try:
                     from .notifier import notify_circuit_breaker_blocked
@@ -2667,12 +3596,25 @@ class SMCAutoEngine:
                 except Exception as exc:
                     logger.debug("Lỗi gửi thông báo Telegram khi Circuit Breaker chặn entry: %s", exc)
             return
+        if getattr(self, "_ready_stale_logged", False):
+            cur_entry = entry_price(side, quote)
+            valid_stops = (stop < cur_entry < target) if side == "buy" else (target < cur_entry < stop)
+            if not valid_stops:
+                self._ready_ctx = None
+                self._ready_stale_logged = False
+                return
+        self._ready_stale_logged = False
+        _ctx = getattr(self, "_ready_ctx", None) or {}
+        fill_is_l2 = str(_ctx.get("flow") or "").upper() in ("L2", "B2")
+        fill_origin = self._primary_origin_for_flow(is_l2=fill_is_l2)
+        fill_flow = _ctx.get("flow") or self._public_flow_label(is_l2=fill_is_l2)
         try:
             position = self.executor.open_position_with_risk(
                 self.symbol,
                 side,
                 stop,
                 target,
+                origin=fill_origin,
             )
         except Exception as exc:
             self._entry_block_reason = str(exc)
@@ -2680,112 +3622,131 @@ class SMCAutoEngine:
                 self._entry_gate_name(str(exc)), str(exc), self._latest_gate_timestamp(), {}
             )
             return
-        self._record_fill(position, "auto_smc", None)
-        _ctx = getattr(self, "_ready_ctx", None) or {}
+        self._record_fill(position, fill_origin, None)
         tuning_journal.append_event(
             "filled",
-            {"symbol": self.symbol, "position_id": position.position_id, "flow": _ctx.get("flow"),
+            {"symbol": self.symbol, "position_id": position.position_id, "flow": fill_flow,
              "side": _ctx.get("side"), "entry_price": position.entry_price,
              "stop_loss": position.stop_loss, "take_profit": position.take_profit},
         )
         self._ready_ctx = None
-        self._setup = None
-        self._setup_stack.clear()
+        if pending_l1 is not None and self._setup_stack:
+            self._setup_stack = [it for it in self._setup_stack if it is not pending_l1]
+            self._sync_primary_setup()
+        elif str(_ctx.get("flow") or "").upper() in ("L1", "B1"):
+            self._setup = None
+            self._setup_stack.clear()
         self._entry_block_reason = None
         self._persist_state()
 
-    def _try_scalp_entry(self, quote: Quote) -> None:
-        action = self._ready_scalp_action
-        self._ready_scalp_action = None
-        if action is None:
+    def _l2_paper_gate_reason(self, quote: Quote) -> str | None:
+        if self._l2_executor is None or self._l2_store is None:
+            return "L2 Paper executor is unavailable."
+        if not getattr(self._l2_executor, "recovery_complete", True):
+            return "L2 Paper recovery is incomplete."
+        age_method = getattr(self.market_data, "get_quote_age_seconds", None)
+        age = age_method(quote.symbol) if callable(age_method) else None
+        if age is None or age > MAX_QUOTE_AGE_SECONDS:
+            return "A fresh quote is required."
+        open_l2 = [
+            p for p in self._l2_store.get_open_positions()
+            if p.symbol.casefold() == self.symbol.casefold()
+        ]
+        if open_l2:
+            return f"An L2 Paper position for {self.symbol} is already open."
+        if len(self._l2_store.get_open_positions()) >= MAX_CONCURRENT_AUTO_POSITIONS:
+            return f"L2 Paper risk budget reached: Maximum concurrent positions ({MAX_CONCURRENT_AUTO_POSITIONS})."
+        return None
+
+    def _try_l2_paper_entry(self, quote: Quote) -> None:
+        prepared = getattr(self, "_l2_ready_to_open", None)
+        self._l2_ready_to_open = None
+        if prepared is None or not self._uses_isolated_l2_paper():
             return
-        side, stop, current_atr = action
-        gate = self._scalp_entry_gate(quote)
-        if gate is not None:
-            gate_name, reason = gate
-            details = {"symbol": quote.symbol, "spread": str(quote.ask - quote.bid)}
-            self._entry_block_reason = reason
-            self._record_gate(gate_name, reason, self._latest_gate_timestamp(), details)
-            self._record_candidate_rejection(
-                gate_name, reason, self._latest_gate_timestamp(), details
+        assert self._l2_executor is not None and self._l2_store is not None
+        side, stop, target = prepared
+        reason = self._l2_paper_gate_reason(quote)
+        l2_pub_flow = self._public_flow_label(is_l2=True)
+        l2_paper_mode = "paper_b2" if self._is_btc_symbol() else "paper_l2"
+        if reason:
+            self._l2_entry_block_reason = reason
+            gate_name = self._entry_gate_name(reason)
+            can_retry_fresh = (
+                gate_name == "quote_freshness"
+                and reason == "A fresh quote is required."
+                and _time.monotonic() <= getattr(self, "_l2_ready_deadline_mono", 0.0)
             )
+            if can_retry_fresh:
+                self._l2_ready_to_open = prepared
+                if not getattr(self, "_l2_ready_stale_logged", False):
+                    ctx = getattr(self, "_l2_ready_ctx", None) or {}
+                    tuning_journal.append_event(
+                        "blocked",
+                        {
+                            "symbol": self.symbol,
+                            "gate": gate_name,
+                            "reason": reason,
+                            "flow": l2_pub_flow,
+                            "mode": l2_paper_mode,
+                            "side": ctx.get("side"),
+                            "retrying": True,
+                        },
+                    )
+                    self._l2_ready_stale_logged = True
+                return
+            ctx = getattr(self, "_l2_ready_ctx", None) or {}
+            tuning_journal.append_event(
+                "blocked",
+                {
+                    "symbol": self.symbol,
+                    "gate": gate_name,
+                    "reason": reason,
+                    "flow": l2_pub_flow,
+                    "mode": l2_paper_mode,
+                    "side": ctx.get("side"),
+                },
+            )
+            self._l2_ready_ctx = None
             return
-        cycle = self.store.get_active_scalp_cycle()
-        if cycle is not None and cycle.symbol.strip().casefold() != self.symbol.strip().casefold():
-            cycle = None
+        if getattr(self, "_l2_ready_stale_logged", False):
+            cur_entry = entry_price(side, quote)
+            valid_stops = (stop < cur_entry < target) if side == "buy" else (target < cur_entry < stop)
+            if not valid_stops:
+                self._l2_ready_ctx = None
+                self._l2_ready_stale_logged = False
+                return
+        self._l2_ready_stale_logged = False
         try:
-            if cycle is None:
-                created, position = self.executor.open_scalp_cycle_with_risk(
-                    self.symbol, side, stop, current_atr
-                )
-                self._observed_cycle_id = created.cycle_id
-                self._funnel_counts["cycles"] += 1
-                self._record_fill(position, "auto_scalp", created.cycle_id)
-                self._latest_gate = {
-                    "gate": "filled",
-                    "reason": "Scalp cycle opened after all entry gates passed.",
-                    "timestamp": pd.to_datetime(
-                        position.opened_at_msc, unit="ms", utc=True
-                    ).isoformat(),
-                    "measurements": {"cycle_id": created.cycle_id, "fill_count": 1},
-                }
-            else:
-                if cycle.side != side:
-                    self._record_gate(
-                        "local_bias",
-                        "A live scalp cycle only accepts same-side confirmations.",
-                        self._latest_gate_timestamp(),
-                        {"cycle_side": cycle.side, "confirmation_side": side},
-                    )
-                    return
-                positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
-                if len(positions) != cycle.fill_count:
-                    raise RuntimeError("Scalp cycle membership is incomplete.")
-                if cycle.fill_count >= 4:
-                    details = {"fill_count": cycle.fill_count, "maximum": 4}
-                    reason = "Scalp cycle already has the maximum of four fills."
-                    self._record_gate("risk_budget", reason, self._latest_gate_timestamp(), details)
-                    self._record_candidate_rejection(
-                        "risk_budget", reason, self._latest_gate_timestamp(), details
-                    )
-                    return
-                position = self.executor.add_scalp_cycle_position_with_risk(
-                    cycle.cycle_id
-                )
-                added_positions = [*positions, position]
-                new_average = _weighted_average_entry(added_positions)
-                take_profit = position.take_profit
-                self._record_fill(position, "auto_scalp", cycle.cycle_id)
-                self._latest_gate = {
-                    "gate": "filled",
-                    "reason": "DCA fill added after adverse price and fresh confirmation.",
-                    "timestamp": pd.to_datetime(
-                        position.opened_at_msc, unit="ms", utc=True
-                    ).isoformat(),
-                    "measurements": {
-                        "cycle_id": cycle.cycle_id,
-                        "fill_count": cycle.fill_count + 1,
-                        "weighted_average_entry": str(new_average),
-                        "take_profit": str(take_profit),
-                        "frozen_atr": str(cycle.frozen_atr),
-                    },
-                }
-            self._entry_block_reason = None
-            self._setup = None
+            position = self._l2_executor.open_position_with_risk(
+                self.symbol,
+                side,
+                stop,
+                target,
+            )
+            self._l2_entry_block_reason = None
+            logger.info(
+                "🧪 [%s PAPER] Mở lệnh mô phỏng độc lập: %s %s, Vol=%s, Entry=%s, SL=%s, TP=%s",
+                l2_pub_flow, position.side.upper(), position.symbol, position.volume,
+                position.entry_price, position.stop_loss, position.take_profit,
+            )
+            tuning_journal.append_event(
+                "filled",
+                {
+                    "symbol": self.symbol,
+                    "position_id": position.position_id,
+                    "flow": l2_pub_flow,
+                    "mode": l2_paper_mode,
+                    "side": position.side,
+                    "entry_price": position.entry_price,
+                    "stop_loss": position.stop_loss,
+                    "take_profit": position.take_profit,
+                },
+            )
         except Exception as exc:
-            text = str(exc)
-            gate_name = (
-                "daily_loss" if "daily loss" in text.casefold()
-                else "adverse_price" if "adverse" in text.casefold()
-                else "risk_budget" if "risk" in text.casefold() or "budget" in text.casefold()
-                else "recovery"
-            )
-            self._entry_block_reason = text
-            details = {"side": side, "stop_loss": str(stop)}
-            self._record_gate(gate_name, text, self._latest_gate_timestamp(), details)
-            self._record_candidate_rejection(
-                gate_name, text, self._latest_gate_timestamp(), details
-            )
+            self._l2_entry_block_reason = str(exc)
+            logger.debug("[%s] L2 Paper entry skipped: %s", self.symbol, exc)
+        finally:
+            self._l2_ready_ctx = None
 
     def _entry_gate_name(self, reason: str) -> str:
         text = reason.casefold()
@@ -2818,49 +3779,13 @@ class SMCAutoEngine:
             key=("rejected", at, gate, reason),
         )
 
-    def _scalp_entry_gate(self, quote: Quote) -> tuple[str, str] | None:
-        if quote.symbol.casefold() != self.symbol.casefold():
-            return "quote_freshness", "Quote does not match the selected symbol."
-        age_method = getattr(self.market_data, "get_quote_age_seconds", None)
-        age = age_method(quote.symbol) if callable(age_method) else None
-        if age is None or age > MAX_QUOTE_AGE_SECONDS:
-            return "quote_freshness", "A fresh quote is required."
-        if (
-            not self._history_ready
-            or not getattr(self.executor, "recovery_complete", True)
-            or getattr(self.market_data, "connected", True) is False
-        ):
-            return "recovery", self._recovery_block_reason() or "Paper recovery is incomplete."
-        if not self._bypass_daily_loss and self._baseline_equity is None:
-            return "daily_loss", "Daily baseline is unavailable."
-        if not self._bypass_daily_loss:
-            try:
-                if daily_loss_reached(self._baseline_equity, self.executor.current_equity()):
-                    return "daily_loss", "Daily loss limit reached."
-            except Exception as exc:
-                return "recovery", f"Current equity unavailable: {exc}"
-        if quote.ask <= quote.bid:
-            return "spread_floor", "A positive current spread is required."
-        active_cycle = self.store.get_active_scalp_cycle()
-        sym_cycle = (
-            active_cycle
-            if (active_cycle is not None and active_cycle.symbol.strip().casefold() == self.symbol.strip().casefold())
-            else None
-        )
-        if sym_cycle is None:
-            for position in self.store.get_open_positions():
-                if position.symbol.strip().casefold() == self.symbol.strip().casefold():
-                    if self.store.get_position_origin(position.position_id) not in ("manual",):
-                        return "recovery", f"Another auto-managed position blocks a new scalp cycle for {self.symbol}."
-        return None
-
     def _latest_gate_timestamp(self) -> pd.Timestamp | None:
         if self._latest_gate is None or self._latest_gate.get("timestamp") is None:
             return None
         return pd.Timestamp(str(self._latest_gate["timestamp"]))
 
     def _record_fill(
-        self, position: PaperPosition, origin: str, cycle_id: str | None
+        self, position: PaperPosition, origin: str, cycle_id: str | None = None
     ) -> None:
         self._funnel_counts["fills"] += 1
         self._record_diagnostic(
@@ -2879,73 +3804,6 @@ class SMCAutoEngine:
             key=("fill", position.position_id),
         )
 
-    def _sync_cycle_transition(self) -> None:
-        active = self.store.get_active_scalp_cycle()
-        if active is not None and active.symbol.strip().casefold() != self.symbol.strip().casefold():
-            active = None
-        active_id = None if active is None else active.cycle_id
-        if self._observed_cycle_id is not None and active_id != self._observed_cycle_id:
-            closed = self.store.get_latest_scalp_cycle()
-            if closed is not None and closed.cycle_id == self._observed_cycle_id:
-                at = (
-                    None if closed.closed_at_msc is None
-                    else pd.to_datetime(closed.closed_at_msc, unit="ms", utc=True)
-                )
-                self._record_diagnostic(
-                    "cycle_close",
-                    at,
-                    {
-                        "cycle_id": closed.cycle_id,
-                        "reason": closed.close_reason,
-                        "risk_budget": str(closed.risk_budget),
-                        "planned_loss_to_stop": None,
-                        "actual_realized_pnl": (
-                            None if closed.realized_pnl is None else str(closed.realized_pnl)
-                        ),
-                    },
-                    key=("cycle_close", closed.cycle_id),
-                )
-        self._observed_cycle_id = active_id
-
-    def _cycle_snapshot(self) -> dict[str, object] | None:
-        active = self.store.get_active_scalp_cycle()
-        latest = self.store.get_latest_scalp_cycle()
-        cycle = (
-            active
-            if (active is not None and active.symbol.strip().casefold() == self.symbol.strip().casefold())
-            else None
-        )
-        if (
-            cycle is None
-            and latest is not None
-            and latest.symbol.strip().casefold() == self.symbol.strip().casefold()
-        ):
-            cycle = latest
-        if cycle is None:
-            return None
-        status_method = getattr(self.executor, "scalp_cycle_status", None)
-        service_status = status_method() if callable(status_method) else {}
-        return {
-            "cycle_id": cycle.cycle_id,
-            "status": cycle.status,
-            "symbol": cycle.symbol,
-            "side": cycle.side,
-            "fill_count": cycle.fill_count,
-            "stop_loss": str(cycle.stop_loss),
-            "take_profit": str(cycle.take_profit),
-            "frozen_atr": str(cycle.frozen_atr),
-            "risk_budget": str(cycle.risk_budget),
-            "planned_loss_to_stop": service_status.get("planned_loss_to_stop"),
-            "actual_realized_pnl": (
-                service_status.get("actual_realized_pnl")
-                if cycle.status == "closed"
-                else None
-            ),
-            "opened_at_msc": cycle.opened_at_msc,
-            "closed_at_msc": cycle.closed_at_msc,
-            "close_reason": cycle.close_reason,
-        }
-
     def _rolling_fill_count(self) -> int:
         now_msc = (
             self._last_quote.time_msc
@@ -2953,10 +3811,10 @@ class SMCAutoEngine:
             else int(datetime.now(timezone.utc).timestamp() * 1000)
         )
         cutoff = now_msc - 60 * 60 * 1000
-        origin = "auto_scalp" if self._strategy_mode == "scalp_9m_3m" else "auto_smc"
+        origins = self._matching_origins_for_flow(is_l2=False)
         method = getattr(self.store, "get_auto_fills_opened_since", None)
         if callable(method):
-            return method(cutoff, origin=origin)
+            return sum(method(cutoff, origin=orig) for orig in origins)
         positions = [
             *self.store.get_open_positions(),
             *(trade.position for trade in self.store.get_history(limit=10_000)),
@@ -2964,22 +3822,8 @@ class SMCAutoEngine:
         return sum(
             1 for position in positions
             if position.opened_at_msc >= cutoff
-            and self.store.get_position_origin(position.position_id) == origin
+            and self.store.get_position_origin(position.position_id) in origins
         )
-
-    def _rolling_cycle_count(self) -> int:
-        now_msc = (
-            self._last_quote.time_msc
-            if self._last_quote is not None
-            else int(datetime.now(timezone.utc).timestamp() * 1000)
-        )
-        method = getattr(self.store, "get_scalp_cycles_opened_since", None)
-        if callable(method):
-            return method(now_msc - 60 * 60 * 1000)
-        cycle = self.store.get_active_scalp_cycle()
-        if cycle is not None and cycle.symbol.strip().casefold() != self.symbol.strip().casefold():
-            cycle = None
-        return int(cycle is not None and cycle.opened_at_msc >= now_msc - 60 * 60 * 1000)
 
     def _entry_gate_reason(self, quote: Quote) -> str | None:
         reason = self._recovery_block_reason()
@@ -3011,7 +3855,24 @@ class SMCAutoEngine:
                     pass
             if has_manual:
                 return f"Manual position for {self.symbol} is open; skipping overlapping Auto entry."
-            return f"A paper position for {self.symbol} is already open."
+            ctx_flow = str((getattr(self, "_ready_ctx", None) or {}).get("flow") or "").upper()
+            want_is_l2 = ctx_flow in ("L2", "B2")
+            want_origin = self._primary_origin_for_flow(is_l2=want_is_l2)
+            matching_origins = self._matching_origins_for_flow(is_l2=want_is_l2)
+            is_multi_flow_live = (
+                getattr(self.settings, "trading_mode", "paper") == "live"
+                and ("XAU" in self.symbol.upper() or "BTC" in self.symbol.upper())
+            )
+            if is_multi_flow_live:
+                for p in positions:
+                    try:
+                        p_orig = self.store.get_position_origin(p.position_id)
+                    except Exception:
+                        p_orig = "auto_smc"
+                    if p_orig in matching_origins:
+                        return f"A paper position for {self.symbol} ({want_origin}) is already open."
+            else:
+                return f"A paper position for {self.symbol} is already open."
         auto_positions = []
         for p in self.store.get_open_positions():
             try:
@@ -3022,41 +3883,6 @@ class SMCAutoEngine:
                 auto_positions.append(p)
         if len(auto_positions) >= MAX_CONCURRENT_AUTO_POSITIONS:
             return f"Risk budget reached: Maximum concurrent positions ({MAX_CONCURRENT_AUTO_POSITIONS}) open across active symbols."
-        if not self._bypass_daily_loss and self._baseline_equity is None:
-            return "Daily baseline is unavailable."
-        if not self._bypass_daily_loss:
-            try:
-                equity = self.executor.current_equity()
-                if daily_loss_reached(self._baseline_equity, equity):
-                    _, next_dt, _ = get_current_session_checkpoint(quote.time_msc)
-                    return f"Session loss limit reached. Paused until {next_dt.strftime('%H:%M')}."
-            except Exception as exc:
-                return f"Current equity unavailable: {exc}"
-            try:
-                recent_trades = []
-                for t in self.store.get_history(limit=50):
-                    if t.position.symbol.strip().casefold() != self.symbol.strip().casefold():
-                        continue
-                    try:
-                        t_origin = self.store.get_position_origin(t.position.position_id)
-                    except Exception:
-                        t_origin = "auto_smc"
-                    if t_origin != "manual":
-                        recent_trades.append(t)
-                in_cooldown, count, remaining_ms = check_consecutive_losses(
-                    recent_trades,
-                    max_losses=2,
-                    cooldown_ms=2 * 3600 * 1000,
-                    current_time_msc=quote.time_msc,
-                )
-                if in_cooldown:
-                    remaining_min = max(1, int(remaining_ms / (60 * 1000)))
-                    return (
-                        f"Circuit breaker active: {count} consecutive stop losses for {self.symbol}. "
-                        f"Cooldown for {remaining_min}m."
-                    )
-            except Exception as exc:
-                logger.warning("Lỗi kiểm tra circuit breaker cho %s: %s", self.symbol, exc)
         return None
 
     def _select_target(
@@ -3069,25 +3895,30 @@ class SMCAutoEngine:
         min_reward: Decimal | None = None,
         max_reward: Decimal | None = None,
         frame_trigger: pd.DataFrame | None = None,
+        setup_tf: str | None = None,
+        trigger_tf: str | None = None,
+        swing_left: int | None = None,
     ) -> Decimal | None:
-        setup_label = "9m" if self._setup_tf == "9min" else self._setup_tf
+        eff_setup_tf = setup_tf or self._setup_tf
+        eff_trig_tf = trigger_tf or self._trigger_tf
+        setup_label = "9m" if eff_setup_tf == "9min" else eff_setup_tf
         candidates = []
         # Ưu tiên bể thanh khoản cấu trúc khung Setup (1H) -> Macro (4H) trước, sau đó mới fallback về Trigger (15m)
-        candidates.append((frame9, self._setup_tf))
-        if setup_label != self._setup_tf:
+        candidates.append((frame9, eff_setup_tf))
+        if setup_label != eff_setup_tf:
             candidates.append((frame9, setup_label))
         candidates.append((frame_macro, macro_label))
         if macro_label != "H4":
             candidates.append((frame_macro, "H4"))
         if frame_trigger is not None and not frame_trigger.empty:
-            candidates.append((frame_trigger, self._trigger_tf))
-        elif self._trigger_tf in self._frames and not self._frames[self._trigger_tf].empty:
-            candidates.append((self._frames[self._trigger_tf], self._trigger_tf))
+            candidates.append((frame_trigger, eff_trig_tf))
+        elif eff_trig_tf in self._frames and not self._frames[eff_trig_tf].empty:
+            candidates.append((self._frames[eff_trig_tf], eff_trig_tf))
         fallback: Decimal | None = None
         for frame, timeframe in candidates:
             if frame.empty:
                 continue
-            target_zones = self._liquidity_zones(frame, side, timeframe)
+            target_zones = self._liquidity_zones(frame, side, timeframe, swing_left=swing_left)
             pools, _ = build_pools_for_frame(frame, target_zones, timeframe=timeframe)
             targets = [
                 self._pool_target(pool, side, entry)
@@ -3116,9 +3947,16 @@ class SMCAutoEngine:
                 return min(qualifying, key=lambda value: abs(value - entry))
         return fallback
 
-    def _liquidity_zones(self, frame: pd.DataFrame, side: Bias, timeframe: str) -> list[Zone]:
+    def _liquidity_zones(
+        self,
+        frame: pd.DataFrame,
+        side: Bias,
+        timeframe: str,
+        swing_left: int | None = None,
+    ) -> list[Zone]:
         kind = "high" if side == "buy" else "low"
         target_bias = "sell" if side == "buy" else "buy"
+        left_val = self._swing_left if swing_left is None else int(swing_left)
         return [
             Zone(
                 lower=swing.price,
@@ -3128,7 +3966,7 @@ class SMCAutoEngine:
                 timeframe=timeframe,
                 label=f"{timeframe} {kind} liquidity",
             )
-            for swing in confirmed_swings(frame, left=self._swing_left, right=self._swing_left)
+            for swing in confirmed_swings(frame, left=left_val, right=left_val)
             if swing.kind == kind
         ]
 
@@ -3146,31 +3984,39 @@ class SMCAutoEngine:
         levels = [level for level in (lower, upper) if level < entry]
         return max(levels) if levels else None
 
-    def _stop_price(
+    def _raw_structural_stop(
         self,
         zone: SMCZone,
         frame3: pd.DataFrame,
-        entry: Decimal | None = None,
+        flow_tag: str = "L1",
     ) -> Decimal:
+        """Tính mức SL cấu trúc thô (neo 50% CE nếu Zone dày > 1.6x ATR_trig) trước khi kẹp sàn/trần."""
+        is_l2 = flow_tag == "L2" or str(getattr(zone, "kind", "")).lower() == "sfp_sweep"
+        trig_tf_used = self._l2_trigger_tf if is_l2 else self._trigger_tf
+        buf_mult_used = self._l2_buffer_atr_mult if is_l2 else self._buffer_atr_mult
+        swing_left_used = self._l2_swing_left if is_l2 else self._swing_left
         if len(frame3) < 14:
-            raise ValueError(f"{self._trigger_tf} ATR(14) requires 14 closed candles.")
+            raise ValueError(f"{trig_tf_used} ATR(14) requires 14 closed candles.")
         current_atr = float(atr(frame3, period=14).iloc[-1])
         if pd.isna(current_atr) or current_atr <= 0:
-            raise ValueError(f"{self._trigger_tf} ATR(14) is unavailable.")
-        atr_dec = Decimal(str(round(current_atr, 4)))
-        buffer = atr_dec * Decimal(str(self._buffer_atr_mult))
-        zone_edge = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
-        zone_stop = zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
+            raise ValueError(f"{trig_tf_used} ATR(14) is unavailable.")
+        ov = self._flow_sl_tp_overrides(is_l2)
+        atr_dec = Decimal(str(round(current_atr, 6)))
+        buffer = atr_dec * Decimal(str(buf_mult_used))
+        eff_buf_cap = ov["buffer_cap_atr"] if ov.get("buffer_cap_atr") is not None else EFFECTIVE_BUFFER_CAP_ATR
+        local_buffer = min(buffer, atr_dec * Decimal(str(eff_buf_cap)))
 
-        if entry is None:
-            return zone_stop
-
-        # 1. Tính SL theo cấu trúc nến quét cục bộ (Local Structure Swing) kết hợp biên ngoài vùng OB/FVG (Luồng 1)
-        retest_window = min(len(frame3), max(6, self._swing_left * 3))
+        retest_window = min(len(frame3), max(6, swing_left_used * 3))
         recent = frame3.tail(retest_window)
-        local_buffer = min(buffer, atr_dec * Decimal("0.6"))
-        zone_protective = zone_edge - local_buffer if zone.side == "buy" else zone_edge + local_buffer
         include_zone_edge = str(getattr(zone, "kind", "")).lower() != "sfp_sweep"
+
+        zone_width = float(zone.upper) - float(zone.lower)
+        if include_zone_edge and zone_width > THICK_ZONE_CE_THRESHOLD_ATR * current_atr:
+            # Zone khung lớn quá dày: neo qua mức cân bằng 50% CE thay vì đáy/đỉnh xa của cây nến 1H
+            zone_anchor = Decimal(str(round(0.5 * (float(zone.lower) + float(zone.upper)), 6)))
+        else:
+            zone_anchor = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
+        zone_protective = zone_anchor - local_buffer if zone.side == "buy" else zone_anchor + local_buffer
 
         if zone.side == "buy":
             local_lowest = Decimal(str(float(recent["low"].min())))
@@ -3182,40 +4028,74 @@ class SMCAutoEngine:
             stop_candidate = local_highest + local_buffer
             if include_zone_edge:
                 stop_candidate = max(stop_candidate, zone_protective)
+        return stop_candidate
 
-        # 2. Biên độ SL động theo ATR thực tế & khung thời gian Trigger (hỗ trợ cả Swing 15m lẫn Smart Scalp 5m/9m)
-        tf_mins = TIMEFRAMES.get(self._trigger_tf, pd.Timedelta(minutes=15)).total_seconds() / 60.0
+    def _stop_price(
+        self,
+        zone: SMCZone,
+        frame3: pd.DataFrame,
+        entry: Decimal | None = None,
+        flow_tag: str = "L1",
+    ) -> Decimal:
+        is_l2 = flow_tag == "L2" or str(getattr(zone, "kind", "")).lower() == "sfp_sweep"
+        trig_tf_used = self._l2_trigger_tf if is_l2 else self._trigger_tf
+        buf_mult_used = self._l2_buffer_atr_mult if is_l2 else self._buffer_atr_mult
+        if len(frame3) < 14:
+            raise ValueError(f"{trig_tf_used} ATR(14) requires 14 closed candles.")
+        current_atr = float(atr(frame3, period=14).iloc[-1])
+        if pd.isna(current_atr) or current_atr <= 0:
+            raise ValueError(f"{trig_tf_used} ATR(14) is unavailable.")
+        atr_dec = Decimal(str(round(current_atr, 6)))
+        buffer = atr_dec * Decimal(str(buf_mult_used))
+        zone_edge = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
+        zone_stop = zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
+
+        if entry is None:
+            return zone_stop
+
+        # 1. Tính SL theo cấu trúc nến quét cục bộ kết hợp neo 50% CE khi Zone dày (hoặc biên ngoài khi Zone gọn)
+        stop_candidate = self._raw_structural_stop(zone, frame3, flow_tag=flow_tag)
+
+        # 2. Biên độ SL động theo ATR thực tế & khung thời gian Trigger (hỗ trợ override chống quét râu khung nhỏ)
+        ov = self._flow_sl_tp_overrides(is_l2)
+        tf_mins = TIMEFRAMES.get(trig_tf_used, pd.Timedelta(minutes=15)).total_seconds() / 60.0
         max_tf_scale = Decimal(str(round(min(1.15, max(0.75, math.sqrt(tf_mins / 15.0))), 3)))
+        eff_max_sl_atr = ov["max_sl_atr"] if ov.get("max_sl_atr") is not None else (MAX_SL_ATR_L2 if is_l2 else MAX_SL_ATR_L1)
+        atr_sl_cap = atr_dec * Decimal(str(eff_max_sl_atr))
 
         sym_upper = self.symbol.strip().upper()
-        if "BTC" in sym_upper:
-            min_dist = max(Decimal("160.0"), min(Decimal("280.0"), atr_dec * Decimal("0.85")))
-            max_dist = Decimal("850.0") * max_tf_scale
-        elif "XAU" in sym_upper or "GOLD" in sym_upper:
-            min_dist = max(Decimal("3.5"), min(Decimal("6.0"), atr_dec * Decimal("0.75")))
-            max_dist = Decimal("18.0") * max_tf_scale
-        elif "JPY" in sym_upper:
-            min_dist = max(Decimal("0.065"), min(Decimal("0.150"), atr_dec * Decimal("0.80")))
-            max_dist = Decimal("0.450") * max_tf_scale
-        elif any(c in sym_upper for c in ("EUR", "GBP", "AUD", "NZD", "USD")):
-            min_dist = max(Decimal("0.00050"), min(Decimal("0.00080"), atr_dec * Decimal("0.80")))
-            max_dist = Decimal("0.00250") * max_tf_scale
+        if any(c in sym_upper for c in ("BTC", "ETH", "XAU", "GOLD", "JPY", "EUR", "GBP", "AUD", "NZD", "USD")):
+            rprof = get_risk_profile(sym_upper)
+            if ov.get("sl_min_dist") is not None:
+                min_dist = max(
+                    Decimal(str(ov["sl_min_dist"])),
+                    atr_dec * Decimal(str(rprof.atr_floor_mult)),
+                )
+            else:
+                min_dist = max(
+                    Decimal(str(rprof.abs_min_dist)),
+                    min(Decimal(str(rprof.min_dist)), atr_dec * Decimal(str(rprof.atr_floor_mult))),
+                )
+            if ov.get("sl_max_dist") is not None:
+                max_dist = Decimal(str(ov["sl_max_dist"]))
+            else:
+                max_dist = Decimal(str(rprof.max_dist)) * max_tf_scale
         else:
             min_dist = max(Decimal("0.00100"), atr_dec * Decimal("0.85"))
-            max_dist = max(min_dist * Decimal("2"), atr_dec * Decimal("3.5"))
+            max_dist = max(min_dist * Decimal("1.8"), atr_sl_cap)
 
-        # Hệ số đệm mở rộng trần biến động cho Phiên Mỹ (14:00 - 21:00 UTC) dựa trên thời gian thực của cây nến
+        # Hệ số đệm mở rộng trần biến động cho Phiên Mỹ dựa trên thời gian thực của cây nến, nhưng không vượt trần ATR động
         try:
             if "datetime" in frame3.columns and not frame3.empty:
                 curr_hour_utc = int(pd.to_datetime(frame3.iloc[-1]["datetime"], utc=True).hour)
             else:
                 curr_hour_utc = datetime.now(timezone.utc).hour
-            if 14 <= curr_hour_utc <= 21:
-                max_dist = max_dist * Decimal("1.25")
-                # Chỉ nâng sàn SL phiên Mỹ khi ATR thực sự cao, tránh phình SL lúc cuối phiên thanh khoản mỏng
+            if US_SESSION_HOURS_UTC[0] <= curr_hour_utc <= US_SESSION_HOURS_UTC[1]:
+                max_dist = max_dist * US_SESSION_MAX_SL_MULT
                 min_dist = max(min_dist, min(max_dist * Decimal("0.35"), atr_dec * Decimal("0.95")))
         except Exception:
             pass
+        max_dist = max(min_dist, min(max_dist, atr_sl_cap))
 
         # 3. Kẹp SL vào trong dải [min_dist, max_dist] trên phía an toàn của entry
         if zone.side == "buy":
@@ -3282,18 +4162,6 @@ class SMCAutoEngine:
             age = age_method(self._last_quote.symbol) if callable(age_method) else None
             if age is None or age > MAX_QUOTE_AGE_SECONDS:
                 return "A fresh quote is required."
-        if self._enabled and not self._bypass_daily_loss and self._baseline_equity is None:
-            return "Daily baseline is unavailable."
-        if self._enabled and not self._bypass_daily_loss and self._baseline_equity is not None:
-            try:
-                if daily_loss_reached(
-                    self._baseline_equity,
-                    self.executor.current_equity(),
-                    DAILY_LOSS_FRACTION,
-                ):
-                    return "Daily loss limit reached."
-            except Exception as exc:
-                return f"Current equity unavailable: {exc}"
         return None
 
     def _has_new_closed_bar(self, timeframe: str, frame: pd.DataFrame) -> bool:
@@ -3351,6 +4219,20 @@ class SMCAutoEngine:
                 max_penetration_atr=self._max_penetration_atr,
                 min_wick_body_ratio=self._min_wick_body_ratio,
                 eqh_tolerance_atr=self._eqh_tolerance_atr,
+                l2_enabled=self._l2_enabled,
+                l2_timeframe_preset=self._l2_timeframe_preset,
+                l2_trigger_tf=self._l2_trigger_timeframe,
+                l2_setup_tf=self._l2_setup_timeframe,
+                l2_macro_tf=self._l2_macro_timeframe,
+                l2_buffer_atr_mult=self._l2_buffer_atr_mult,
+                l2_swing_left=self._l2_swing_left,
+                l2_min_penetration_atr=self._l2_min_penetration_atr,
+                l2_primary_rr=self._l2_primary_rr,
+                l2_min_opposing_rr=self._l2_min_opposing_rr,
+                l2_max_opposing_rr=self._l2_max_opposing_rr,
+                l2_min_pool_score=self._l2_min_pool_score,
+                l2_allow_counter_setup=self._l2_allow_counter_setup,
+                l2_live_mode=self._l2_live_mode,
             ),
             symbol=self.symbol,
         )
@@ -3394,23 +4276,14 @@ class SMCAutoEngine:
             raw_stack = data.get("stack")
             if isinstance(raw_stack, list) and raw_stack:
                 self._setup_stack = [_decode_setup(item) for item in raw_stack[:L1_POI_STACK_SIZE]]
-                self._sync_primary_setup()
             else:
-                self._setup = primary
                 self._setup_stack = [primary]
+            if self._is_l1_ob_only_symbol():
+                self._setup_stack = [it for it in self._setup_stack if it.zone.kind == "order_block"]
+            self._sync_primary_setup()
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             self._setup = None
             self._setup_stack = []
-
-
-def _weighted_average_entry(positions: list[PaperPosition]) -> Decimal:
-    total_volume = sum((position.volume for position in positions), Decimal("0"))
-    if total_volume <= 0:
-        raise ValueError("Scalp cycle positions have no positive volume.")
-    return sum(
-        (position.entry_price * position.volume for position in positions),
-        Decimal("0"),
-    ) / total_volume
 
 
 class SMCAutoManager:
@@ -3423,17 +4296,31 @@ class SMCAutoManager:
         settings: Settings,
         executor: AutoPaperExecutor,
         active_symbols: list[str] | None = None,
+        l2_executor: AutoPaperExecutor | None = None,
+        l2_store: PaperStore | None = None,
+        l2_executors_by_symbol: dict[str, AutoPaperExecutor] | None = None,
+        l2_stores_by_symbol: dict[str, PaperStore] | None = None,
+        experimental_flows: Any | None = None,
     ) -> None:
         self.store = store
         self.market_data = market_data
         self.settings = settings
         self.executor = executor
-        self.active_symbols = active_symbols or ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "EURJPYc"]
+        self.l2_executor = l2_executor
+        self.l2_store = l2_store
+        self.l2_executors_by_symbol = {k.strip().casefold(): v for k, v in (l2_executors_by_symbol or {}).items()}
+        self.l2_stores_by_symbol = {k.strip().casefold(): v for k, v in (l2_stores_by_symbol or {}).items()}
+        self.experimental_flows = experimental_flows
+        self.active_symbols = active_symbols or ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"]
         self.engines: dict[str, SMCAutoEngine] = {}
         for sym in self.active_symbols:
             key = sym.strip()
+            sym_l2_exec = self.l2_executors_by_symbol.get(key.casefold(), l2_executor)
+            sym_l2_store = self.l2_stores_by_symbol.get(key.casefold(), l2_store)
             self.engines[key.casefold()] = SMCAutoEngine(
-                store, market_data, settings, executor, symbol=key
+                store, market_data, settings, executor, symbol=key,
+                l2_executor=sym_l2_exec, l2_store=sym_l2_store,
+                experimental_flows=experimental_flows,
             )
 
     @property
@@ -3525,6 +4412,9 @@ class SMCAutoManager:
         max_penetration_atr: float | None = None,
         min_wick_body_ratio: float | None = None,
         eqh_tolerance_atr: float | None = None,
+        primary_rr: float | None = None,
+        max_chase_atr: float | None = None,
+        max_mss_body_atr: float | None = None,
         symbol: str | None = None,
     ) -> Any:
         sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
@@ -3540,6 +4430,9 @@ class SMCAutoManager:
             max_penetration_atr=max_penetration_atr,
             min_wick_body_ratio=min_wick_body_ratio,
             eqh_tolerance_atr=eqh_tolerance_atr,
+            primary_rr=primary_rr,
+            max_chase_atr=max_chase_atr,
+            max_mss_body_atr=max_mss_body_atr,
         ) if engine else None
 
     def set_displacement_mult(self, mult: float, symbol: str | None = None) -> Any:
@@ -3561,6 +4454,11 @@ class SMCAutoManager:
         sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
         engine = self.get_engine(sym)
         return engine.set_timeframe_preset(preset) if engine else None
+
+    def set_l2_config(self, symbol: str | None = None, **kwargs: Any) -> Any:
+        sym = symbol or getattr(self.executor, "selected_symbol", "BTCUSDc")
+        engine = self.get_engine(sym)
+        return engine.set_l2_config(**kwargs) if engine else None
 
     def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = False, symbol: str | None = None) -> Any:
         res = None

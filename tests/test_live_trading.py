@@ -887,6 +887,70 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(trade.exit_price, Decimal("58182.92"))
         self.assertEqual(len(self.store.get_open_positions()), 0)
 
+    @patch("app.live_trading.notify_position_opened")
+    @patch("app.live_trading.mt5")
+    def test_xau_portfolio_guard_dedup_max_same_side_and_daily_stop(self, mock_mt5, mock_notify):
+        from app.paper_trading import PaperTrade
+
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=12345678, company="Exness", equity=1000.0, balance=1000.0, leverage=100, currency="USD"
+        )
+        mock_mt5.symbol_info.return_value = SimpleNamespace(filling_mode=2)
+        mock_mt5.ORDER_TYPE_BUY = 0
+        mock_mt5.ORDER_TYPE_SELL = 1
+        mock_mt5.TRADE_ACTION_DEAL = 1
+        mock_mt5.TRADE_RETCODE_DONE = 10009
+        mock_mt5.ORDER_TIME_GTC = 0
+
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        service.initialize()
+
+        t0 = 1_700_006_400_000  # 2023-11-15 00:00:00 UTC
+        self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t0, Decimal("2600.00"), Decimal("2600.30"), "{}")
+        mock_mt5.positions_get.return_value = ()
+        mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, order=1001, price=2600.30, comment="OK")
+
+        # 1. L3 mở lệnh BUY đầu tiên -> Thành công và lưu đúng origin='auto_l3'
+        p1 = service.open_position_with_risk("XAUUSDc", "buy", Decimal("2590.30"), Decimal("2618.30"), origin="auto_l3")
+        self.assertEqual(self.store.get_position_origin(p1.position_id), "auto_l3")
+
+        # 2. 5 phút sau, L1 cố nhồi thêm lệnh BUY trùng vùng OB -> Bị khóa chống nhồi lệnh trùng 30 phút
+        mt5_p1 = SimpleNamespace(
+            ticket=1001, symbol="XAUUSDc", type=0, volume=0.02, price_open=2600.30,
+            sl=2590.30, tp=2618.30, time_msc=t0, magic=888999, comment="SMC_auto_l3",
+        )
+        mock_mt5.positions_get.return_value = (mt5_p1,)
+        self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t0 + 5 * 60_000, Decimal("2600.00"), Decimal("2600.30"), "{}")
+        with self.assertRaisesRegex(PaperTradingError, "30 phút"):
+            service.open_position_with_risk("XAUUSDc", "buy", Decimal("2590.30"), Decimal("2618.30"), origin="auto_smc")
+
+        # 3. 35 phút sau, L9 mở lệnh BUY thứ 2 -> Thành công (tối đa 2 vị thế cùng chiều)
+        t2 = t0 + 35 * 60_000
+        self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t2, Decimal("2602.00"), Decimal("2602.30"), "{}")
+        mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, order=1002, price=2602.30, comment="OK")
+        p2 = service.open_position_with_risk("XAUUSDc", "buy", Decimal("2592.30"), Decimal("2624.30"), origin="auto_l9")
+        self.assertEqual(self.store.get_position_origin(p2.position_id), "auto_l9")
+
+        # 4. 70 phút sau, L10 cố mở lệnh BUY thứ 3 cùng chiều -> Bị chặn trần 2 vị thế cùng chiều
+        mt5_p2 = SimpleNamespace(
+            ticket=1002, symbol="XAUUSDc", type=0, volume=0.02, price_open=2602.30,
+            sl=2592.30, tp=2624.30, time_msc=t2, magic=888999, comment="SMC_auto_l9",
+        )
+        mock_mt5.positions_get.return_value = (mt5_p1, mt5_p2)
+        t3 = t0 + 70 * 60_000
+        self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t3, Decimal("2604.00"), Decimal("2604.30"), "{}")
+        with self.assertRaisesRegex(PaperTradingError, "2 vị thế BUY"):
+            service.open_position_with_risk("XAUUSDc", "buy", Decimal("2594.30"), Decimal("2626.30"), origin="auto_l10")
+
+        # 5. Giả lập 2 lệnh trên đóng lỗ tổng -60 USD (= -3.0R với 1R = 2% * 1000 = 20 USD) -> Ngắt mạch trong ngày
+        self.store.close_position("1001", PaperTrade(p1, Decimal("2590.30"), t3 + 60_000, "stop_loss", Decimal("-30.0")))
+        self.store.close_position("1002", PaperTrade(p2, Decimal("2592.30"), t3 + 120_000, "stop_loss", Decimal("-30.0")))
+        mock_mt5.positions_get.return_value = ()
+        t4 = t0 + 120 * 60_000
+        self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t4, Decimal("2590.00"), Decimal("2590.30"), "{}")
+        with self.assertRaisesRegex(PaperTradingError, "Ngắt mạch ngày"):
+            service.open_position_with_risk("XAUUSDc", "sell", Decimal("2600.00"), Decimal("2570.00"), origin="auto_l2")
+
 
 if __name__ == "__main__":
     unittest.main()

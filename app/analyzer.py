@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Dict
+from typing import Any, Optional, Dict
 
 import pandas as pd
 
@@ -59,7 +60,13 @@ def _is_fresh(tf: str, frame: pd.DataFrame, settings: Settings, latest_tick_msc:
     """Kiểm tra cache OHLCV có đủ mới và đủ độ phủ không."""
     if frame is None or frame.empty or "datetime" not in frame.columns:
         return False
-    min_bars = 4 if tf.lower() in ("1w", "w", "1m", "m", "1month") else 20
+    tf_low = tf.lower()
+    if tf_low in ("1w", "w", "1m", "m", "1month", "1d", "1day", "d"):
+        min_bars = 4
+    elif tf_low in ("2h", "3h", "4h", "6h"):
+        min_bars = 8
+    else:
+        min_bars = 20
     return len(frame) >= min_bars
 
 
@@ -71,21 +78,29 @@ def _refresh_frame_with_latest_ticks(
     latest_tick_msc: Optional[int],
     tick_store: ParquetTickStore,
     ohlcv_store: ParquetOHLCVStore,
+    *,
+    ticks_df: Optional[pd.DataFrame] = None,
+    persist: bool = True,
 ) -> pd.DataFrame:
     """Cập nhật lại cây nến cuối cùng của frame bằng ticks mới nhất."""
     if frame is None or frame.empty or latest_tick_msc is None:
         return frame
     try:
-        last_dt = pd.to_datetime(frame["datetime"]).max()
+        last_dt = pd.to_datetime(frame["datetime"], utc=True).max()
     except Exception:
         return frame
-    if last_dt is None:
+    if last_dt is None or pd.isna(last_dt):
         return frame
     latest_dt = datetime.fromtimestamp(latest_tick_msc / 1000, tz=timezone.utc)
     if latest_dt <= last_dt:
         return frame
     tf_delta = _tf_to_timedelta(tf)
-    df_recent = tick_store.load_range_sync(sym, start=last_dt, end=latest_dt + tf_delta)
+    if ticks_df is not None and not ticks_df.empty and "time_msc" in ticks_df.columns:
+        start_msc = int(last_dt.timestamp() * 1000)
+        end_msc = int((latest_dt + tf_delta).timestamp() * 1000)
+        df_recent = ticks_df[(ticks_df["time_msc"] >= start_msc) & (ticks_df["time_msc"] <= end_msc)]
+    else:
+        df_recent = tick_store.load_range_sync(sym, start=last_dt, end=latest_dt + tf_delta)
     if df_recent.empty:
         return frame
     resampled = resample_ticks(df_recent, tf)
@@ -103,7 +118,12 @@ def _refresh_frame_with_latest_ticks(
     updated = pd.concat([prefix, resampled], ignore_index=True)
     updated = updated.drop_duplicates(subset=["datetime"], keep="last")
     updated = updated.sort_values("datetime")
-    ohlcv_store.save_frame(tf, sym, updated)
+    if "tick_count" in updated.columns:
+        updated["tick_count"] = updated["tick_count"].fillna(0)
+    if "volume" in updated.columns:
+        updated["volume"] = updated["volume"].fillna(0.0)
+    if persist:
+        ohlcv_store.save_frame(tf, sym, updated)
     return updated
 
 
@@ -115,9 +135,20 @@ ANALYSIS_TIMEFRAMES = [
 ]
 
 
+_SNAPSHOT_CACHE_TTL_SECONDS = 5.0
+_SNAPSHOT_CACHE_LOCK = threading.Lock()
+_SNAPSHOT_CACHE: Dict[str, tuple[float, Any]] = {}
+
+
 def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> Optional[object]:
     t0 = time.perf_counter()
     sym = (symbol or settings.symbol).upper()
+    now_mono = time.monotonic()
+    with _SNAPSHOT_CACHE_LOCK:
+        cached = _SNAPSHOT_CACHE.get(sym)
+        if cached is not None and (now_mono - cached[0]) <= _SNAPSHOT_CACHE_TTL_SECONDS:
+            return cached[1]
+
     ohlcv_store = ParquetOHLCVStore(settings.ohlcv_dir)
     tick_store = ParquetTickStore(settings.parquet_dir)
     tf_set = set(ANALYSIS_TIMEFRAMES)
@@ -147,18 +178,28 @@ def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> 
             ohlcv_store.save_frame(tf, sym, res)
             frames[tf] = res
     else:
-        # vẫn cần tick để vol forecast nhưng có thể đọc cửa sổ nhỏ
-        df_ticks = load_ticks_window(settings, symbol=sym, days=min(getattr(settings, "snapshot_days", 15), 7))
+        # Chỉ cần đọc 1 ngày tick gần nhất để làm mới cây nến cuối và volatility forecast
+        df_ticks = load_ticks_window(settings, symbol=sym, days=1)
 
-    # Cập nhật nến cuối cùng bằng ticks mới nhất (giới hạn 1000 nến cho phân tích để tối ưu hiệu năng)
+    # Cập nhật nến cuối cùng bằng ticks mới nhất trong RAM (giới hạn 350 nến cho hiển thị & tính toán nhanh)
     refreshed_frames: Dict[str, pd.DataFrame] = {}
     for tf, frame in frames.items():
-        capped_frame = frame.tail(1000).reset_index(drop=True) if len(frame) > 1000 else frame
+        capped_frame = frame.tail(350).reset_index(drop=True) if len(frame) > 350 else frame
         refreshed_frames[tf] = _refresh_frame_with_latest_ticks(
-            tf, capped_frame, settings, sym, latest_tick_msc, tick_store, ohlcv_store
+            tf,
+            capped_frame,
+            settings,
+            sym,
+            latest_tick_msc,
+            tick_store,
+            ohlcv_store,
+            ticks_df=df_ticks,
+            persist=False,
         )
 
     snap = build_snapshot(df_ticks, settings, symbol=sym, frames_override=refreshed_frames)
+    with _SNAPSHOT_CACHE_LOCK:
+        _SNAPSHOT_CACHE[sym] = (time.monotonic(), snap)
     logger.info(
         "snapshot_from_store done | symbol=%s ticks=%s elapsed=%.3fs",
         sym,
