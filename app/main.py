@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import hmac
 import json
 from decimal import Decimal
 import logging
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.encoders import jsonable_encoder
 
 from .analyzer import snapshot_from_store, liquidity_pools
@@ -129,11 +130,17 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 trading_service = live_service
                 logger.warning("🚨 [TRADING MODE] CHẾ ĐỘ GIAO DỊCH THẬT (LIVE TRADING) ĐANG BẬT! Lệnh sẽ được gửi trực tiếp lên MT5 Exness!")
             except Exception as live_err:
-                logger.error("Không thể khởi tạo Live Trading (%s) -> Chuyển về chế độ Paper Trading an toàn.", live_err)
+                logger.error("Không thể khởi tạo Live Trading (%s) -> Chuyển về chế độ Paper Trading an toàn (degraded_paper).", live_err)
+                # Thống nhất chế độ hiệu lực: mọi nơi đọc settings.trading_mode (flows, L2, API) đều thấy 'paper', không nhầm là live.
+                settings.trading_mode = "paper"
+                application.state.effective_trading_mode = "degraded_paper"
                 paper_service = PaperTradingService(store, market_data)
                 await paper_service.recover()
                 trading_service = paper_service
+            else:
+                application.state.effective_trading_mode = "live"
         else:
+            application.state.effective_trading_mode = "paper"
             paper_service = PaperTradingService(store, market_data)
             await paper_service.recover()
             trading_service = paper_service
@@ -343,6 +350,29 @@ app = FastAPI(title="RadarTrading", version="1.0.0", lifespan=lifespan)
 app.include_router(paper_router)
 app.include_router(bridge_router)
 app.include_router(plan_router)
+
+
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+@app.middleware("http")
+async def require_key_for_remote_mutations(request: Request, call_next: Any) -> Any:
+    """Chặn API thay đổi trạng thái (mở/đóng lệnh, đổi tham số, bypass daily-loss, sửa plan...) khi gọi từ IP không phải loopback
+    trừ khi kèm header `X-Radar-Key` khớp `API_KEY`. Bridge API (`/api/bridge`) có cơ chế riêng (`X-Bridge-Key`)."""
+    path = request.url.path
+    if request.method in _MUTATING_METHODS and path.startswith("/api/") and not path.startswith("/api/bridge"):
+        client_host = (request.client.host if request.client else "") or ""
+        if client_host.strip().lower() not in _LOOPBACK_HOSTS:
+            configured = (getattr(get_settings(), "api_key", None) or "").strip()
+            provided = (request.headers.get("X-Radar-Key") or "").strip()
+            if not configured or not provided or not hmac.compare_digest(provided, configured):
+                logger.warning("Chặn API thay đổi trạng thái từ xa: %s %s (client=%s)", request.method, path, client_host)
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "API thay đổi trạng thái từ xa yêu cầu cấu hình API_KEY và header X-Radar-Key hợp lệ."},
+                )
+    return await call_next(request)
 
 
 def _selected_symbol() -> str:

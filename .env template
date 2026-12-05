@@ -22,3 +22,7 @@ TELEGRAM_CHAT_ID_JPY=your_jpy_chat_id
 
 # Thời gian lưu trữ dữ liệu Parquet ticks & OHLCV (ngày)
 RETENTION_DAYS=90
+# Khóa cho API thay đổi trạng thái (POST/PUT/DELETE) khi gọi từ IP không phải loopback (header X-Radar-Key). Để trống = chặn hoàn toàn từ xa.
+# API_KEY=
+# Tự gắn SL/TP cho lệnh mở tay thiếu SL/TP (false = không đụng lệnh tay)
+# PROTECT_MANUAL_POSITIONS=true

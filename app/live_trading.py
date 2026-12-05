@@ -61,6 +61,30 @@ def _snap_price(value: Decimal, spec: SymbolSpec) -> Decimal:
     return (steps * spec.tick_size).quantize(spec.tick_size)
 
 
+_DATA_ERROR_COUNTS: dict[str, int] = {}
+_DATA_ERROR_LAST_WARN: dict[str, float] = {}
+_DATA_ERROR_WARN_INTERVAL_SECONDS = 300.0
+
+
+def _note_data_error(kind: str, detail: object) -> None:
+    """Ghi nhận lỗi ở nhóm dữ liệu quyết định (khung nến, ATR, cản HTF...) vốn được nuốt để bot không sập.
+
+    Luôn đếm; cảnh báo mức WARNING tối đa 1 lần / 5 phút cho mỗi loại để không im lặng nhưng cũng không spam log.
+    """
+    _DATA_ERROR_COUNTS[kind] = _DATA_ERROR_COUNTS.get(kind, 0) + 1
+    now = time.monotonic()
+    if now - _DATA_ERROR_LAST_WARN.get(kind, -1e9) >= _DATA_ERROR_WARN_INTERVAL_SECONDS:
+        _DATA_ERROR_LAST_WARN[kind] = now
+        logger.warning(
+            "[DATA ERROR] %s: %s (đã gặp %d lần từ khi khởi động; log này giới hạn 1 lần/5 phút)",
+            kind, detail, _DATA_ERROR_COUNTS[kind],
+        )
+
+
+def get_data_error_counts() -> dict[str, int]:
+    return dict(_DATA_ERROR_COUNTS)
+
+
 class LiveMT5TradingService(PaperTradingService):
     """Dịch vụ thực thi và quản lý giao dịch THẬT trên MetaTrader 5 (Live Trading).
 
@@ -127,7 +151,8 @@ class LiveMT5TradingService(PaperTradingService):
                     cand_tf = str(getattr(st, "trigger_tf", "") or "").strip()
                     if cand_tf:
                         target_tf = cand_tf
-            except Exception:
+            except Exception as exc:
+                _note_data_error("trigger_tf_lookup", exc)
                 target_tf = "15min"
 
         cache_key = f"{sym_key}:{target_tf}"
@@ -148,7 +173,7 @@ class LiveMT5TradingService(PaperTradingService):
                 if frame is not None and not getattr(frame, "empty", True) and len(frame) >= 14:
                     break
             except Exception as exc:
-                logger.debug("Không tải được frame %s cho %s: %s", tf_try, symbol, exc)
+                _note_data_error("ohlcv_frame_load", f"{tf_try}/{symbol}: {exc}")
         if frame is not None and not getattr(frame, "empty", True):
             self._cached_15m_frames[cache_key] = (now_mono, frame)
         return frame
@@ -178,7 +203,8 @@ class LiveMT5TradingService(PaperTradingService):
                 if getattr(p, "side", None) == opp_side
                 and str(getattr(p, "kind", "")).lower() in liquidity_context.MACRO_WALL_KINDS
             ]
-        except Exception:
+        except Exception as exc:
+            _note_data_error("htf_opposing_levels", f"{symbol}: {exc}")
             return []
 
     def _position_origin(self, p: Any) -> str:
@@ -221,7 +247,7 @@ class LiveMT5TradingService(PaperTradingService):
                     if val > 0:
                         return val
         except Exception as exc:
-            logger.debug("Không lấy được ATR 15m cho %s: %s", symbol, exc)
+            _note_data_error("atr_15m", f"{symbol}: {exc}")
         return None
 
     def _compute_auto_swing_sl_tp(
@@ -310,6 +336,9 @@ class LiveMT5TradingService(PaperTradingService):
         if current_sl > Decimal("0") and current_tp > Decimal("0"):
             return current_sl, current_tp, False, False
         if mt5 is None:
+            return current_sl, current_tp, False, False
+        if not bool(getattr(self.settings, "protect_manual_positions", True)) and self._position_origin(p) == "manual":
+            # Chính sách: không can thiệp lệnh mở tay khi tắt `protect_manual_positions`.
             return current_sl, current_tp, False, False
 
         ticket = int(p.ticket)
@@ -650,6 +679,7 @@ class LiveMT5TradingService(PaperTradingService):
     def status(self) -> dict[str, Any]:
         base = super().status()
         base["trading_mode"] = "live"
+        base["data_errors"] = get_data_error_counts()
         if mt5 is not None:
             account = mt5.account_info()
             if account is not None:
@@ -1028,21 +1058,14 @@ class LiveMT5TradingService(PaperTradingService):
                     if c.position.position_id == position_id:
                         return c
 
-                # Nếu vị thế vẫn còn trong open_positions của SQLite nhưng không còn trên MT5
+                # Không ghi trade giả: MT5 không còn vị thế nhưng chưa đủ deal để xác nhận giá thoát/PnL.
+                # Giữ nguyên vị thế trong SQLite để đồng bộ nền (sync_positions_with_mt5) đối soát khi có deal.
                 open_in_db = {p.position_id: p for p in self.store.get_open_positions()}
                 if str(ticket) in open_in_db:
-                    pos = open_in_db[str(ticket)]
-                    trade = PaperTrade(
-                        position=pos,
-                        exit_price=pos.entry_price,
-                        closed_at_msc=int(time.time() * 1000),
-                        reason="manual",
-                        realized_pnl=Decimal("0"),
+                    raise PaperTradingError(
+                        f"Vị thế #{ticket} không còn trên MT5 nhưng chưa có đủ lịch sử deal để xác nhận PnL "
+                        "(reconcile_required); chưa ghi nhận đóng, sẽ tự đối soát ở lần đồng bộ MT5 kế tiếp."
                     )
-                    self._tracked_positions.pop(ticket, None)
-                    self._sltp_guard_attempts.pop(ticket, None)
-                    self.store.close_position(str(ticket), trade)
-                    return trade
 
                 raise PositionNotFoundError(f"Không tìm thấy vị thế Live #{ticket}")
 

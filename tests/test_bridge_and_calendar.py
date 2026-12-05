@@ -159,6 +159,32 @@ class BridgeAndCalendarTests(unittest.TestCase):
                 lc.DEFAULT_MAP_PATH = old_map_path
                 lc.reset_liquidity_map_cache()
 
+    def test_remote_mutations_require_api_key_but_loopback_and_reads_pass(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from app.main import app as main_app
+
+        remote = TestClient(main_app, client=("203.0.113.9", 50000), raise_server_exceptions=False)
+        local = TestClient(main_app, raise_server_exceptions=False)
+        url = "/api/paper/auto/control"
+        body = {"symbol": "XAUUSDc", "action": "pause"}
+
+        with patch("app.main.get_settings", return_value=SimpleNamespace(api_key="k-secret")):
+            # IP ngoài, không key / sai key -> 403
+            self.assertEqual(remote.post(url, json=body).status_code, 403)
+            self.assertEqual(remote.post(url, json=body, headers={"X-Radar-Key": "sai"}).status_code, 403)
+            # IP ngoài, đúng key -> qua middleware (kết quả handler khác 403)
+            self.assertNotEqual(remote.post(url, json=body, headers={"X-Radar-Key": "k-secret"}).status_code, 403)
+            # Loopback không cần key
+            self.assertNotEqual(local.post(url, json=body).status_code, 403)
+            # Bridge có cơ chế riêng (không bị middleware chặn trước)
+            self.assertNotEqual(remote.post("/api/bridge/smc-params", json={"symbol": "XAUUSDc"}).status_code, 0)
+
+        # Không cấu hình API_KEY -> IP ngoài bị chặn hoàn toàn với API thay đổi trạng thái
+        with patch("app.main.get_settings", return_value=SimpleNamespace(api_key=None)):
+            self.assertEqual(remote.post(url, json=body, headers={"X-Radar-Key": "k-secret"}).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

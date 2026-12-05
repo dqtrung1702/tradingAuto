@@ -1044,6 +1044,56 @@ class TestLiveTrading(unittest.TestCase):
         self.assertTrue(service._tracked_positions[881199].get("partial_tp_done"))
         self.assertEqual(self.store.get_open_positions()[0].volume, Decimal("0.03"))
 
+    @patch("app.live_trading.mt5")
+    def test_close_position_requires_reconcile_when_mt5_empty_and_no_deals(self, mock_mt5):
+        from app.paper_trading import PaperPosition
+        pos = PaperPosition(
+            position_id="71489430", symbol="BTCUSDc", side="buy", volume=Decimal("0.15"),
+            entry_price=Decimal("58617.25"), stop_loss=Decimal("58000"), take_profit=Decimal("59500"),
+            opened_at_msc=1795605842961, margin_used=Decimal("0"),
+        )
+        self.store.open_position(pos, origin="auto_b1")
+        mock_mt5.positions_get.return_value = ()
+        mock_mt5.history_deals_get.return_value = None
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        with self.assertRaisesRegex(PaperTradingError, "reconcile_required"):
+            service.close_position("71489430")
+        self.assertEqual(len(self.store.get_open_positions()), 1)
+        self.assertEqual(len(self.store.get_history()), 0)
+
+    @patch("app.live_trading.mt5")
+    def test_protect_manual_positions_flag_off_leaves_manual_trade_untouched(self, mock_mt5):
+        manual_pos = SimpleNamespace(
+            ticket=61881299, symbol="XAUUSDc", type=1, volume=0.5, price_open=2600.00,
+            price_current=2600.30, sl=0.0, tp=0.0, time_msc=1700000000000, magic=0,
+        )
+        mock_mt5.ORDER_TYPE_SELL = 1
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        self.settings.protect_manual_positions = False
+        out = service._ensure_position_sl_tp_on_mt5(manual_pos, "sell")
+        self.assertEqual(out, (Decimal("0.0"), Decimal("0.0"), False, False))
+        mock_mt5.order_send.assert_not_called()
+
+    def test_data_errors_are_counted_and_warning_is_rate_limited(self) -> None:
+        from app import live_trading as lt
+
+        lt._DATA_ERROR_COUNTS.clear()
+        lt._DATA_ERROR_LAST_WARN.clear()
+        with self.assertLogs("app.live_trading", level="WARNING") as cm:
+            lt._note_data_error("atr_15m", "boom 1")
+            lt._note_data_error("atr_15m", "boom 2")
+            lt._note_data_error("atr_15m", "boom 3")
+        self.assertEqual(len(cm.records), 1)
+        self.assertEqual(lt.get_data_error_counts()["atr_15m"], 3)
+
+    @patch("app.live_trading.liquidity_context.get_external_liquidity_pools", side_effect=RuntimeError("pools down"))
+    def test_opposing_htf_levels_failure_is_visible_not_silent(self, _mock_pools) -> None:
+        from app import live_trading as lt
+
+        lt._DATA_ERROR_COUNTS.clear()
+        lt._DATA_ERROR_LAST_WARN.clear()
+        self.assertEqual(LiveMT5TradingService._opposing_htf_levels("XAUUSDc", "buy"), [])
+        self.assertEqual(lt.get_data_error_counts().get("htf_opposing_levels"), 1)
 
 if __name__ == "__main__":
     unittest.main()
