@@ -60,7 +60,7 @@ Mọi hằng số nghiệp vụ được tách khỏi mã thực thi thành 5 mo
 | :--- | :--- |
 | [`app/configs/symbol_profiles.py`](../app/configs/symbol_profiles.py) | Định nghĩa `LIVE_SYMBOLS = ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc")`, bộ khung `trigger/setup/macro`, cờ `enable_luong_1`, `is_24_7`, `enable_fvg_inducement_shield`, `weekend_require_mss`. |
 | [`app/configs/plan_profiles.py`](../app/configs/plan_profiles.py) | Định nghĩa `SymbolPlanProfile` riêng cho từng mã (`mid_swing_tf`, `dealing_range_macro_tf/setup_tf`, `enable_daily_anchor`, trọng số phiên `Tokyo/London/NY/US ETF`, `base_min_pool_score`, `weekend_min_pool_score`) + hỗ trợ ghi đè nóng từ `configs/symbol_plan_overrides.json`. |
-| [`app/configs/risk_profiles.py`](../app/configs/risk_profiles.py) | Định nghĩa `SymbolRiskProfile` (`abs_min_dist`, `min_dist`, `atr_floor_mult`, `max_dist`, `tp_floor`, `tp_ceiling`, `be_offset`), trần `5` lệnh mở, lỗ phiên `8%`, nới trần Phiên Mỹ `1.25x`. Dùng chung 100% giữa `smc_auto.py`, `live_trading.py` và `tuning_common.py`. |
+| [`app/configs/risk_profiles.py`](../app/configs/risk_profiles.py) | Định nghĩa `SymbolRiskProfile` (`abs_min_dist`, `min_dist`, `atr_floor_mult`, `max_dist`, `tp_floor`, `tp_ceiling`, `be_offset`), trần `1` lệnh mở mỗi luồng (các luồng độc lập, không trần tổng), lỗ phiên `8%`, nới trần Phiên Mỹ `1.25x`. Dùng chung 100% giữa `smc_auto.py`, `live_trading.py` và `tuning_common.py`. |
 | [`app/configs/macro_calendar_config.py`](../app/configs/macro_calendar_config.py) | Danh mục tiền tệ và bộ từ khóa Tin Đỏ Tier-1 đầy đủ cho Mỹ (`Fed/FOMC/NFP/CPI`), Anh (`BoE/MPC/Bailey`), Âu (`ECB/Lagarde`), Nhật (`BoJ/Ueda`) cùng tham số `Pre-News Shield (+0.35R)`. |
 | [`app/configs/strategy_constants.py`](../app/configs/strategy_constants.py) | Hằng số lõi Luồng 1 V2 (`L1_POI_STACK_SIZE=3`, `L1_MAX_PRIOR_TOUCHES=2`, `L1_MAX_CHASE_ATR=3.5`, `L1_EXPIRE_RUNAWAY_ATR=4.5`, `L1_RETEST_BREATHING_ATR=0.35`, `L1_ALLOW_SFP_WITHOUT_MSS=False`), Luồng 2 V3 (`HIGH_CONVICTION_L2_SCORE=3.4`, `PRIMARY_RR=1.6`, `OPPOSING_RR=[1.3, 2.0]`), giờ Rollover (`21:00–00:29 UTC`) và `TUNING_RULES` (`BUILDER_VERSION=18`). |
 | [`app/experimental_flows.py`](../app/experimental_flows.py) | `ExperimentalFlowManager` điều phối tách biệt **6 luồng XAUUSDc (`L4, L5, L7, L8, L9, L10` — `configs/experimental_flows_config.json`)** và **3 luồng BTCUSDc (`B3, B4, B5` — `configs/btc_flows_config.json`)**, chạy `live_mode=True` qua `LiveMT5TradingService` với DB Paper dự phòng riêng từng luồng. |
@@ -120,7 +120,7 @@ Mỗi khi một cây nến `Trigger_TF` đóng cửa hoàn tất, dữ liệu ph
 │  1. Báo giá tươi <= 15.0s & kết nối MT5 sẵn sàng.                                        │
 │  2. Khiên Tin Đỏ (check_news_blackout): không nằm trong cửa sổ khóa tin của đồng tiền đó.│
 │  3. Cô lập vị thế: tách biệt theo origin (auto_smc, auto_l2, auto_l4..auto_l10, manual). │
-│  4. Sức khỏe tài khoản: chưa chạm Session Loss 8% & mã không bị Circuit Breaker (2 SL).  │
+│  4. Sức khỏe tài khoản: Session Loss 8% & Circuit Breaker: đang TẠM BYPASS.       │
 └──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 

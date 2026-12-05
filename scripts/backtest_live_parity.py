@@ -34,7 +34,10 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
 
+from portfolio_replay import format_replay_report, replay_portfolio  # noqa: E402
 from app.config import get_settings
 from app.configs import (
     BE_TRIGGER_RR,
@@ -1571,7 +1574,7 @@ def backtest_sfp_flow(
         if not hit_cand:
             continue
 
-        if flow_id == "L2" and liquidity_context.check_news_blackout(symbol, bar_close):
+        if flow_id in ("L2", "B2") and liquidity_context.check_news_blackout(symbol, bar_close):
             continue
 
         t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
@@ -1581,7 +1584,7 @@ def backtest_sfp_flow(
         last_c = c_l
         req_score, guard_note = liquidity_context.get_effective_min_pool_score(symbol, last_c, bar_close)
         if min_pool_score > 0:
-            if flow_id == "L2":
+            if flow_id in ("L2", "B2"):
                 req_score = max(float(min_pool_score), float(req_score) if guard_note else 0.0)
             elif min_pool_score > req_score:
                 req_score = float(min_pool_score)
@@ -1957,9 +1960,9 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
     out: list[str] = []
 
     iso_path: Path | None = None
-    if flow_id == "L2":
+    if flow_id in ("L2", "B2"):
         iso_path = ROOT / "data" / f"l2_{symbol.lower()}_paper_trading.sqlite3"
-    elif flow_id.startswith("B") and flow_id[1:].isdigit():
+    elif flow_id.startswith("B") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 3:
         iso_path = ROOT / "data" / f"btc_{flow_id.lower()}_paper_trading.sqlite3"
     elif flow_id.startswith("L") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 3:
         iso_path = ROOT / "data" / f"{flow_id.lower()}_paper_trading.sqlite3"
@@ -1988,7 +1991,15 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
     live_db = ROOT / "data" / "paper_trading.sqlite3"
     if live_db.exists():
         st_live = PaperStore(live_db)
-        expected_origins = {"auto_smc", None} if flow_id == "L1" else {f"auto_{flow_id.lower()}"}
+        is_btc_sym = "BTC" in symbol.upper()
+        if flow_id == "B1" or (flow_id == "L1" and is_btc_sym):
+            expected_origins: set[str | None] = {"auto_b1", "auto_smc", None}
+        elif flow_id == "B2" or (flow_id == "L2" and is_btc_sym):
+            expected_origins = {"auto_b2", "auto_l2"}
+        elif flow_id == "L1":
+            expected_origins = {"auto_smc", None}
+        else:
+            expected_origins = {f"auto_{flow_id.lower()}"}
         for p in st_live.get_open_positions():
             if p.symbol.upper() == symbol.upper() and p.opened_at_msc >= cutoff_ms:
                 orig = st_live.get_position_origin(p.position_id)
@@ -2016,9 +2027,9 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Backtest True Live-Parity (Tick + Lifecycle) cho 5 mã, XAU (L1, L2, L4..L10) & BTC (L1, L2, B3..B5).")
+    parser = argparse.ArgumentParser(description="Backtest True Live-Parity (Tick + Lifecycle) cho 5 mã, XAU (L1, L2, L4..L10) & BTC (B1..B5).")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
-    parser.add_argument("--flows", default="L1,L2,L4,L5,L7,L8,L9,L10,B3,B4,B5")
+    parser.add_argument("--flows", default="L1,L2,L4,L5,L7,L8,L9,L10,B1,B2,B3,B4,B5")
     parser.add_argument("--since-vn", default=None, help="Mốc bắt đầu giờ VN, vd '2026-12-01 00:00'")
     parser.add_argument("--days", type=float, default=4.0, help="Số ngày lùi lại nếu không truyền --since-vn")
     parser.add_argument("--full", action="store_true", help="Chạy toàn bộ lịch sử OHLCV + Tick dài nhất sẵn có trong kho")
@@ -2049,7 +2060,7 @@ def main() -> int:
     grand_trades = 0
     grand_r = 0.0
     grand_tp = grand_trail = grand_be = grand_sl = grand_open = 0
-
+    all_sim_trades: list[SimTrade] = []
     live_state_store = PaperStore(ROOT / "data" / "paper_trading.sqlite3") if (ROOT / "data" / "paper_trading.sqlite3").exists() else None
 
     for sym in symbols:
@@ -2083,6 +2094,7 @@ def main() -> int:
         def _report_flow(fid: str, desc: str, trs: list[SimTrade]) -> None:
             nonlocal grand_trades, grand_r, grand_tp, grand_trail, grand_be, grand_sl, grand_open
             net_r = sum(x.r_mult for x in trs)
+            all_sim_trades.extend(trs)
             grand_trades += len(trs)
             grand_r += net_r
             w = sum(1 for x in trs if x.outcome == "TP")
@@ -2135,7 +2147,13 @@ def main() -> int:
                 for row in _load_actual_db_trades(sym, fid, start_utc):
                     print(f"      DB      : {row}", flush=True)
 
-        if "L1" in wanted_flows and prof.enable_luong_1:
+        is_btc_sym = "BTC" in sym.upper()
+        want_slot1 = (("B1" in wanted_flows) or ("L1" in wanted_flows)) if is_btc_sym else ("L1" in wanted_flows)
+        want_slot2 = (("B2" in wanted_flows) or ("L2" in wanted_flows)) if is_btc_sym else ("L2" in wanted_flows)
+        slot1_id = "B1" if is_btc_sym else "L1"
+        slot2_id = "B2" if is_btc_sym else "L2"
+
+        if want_slot1 and prof.enable_luong_1:
             l1_poi = "ob_only" if prof.l1_ob_only else "ob_and_fvg"
             l1_trig = (auto_st.trigger_tf if (auto_st and auto_st.timeframe_preset != "custom") else None) or prof.trigger_tf
             l1_setup = (auto_st.setup_tf if (auto_st and auto_st.timeframe_preset != "custom") else None) or prof.setup_tf
@@ -2163,9 +2181,11 @@ def main() -> int:
                 buf_mult=l1_buf, primary_rr=l1_rr, align_setup=bool(getattr(prof, "l1_align_setup", False)),
                 live_cent_mode=True, sl_tp_overrides=l1_sl_tp_ov,
             )
-            _report_flow("L1", f"{l1_poi} ({l1_trig}/{l1_setup}/{l1_macro})", t1)
+            for _x in t1:
+                _x.flow_id = slot1_id
+            _report_flow(slot1_id, f"{l1_poi} ({l1_trig}/{l1_setup}/{l1_macro})", t1)
 
-        if "L2" in wanted_flows and prof.enable_luong_2:
+        if want_slot2 and prof.enable_luong_2:
             l2_trig = (auto_st.l2_trigger_tf if auto_st else None) or prof.l2_trigger_tf or prof.trigger_tf
             l2_setup = (auto_st.l2_setup_tf if auto_st else None) or prof.l2_setup_tf or prof.setup_tf
             l2_macro = (auto_st.l2_macro_tf if auto_st else None) or prof.l2_macro_tf or prof.macro_tf
@@ -2191,7 +2211,7 @@ def main() -> int:
             for _tf in (l2_trig, l2_setup, l2_macro, "15min"):
                 _ensure_tf_frame(frames, _tf)
             t2 = backtest_sfp_flow(
-                sym, "L2", l2_trig, l2_setup, l2_macro, frames, stream, news_wins, start_utc,
+                sym, slot2_id, l2_trig, l2_setup, l2_macro, frames, stream, news_wins, start_utc,
                 swing_left=l2_sw, min_pen=l2_min_pen, max_pen=l2_max_pen,
                 min_wick=l2_wick, eqh_tol=l2_eqh, buf_mult=l2_buf, primary_rr=l2_rr,
                 allow_counter_setup=l2_cnt, min_pool_score=l2_min_sc,
@@ -2199,7 +2219,7 @@ def main() -> int:
                 apply_antitrap_shield=l2_is_live, use_select_target=True, live_cent_mode=l2_is_live,
                 sl_tp_overrides=l2_sl_tp_ov,
             )
-            _report_flow("L2", f"sfp_sweep ({l2_trig}/{l2_setup}/{l2_macro})", t2)
+            _report_flow(slot2_id, f"sfp_sweep ({l2_trig}/{l2_setup}/{l2_macro})", t2)
 
         for cfg in exp_configs:
             if cfg.flow_id not in wanted_flows or cfg.symbol.upper() != sym.upper() or not cfg.enabled:
@@ -2261,9 +2281,11 @@ def main() -> int:
             _report_flow(cfg.flow_id, f"{cfg.poi_kind} ({cfg.trigger_tf}/{cfg.setup_tf}/{cfg.macro_tf})", tx)
 
     print(
-        f"\n=== TỔNG CỘNG: {grand_trades} lệnh "
+        f"\n=== TỔNG CỘNG (cộng từng flow độc lập, KHÔNG qua cổng danh mục; xem PORTFOLIO REPLAY bên dưới để có kết quả danh mục): {grand_trades} lệnh "
         f"({grand_tp} TP | {grand_trail} TRAIL | {grand_be} BE | {grand_sl} SL | {grand_open} OPEN) | Net = {grand_r:+.2f}R ==="
     )
+    if all_sim_trades:
+        print(format_replay_report(replay_portfolio(all_sim_trades)))
     return 0
 
 

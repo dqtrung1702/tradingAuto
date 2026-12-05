@@ -96,7 +96,9 @@ Trên giao diện `http://127.0.0.1:8000` ➔ mở tab **`🗺️ Plan & Tin Đ�
 .venv\Scripts\python.exe scripts/update_smc_params.py --symbol USDJPYc --trigger-tf 5min --setup-tf 15min --macro-tf 1h --max-penetration 0.70 --min-wick-ratio 1.10
 
 # Chạy Backtest True Live-Parity 1:1 (Tick bid/ask + toàn bộ Lifecycle Live)
-.venv\Scripts\python.exe -u scripts/backtest_live_parity.py --symbols XAUUSDc,BTCUSDc --flows L1,L2,L4,L5,L7,L8,L9,L10,B3,B4,B5 --full --compare-db
+# Cuối output có thêm khối PORTFOLIO REPLAY: replay mọi luồng trên trạng thái chung (mỗi luồng 1 lệnh, ngắt mạch ngày -3R riêng từng luồng,
+# vốn dùng chung lãi kép 2%/lệnh): equity cuối, MaxDD, số lệnh mở đồng thời tối đa, tỷ lệ lệnh tick thật so với suy từ nến OHLC.
+.venv\Scripts\python.exe -u scripts/backtest_live_parity.py --symbols XAUUSDc,BTCUSDc --flows L1,L2,L4,L5,L7,L8,L9,L10,B1,B2,B3,B4,B5 --full --compare-db
 ```
 
 ---
@@ -107,8 +109,8 @@ Trên giao diện `http://127.0.0.1:8000` ➔ mở tab **`🗺️ Plan & Tin Đ�
 | Thông báo trên UI / Journal | Ý nghĩa Vận hành & Cách Xử lý |
 | :--- | :--- |
 | **`News blackout active for ...`** | Đang nằm trong cửa sổ khóa Tin Đỏ Tier-1 (`-20p` đến `+25..45p`); bot tự mở lại ngay khi hết giờ tin. |
-| **`Session loss limit reached`** | Vốn giảm chạm trần `8%` so với đầu phiên; tự động mở lại ở mốc phiên kế tiếp (`00h, 07h, 14h, 19h VN`). |
-| **`Circuit breaker / cooldown`** | Mã vừa dính `2` lệnh SL liên tiếp ➔ nghỉ mát bảo vệ tài khoản `120 phút` trên riêng mã đó. |
+| **`Session loss limit reached`** *(đang tạm bypass)* | Vốn giảm chạm trần `8%` so với đầu phiên; tự động mở lại ở mốc phiên kế tiếp (`00h, 07h, 14h, 19h VN`). |
+| **`Circuit breaker / cooldown`** *(đang tạm bypass)* | Mã vừa dính `2` lệnh SL liên tiếp ➔ nghỉ mát bảo vệ tài khoản `120 phút` trên riêng mã đó. |
 | **`Giá rời xa OB/FVG (>3.5 ATR)`** | Chốt chặn chống mua/bán đuổi cuối sóng của Luồng 1 V2 đang hoạt động đúng thiết kế; chờ giá hồi lại hoặc tạo POI mới. |
 | **`Khiên chống bẫy: ...`** | Tín hiệu bị chặn bởi `dead_rollover_session` (`04:00–07:30 VN`), `weak_doji_vs_impulse`, `weekend_crypto_no_mss` hoặc `fvg_inducement_under_ob`. |
 

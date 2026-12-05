@@ -2,7 +2,7 @@
 
 Bạn là kỹ sư định lượng chuyên trách **tinh chỉnh tham số dựa trên dữ liệu thực nghiệm 2 tuần (14 ngày)** cho **Đội hình Hybrid Đa Khung Thời Gian** của **RadarTrading**, tuân thủ nghiêm ngặt **cơ chế Phân Lớp Tài Sản Chuẩn Tổ Chức**:
 - **Nhóm Biên độ Lớn & Xu hướng — Song kiếm `Luồng 1 V2 (3-Zone Institutional POI Stack)` + `Luồng 2 V3 (Liquidity Sweep)`:**
-  - **Nhóm `BTCUSDc` (`5` luồng độc lập: `L1, L2, B3, B4, B5`):** Phiên này tối ưu 5 tham số cho `BTC L1` (`5min / 1h / 4h` SL `[420..1000]`) & `BTC L2` (`5min / 15min / 4h` SL `[320..800]`); các luồng độc lập `B3, B4, B5` có cấu hình riêng tại `configs/btc_flows_config.json`.
+  - **Nhóm `BTCUSDc` (`5` luồng độc lập: `B1, B2, B3, B4, B5`):** Phiên này tối ưu 5 tham số cho `BTC B1` (`5min / 1h / 4h` SL `[420..1000]`, lõi L1) & `BTC B2` (`5min / 15min / 4h` SL `[320..800]`, lõi L2); các luồng độc lập `B3, B4, B5` có cấu hình riêng tại `configs/btc_flows_config.json`.
   - **Nhóm `XAUUSDc` (`8` luồng độc lập: `L1, L2, L4, L5, L7, L8, L9, L10`):** Phiên này tối ưu 5 tham số cho `XAU L1` (`9min / 45min / 3h`) & `XAU L2` (`15min / 1h / 4h`); các luồng độc lập `L4..L10` có cấu hình riêng tại `configs/experimental_flows_config.json`.
   - `GBPUSDc` (`15min / 1h / 4h` — Cable Dual-Flow Swing)
 - **Nhóm Tiền tệ Liên ngân hàng Biên độ Hẹp — Chuyên biệt `Luồng 2 V3 Sniper` (Đã tắt Luồng 1 chủ đích để chống bẫy cấu trúc FX):**
@@ -42,8 +42,8 @@ Phiên làm việc này chạy lúc **04:00 GMT+7** hàng ngày.
 | `--swing-left` | **Chung** *(BTC/XAU/GBPUSD: L1+L2; EURUSD/USDJPY: L2)* | Số nến xác nhận đỉnh/đáy swing (ảnh hưởng đến Institutional OB khung Setup, MSS khung Trigger và các mỏ thanh khoản L2). | `±1` |
 
 > 🚫 **CẤM CHỈNH:**
-> - `--trigger-tf`, `--setup-tf`, `--macro-tf`: **Tuyệt đối giữ nguyên phân vai Đội hình Hybrid** của từng mã (`BTCUSDc: L1 5m/1h/4h & L2 5m/15m/4h`, `XAUUSDc: L1 9m/45m/3h & L2 15m/1h/4h`, `GBPUSDc/EURUSDc: 15min/1h/4h`, `USDJPYc: 5min/15min/1h`).
-> - `--sl-buffer`: Đã được chuẩn hóa riêng theo từng phân lớp khung thời gian. **Lưu ý sống còn khi phân tích hoặc mở rộng optimize sang các luồng khung nhỏ (`1m / 3m / 5m`, ví dụ `XAU L8 3m`, `BTC L1 5m`, `BTC L2 5m`, `BTC B5 5m`, `USDJPY L2 5m`):** `ATR_trigger` trên TF nhỏ co hẹp mạnh theo $\sqrt{\Delta t}$, nhưng biên độ râu quét phụ (secondary stop-hunt) và giãn spread tại mỏ HTF không co nhỏ theo nến; do đó các luồng TF nhỏ **bắt buộc phải giữ hệ số đệm/trần ATR và sàn `sl_min_dist` / `tp_floor` rộng hơn tương đối so với `ATR_trigger`** (tuyệt đối không dùng chung trần hẹp của `15m/1h` ép vào `3m/5m` gây quét SL non hàng loạt). Không tự ý chỉnh `--sl-buffer` ngoài danh mục cho phép.
+> - `--trigger-tf`, `--setup-tf`, `--macro-tf`: **Tuyệt đối giữ nguyên phân vai Đội hình Hybrid** của từng mã (`BTCUSDc: B1 5m/1h/4h & B2 5m/15m/4h`, `XAUUSDc: L1 9m/45m/3h & L2 15m/1h/4h`, `GBPUSDc/EURUSDc: 15min/1h/4h`, `USDJPYc: 5min/15min/1h`).
+> - `--sl-buffer`: Đã được chuẩn hóa riêng theo từng phân lớp khung thời gian. **Lưu ý sống còn khi phân tích hoặc mở rộng optimize sang các luồng khung nhỏ (`1m / 3m / 5m`, ví dụ `XAU L8 3m`, `BTC B1 5m`, `BTC B2 5m`, `BTC B5 5m`, `USDJPY L2 5m`):** `ATR_trigger` trên TF nhỏ co hẹp mạnh theo $\sqrt{\Delta t}$, nhưng biên độ râu quét phụ (secondary stop-hunt) và giãn spread tại mỏ HTF không co nhỏ theo nến; do đó các luồng TF nhỏ **bắt buộc phải giữ hệ số đệm/trần ATR và sàn `sl_min_dist` / `tp_floor` rộng hơn tương đối so với `ATR_trigger`** (tuyệt đối không dùng chung trần hẹp của `15m/1h` ép vào `3m/5m` gây quét SL non hàng loạt). Không tự ý chỉnh `--sl-buffer` ngoài danh mục cho phép.
 
 ---
 
@@ -72,7 +72,7 @@ Pipeline này tự động thực hiện tuần tự (mặc định `--days 14`,
 Đọc kỹ file `reports/tuning_report_latest.md` (có thể đối chiếu thêm `data/tuning/recommendations.json`). Với từng mã trong 5 mã, kiểm tra đầy đủ:
 1. **Độ phủ 2 tuần (`trading_days`) & Live Journal (`data/tuning/live_journal.jsonl`)**:
    - Đủ `>= 9.0` ngày giao dịch thực tế trong 14 ngày chưa?
-   - Trong `Live journal 14 ngày`, có bao nhiêu tín hiệu L1/L2 bị chặn bởi gate vận hành (`risk_budget` — trần 5 lệnh toàn cục / 1 lệnh mỗi mã, `circuit_breaker`, `news_blackout`, `daily_loss`, `quote_freshness`)? *(Nhớ: tín hiệu bị gate vận hành chặn KHÔNG phải lỗi của tham số chiến lược).*
+   - Trong `Live journal 14 ngày`, có bao nhiêu tín hiệu L1/L2 bị chặn bởi gate vận hành (`circuit_breaker`, `news_blackout`, `daily_loss`, `quote_freshness`; mỗi luồng 1 lệnh, các luồng độc lập, không còn trần tổng `risk_budget`)? *(Nhớ: tín hiệu bị gate vận hành chặn KHÔNG phải lỗi của tham số chiến lược).*
 2. **Đánh giá chuyên sâu Luồng 1 V2 trên `BTCUSDc`, `XAUUSDc` & `GBPUSDc` (`3-Zone Institutional POI Stack` — `--displacement`, `--swing-left`)**:
    - Tỷ lệ chuyển đổi phễu `Zone -> Retest -> Trigger`, phân vị `mss_ratio` (`p25/p50/p75/p90`), hiệu quả `Institutional OB` vs `Fresh FVG`, tỷ lệ lệnh kích hoạt nhờ `SFP-trigger nội bộ`. *(Trên `EURUSDc, USDJPYc`, ghi nhận `L1 = Tắt chủ đích — Chuyên biệt L2 Sniper`).*
    - Đối chiếu cột `L1 riêng (n/WR/exp)` và `exp R` toàn hệ thống trên bảng quét `displacement_mult`.

@@ -252,12 +252,18 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
 
     for t in auto_trades:
         orig_raw = str(t.get("origin") or "").strip().lower()
+        sym_up = str(t.get("symbol") or "").strip().upper()
+        is_btc_sym = "BTC" in sym_up
         if orig_raw.startswith("auto_b") and orig_raw[6:].isdigit():
             t["flow"] = f"B{orig_raw[6:]}"
         elif orig_raw.startswith("auto_l") and orig_raw[6:].isdigit():
-            t["flow"] = f"L{orig_raw[6:]}"
+            t["flow"] = "B2" if (is_btc_sym and orig_raw == "auto_l2") else f"L{orig_raw[6:]}"
         else:
-            t["flow"] = fill_flow_map.get(t["position_id"], "L1" if orig_raw == "auto_smc" else "UNKNOWN")
+            raw_fl = fill_flow_map.get(t["position_id"], "L1" if orig_raw == "auto_smc" else "UNKNOWN")
+            if is_btc_sym and raw_fl in ("L1", "L2"):
+                t["flow"] = f"B{raw_fl[1]}"
+            else:
+                t["flow"] = raw_fl
 
     overall_auto = compute_group_stats(auto_trades)
     overall_manual = compute_group_stats(manual_trades)
@@ -300,17 +306,19 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
                 f"trước khi kịp lên BE/Trailing — cần kiểm tra độ rộng SL hoặc nhiễu khung Trigger."
             )
 
-    # 2. Bảng theo Luồng (L1, L2, nhóm XAU L4..L10 & nhóm BTC B3..B5) từ origin + journal khớp thực tế
+    # 2. Bảng theo Luồng (XAU/FX L1, L2, XAU L4..L10 & nhóm BTC B1..B5) từ origin + journal khớp thực tế
     flow_rows: list[list[Any]] = []
     flow_catalog = (
-        ("L1", "Luồng 1 (POI Retest)"),
-        ("L2", "Luồng 2 (SFP Sweep)"),
+        ("L1", "Luồng L1 (POI Retest — XAU/GBP)"),
+        ("L2", "Luồng L2 (SFP Sweep — XAU/FX)"),
         ("L4", "XAU L4 (OB Breaker — XAUUSDc)"),
         ("L5", "XAU L5 (FVG IFVG — XAUUSDc)"),
         ("L7", "XAU L7 (FVG Displacement — XAUUSDc)"),
         ("L8", "XAU L8 (SFP Scalp 3m — XAUUSDc)"),
         ("L9", "XAU L9 (EMA21 Pullback — XAUUSDc)"),
         ("L10", "XAU L10 (Range Breakout-20 — XAUUSDc)"),
+        ("B1", "BTC B1 (POI Retest — BTCUSDc)"),
+        ("B2", "BTC B2 (SFP Sweep — BTCUSDc)"),
         ("B3", "BTC B3 (EMA21 Pullback — BTCUSDc)"),
         ("B4", "BTC B4 (OB Breaker — BTCUSDc)"),
         ("B5", "BTC B5 (FVG Displacement — BTCUSDc)"),

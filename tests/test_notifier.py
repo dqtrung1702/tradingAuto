@@ -160,6 +160,12 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIn("Paper Trade • L2", msg_l2_paper)
             msg_l2_live = notifier.format_position_opened_message(pos_iso, origin="auto_l2")
             self.assertIn("LIVE MT5 • L2", msg_l2_live)
+            pos_btc = SimpleNamespace(position_id="p_btc_1", symbol="BTCUSDc", side="buy", volume=Decimal("0.01"), entry_price=Decimal("70000"), stop_loss=Decimal("69500"), take_profit=Decimal("70800"), opened_at_msc=1000)
+            self.assertIn("LIVE MT5 • BTC B1", notifier.format_position_opened_message(pos_btc, origin="auto_b1"))
+            self.assertIn("LIVE MT5 • BTC B2", notifier.format_position_opened_message(pos_btc, origin="auto_b2"))
+            self.assertIn("LIVE MT5 • BTC B1", notifier.format_position_opened_message(pos_btc, origin="auto_smc"))
+            self.assertIn("LIVE MT5 • BTC B2", notifier.format_position_opened_message(pos_btc, origin="auto_l2"))
+            self.assertIn("Paper Trade • BTC B2", notifier.format_position_opened_message(pos_btc, origin="paper_B2_BTCUSDC"))
 
     def test_find_matching_plan_items_inside_zone(self) -> None:
         with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):

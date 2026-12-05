@@ -29,6 +29,7 @@ Sau khi chỉnh sửa hoặc sửa lỗi ở module nào, AI **chỉ được ph
 | `app/live_trading.py` | `.venv\Scripts\python.exe -m unittest tests/test_live_trading.py` |
 | `app/tuning_journal.py` | `.venv\Scripts\python.exe -m unittest tests/test_tuning_journal.py` |
 | `scripts/tuning_*.py`, `scripts/update_smc_params.py` | `.venv\Scripts\python.exe -m unittest tests/test_tuning_pipeline.py` |
+| `scripts/portfolio_replay.py` (Portfolio Replay của `scripts/backtest_live_parity.py`) | `.venv\Scripts\python.exe -m unittest tests/test_portfolio_replay.py` |
 
 ---
 

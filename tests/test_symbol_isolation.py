@@ -257,10 +257,10 @@ class SymbolIsolationTests(unittest.TestCase):
 
         # Mã BTCUSDc đã có 1 lệnh -> chặn không cho mở lệnh thứ 2 trên cùng mã
         self.assertIn("already open", btc_eng._entry_gate_reason(q_btc) or "")
-        # Đang có 4 lệnh mở -> mã thứ 5 (GBPUSDc) được phép mở (trước đây giới hạn 3 sẽ bị chặn)
+        # Đang có 4 lệnh mở -> GBPUSDc (chưa có lệnh) vẫn được phép mở (luồng độc lập, không trần tổng)
         self.assertIsNone(gbpusd_eng._entry_gate_reason(q_gu))
 
-        # Mở nốt lệnh thứ 5 trên GBPUSDc -> tổng đủ 5 lệnh Auto -> mã thứ 6 (ETHUSDc) bị chặn
+        # Mở nốt lệnh thứ 5 trên GBPUSDc -> các luồng độc lập hoàn toàn: KHÔNG có trần tổng, mã thứ 6 (ETHUSDc) vẫn được phép
         p5 = PaperPosition(
             position_id="auto-5",
             symbol="GBPUSDc",
@@ -273,9 +273,7 @@ class SymbolIsolationTests(unittest.TestCase):
             margin_used=Decimal("10.0"),
         )
         self.store.upsert_live_position(p5, origin="auto_smc")
-        reason_6th = eth_eng._entry_gate_reason(q_eth)
-        self.assertIsNotNone(reason_6th)
-        self.assertIn("Maximum concurrent positions (5)", reason_6th or "")
+        self.assertIsNone(eth_eng._entry_gate_reason(q_eth))
 
     def test_forex_l2_specialization_and_blocked_l1_falls_back_to_same_bar_l2(self) -> None:
         import pandas as pd
@@ -412,7 +410,7 @@ class SymbolIsolationTests(unittest.TestCase):
             btc_eng._try_mss_entry(quote, frame3, frame3, frame3)
 
         self.assertIsNotNone(btc_eng._ready_to_open)
-        self.assertEqual((btc_eng._ready_ctx or {}).get("flow"), "L1")
+        self.assertEqual((btc_eng._ready_ctx or {}).get("flow"), "B1")
         self.assertEqual((btc_eng._ready_ctx or {}).get("zone_kind"), "order_block")
 
     def test_l1_runaway_chase_guard_blocks_distant_mss_and_expires_stale_retest(self) -> None:
@@ -1150,20 +1148,31 @@ class SymbolIsolationTests(unittest.TestCase):
         quote = Quote("BTCUSDc", 1700000050000, Decimal("59995"), Decimal("60000"), "c")
         eng._last_quote = quote
 
-        # 1) Khi L1 đã tắt nhưng L2 có tín hiệu -> L2 vẫn khớp bình thường qua Live executor (origin='auto_l2')
+        # 1) Khi B1 đã tắt nhưng B2 có tín hiệu -> B2 vẫn khớp bình thường qua Live executor (origin='auto_b2')
         eng._ready_to_open = ("buy", Decimal("59500"), Decimal("60800"))
-        eng._ready_ctx = {"flow": "L2", "side": "buy"}
+        eng._ready_ctx = {"flow": "B2", "side": "buy"}
         eng._try_entry(quote)
         executor.open_position_with_risk.assert_called_once_with(
-            "BTCUSDc", "buy", Decimal("59500"), Decimal("60800"), origin="auto_l2"
+            "BTCUSDc", "buy", Decimal("59500"), Decimal("60800"), origin="auto_b2"
         )
 
-        # 2) Khi L1 đã tắt mà còn tín hiệu L1 -> L1 bị chặn, không khớp
+        # 2) Khi B1 đã tắt mà còn tín hiệu B1 -> B1 bị chặn, không khớp
         executor.open_position_with_risk.reset_mock()
         eng._ready_to_open = ("buy", Decimal("59500"), Decimal("60800"))
-        eng._ready_ctx = {"flow": "L1", "side": "buy"}
+        eng._ready_ctx = {"flow": "B1", "side": "buy"}
         eng._try_entry(quote)
         executor.open_position_with_risk.assert_not_called()
+
+        # 3) Khi B1 bật -> BTCUSDc phát lệnh với origin='auto_b1'
+        eng._enabled = True
+        eng._baseline_date = "2026-12-05"
+        eng._baseline_equity = Decimal("4000.0")
+        eng._ready_to_open = ("buy", Decimal("59500"), Decimal("60800"))
+        eng._ready_ctx = {"flow": "B1", "side": "buy"}
+        eng._try_entry(quote)
+        executor.open_position_with_risk.assert_called_once_with(
+            "BTCUSDc", "buy", Decimal("59500"), Decimal("60800"), origin="auto_b1"
+        )
 
 
 if __name__ == "__main__":
