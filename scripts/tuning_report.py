@@ -25,10 +25,12 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tuning_common import (  # noqa: E402
     BE_TRIGGER_RR, DEFAULT_MIN_POOL_SCORE, DEFAULT_WINDOW_DAYS, EFFECTIVE_BUFFER_CAP_ATR,
-    HIGH_CONVICTION_L2_SCORE, JOURNAL_PATH, LIVE_SYMBOLS, MIN_OPPOSING_RR, PARAM_CHANGES_PATH,
+    HIGH_CONVICTION_L2_SCORE, JOURNAL_PATH, L1_ALLOW_SFP_WITHOUT_MSS, L1_MAX_MSS_BODY_ATR,
+    LIVE_SYMBOLS, MIN_OPPOSING_RR, MIN_SWEEP_PENETRATION_ATR, PARAM_CHANGES_PATH,
     PRIMARY_RR, RECOMMENDATIONS_PATH, REPORTS_DIR, RR_LEVELS, RULES, dataset_path,
-    is_forex_l2_only_symbol, load_live_params, meta_path, read_json, read_jsonl,
+    get_symbol_profile, is_forex_l2_only_symbol, load_live_params, meta_path, read_json, read_jsonl,
 )
+from app.configs import get_plan_profile  # noqa: E402
 
 FAR_FUTURE = pd.Timestamp("2200-01-01", tz="UTC")
 CLI_FLAG = {
@@ -37,38 +39,69 @@ CLI_FLAG = {
     "min_wick_body_ratio": "--min-wick-ratio",
     "eqh_tolerance_atr": "--eqh-tolerance",
     "swing_left": "--swing-left",
+    "l2_swing_left": "--l2-swing-left",
+    "l2_buffer_atr_mult": "--l2-sl-buffer",
 }
 PARAM_FLOW = {
     "displacement_mult": "L1",
     "max_penetration_atr": "L2",
     "min_wick_body_ratio": "L2",
     "eqh_tolerance_atr": "L2",
-    "swing_left": "ALL",
+    "swing_left": "L1",
+    "l2_swing_left": "L2",
+    "l2_buffer_atr_mult": "L2",
 }
 TAG = str(PRIMARY_RR).replace(".", "")
 
 
-# ----------------------------------------------------------------------------- chuỗi lệnh & chỉ số
-def l1_events(df: pd.DataFrame, swing_left: int, disp: float) -> pd.DataFrame:
-    s = df[(df["flow"] == "L1") & (df["swing_left"] == swing_left)]
-    if s.empty:
+def _filter_l2_by_plan_score(s: pd.DataFrame, symbol: str = "", min_score: float | None = None) -> pd.DataFrame:
+    if s.empty or "pool_score" not in s.columns:
         return s
-    sfp_ok = s["sfp_flag"].eq(True)
-    mss_ok = s["mss_ratio"].notna() & (s["mss_ratio"] >= disp)
+    prof = get_plan_profile(symbol) if symbol else None
+    base_req = float(min_score) if min_score is not None else (float(prof.base_min_pool_score) if prof else DEFAULT_MIN_POOL_SCORE)
+    if prof is not None and min_score is None and prof.weekend_min_pool_score > base_req and "entry_time" in s.columns:
+        req_arr = np.where(pd.to_datetime(s["entry_time"], utc=True).dt.weekday >= 5, float(prof.weekend_min_pool_score), base_req)
+        return s[s["pool_score"] >= req_arr]
+    return s[s["pool_score"] >= base_req]
+
+
+# ----------------------------------------------------------------------------- chuỗi lệnh & chỉ số
+def l1_events(df: pd.DataFrame, swing_left: int, disp: float, symbol: str = "") -> pd.DataFrame:
+    s = df[(df["flow"] == "L1") & (df["swing_left"] == swing_left)]
+    if s.empty or "mss_ratio" not in s.columns:
+        return s
+    sym_prof = get_symbol_profile(symbol) if symbol else None
+    if sym_prof is not None and sym_prof.l1_ob_only and "zone_kind" in s.columns:
+        s = s[s["zone_kind"] == "order_block"]
+        if s.empty:
+            return s
+    sfp_ok = (s["sfp_flag"].eq(True) if "sfp_flag" in s.columns else False) if L1_ALLOW_SFP_WITHOUT_MSS else False
+    mss_ok = s["mss_ratio"].notna() & (s["mss_ratio"] >= disp) & (s["mss_ratio"] <= L1_MAX_MSS_BODY_ATR)
     s = s[sfp_ok | mss_ok].sort_values("entry_time")
     return s.drop_duplicates("zone_id", keep="first")
 
 
-def l2_events(df: pd.DataFrame, swing_left: int, tol: float, pen: float, wick: float, min_score: float = DEFAULT_MIN_POOL_SCORE) -> pd.DataFrame:
+def l2_events(
+    df: pd.DataFrame,
+    swing_left: int,
+    tol: float,
+    pen: float,
+    wick: float,
+    min_score: float | None = None,
+    symbol: str = "",
+) -> pd.DataFrame:
     tol_col = df["tol"].astype(float)
     s = df[(df["flow"] == "L2") & (df["swing_left"] == swing_left) & ((tol_col < 0) | np.isclose(tol_col, tol))]
     if s.empty:
         return s
-    if "pool_score" in s.columns:
-        s = s[s["pool_score"] >= min_score]
-        if s.empty:
-            return s
-    s = s[(s["pen_atr"] <= pen) & ((s["wick_ratio"] >= wick) | (s["wick_range"] >= 0.35))]
+    s = _filter_l2_by_plan_score(s, symbol=symbol, min_score=min_score)
+    if s.empty:
+        return s
+    s = s[
+        (s["pen_atr"] >= MIN_SWEEP_PENETRATION_ATR)
+        & (s["pen_atr"] <= pen)
+        & ((s["wick_ratio"] >= wick) | (s["wick_range"] >= 0.35))
+    ]
     if s.empty:
         return s
     sort_cols = ["entry_time"] + (["pool_score"] if "pool_score" in s.columns else []) + ["priority", "wick_abs"]
@@ -154,11 +187,18 @@ def metrics(chosen: pd.DataFrame, mid: pd.Timestamp | None) -> dict:
 
 
 def evaluate(df: pd.DataFrame, p: dict, mid: pd.Timestamp | None, symbol: str = "") -> tuple[dict, pd.DataFrame]:
-    l2_ev = l2_events(df, p["swing_left"], p["eqh_tolerance_atr"], p["max_penetration_atr"], p["min_wick_body_ratio"])
+    l2_ev = l2_events(
+        df,
+        p["swing_left"],
+        p["eqh_tolerance_atr"],
+        p["max_penetration_atr"],
+        p["min_wick_body_ratio"],
+        symbol=symbol,
+    )
     if is_forex_l2_only_symbol(symbol):
         ev = l2_ev
     else:
-        ev = pd.concat([l1_events(df, p["swing_left"], p["displacement_mult"]), l2_ev])
+        ev = pd.concat([l1_events(df, p["swing_left"], p["displacement_mult"], symbol=symbol), l2_ev])
     chosen = greedy(ev)
     return metrics(chosen, mid), chosen
 
@@ -447,8 +487,9 @@ def param_table_md(name: str, live_val: float, table: dict[float, dict]) -> str:
 
 
 # ----------------------------------------------------------------------------- chẩn đoán sâu L1 + L2
-def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFrame) -> str:
+def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFrame, symbol: str = "") -> str:
     sl, tol = live["_sl"], live["_tol"]
+    eff_min_l2 = get_plan_profile(symbol).base_min_pool_score if symbol else DEFAULT_MIN_POOL_SCORE
     parts: list[str] = []
 
     # 1. Phễu Luồng 1 & OB vs FVG + Phân phối xung lực thị trường
@@ -467,19 +508,20 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
     if imp.get("dist"):
         dist_txt = ", ".join(f"{k}: {v}%" for k, v in imp["dist"].items())
         l1_lines.append(f"**Phân phối nến xung lực thị trường (body/ATR, {imp.get('bars',0)} nến):** {dist_txt}.")
-    if not l1.empty:
+    if not l1.empty and "mss_ratio" in l1.columns:
         first = l1.sort_values("entry_time").drop_duplicates("zone_id")
         q = first["mss_ratio"].dropna()
-        sfp_cnt = int(first["sfp_flag"].eq(True).sum())
+        sfp_cnt = int(first["sfp_flag"].eq(True).sum()) if "sfp_flag" in first.columns else 0
         lat_med = float(first["latency_bars"].median()) if "latency_bars" in first else math.nan
         q_str = f"{q.quantile(.25):.2f}/{q.quantile(.5):.2f}/{q.quantile(.75):.2f}/{q.quantile(.9):.2f}" if len(q) else "-"
         l1_lines.append(
             f"**Đặc trưng Trigger L1:** mss_ratio p25/p50/p75/p90 = {q_str}; "
-            f"{sfp_cnt}/{len(first)} zone kích hoạt bằng SFP-trigger nội bộ (không phụ thuộc `displacement`); "
+            f"{sfp_cnt}/{len(first)} zone kích hoạt bằng SFP-trigger nội bộ; "
+            f"trần nến dãn biên `<= {L1_MAX_MSS_BODY_ATR:.2f}×ATR`; "
             f"độ trễ retest→trigger trung vị = {fmt(lat_med, 0)} nến."
         )
         # Bảng OB vs FVG trên tập lệnh L1 đã qua ngưỡng disp live
-        l1_live = l1_events(df, sl, live["displacement_mult"])
+        l1_live = l1_events(df, sl, live["displacement_mult"], symbol=symbol)
         l1_live = l1_live[l1_live[f"out_{TAG}"] != "OPEN"]
         if not l1_live.empty and "zone_kind" in l1_live:
             zk_rows = []
@@ -500,15 +542,12 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
         sort_cols = ["entry_time"] + (["pool_score"] if "pool_score" in l2_raw.columns else []) + ["priority", "wick_abs"]
         asc_flags = [True] + ([False] if "pool_score" in l2_raw.columns else []) + [True, False]
         eq_count = int(l2_raw["pool_kind"].astype(str).str.startswith(("eqh", "eql")).sum())
-        if "pool_score" in l2_raw.columns:
-            l2_scored = l2_raw[l2_raw["pool_score"] >= DEFAULT_MIN_POOL_SCORE]
-        else:
-            l2_scored = l2_raw
+        l2_scored = _filter_l2_by_plan_score(l2_raw, symbol=symbol)
         l2_bar = l2_scored.sort_values(sort_cols, ascending=asc_flags).drop_duplicates("entry_time") if not l2_scored.empty else l2_scored
         wf = l2_bar[(l2_bar["wick_ratio"] >= live["min_wick_body_ratio"]) | (l2_bar["wick_range"] >= 0.35)] if not l2_bar.empty else l2_bar
         ratio_only = wf[wf["wick_range"] < 0.35] if not wf.empty else wf
         parts.append(
-            f"**Hiệu lực tham số L2 (ngưỡng Key Liquidity >= {DEFAULT_MIN_POOL_SCORE}đ):** "
+            f"**Hiệu lực tham số L2 (ngưỡng Key Liquidity >= {eff_min_l2}đ):** "
             f"`min_wick_body_ratio` quyết định riêng {len(ratio_only)}/{len(wf)} nến quét "
             f"(còn lại đã qua nhờ `wick/range>=0.35`); tổng số ứng viên quét đúng cụm `EQH/EQL` (15m/1h/4h) = {eq_count}."
         )
@@ -677,6 +716,8 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
 
     decisions: dict[str, dict] = {}
     for name in CLI_FLAG:
+        if name not in RULES.get("step_limit", {}):
+            continue
         live_val = live["_sl"] if name == "swing_left" else live["_tol"] if name == "eqh_tolerance_atr" else live[name]
         values = grid_for(name, live_val, meta)
         table = {}
@@ -696,7 +737,7 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
 
     select_non_conflicting_changes(decisions)
 
-    lines.append("\n### Chẩn đoán chuyên sâu Luồng 1 & Luồng 2\n" + diagnostics_md(df, meta, live, base_chosen))
+    lines.append("\n### Chẩn đoán chuyên sâu Luồng 1 & Luồng 2\n" + diagnostics_md(df, meta, live, base_chosen, symbol=symbol))
 
     clean_base = {
         k: (None if isinstance(v, float) and (math.isnan(v) or math.isinf(v)) else v)
@@ -739,7 +780,7 @@ def main() -> int:
     cooldowns = active_cooldowns(now)
     md = [
         f"# BÁO CÁO TINH CHỈNH THAM SỐ SMC HYBRID — LUỒNG 1 + LUỒNG 2 ({args.days} NGÀY) — {now:%Y-%m-%d %H:%M} UTC",
-        f"Mô phỏng đúng đội hình Hybrid live (`BTC/EURUSD/EURJPY: 15m/1h/4h`, `XAU: 9m/45m/3h`, `USDJPY: 5m/15m/1h`): "
+        f"Mô phỏng đúng đội hình Hybrid live (`BTC/GBPUSD: 15m/1h/4h [L1V2+L2V3]`, `XAU: 9m/45m/3h [L1V2+L2V3]`, `EURUSD: 15m/1h/4h [L2]`, `USDJPY: 5m/15m/1h [L2]`): "
         f"1 lệnh/symbol, L1 ưu tiên cùng nến, SL/TP/BE khớp code live (co giãn `sqrt(tf/15)` + ATR động, L1 bảo vệ mép Zone OB/FVG, "
         f"mục tiêu chuẩn {PRIMARY_RR}R, BE {BE_TRIGGER_RR}R + offset, L2 dùng Opposing Liquidity Pool TP `[1.5R, 2.5R]`), "
         f"SL xét trước TP trong cùng nến. Cho phép tối đa 1 tham số Luồng 1 + 1 tham số Luồng 2 đổi độc lập/symbol/lần chạy.\n"

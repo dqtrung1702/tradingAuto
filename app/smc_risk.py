@@ -8,11 +8,11 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from . import paper_trading
+from .configs import DAILY_LOSS_FRACTION, SESSION_CHECKPOINT_HOURS_VN as SESSION_CHECKPOINT_HOURS
 from .indicators import atr, ema, rsi
 from .paper_trading import PaperTradingError, Side, SymbolSpec
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
-SESSION_CHECKPOINT_HOURS: tuple[int, ...] = (0, 7, 14, 19)
 
 
 def get_current_session_checkpoint(reference_msc: int) -> tuple[datetime, datetime, str]:

@@ -1,7 +1,4 @@
 .venv/
-.venv_build/
-dist/
-build_pyinstaller/
 __pycache__/
 app/__pycache__/
 scripts/__pycache__/

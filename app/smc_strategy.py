@@ -8,12 +8,22 @@ from typing import Literal
 
 import pandas as pd
 
+from app.configs import MAX_COUNTER_EXT_POOL_SCORE, MIN_SWEEP_PENETRATION_ATR
 from app.indicators import atr
 
 
 Bias = Literal["buy", "sell"]
 SwingKind = Literal["high", "low"]
-ZoneKind = Literal["order_block", "fvg", "sfp_sweep"]
+ZoneKind = Literal[
+    "order_block",
+    "fvg",
+    "sfp_sweep",
+    "displacement_ob",
+    "breaker_ob",
+    "ifvg",
+    "bpr_fvg",
+    "displacement_fvg",
+]
 
 
 @dataclass(frozen=True)
@@ -160,14 +170,17 @@ def determine_h1_bias(frame: pd.DataFrame, **kwargs) -> Bias | None:
 
 
 def find_fvgs(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
+    if len(frame) < 3:
+        return []
+    highs = frame["high"].to_numpy(float)
+    lows = frame["low"].to_numpy(float)
+    dts = list(frame["datetime"])
     zones: list[SMCZone] = []
     for index in range(len(frame) - 2):
-        first = frame.iloc[index]
-        third = frame.iloc[index + 2]
-        if side == "buy" and float(third["low"]) > float(first["high"]):
-            lower, upper = float(first["high"]), float(third["low"])
-        elif side == "sell" and float(third["high"]) < float(first["low"]):
-            lower, upper = float(third["high"]), float(first["low"])
+        if side == "buy" and lows[index + 2] > highs[index]:
+            lower, upper = float(highs[index]), float(lows[index + 2])
+        elif side == "sell" and highs[index + 2] < lows[index]:
+            lower, upper = float(highs[index + 2]), float(lows[index])
         else:
             continue
         zones.append(
@@ -176,7 +189,7 @@ def find_fvgs(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
                 upper=upper,
                 side=side,
                 kind="fvg",
-                formed_at=pd.Timestamp(third["datetime"]),
+                formed_at=pd.Timestamp(dts[index + 2]),
             )
         )
     return zones
@@ -188,23 +201,36 @@ def find_order_blocks(
     left: int = 2,
     right: int | None = None,
 ) -> list[SMCZone]:
+    if frame.empty:
+        return []
     break_kind: SwingKind = "high" if side == "buy" else "low"
     zones: list[SMCZone] = []
     processed_swings: set[int] = set()
     r = left if right is None else right
+    all_swings = [
+        s for s in confirmed_swings(frame, left=left, right=r)
+        if s.kind == break_kind
+    ]
+    if not all_swings:
+        return []
 
+    opens = frame["open"].to_numpy(float)
+    highs = frame["high"].to_numpy(float)
+    lows = frame["low"].to_numpy(float)
+    closes = frame["close"].to_numpy(float)
+    dts = list(frame["datetime"])
+
+    sw_ptr = 0
+    n_sw = len(all_swings)
     for break_index in range(len(frame)):
-        close = float(frame.iloc[break_index]["close"])
-        swings = [
-            swing
-            for swing in confirmed_swings(frame.iloc[: break_index + 1], left=left, right=r)
-            if swing.kind == break_kind and swing.index < break_index
-        ]
-        if not swings:
+        while sw_ptr < n_sw and all_swings[sw_ptr].index + r <= break_index:
+            sw_ptr += 1
+        if sw_ptr == 0:
             continue
-        broken_swing = swings[-1]
+        broken_swing = all_swings[sw_ptr - 1]
         if broken_swing.index in processed_swings:
             continue
+        close = float(closes[break_index])
         if (side == "buy" and close <= broken_swing.price) or (
             side == "sell" and close >= broken_swing.price
         ):
@@ -213,11 +239,10 @@ def find_order_blocks(
         processed_swings.add(broken_swing.index)
         source_index = None
         for index in range(break_index - 1, broken_swing.index, -1):
-            candle = frame.iloc[index]
             is_opposite = (
-                float(candle["close"]) < float(candle["open"])
+                closes[index] < opens[index]
                 if side == "buy"
-                else float(candle["close"]) > float(candle["open"])
+                else closes[index] > opens[index]
             )
             if is_opposite:
                 source_index = index
@@ -225,18 +250,213 @@ def find_order_blocks(
         if source_index is None:
             continue
 
-        source = frame.iloc[source_index]
         zones.append(
             SMCZone(
-                lower=float(source["low"]),
-                upper=float(source["high"]),
+                lower=float(lows[source_index]),
+                upper=float(highs[source_index]),
                 side=side,
                 kind="order_block",
-                formed_at=pd.Timestamp(source["datetime"]),
+                formed_at=pd.Timestamp(dts[source_index]),
             )
         )
 
     return zones
+
+
+def find_displacement_order_blocks(
+    frame: pd.DataFrame,
+    side: Bias,
+    left: int = 2,
+    min_body_atr: float = 1.0,
+) -> list[SMCZone]:
+    """Lọc Order Block có nến xung lực đẩy giá thân >= min_body_atr * ATR."""
+    obs = find_order_blocks(frame, side, left=left)
+    if not obs or len(frame) < 14:
+        return []
+    atr_s = atr(frame, period=14)
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    out: list[SMCZone] = []
+    for ob in obs:
+        idx = dt_to_idx.get(pd.Timestamp(ob.formed_at))
+        if idx is None:
+            continue
+        cur_atr = float(atr_s.iloc[idx]) if pd.notna(atr_s.iloc[idx]) else 0.0
+        if not math.isfinite(cur_atr) or cur_atr <= 0:
+            continue
+        hi_i = min(len(frame), idx + 3)
+        max_body = max(
+            abs(float(frame.iloc[k]["close"]) - float(frame.iloc[k]["open"]))
+            for k in range(idx, hi_i)
+        )
+        if max_body >= min_body_atr * cur_atr:
+            out.append(
+                SMCZone(
+                    lower=ob.lower,
+                    upper=ob.upper,
+                    side=side,
+                    kind="displacement_ob",
+                    formed_at=ob.formed_at,
+                )
+            )
+    return out
+
+
+def find_breaker_blocks(
+    frame: pd.DataFrame,
+    side: Bias,
+    left: int = 2,
+    max_lookforward: int = 30,
+) -> list[SMCZone]:
+    """Breaker Block: Order Block ngược chiều bị nến đóng cửa xuyên thủng -> đảo vai hỗ trợ/kháng cự."""
+    opp_side: Bias = "sell" if side == "buy" else "buy"
+    opp_obs = find_order_blocks(frame, opp_side, left=left)
+    if not opp_obs or frame.empty:
+        return []
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    out: list[SMCZone] = []
+    for oob in opp_obs:
+        o_idx = dt_to_idx.get(pd.Timestamp(oob.formed_at))
+        if o_idx is None:
+            continue
+        for j in range(o_idx + 1, min(len(frame), o_idx + max_lookforward)):
+            c_j = float(frame.iloc[j]["close"])
+            if (side == "buy" and c_j > oob.upper) or (side == "sell" and c_j < oob.lower):
+                out.append(
+                    SMCZone(
+                        lower=oob.lower,
+                        upper=oob.upper,
+                        side=side,
+                        kind="breaker_ob",
+                        formed_at=pd.Timestamp(frame.iloc[j]["datetime"]),
+                    )
+                )
+                break
+    out.sort(key=lambda z: z.formed_at)
+    return out
+
+
+def find_inversion_fvgs(
+    frame: pd.DataFrame,
+    side: Bias,
+    max_lookforward: int = 25,
+) -> list[SMCZone]:
+    """Inversion FVG (IFVG): FVG ngược chiều bị đóng cửa phá thủng hoàn toàn -> đảo vai làm vùng tựa."""
+    opp_side: Bias = "sell" if side == "buy" else "buy"
+    opp_fvgs = find_fvgs(frame, opp_side)
+    if not opp_fvgs or frame.empty:
+        return []
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    out: list[SMCZone] = []
+    for oz in opp_fvgs:
+        o_idx = dt_to_idx.get(pd.Timestamp(oz.formed_at))
+        if o_idx is None:
+            continue
+        for j in range(o_idx + 1, min(len(frame), o_idx + max_lookforward)):
+            c_j = float(frame.iloc[j]["close"])
+            if (side == "buy" and c_j > oz.upper) or (side == "sell" and c_j < oz.lower):
+                out.append(
+                    SMCZone(
+                        lower=oz.lower,
+                        upper=oz.upper,
+                        side=side,
+                        kind="ifvg",
+                        formed_at=pd.Timestamp(frame.iloc[j]["datetime"]),
+                    )
+                )
+                break
+    out.sort(key=lambda z: z.formed_at)
+    return out
+
+
+def find_bpr_fvgs(
+    frame: pd.DataFrame,
+    side: Bias,
+    max_gap_bars: int = 15,
+) -> list[SMCZone]:
+    """Balanced Price Range (BPR): vùng giao cắt của 2 FVG đối nghịch nhau trong cửa sổ max_gap_bars."""
+    fvgs = find_fvgs(frame, side)
+    opp_side: Bias = "sell" if side == "buy" else "buy"
+    opp_fvgs = find_fvgs(frame, opp_side)
+    if not fvgs or not opp_fvgs or frame.empty:
+        return []
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    out: list[SMCZone] = []
+    for z in fvgs:
+        idx = dt_to_idx.get(pd.Timestamp(z.formed_at))
+        if idx is None:
+            continue
+        for oz in opp_fvgs:
+            o_idx = dt_to_idx.get(pd.Timestamp(oz.formed_at))
+            if o_idx is not None and 0 < (idx - o_idx) <= max_gap_bars and min(z.upper, oz.upper) >= max(z.lower, oz.lower):
+                out.append(
+                    SMCZone(
+                        lower=max(z.lower, oz.lower),
+                        upper=min(z.upper, oz.upper),
+                        side=side,
+                        kind="bpr_fvg",
+                        formed_at=z.formed_at,
+                    )
+                )
+                break
+    return out
+
+
+def find_displacement_fvgs(
+    frame: pd.DataFrame,
+    side: Bias,
+    min_body_atr: float = 1.0,
+    min_gap_atr: float = 0.25,
+) -> list[SMCZone]:
+    """Displacement FVG: FVG có nến giữa bùng nổ >= min_body_atr * ATR và độ rộng gap >= min_gap_atr * ATR."""
+    fvgs = find_fvgs(frame, side)
+    if not fvgs or len(frame) < 14:
+        return []
+    atr_s = atr(frame, period=14)
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    out: list[SMCZone] = []
+    for z in fvgs:
+        idx = dt_to_idx.get(pd.Timestamp(z.formed_at))
+        if idx is None or idx < 2:
+            continue
+        cur_atr = float(atr_s.iloc[idx]) if pd.notna(atr_s.iloc[idx]) else 0.0
+        if not math.isfinite(cur_atr) or cur_atr <= 0:
+            continue
+        mid_bar = frame.iloc[idx - 1]
+        mid_body = abs(float(mid_bar["close"]) - float(mid_bar["open"]))
+        gap_size = z.upper - z.lower
+        if mid_body >= min_body_atr * cur_atr and gap_size >= min_gap_atr * cur_atr:
+            out.append(
+                SMCZone(
+                    lower=z.lower,
+                    upper=z.upper,
+                    side=side,
+                    kind="displacement_fvg",
+                    formed_at=z.formed_at,
+                )
+            )
+    return out
+
+
+def detect_poi_zones_by_kind(
+    frame: pd.DataFrame,
+    side: Bias,
+    poi_kind: str,
+    left: int = 2,
+) -> list[SMCZone]:
+    """Bộ điều phối tìm vùng POI theo tên loại chiến lược."""
+    if poi_kind == "displacement_ob":
+        return find_displacement_order_blocks(frame, side, left=left)
+    if poi_kind == "breaker_ob":
+        return find_breaker_blocks(frame, side, left=left)
+    if poi_kind == "ifvg":
+        return find_inversion_fvgs(frame, side)
+    if poi_kind == "bpr_fvg":
+        return find_bpr_fvgs(frame, side)
+    if poi_kind == "displacement_fvg":
+        return find_displacement_fvgs(frame, side)
+    if poi_kind == "fvg":
+        return find_fvgs(frame, side)
+    return find_order_blocks(frame, side, left=left)
 
 
 @dataclass(frozen=True)
@@ -258,15 +478,16 @@ def find_institutional_pois(
     left: int = 2,
     *,
     strong_ob_only: bool = True,
-    max_prior_touches: int = 1,
-    reject_deep_mitigated: bool = True,
+    max_prior_touches: int = 2,
+    reject_deep_mitigated: bool = False,
     is_counter_local: bool = False,
     discount_pullback_cap: float = 0.55,
 ) -> list[EnrichedPOI]:
     """
-    Bộ máy lọc vùng POI chuẩn tổ chức cho Luồng 1 V2 (BTC/XAU):
+    Bộ máy lọc vùng POI chuẩn tổ chức cho Luồng 1 V2 (BTC/XAU/GBPUSD):
       1. Institutional OB: Loại bỏ OB yếu nhích qua đỉnh nếu nhịp phá không tạo FVG hoặc nến xung lực >= 1.05 ATR.
-      2. Fresh Unmitigated POI: Chỉ giữ vùng còn tươi (<= max_prior_touches đợt chạm trước và chưa lấp sâu >50% CE).
+      2. Unbroken Fresh POI: Giữ các vùng chưa bị đóng nến xuyên thủng biên xa và chưa bị chạm lặp quá `max_prior_touches` lần
+         (mặc định không loại vùng chạm qua mốc 50% CE để đón trọn các cú khớp sâu trong lòng OB/FVG).
       3. Smart Discount Pullback: Khi cấu trúc khung Setup đang hồi ngược chiều Macro (is_counter_local=True),
          chỉ giữ lại các vùng nằm ở nửa chiết khấu/đầu sóng (<= 0.55 cho Buy, >= 0.45 cho Sell) để đón chân sóng gốc.
     """
@@ -686,13 +907,13 @@ def find_liquidity_pools(
             try:
                 dt_w = pd.to_datetime(htf_for_week["datetime"], utc=True)
                 iso_cur = cur_dt.isocalendar()
-                cur_yw = (int(iso_cur.year), int(iso_cur.week))
+                cur_yw = int(iso_cur.year) * 100 + int(iso_cur.week)
                 iso_df = dt_w.dt.isocalendar()
-                yw_list = list(zip(iso_df.year.astype(int), iso_df.week.astype(int)))
-                prev_weeks = sorted({yw for yw in yw_list if yw < cur_yw})
-                if prev_weeks:
-                    pw = prev_weeks[-1]
-                    pw_bars = htf_for_week[[yw == pw for yw in yw_list]]
+                yw_arr = iso_df["year"].to_numpy(int) * 100 + iso_df["week"].to_numpy(int)
+                prev_mask_w = yw_arr < cur_yw
+                if prev_mask_w.any():
+                    pw = int(yw_arr[prev_mask_w].max())
+                    pw_bars = htf_for_week.iloc[yw_arr == pw]
                     if len(pw_bars) >= 5:
                         pwh = float(pw_bars["high"].max())
                         pwl = float(pw_bars["low"].min())
@@ -715,8 +936,8 @@ def find_liquidity_pools(
         # 2B. PDH / PDL & NY Session High/Low của ngày giao dịch thực tế liền trước
         if len(prior_bars) >= 16:
             try:
-                curr_date = cur_dt.date()
-                p_dates = p_times.dt.date
+                curr_date = cur_dt.floor("D")
+                p_dates = p_times.dt.floor("D")
                 date_counts = p_dates.value_counts()
                 valid_prev_dates = sorted([d for d, cnt in date_counts.items() if d < curr_date and cnt >= 8])
                 if valid_prev_dates:
@@ -1052,15 +1273,18 @@ def find_standalone_sfp_sweep(
     require_post_confirmation: bool = False,
     min_pool_score: float = 2.5,
     external_pools: list[LiquidityPool] | None = None,
+    min_penetration_atr: float = MIN_SWEEP_PENETRATION_ATR,
+    allow_counter_setup: bool = True,
 ) -> SFPSweepResult:
     """
     Phát hiện mô hình SFP Liquidity Sweep ĐỘC LẬP dựa trên Chấm điểm Hợp lưu Key Liquidity (Swing Intraday):
       1. Chỉ kích hoạt trên các mỏ Key Liquidity thực thụ (`major` và `micro` EQH/EQL) có điểm hợp lưu
          `effective_score >= min_pool_score` (mặc định 2.5đ; loại bỏ hoàn toàn quét đơn lẻ `minor_high/low`).
-      2. Hệ số bối cảnh khách quan (đã kiểm chứng trên dữ liệu 14 ngày):
+      2. Hệ số bối cảnh khách quan (đã kiểm chứng trên dữ liệu thực chiến kèm ma sát spread):
          - Cấu trúc Setup 1h đồng thuận Macro 4h (`1h_aligned`): +1.0đ; ngược chiều (`1h_counter`): -1.0đ.
-         - Thân nến đóng cửa thuận chiều đảo chiều (`dir_body`): +0.5đ.
-         - Nằm đúng vùng Discount (Buy) / Premium (Sell) của biên Dealing Range 4h (`ote_pd`): +0.3đ.
+         - Khi `1h_counter`: khóa hẳn trên mã Xu hướng (`allow_counter_setup=False`), bắt buộc nến thuận chiều (`dir_ok`)
+           và chặn trần điểm cơ sở cản tĩnh `ext:*` ở `MAX_COUNTER_EXT_POOL_SCORE` (3.15đ) để không lách qua điểm phạt `-1.0`.
+         - Độ xuyên quét tối thiểu `min_penetration_atr` (`0.025x ATR`) loại bỏ các pha liếm vi mô vài cent/pip vô nghĩa.
       3. Mục tiêu chốt lời đối ứng (`Draw on Liquidity`): ưu tiên mỏ đối diện gần nhất trong dải `[1.5R, 2.5R]`.
     """
     default_res = SFPSweepResult(
@@ -1106,6 +1330,8 @@ def find_standalone_sfp_sweep(
     # Tính các điểm thưởng/phạt bối cảnh đa khung thời gian (0% cảm tính, 0% nhìn trước tương lai)
     ctx_bonus = 0.0
     ctx_tags: list[str] = []
+    is_counter_setup = False
+    dir_ok = (c_close > c_open) if bias == "buy" else (c_close < c_open)
     if is_multi_tf:
         if setup_frame is not None and len(setup_frame) >= 8:
             s_bias = determine_structure_bias(setup_frame.tail(60).reset_index(drop=True), left=swing_left)
@@ -1115,8 +1341,8 @@ def find_standalone_sfp_sweep(
             elif s_bias is not None and s_bias != bias:
                 ctx_bonus -= 1.0
                 ctx_tags.append("1h_counter")
+                is_counter_setup = True
 
-        dir_ok = (c_close > c_open) if bias == "buy" else (c_close < c_open)
         if dir_ok:
             ctx_bonus += 0.5
             ctx_tags.append("dir_body")
@@ -1141,11 +1367,29 @@ def find_standalone_sfp_sweep(
         if p.side == bias and (p.tier == "major" or not is_multi_tf)
     ]
 
+    min_pen_abs = (
+        max(min_penetration_atr * current_atr, 1e-12)
+        if (is_multi_tf and min_penetration_atr > 0)
+        else 1e-12
+    )
+    max_pen_abs = max_penetration_atr * current_atr
+
     valid_pool_sweeps: list[tuple[LiquidityPool, float, float]] = []
     for p in entry_pools:
         if p.tier == "internal" or (is_multi_tf and p.tier != "major"):
             continue  # mỏ minor đơn lẻ và cụm micro eqh/eql khung Trigger không làm điểm vào lệnh độc lập
-        eff_score = round(p.score + ctx_bonus, 2)
+        if is_multi_tf and is_counter_setup:
+            if not allow_counter_setup:
+                continue  # cấm cản tàu ngược sóng Setup 1H/45m trên nhóm tài sản Xu hướng
+            if not dir_ok:
+                continue  # cấm tuyệt đối mua trên nến đỏ / bán trên nến xanh khi đang ngược sóng Setup
+        is_ext_pool = any(str(t).startswith("ext:") for t in p.confluence_tags)
+        base_p_score = (
+            min(p.score, MAX_COUNTER_EXT_POOL_SCORE)
+            if (is_multi_tf and is_counter_setup and is_ext_pool)
+            else p.score
+        )
+        eff_score = round(base_p_score + ctx_bonus, 2)
         if is_multi_tf and eff_score < min_pool_score:
             continue
         if bias == "buy":
@@ -1159,7 +1403,7 @@ def find_standalone_sfp_sweep(
             penetration = c_high - p.price
             rej_wick = c_high - max(c_open, c_close)
 
-        if 0 < penetration <= max_penetration_atr * current_atr:
+        if min_pen_abs <= penetration <= max_pen_abs:
             wick_ratio = rej_wick / body
             wick_to_range = rej_wick / candle_range
             if wick_ratio >= min_wick_body_ratio or wick_to_range >= 0.35:
@@ -1304,22 +1548,34 @@ def check_smart_antitrap_shield(
 
     Trả về `(trap_code, reason)` nếu bị chặn, hoặc `(None, None)` nếu tín hiệu an toàn.
     """
+    from .configs import (
+        DEAD_ROLLOVER_END_HOUR_UTC,
+        DEAD_ROLLOVER_END_MINUTE_UTC,
+        DEAD_ROLLOVER_START_HOUR_UTC,
+        get_symbol_profile,
+    )
+
     sym_u = str(symbol or "").strip().upper()
     side_l = str(side or "").strip().lower()
     flow_u = str(flow or "").strip().upper()
+    sym_prof = get_symbol_profile(sym_u)
 
-    # 1. Cổng phiên mỏng thanh khoản (Rollover 21:00-23:59 UTC & Crypto cuối tuần thiếu MSS)
+    # 1. Cổng phiên mỏng thanh khoản (Rollover 21:00-00:29 UTC = 04:00-07:30 VN & Crypto cuối tuần thiếu MSS)
     if confirm_time is not None:
         ts = pd.Timestamp(confirm_time)
         ts_utc = ts.tz_convert("UTC") if ts.tzinfo is not None else ts.tz_localize("UTC")
         hr_utc = int(ts_utc.hour)
+        mn_utc = int(ts_utc.minute)
         wd = int(ts_utc.weekday())
-        if hr_utc in (21, 22, 23):
+        if hr_utc >= DEAD_ROLLOVER_START_HOUR_UTC or (
+            hr_utc == DEAD_ROLLOVER_END_HOUR_UTC and mn_utc < DEAD_ROLLOVER_END_MINUTE_UTC
+        ):
             return (
                 "dead_rollover_session",
-                f"Khiên chống bẫy: Giờ giao phiên mỏng thanh khoản ({hr_utc:02d}:00 UTC / 04-07h VN).",
+                f"Khiên chống bẫy: Giờ giao phiên mỏng thanh khoản ({hr_utc:02d}:{mn_utc:02d} UTC / 04:00-07:30 VN).",
             )
-        if any(k in sym_u for k in ("BTC", "ETH")) and wd in (5, 6) and flow_u == "L1" and not has_mss:
+        wknd_req_mss = sym_prof.weekend_require_mss if sym_prof is not None else any(k in sym_u for k in ("BTC", "ETH"))
+        if wknd_req_mss and wd in (5, 6) and flow_u == "L1" and not has_mss:
             return (
                 "weekend_crypto_no_mss",
                 f"Khiên chống bẫy: {symbol} phiên cuối tuần Luồng 1 yêu cầu nến MSS phá cấu trúc (tránh râu đơn lẻ).",
@@ -1354,10 +1610,14 @@ def check_smart_antitrap_shield(
             f"Khiên chống bẫy: Nến kích hoạt mỏng/ngược màu (body={body_atr:.2f} ATR) đối đầu xung lực ngược chiều ({max(prev_counter_body, prev3_counter_move):.2f} ATR).",
         )
 
-    # 3. Cổng Bẫy mồi nhử FVG nông dưới Order Block lớn (áp dụng cho BTC & FX, miễn trừ cho XAU/GOLD)
+    # 3. Cổng Bẫy mồi nhử FVG nông dưới Order Block lớn (điều khiển bởi `sym_prof.enable_fvg_inducement_shield`)
+    check_fvg_inducement = (
+        sym_prof.enable_fvg_inducement_shield
+        if sym_prof is not None
+        else ("XAU" not in sym_u and "GOLD" not in sym_u)
+    )
     if (
-        "XAU" not in sym_u
-        and "GOLD" not in sym_u
+        check_fvg_inducement
         and flow_u == "L1"
         and active_zone is not None
         and active_zone.kind == "fvg"

@@ -33,7 +33,7 @@ from .models import (
     StrongLevel,
     Zone,
 )
-from .daily_plan import compute_plan_alerts, compute_plan_alerts_all, get_plan_keys
+from . import liquidity_context
 
 logger = logging.getLogger(__name__)
 
@@ -1064,8 +1064,8 @@ def _convert_candles(df: pd.DataFrame, limit: Optional[int] = None) -> List[Cand
             high=float(row["high"]),
             low=float(row["low"]),
             close=float(row["close"]),
-            volume=float(row.get("volume") or 0.0) if "volume" in row else None,
-            tick_count=int(row.get("tick_count") or 0) if "tick_count" in row else None,
+            volume=(0.0 if pd.isna(row.get("volume")) else float(row.get("volume") or 0.0)) if "volume" in row else None,
+            tick_count=(0 if pd.isna(row.get("tick_count")) else int(row.get("tick_count") or 0)) if "tick_count" in row else None,
         )
         for _, row in tail.iterrows()
     ]
@@ -1198,9 +1198,31 @@ def build_snapshot(
         divergences=divergences,
     )
     target_sym = symbol or settings.symbol
-    plan_alerts = compute_plan_alerts(price=last_price, reaction_flags=reaction_flags, symbol=target_sym)
-    plan_keys = [PlanKey(**item) for item in get_plan_keys(symbol=target_sym)]
-    plan_alerts_all = compute_plan_alerts_all(symbol=target_sym)
+    lmap = liquidity_context.load_liquidity_map()
+    sym_map_entry = liquidity_context._find_symbol_entry(lmap, target_sym)
+    raw_kls = [
+        kl for kl in (sym_map_entry.get("key_levels") or [])
+        if isinstance(kl, dict) and kl.get("enabled", True) is not False and "price" in kl
+    ]
+    plan_keys = [
+        PlanKey(
+            level=float(kl["price"]),
+            note=str(kl.get("label") or kl.get("kind", "key")),
+            kind=str(kl.get("side") or "neutral"),
+        )
+        for kl in raw_kls
+    ]
+    plan_alerts_all = [f"{pk.kind.upper() if pk.kind else 'KEY'} @ {pk.level:g}: {pk.note}" for pk in plan_keys[:12]]
+    tol_px = 120.0 if "BTC" in target_sym.upper() else (2.5 if "XAU" in target_sym.upper() else (0.08 if "JPY" in target_sym.upper() else 0.0008))
+    plan_alerts = (
+        [
+            f"Chạm mốc Plan {pk.level:g} ({pk.note})"
+            for pk in plan_keys
+            if abs(float(last_price) - pk.level) <= tol_px
+        ]
+        if last_price is not None
+        else []
+    )
 
     rsi_by_tf: Dict[str, float] = {}
     market_regime_by_tf: Dict[str, str] = {}

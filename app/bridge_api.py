@@ -1,9 +1,4 @@
-"""Cổng giao tiếp liên kết độc lập (Bridge API) giữa App 1 (RadarTrading Core) và App 2 (RadarQuant Studio).
-
-Hỗ trợ cả 2 mô hình triển khai:
-  1. Cùng máy / Cùng VPS (`127.0.0.1`): Kết nối tức thì không cần cấu hình rườm rà (hoặc xác thực qua `X-Bridge-Key`).
-  2. Khác máy (`PC cá nhân <-> VPS Windows`): Bắt buộc xác thực `X-Bridge-Key` khớp `BRIDGE_API_KEY` trong `.env`.
-"""
+"""Cổng giao tiếp REST Bridge API phục vụ đồng bộ tham số, bản đồ thanh khoản và dữ liệu kiểm toán cho RadarTrading WebApp."""
 
 from __future__ import annotations
 
@@ -13,7 +8,6 @@ import hmac
 import json
 import os
 from pathlib import Path
-import sys
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -28,7 +22,7 @@ router = APIRouter(prefix="/api/bridge", tags=["bridge"])
 ROOT_DIR = (
     Path(os.getenv("RADAR_WORKSPACE_DIR")).resolve()
     if os.getenv("RADAR_WORKSPACE_DIR")
-    else (Path.cwd() if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
+    else Path(__file__).resolve().parent.parent
 )
 
 
@@ -82,6 +76,20 @@ class BridgeParamUpdateRequest(BaseModel):
     max_penetration_atr: float | None = None
     min_wick_body_ratio: float | None = None
     eqh_tolerance_atr: float | None = None
+    # Tham số độc lập Luồng 2
+    l2_enabled: bool | None = None
+    l2_timeframe_preset: str | None = None
+    l2_trigger_tf: str | None = None
+    l2_setup_tf: str | None = None
+    l2_macro_tf: str | None = None
+    l2_buffer_atr_mult: float | None = None
+    l2_swing_left: int | None = None
+    l2_min_penetration_atr: float | None = None
+    l2_primary_rr: float | None = None
+    l2_min_opposing_rr: float | None = None
+    l2_max_opposing_rr: float | None = None
+    l2_min_pool_score: float | None = None
+    l2_allow_counter_setup: bool | None = None
     log_cooldown: bool = True
 
 
@@ -96,7 +104,7 @@ async def bridge_status(request: Request) -> dict[str, Any]:
 
     auto_mgr = getattr(request.app.state, "smc_auto_engine", None)
     market_data = getattr(request.app.state, "market_data", None)
-    active_syms = getattr(auto_mgr, "active_symbols", ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "EURJPYc"])
+    active_syms = getattr(auto_mgr, "active_symbols", ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"])
 
     symbols_info: dict[str, Any] = {}
     for sym in active_syms:
@@ -112,6 +120,19 @@ async def bridge_status(request: Request) -> dict[str, Any]:
             "max_penetration_atr": getattr(st, "max_penetration_atr", 1.0),
             "min_wick_body_ratio": getattr(st, "min_wick_body_ratio", 1.2),
             "eqh_tolerance_atr": getattr(st, "eqh_tolerance_atr", 0.12),
+            "l2_enabled": bool(getattr(st, "l2_enabled", True)),
+            "l2_timeframe_preset": getattr(st, "l2_timeframe_preset", st.timeframe_preset),
+            "l2_trigger_tf": getattr(st, "l2_trigger_tf", st.trigger_tf),
+            "l2_setup_tf": getattr(st, "l2_setup_tf", st.setup_tf),
+            "l2_macro_tf": getattr(st, "l2_macro_tf", st.macro_tf),
+            "l2_buffer_atr_mult": getattr(st, "l2_buffer_atr_mult", st.buffer_atr_mult),
+            "l2_swing_left": getattr(st, "l2_swing_left", st.swing_left),
+            "l2_min_penetration_atr": getattr(st, "l2_min_penetration_atr", 0.025),
+            "l2_primary_rr": getattr(st, "l2_primary_rr", 1.6),
+            "l2_min_opposing_rr": getattr(st, "l2_min_opposing_rr", 1.3),
+            "l2_max_opposing_rr": getattr(st, "l2_max_opposing_rr", 2.0),
+            "l2_min_pool_score": getattr(st, "l2_min_pool_score", None),
+            "l2_allow_counter_setup": getattr(st, "l2_allow_counter_setup", None),
         }
 
     lmap = liquidity_context.load_liquidity_map()
@@ -188,6 +209,19 @@ async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Reque
         "max_penetration_atr": getattr(state, "max_penetration_atr", 1.0),
         "min_wick_body_ratio": getattr(state, "min_wick_body_ratio", 1.2),
         "eqh_tolerance_atr": getattr(state, "eqh_tolerance_atr", 0.12),
+        "l2_enabled": bool(getattr(state, "l2_enabled", True)),
+        "l2_timeframe_preset": getattr(state, "l2_timeframe_preset", state.timeframe_preset),
+        "l2_trigger_tf": getattr(state, "l2_trigger_tf", state.trigger_tf),
+        "l2_setup_tf": getattr(state, "l2_setup_tf", state.setup_tf),
+        "l2_macro_tf": getattr(state, "l2_macro_tf", state.macro_tf),
+        "l2_buffer_atr_mult": getattr(state, "l2_buffer_atr_mult", state.buffer_atr_mult),
+        "l2_swing_left": getattr(state, "l2_swing_left", state.swing_left),
+        "l2_min_penetration_atr": getattr(state, "l2_min_penetration_atr", 0.025),
+        "l2_primary_rr": getattr(state, "l2_primary_rr", 1.6),
+        "l2_min_opposing_rr": getattr(state, "l2_min_opposing_rr", 1.3),
+        "l2_max_opposing_rr": getattr(state, "l2_max_opposing_rr", 2.0),
+        "l2_min_pool_score": getattr(state, "l2_min_pool_score", None),
+        "l2_allow_counter_setup": getattr(state, "l2_allow_counter_setup", None),
     }
 
     updates: dict[str, Any] = {}
@@ -203,6 +237,32 @@ async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Reque
         updates["min_wick_body_ratio"] = round(float(req.min_wick_body_ratio), 2)
     if req.eqh_tolerance_atr is not None:
         updates["eqh_tolerance_atr"] = round(float(req.eqh_tolerance_atr), 3)
+    if req.l2_enabled is not None:
+        updates["l2_enabled"] = bool(req.l2_enabled)
+    if req.l2_timeframe_preset is not None:
+        updates["l2_timeframe_preset"] = str(req.l2_timeframe_preset).strip()
+    if req.l2_trigger_tf is not None:
+        updates["l2_trigger_tf"] = str(req.l2_trigger_tf).strip()
+    if req.l2_setup_tf is not None:
+        updates["l2_setup_tf"] = str(req.l2_setup_tf).strip()
+    if req.l2_macro_tf is not None:
+        updates["l2_macro_tf"] = str(req.l2_macro_tf).strip()
+    if req.l2_buffer_atr_mult is not None:
+        updates["l2_buffer_atr_mult"] = round(float(req.l2_buffer_atr_mult), 2)
+    if req.l2_swing_left is not None:
+        updates["l2_swing_left"] = int(req.l2_swing_left)
+    if req.l2_min_penetration_atr is not None:
+        updates["l2_min_penetration_atr"] = round(float(req.l2_min_penetration_atr), 4)
+    if req.l2_primary_rr is not None:
+        updates["l2_primary_rr"] = round(float(req.l2_primary_rr), 2)
+    if req.l2_min_opposing_rr is not None:
+        updates["l2_min_opposing_rr"] = round(float(req.l2_min_opposing_rr), 2)
+    if req.l2_max_opposing_rr is not None:
+        updates["l2_max_opposing_rr"] = round(float(req.l2_max_opposing_rr), 2)
+    if req.l2_min_pool_score is not None:
+        updates["l2_min_pool_score"] = round(float(req.l2_min_pool_score), 2)
+    if req.l2_allow_counter_setup is not None:
+        updates["l2_allow_counter_setup"] = bool(req.l2_allow_counter_setup)
 
     if updates:
         state = replace(state, **updates)
@@ -224,6 +284,19 @@ async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Reque
         "max_penetration_atr": state.max_penetration_atr,
         "min_wick_body_ratio": state.min_wick_body_ratio,
         "eqh_tolerance_atr": state.eqh_tolerance_atr,
+        "l2_enabled": bool(getattr(state, "l2_enabled", True)),
+        "l2_timeframe_preset": getattr(state, "l2_timeframe_preset", state.timeframe_preset),
+        "l2_trigger_tf": getattr(state, "l2_trigger_tf", state.trigger_tf),
+        "l2_setup_tf": getattr(state, "l2_setup_tf", state.setup_tf),
+        "l2_macro_tf": getattr(state, "l2_macro_tf", state.macro_tf),
+        "l2_buffer_atr_mult": getattr(state, "l2_buffer_atr_mult", state.buffer_atr_mult),
+        "l2_swing_left": getattr(state, "l2_swing_left", state.swing_left),
+        "l2_min_penetration_atr": getattr(state, "l2_min_penetration_atr", 0.025),
+        "l2_primary_rr": getattr(state, "l2_primary_rr", 1.6),
+        "l2_min_opposing_rr": getattr(state, "l2_min_opposing_rr", 1.3),
+        "l2_max_opposing_rr": getattr(state, "l2_max_opposing_rr", 2.0),
+        "l2_min_pool_score": getattr(state, "l2_min_pool_score", None),
+        "l2_allow_counter_setup": getattr(state, "l2_allow_counter_setup", None),
     }
 
     if req.log_cooldown and updates:

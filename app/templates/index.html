@@ -3,18 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RadarTrading</title>
+  <title>RadarTrading • Thư Phòng Định Lượng</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
   <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
   <!-- {{STYLES}} -->
 </head>
 <body>
   <header>
-    <div class="title">RadarTrading • Auto Trading / Vùng giá / Thanh khoản</div>
+    <div style="display:flex; align-items:center; gap:12px;">
+      <span class="oriental-seal" title="Đông Phương Kim Mộc Ấn">印</span>
+      <div class="title">RadarTrading · Thư Phòng Giao Dịch &amp; Thanh Khoản</div>
+    </div>
     <div class="badge-row">
-      <span class="pill" id="activeSymbolBadge" style="font-weight:700; background:rgba(255,255,255,0.08);">🟡 Symbol: BTCUSDc</span>
+      <a href="/" class="pill" style="text-decoration:none; color:#e8c77b; border-color:rgba(212,168,83,0.45);">← Bảng điều khiển gọn</a>
+      <span class="pill" id="activeSymbolBadge" style="font-weight:700; background:rgba(212,168,83,0.12); border-color:rgba(212,168,83,0.42); color:#e8c77b;">🟡 Symbol: BTCUSDc</span>
       <span class="pill" id="regimeBadge" style="font-weight:600;">Trạng thái: -</span>
       <span class="pill" id="rsiBadge" style="font-weight:600;">RSI(14): -</span>
       <span class="pill" id="biasBadge">Xu hướng ưu tiên: -</span>
@@ -23,10 +27,41 @@
     </div>
   </header>
 
-  <nav class="screen-nav" id="screenNav" aria-label="Chuyển màn hình chức năng">
+  <div class="symbol-subnav" id="symbolSubNav" style="margin: 8px 0 12px 0; display:flex; flex-wrap:wrap; gap:8px;" aria-label="Nhóm theo mã giao dịch">
+    <button type="button" class="paper-subtab active" id="subtab-btcusdc" data-symbol="BTCUSDc">
+      <span class="subtab-dot" style="background:#f59e0b;"></span>
+      <strong>🟡 BTCUSDc</strong> <span class="subtab-note">(Nhóm 5 luồng độc lập: B1, B2, B3, B4, B5)</span>
+    </button>
+    <button type="button" class="paper-subtab" id="subtab-xauusdc" data-symbol="XAUUSDc">
+      <span class="subtab-dot" style="background:#eab308;"></span>
+      <strong>🪙 XAUUSDc</strong> <span class="subtab-note">(Nhóm 8 luồng độc lập: L1, L2, L4..L10)</span>
+    </button>
+    <button type="button" class="paper-subtab" id="subtab-gbpusdc" data-symbol="GBPUSDc">
+      <span class="subtab-dot" style="background:#8b5cf6;"></span>
+      <strong>💷 GBPUSDc</strong> <span class="subtab-note">(Nhóm 2 luồng độc lập: L1, L2)</span>
+    </button>
+    <button type="button" class="paper-subtab" id="subtab-eurusdc" data-symbol="EURUSDc">
+      <span class="subtab-dot" style="background:#3b82f6;"></span>
+      <strong>💶 EURUSDc</strong> <span class="subtab-note">(Nhóm 2 luồng độc lập: L1, L2)</span>
+    </button>
+    <button type="button" class="paper-subtab" id="subtab-usdjpyc" data-symbol="USDJPYc">
+      <span class="subtab-dot" style="background:#10b981;"></span>
+      <strong>💵 USDJPYc</strong> <span class="subtab-note">(Nhóm 2 luồng độc lập: L1, L2)</span>
+    </button>
+  </div>
+
+  <nav class="screen-nav" id="screenNav" aria-label="Chuyển màn hình chức năng theo mã">
     <button type="button" class="screen-tab active" id="tab-trading" data-screen="trading">
-      <span>⚡ Auto &amp; Paper Trading</span>
-      <span class="screen-tab-badge">Mặc định • Nhẹ</span>
+      <span id="navLblL1">🎯 Luồng L1</span>
+      <span class="screen-tab-badge">OB/FVG Retest • Độc lập</span>
+    </button>
+    <button type="button" class="screen-tab" id="tab-luong2" data-screen="luong2">
+      <span id="navLblL2">🌊 Luồng L2</span>
+      <span class="screen-tab-badge">Key Liquidity SFP • Độc lập</span>
+    </button>
+    <button type="button" class="screen-tab" id="tab-experimental" data-screen="experimental">
+      <span id="navLblPeerFlows">⚡ Luồng B3–B5</span>
+      <span class="screen-tab-badge" id="navBadgePeerFlows">EMA21 • OB Breaker • FVG</span>
     </button>
     <button type="button" class="screen-tab" id="tab-analysis" data-screen="analysis">
       <span>📈 Biểu đồ &amp; Phân tích (SMC / Fibo)</span>
@@ -40,30 +75,11 @@
     </button>
   </nav>
 
-  <div class="symbol-subnav" id="symbolSubNav" style="margin: 8px 0 14px 0; display:flex; flex-wrap:wrap; gap:8px;">
-    <button type="button" class="paper-subtab active" id="subtab-btcusdc" data-symbol="BTCUSDc">
-      <span class="subtab-dot" style="background:#f59e0b;"></span>
-      <strong>🟡 BTCUSDc</strong> <span class="subtab-note">(Bot 1 · BTC)</span>
-    </button>
-    <button type="button" class="paper-subtab" id="subtab-xauusdc" data-symbol="XAUUSDc">
-      <span class="subtab-dot" style="background:#eab308;"></span>
-      <strong>🪙 XAUUSDc</strong> <span class="subtab-note">(Bot 2 · Vàng)</span>
-    </button>
-    <button type="button" class="paper-subtab" id="subtab-eurusdc" data-symbol="EURUSDc">
-      <span class="subtab-dot" style="background:#3b82f6;"></span>
-      <strong>💶 EURUSDc</strong> <span class="subtab-note">(Bot 3 · Forex)</span>
-    </button>
-    <button type="button" class="paper-subtab" id="subtab-usdjpyc" data-symbol="USDJPYc">
-      <span class="subtab-dot" style="background:#10b981;"></span>
-      <strong>💵 USDJPYc</strong> <span class="subtab-note">(Bot 4 · Forex)</span>
-    </button>
-    <button type="button" class="paper-subtab" id="subtab-eurjpyc" data-symbol="EURJPYc">
-      <span class="subtab-dot" style="background:#8b5cf6;"></span>
-      <strong>💴 EURJPYc</strong> <span class="subtab-note">(Bot 5 · Forex)</span>
-    </button>
-  </div>
-
   <!-- {{TRADING_PANEL}} -->
+
+  <!-- {{LUONG2_PANEL}} -->
+
+  <!-- {{EXPERIMENTAL_PANEL}} -->
 
   <!-- {{ANALYSIS_PANEL}} -->
 

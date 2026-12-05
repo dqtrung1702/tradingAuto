@@ -33,6 +33,7 @@
           <label class="paper-field" style="flex:1 1 135px;">Kiểu mốc
             <select id="planNewKind">
               <option value="weekly_sr_anchor">🎯 Điểm Tựa Vòng Lặp Tuần</option>
+              <option value="daily_sr_anchor">🎯 Điểm Tựa Ngày (Quét 1 lần)</option>
               <option value="custom_key">📌 Cản Đơn (Quét 1 lần)</option>
             </select>
           </label>
@@ -97,9 +98,10 @@
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
             <select id="planQuickNewsCcy" style="padding:6px 10px; border-radius:8px; border:1px solid var(--border); background:#0f172a; color:#fff;">
               <option value="ALL">🌐 Toàn bộ 5 mã (ALL)</option>
-              <option value="USD" selected>💵 Nhóm USD &amp; Vàng (BTC, XAU, EURUSD, USDJPY)</option>
-              <option value="JPY">💴 Nhóm Yên Nhật (USDJPY, EURJPY)</option>
-              <option value="EUR">💶 Nhóm Euro (EURUSD, EURJPY)</option>
+              <option value="USD" selected>💵 Nhóm USD &amp; Vàng (BTC, XAU, EURUSD, GBPUSD, USDJPY)</option>
+              <option value="GBP">💷 Nhóm Bảng Anh (GBPUSDc)</option>
+              <option value="EUR">💶 Nhóm Euro (EURUSDc)</option>
+              <option value="JPY">💴 Nhóm Yên Nhật (USDJPYc)</option>
               <option value="BTC">🟡 Riêng Bitcoin (BTCUSDc)</option>
             </select>
             <button type="button" class="paper-button danger" data-quick-lock="30">🔒 Khóa 30 Phút</button>

@@ -104,6 +104,26 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
             saved_path = Path(temp_dir, "9min", "EURUSD", "data.parquet")
             self.assertTrue(saved_path.is_file())
 
+    def test_merge_frame_preserves_older_history_and_updates_overlap(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ParquetOHLCVStore(temp_dir)
+            older = pd.DataFrame({
+                "datetime": pd.to_datetime(["2026-12-01 00:00:00Z", "2026-12-01 01:00:00Z"]),
+                "close": [3600.0, 3610.0],
+            })
+            newer = pd.DataFrame({
+                "datetime": pd.to_datetime(["2026-12-01 01:00:00Z", "2026-12-01 02:00:00Z"]),
+                "close": [3612.5, 3625.0],
+            })
+            store.save_frame("1h", "XAUUSDc", older)
+            total = store.merge_frame("1h", "XAUUSDc", newer)
+            loaded = store.load_frame("1h", "XAUUSDc")
+            self.assertEqual(total, 3)
+            self.assertEqual(len(loaded), 3)
+            self.assertAlmostEqual(float(loaded.iloc[0]["close"]), 3600.0)
+            self.assertAlmostEqual(float(loaded.iloc[1]["close"]), 3612.5)
+            self.assertAlmostEqual(float(loaded.iloc[2]["close"]), 3625.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,18 +1,24 @@
-DATA_PROVIDER=binance
+DATA_PROVIDER=mt5
+TRADING_MODE=live
+# paper / live
 
-# Chế độ giao dịch: "paper" (Mô phỏng an toàn) hoặc "live" (Giao dịch tiền thật trên MT5 Exness)
-TRADING_MODE=paper
-# Magic Number nhận diện lệnh Live của bot trên MT5 (mặc định: 888999)
-LIVE_MAGIC_NUMBER=888999
+# Kênh Telegram định tuyến theo tài sản
+TELEGRAM_BOT_TOKEN=your_bot_token
+TELEGRAM_CHAT_ID=your_default_chat_id
+TELEGRAM_BOT_TOKEN_BTC=your_btc_bot_token
+TELEGRAM_CHAT_ID_BTC=your_btc_chat_id
+TELEGRAM_BOT_TOKEN_XAU=your_xau_bot_token
+TELEGRAM_CHAT_ID_XAU=your_xau_chat_id
+TELEGRAM_CHAT_ID_GBP=your_gbp_chat_id
+TELEGRAM_CHAT_ID_EUR=your_eur_chat_id
+TELEGRAM_CHAT_ID_JPY=your_jpy_chat_id
 
-# Bot 1: Dành riêng cho BTCUSDc
-TELEGRAM_BOT_TOKEN_BTC=xxxxxxxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
-TELEGRAM_CHAT_ID_BTC=aaaaaaaaa
+# Cấu hình MT5 & Bridge (tùy chọn nếu đã đăng nhập sẵn trên MT5 Terminal)
+# MT5_LOGIN=12345678
+# MT5_PASSWORD=your_password
+# MT5_SERVER=Exness-MT5Real
+# MT5_TERMINAL_PATH=C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe
+# BRIDGE_API_KEY=your_secret_bridge_key
 
-# Bot 2: Dành riêng cho XAUUSDc (Vàng)
-TELEGRAM_BOT_TOKEN_XAU=xxxxxxxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
-TELEGRAM_CHAT_ID_XAU=aaaaaaaaa
-
-# Cấu hình dự phòng (Fallback)
-TELEGRAM_BOT_TOKEN=xxxxxxxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
-TELEGRAM_CHAT_ID=aaaaaaaaa
+# Thời gian lưu trữ dữ liệu Parquet ticks & OHLCV (ngày)
+RETENTION_DAYS=90

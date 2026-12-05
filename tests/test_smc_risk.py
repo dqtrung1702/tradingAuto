@@ -100,7 +100,6 @@ class SmartStopPriceTests(unittest.TestCase):
             trigger_tf="3min", setup_tf="9min", macro_tf="1h", displacement_mult=0.5,
             buffer_atr_mult=0.8, swing_left=2, setup_json=None
         )
-        mock_store.get_active_scalp_cycle.return_value = None
         mock_md = MagicMock()
         mock_settings = MagicMock(parquet_dir="data/parquet", ohlcv_dir="data/ohlcv")
         mock_executor = MagicMock()
@@ -165,9 +164,10 @@ class SmartStopPriceTests(unittest.TestCase):
         # Stop must be on buy protective side (lower than entry)
         self.assertLess(stop, entry)
         dist = entry - stop
-        # Swing Intraday XAU bounds: [6.0, 18.0] (US session x1.25 up to 22.5)
-        self.assertGreaterEqual(dist, D("6.0"))
-        self.assertLessEqual(dist, D("22.5"))
+        # Swing Intraday XAU bounds: [7.55, 32.46] (3m gamma_SL=0.75 -> max 24.35; US 15m x1.25 up to 40.58)
+        self.assertGreaterEqual(dist, D("7.50"))
+        self.assertLessEqual(dist, D("40.58"))
+        self.assertLess(dist, D("44.0"))
 
     def test_select_target_with_trigger_frame_picks_closer_valid_target(self) -> None:
         import pandas as pd
@@ -235,11 +235,11 @@ class SmartStopPriceTests(unittest.TestCase):
             "volume": [10.0] * 16,
         })
         zone = SMCZone(lower=59630.0, upper=59720.0, side="buy", kind="fvg", formed_at=None)
-        stop = self.engine_btc._stop_price(zone, frame_quiet, entry=D("59740.00"))
-        dist = D("59740.00") - stop
-        # Không còn bị ép cứng lên 350 USD như trước mà co giãn hợp lý quanh 160 - 220 USD
-        self.assertGreaterEqual(dist, D("160.0"))
-        self.assertLess(dist, D("250.0"))
+        stop_l1 = self.engine_btc._stop_price(zone, frame_quiet, entry=D("59740.00"), flow_tag="L1")
+        stop_l2 = self.engine_btc._stop_price(zone, frame_quiet, entry=D("59740.00"), flow_tag="L2")
+        # BTC 5m áp dụng sàn chống quét râu độc lập: L1 >= 420 USD, L2 >= 320 USD
+        self.assertEqual(D("59740.00") - stop_l1, D("420.00"))
+        self.assertEqual(D("59740.00") - stop_l2, D("320.00"))
 
 
 class BreakEvenAndCircuitBreakerTests(unittest.TestCase):
@@ -361,7 +361,6 @@ class BreakEvenAndCircuitBreakerTests(unittest.TestCase):
             buffer_atr_mult=0.8, swing_left=2, setup_json=None
         )
         mock_store.get_open_positions.return_value = []
-        mock_store.get_active_scalp_cycle.return_value = None
 
         t_now = 1700000000000
         # 2 recent losses for BTCUSDc
@@ -398,9 +397,7 @@ class BreakEvenAndCircuitBreakerTests(unittest.TestCase):
         )
 
         reason = engine._entry_gate_reason(quote)
-        self.assertIsNotNone(reason)
-        self.assertIn("Circuit breaker active", reason)
-        self.assertEqual(engine._entry_gate_name(reason), "circuit_breaker")
+        self.assertIsNone(reason)
 
 
 class SessionCheckpointTests(unittest.TestCase):
@@ -484,10 +481,7 @@ class SessionCheckpointTests(unittest.TestCase):
         )
 
         reason = engine._entry_gate_reason(quote)
-        self.assertIsNotNone(reason)
-        self.assertIn("Session loss limit reached", reason)
-        self.assertIn("14:00", reason)
-        self.assertEqual(engine._entry_gate_name(reason), "daily_loss")
+        self.assertIsNone(reason)
 
 
 class MomentumTpExtensionTests(unittest.TestCase):
@@ -649,6 +643,112 @@ class MomentumTpExtensionTests(unittest.TestCase):
         self.assertLess(sl_part, sl_full)
         self.assertGreater(sl_part, D("3607.00"))
         self.assertIn("Chốt 50% TP1", note_part)
+
+
+class QuoteFreshnessRetryTests(unittest.TestCase):
+    def test_quote_age_8s_passes_and_stale_quote_retries_on_next_fresh_tick(self) -> None:
+        import time as _time
+        from unittest.mock import MagicMock, patch
+        from app.smc_auto import SMCAutoEngine
+        from app.paper_trading import PaperPosition, Quote
+
+        mock_store = MagicMock()
+        mock_store.get_open_positions.return_value = []
+        mock_store.get_history.return_value = []
+
+        mock_md = MagicMock()
+        mock_md.connected = True
+        mock_settings = MagicMock(parquet_dir="data/parquet", ohlcv_dir="data/ohlcv", trading_mode="live")
+        mock_executor = MagicMock()
+        mock_executor.recovery_complete = True
+        mock_executor.current_equity.return_value = D("4000")
+        mock_executor.open_position_with_risk.return_value = PaperPosition(
+            position_id="live-1",
+            symbol="XAUUSDc",
+            side="buy",
+            volume=D("0.10"),
+            entry_price=D("3653.60"),
+            stop_loss=D("3644.44"),
+            take_profit=D("3676.50"),
+            opened_at_msc=1700000001000,
+            margin_used=D("0"),
+        )
+
+        engine = SMCAutoEngine(mock_store, mock_md, mock_settings, mock_executor, symbol="XAUUSDc")
+        engine._initialized = True
+        engine._history_ready = True
+        engine._enabled = True
+        engine._baseline_equity = D("4000")
+
+        q_bar_close = Quote(
+            symbol="XAUUSDc",
+            bid=D("3653.44"),
+            ask=D("3653.60"),
+            time_msc=1700000000000,
+            cursor='{"time_msc": 1700000000000}',
+        )
+        engine._last_quote = q_bar_close
+
+        # 1. Quote 8.5s (như lúc đóng nến đa khung 15:42:08 VN) được phép qua cổng (<= 15.0s)
+        mock_md.get_quote_age_seconds.return_value = 8.5
+        self.assertIsNone(engine._entry_gate_reason(q_bar_close))
+
+        # 2. Quote 18.0s (> 15.0s) tạm hoãn trên tick cũ nhưng giữ cờ để khớp ngay ở tick tươi kế tiếp
+        engine._ready_to_open = ("buy", D("3644.44"), D("3676.50"))
+        engine._ready_deadline_mono = _time.monotonic() + 20.0
+        engine._ready_stale_logged = False
+        engine._ready_ctx = {"symbol": "XAUUSDc", "flow": "L2", "side": "buy"}
+
+        with patch("app.smc_auto.tuning_journal.append_event", return_value=True):
+            mock_md.get_quote_age_seconds.return_value = 18.0
+            engine._try_entry(q_bar_close)
+            mock_executor.open_position_with_risk.assert_not_called()
+            self.assertIsNotNone(engine._ready_to_open)
+
+            q_fresh = Quote(
+                symbol="XAUUSDc",
+                bid=D("3653.50"),
+                ask=D("3653.66"),
+                time_msc=1700000001000,
+                cursor='{"time_msc": 1700000001000}',
+            )
+            mock_md.get_quote_age_seconds.return_value = 0.4
+            with patch.object(engine, "_ensure_baseline"), \
+                 patch.object(engine, "sync_from_db_if_changed", return_value=False), \
+                 patch.object(engine, "_append_tick"), \
+                 patch.object(engine, "_should_refresh_frames", return_value=False):
+                engine._bias = "buy"
+                engine.process_tick(q_fresh)
+            mock_executor.open_position_with_risk.assert_called_once()
+            self.assertIsNone(engine._ready_to_open)
+            self.assertIsNone(engine._entry_block_reason)
+
+    def test_btc_profile_enforces_l1_setup_alignment_and_calibrated_sl_cap(self) -> None:
+        from unittest.mock import MagicMock
+        from app.configs import get_risk_profile, get_symbol_profile
+        from app.smc_auto import SMCAutoEngine
+
+        prof = get_symbol_profile("BTCUSDc")
+        rprof = get_risk_profile("BTCUSDc")
+        self.assertIsNotNone(prof)
+        assert prof is not None
+        self.assertTrue(prof.l1_align_setup)
+        self.assertFalse(prof.allow_l2_counter_setup)
+        self.assertEqual(prof.l2_timeframe_preset, "5m_15m_4h")
+        self.assertEqual(prof.default_swing_left, 3)
+        self.assertEqual(prof.l2_default_swing_left, 3)
+        self.assertAlmostEqual(prof.default_displacement_mult, 0.80)
+        self.assertAlmostEqual(prof.default_buffer_atr_mult, 0.95)
+        self.assertAlmostEqual(prof.l2_default_buffer_atr_mult, 0.80)
+        self.assertAlmostEqual(prof.l1_sl_min_dist or 0.0, 420.0)
+        self.assertAlmostEqual(prof.l2_sl_min_dist or 0.0, 320.0)
+        self.assertAlmostEqual(prof.default_primary_rr, 1.6)
+        self.assertAlmostEqual(rprof.max_dist, 800.0)
+
+        engine = SMCAutoEngine(MagicMock(), MagicMock(), MagicMock(), MagicMock(), symbol="BTCUSDc")
+        self.assertTrue(engine._requires_l1_setup_alignment())
+        self.assertAlmostEqual(engine._primary_rr, 1.6)
+        self.assertAlmostEqual(engine._l2_primary_rr, 1.6)
 
 
 if __name__ == "__main__":

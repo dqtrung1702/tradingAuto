@@ -1,4 +1,4 @@
-    const palette = { buy:'#7ce7ac', sell:'#ff7e67', neutral:'#4da3ff' };
+    const palette = { buy:'#58b592', sell:'#d45342', neutral:'#d4a853' };
     let chart, candleSeries;
     let priceLines = [];
     let fibLines = [];
@@ -56,6 +56,7 @@
     function symbolEmoji(sym) {
       const s = String(sym || '').toLowerCase();
       if (s.includes('btc')) return '🟡';
+      if (s.includes('gbp')) return '💷';
       if (s.includes('eurusd')) return '💶';
       if (s.includes('eurjpy')) return '💴';
       if (s.includes('usdjpy')) return '💵';
@@ -86,10 +87,10 @@
     function initChart() {
       const chartEl = document.getElementById('chart');
       chart = LightweightCharts.createChart(chartEl, {
-        layout:{ background:{ color:'transparent' }, textColor:'#dfe7ff', fontFamily:'Space Grotesk' },
-        grid:{ vertLines:{ color:'rgba(255,255,255,0.04)' }, horzLines:{ color:'rgba(255,255,255,0.04)' } },
-        rightPriceScale:{ borderColor:'rgba(255,255,255,0.08)', scaleMargins:{ top:0.2, bottom:0.15 } },
-        timeScale:{ borderColor:'rgba(255,255,255,0.08)', timeVisible:true, secondsVisible:false, barSpacing: 14, rightOffset: 8 },
+        layout:{ background:{ color:'transparent' }, textColor:'#efe6d5', fontFamily:'Be Vietnam Pro' },
+        grid:{ vertLines:{ color:'rgba(212,168,83,0.06)' }, horzLines:{ color:'rgba(212,168,83,0.06)' } },
+        rightPriceScale:{ borderColor:'rgba(212,168,83,0.18)', scaleMargins:{ top:0.2, bottom:0.15 } },
+        timeScale:{ borderColor:'rgba(212,168,83,0.18)', timeVisible:true, secondsVisible:false, barSpacing: 14, rightOffset: 8 },
         crosshair:{ mode: LightweightCharts.CrosshairMode.Normal },
         // Lăn chuột chỉ zoom trục giá (đã được filter ở listener), giữ chuột kéo để pan theo trục thời gian
         handleScroll: { mouseWheel: false, pressedMouseMove: true },
@@ -1428,10 +1429,38 @@
         const lower = targetSymbol.toLowerCase();
         let icon = '🪙';
         if (lower.includes('btc')) icon = '🟡';
+        else if (lower.includes('gbp')) icon = '💷';
         else if (lower.includes('eurusd')) icon = '💶';
         else if (lower.includes('eurjpy')) icon = '💴';
         else if (lower.includes('usdjpy')) icon = '💵';
         symbolBadge.textContent = `${icon} Symbol: ${targetSymbol}`;
+      }
+      if (targetSymbol) {
+        const up = targetSymbol.toUpperCase();
+        const shortPfx = up.startsWith('BTC') ? 'BTC' : up.startsWith('XAU') ? 'XAU' : up.startsWith('GBP') ? 'GBP' : up.startsWith('EUR') ? 'EUR' : 'JPY';
+        const l1Lbl = document.getElementById('navLblL1');
+        const l2Lbl = document.getElementById('navLblL2');
+        const peerTab = document.getElementById('tab-experimental');
+        const peerLbl = document.getElementById('navLblPeerFlows');
+        const peerBdg = document.getElementById('navBadgePeerFlows');
+        const f1Code = up.startsWith('BTC') ? 'B1' : 'L1';
+        const f2Code = up.startsWith('BTC') ? 'B2' : 'L2';
+        if (l1Lbl) l1Lbl.textContent = `🎯 ${shortPfx} ${f1Code}`;
+        if (l2Lbl) l2Lbl.textContent = `🌊 ${shortPfx} ${f2Code}`;
+        if (peerTab) {
+          if (up === 'BTCUSDC') {
+            peerTab.style.display = '';
+            if (peerLbl) peerLbl.textContent = '⚡ BTC B3–B5';
+            if (peerBdg) peerBdg.textContent = 'EMA21 • OB Breaker • FVG';
+          } else if (up === 'XAUUSDC') {
+            peerTab.style.display = '';
+            if (peerLbl) peerLbl.textContent = '⚡ XAU L4–L10';
+            if (peerBdg) peerBdg.textContent = 'OB • FVG • SFP • EMA • BO';
+          } else {
+            peerTab.style.display = 'none';
+            if (activeScreen === 'experimental') switchScreen('trading');
+          }
+        }
       }
     }
 
@@ -1653,6 +1682,74 @@
         });
         return parts.length ? parts.join(' · ') : 'Ổn định';
       };
+      const paramsSymEl = document.getElementById('autoParamsSymbol');
+      if (paramsSymEl) paramsSymEl.textContent = status.symbol || '-';
+      const allParamsGrid = document.getElementById('autoAllParamsGrid');
+      if (allParamsGrid) {
+        const tp = status.trading_params || null;
+        if (!tp) {
+          allParamsGrid.innerHTML = '<span class="muted" style="font-size:12px;">Đang tải tham số...</span>';
+        } else {
+          const b = (v) => (v ? 'Bật' : 'Tắt');
+          const items = [
+            ['Luồng 1 (Live)', b(tp.enable_luong_1)],
+            ['Loại POI L1', tp.l1_ob_only ? 'Chỉ Strong OB' : 'OB + FVG'],
+            ['L1 POI Stack', `${tp.l1_poi_stack_size} tầng`],
+            ['L1 Max Touch', `${tp.l1_max_prior_touches} lần`],
+            ['L1 Discount Cap', `${tp.l1_discount_pullback_cap} DR`],
+            ['L1 Max Chase', `${tp.l1_max_chase_atr}x ATR`],
+            ['L1 Max MSS Body', `${tp.l1_max_mss_body_atr}x ATR`],
+            ['L1 Retest Breath / Runaway', `${tp.l1_retest_breathing_atr}x / ${tp.l1_expire_runaway_atr}x ATR`],
+            ['L1 SFP không MSS', b(tp.l1_allow_sfp_without_mss)],
+            ['Khiên FVG Mồi', b(tp.enable_fvg_inducement_shield)],
+            ['Cuối tuần đòi MSS', b(tp.weekend_require_mss)],
+            ['HTF Wall Room Min', `${tp.htf_wall_room_min_rr}R`],
+            ['Risk / Lệnh', `${tp.trade_risk_pct}%`],
+            ['Max Vị thế Live', `${tp.max_concurrent_positions} lệnh`],
+            ['R:R L1 (Chính / Min / Max)', `${tp.primary_rr}R / ${tp.min_opposing_rr}R / ${tp.max_opposing_rr}R`],
+            ['Break-Even Trigger', `${tp.break_even_trigger_r}R`],
+            ['Trần Buffer SL thực tế', `${tp.effective_buffer_cap_atr}x ATR`],
+            ['SL Dist (AbsMin / Min / Max)', `${tp.sl_abs_min_dist} / ${tp.sl_min_dist} / ${tp.sl_max_dist}`],
+            ['US Session SL Mult', `${tp.us_session_max_sl_mult}x`],
+            ['TP Range (Floor / Ceiling)', `${tp.tp_floor} / ${tp.tp_ceiling}`],
+            ['Anti-Trap Shield (Live)', b(tp.live_antitrap_shield)],
+            ['News Blackout (Live)', b(tp.live_news_blackout)],
+          ];
+          allParamsGrid.innerHTML = items
+            .map(([k, v]) => `<span class="stat" style="font-size:12px;"><strong>${k}:</strong> ${v}</span>`)
+            .join('');
+        }
+      }
+
+      const l2ParamsSymEl = document.getElementById('l2ParamsSymbol');
+      if (l2ParamsSymEl) l2ParamsSymEl.textContent = status.symbol || '-';
+      const l2AllParamsGrid = document.getElementById('l2AllParamsGrid');
+      if (l2AllParamsGrid) {
+        const tp = status.trading_params || null;
+        if (!tp) {
+          l2AllParamsGrid.innerHTML = '<span class="muted" style="font-size:12px;">Đang tải tham số...</span>';
+        } else {
+          const b = (v) => (v ? 'Bật' : 'Tắt');
+          const l2Items = [
+            ['Trạng thái Luồng 2', `${b(tp.l2_enabled)} (${tp.l2_execution_mode})`],
+            ['L2 Min Score (Base / Avoid)', `${tp.l2_base_min_pool_score}đ / ${tp.l2_avoid_zone_min_score}đ`],
+            ['L2 Counter Setup', b(tp.l2_allow_counter_setup)],
+            ['Anti-Trap Shield (Paper)', b(tp.paper_antitrap_shield)],
+            ['News Blackout (Paper)', b(tp.paper_news_blackout)],
+            ['Risk / Lệnh', `${tp.trade_risk_pct}%`],
+            ['Max Vị thế L2', `${tp.max_concurrent_positions} lệnh`],
+            ['Break-Even Trigger', `${tp.break_even_trigger_r}R`],
+            ['Trần Buffer SL thực tế', `${tp.effective_buffer_cap_atr}x ATR`],
+            ['SL Dist (AbsMin / Min / Max)', `${tp.sl_abs_min_dist} / ${tp.sl_min_dist} / ${tp.sl_max_dist}`],
+            ['US Session SL Mult', `${tp.us_session_max_sl_mult}x`],
+            ['TP Range (Floor / Ceiling)', `${tp.tp_floor} / ${tp.tp_ceiling}`],
+          ];
+          l2AllParamsGrid.innerHTML = l2Items
+            .map(([k, v]) => `<span class="stat" style="font-size:12px;"><strong>${k}:</strong> ${v}</span>`)
+            .join('');
+        }
+      }
+
       [
         ['mode', status.mode],
         ['symbol', status.symbol],
@@ -1714,17 +1811,48 @@
       if (swingInput && status.swing_left !== undefined && !swingInput.matches(':focus')) {
         swingInput.value = status.swing_left;
       }
-      const maxPenInput = document.getElementById('autoMaxPenetrationAtr');
-      if (maxPenInput && status.max_penetration_atr !== undefined && !maxPenInput.matches(':focus')) {
-        maxPenInput.value = status.max_penetration_atr;
+      const setInputIfIdle = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && val !== undefined && !el.matches(':focus')) {
+          el.value = val === null ? '' : val;
+        }
+      };
+      const l2Toggle = document.getElementById('l2EnabledToggle');
+      if (l2Toggle && status.l2_enabled !== undefined && !l2Toggle.matches(':focus')) {
+        l2Toggle.checked = Boolean(status.l2_enabled);
       }
-      const minWickInput = document.getElementById('autoMinWickBodyRatio');
-      if (minWickInput && status.min_wick_body_ratio !== undefined && !minWickInput.matches(':focus')) {
-        minWickInput.value = status.min_wick_body_ratio;
+      setInputIfIdle('l2TriggerTf', status.l2_trigger_tf);
+      setInputIfIdle('l2SetupTf', status.l2_setup_tf);
+      setInputIfIdle('l2MacroTf', status.l2_macro_tf);
+      setInputIfIdle('l2BufferAtrMult', status.l2_buffer_atr_mult);
+      setInputIfIdle('l2SwingLeft', status.l2_swing_left);
+      setInputIfIdle('l2MaxPenetrationAtr', status.max_penetration_atr);
+      setInputIfIdle('l2MinPenetrationAtr', status.l2_min_penetration_atr);
+      setInputIfIdle('l2MinWickBodyRatio', status.min_wick_body_ratio);
+      setInputIfIdle('l2EqhToleranceAtr', status.eqh_tolerance_atr);
+      setInputIfIdle('l2PrimaryRr', status.l2_primary_rr);
+      setInputIfIdle('l2MinOpposingRr', status.l2_min_opposing_rr);
+      setInputIfIdle('l2MaxOpposingRr', status.l2_max_opposing_rr);
+      setInputIfIdle('l2MinPoolScore', status.l2_min_pool_score);
+      const l2CounterEl = document.getElementById('l2AllowCounterSetup');
+      if (l2CounterEl && !l2CounterEl.matches(':focus')) {
+        l2CounterEl.value = status.l2_allow_counter_setup === null || status.l2_allow_counter_setup === undefined
+          ? 'default'
+          : (status.l2_allow_counter_setup ? 'true' : 'false');
       }
-      const eqhTolInput = document.getElementById('autoEqhToleranceAtr');
-      if (eqhTolInput && status.eqh_tolerance_atr !== undefined && !eqhTolInput.matches(':focus')) {
-        eqhTolInput.value = status.eqh_tolerance_atr;
+      const l1SymLbl = document.getElementById('l1ActiveSymbolLabel');
+      if (l1SymLbl && status.symbol) {
+        l1SymLbl.textContent = status.symbol;
+      }
+      const l2SymLbl = document.getElementById('l2ActiveSymbolLabel');
+      if (l2SymLbl && status.symbol) {
+        l2SymLbl.textContent = status.symbol;
+      }
+      const l2PresetEl = document.getElementById('l2PresetSelect');
+      const l2PresetVal = status.l2_timeframe_preset;
+      if (l2PresetEl && l2PresetVal && !l2PresetEl.matches(':focus')) {
+        const hasL2Opt = Array.from(l2PresetEl.options).some(o => o.value === l2PresetVal);
+        l2PresetEl.value = hasL2Opt ? l2PresetVal : 'custom';
       }
       const maxPenStat = document.getElementById('auto-max_penetration_atr');
       if (maxPenStat && status.max_penetration_atr !== undefined) {
@@ -1997,6 +2125,10 @@
         if (poolChart && poolChartEl && poolChartEl.clientWidth > 0) {
           poolChart.applyOptions({ width: poolChartEl.clientWidth });
         }
+      } else if (screen === 'luong2') {
+        await loadLuong2();
+      } else if (screen === 'experimental') {
+        await loadExperimentalFlows();
       } else if (screen === 'plan') {
         await loadPlanManager();
       }
@@ -2050,21 +2182,25 @@
         updateSubtabButtons(result.selected_symbol);
         sharedSymbolReady = false;
         clearAnalysisView();
-        const statusReady = await loadPaper();
+        sharedSymbolReady = true;
+        const screenTasks = [];
+        if (activeScreen === 'analysis') {
+          screenTasks.push(loadSnapshot());
+        } else if (activeScreen === 'pools') {
+          screenTasks.push(loadSnapshot().then(() => loadPools(poolTf || activeTf || '9min')));
+        } else if (activeScreen === 'plan') {
+          screenTasks.push(loadPlanManager());
+        } else if (activeScreen === 'experimental') {
+          screenTasks.push(loadExperimentalFlows());
+        } else if (activeScreen === 'luong2') {
+          screenTasks.push(loadLuong2());
+        }
+        const [statusReady] = await Promise.all([loadPaper(), ...screenTasks]);
         if (
           !statusReady ||
           confirmedRevision !== paperSelectionRevision ||
           paperStatus?.selected_symbol !== result.selected_symbol
         ) return;
-        sharedSymbolReady = true;
-        if (activeScreen === 'analysis') {
-          await loadSnapshot();
-        } else if (activeScreen === 'pools') {
-          await loadSnapshot();
-          await loadPools(poolTf || activeTf || '9min');
-        } else if (activeScreen === 'plan') {
-          await loadPlanManager();
-        }
       } catch (error) {
         if (revision !== paperSelectionRevision) return;
         document.getElementById('paperError').textContent = `Không chọn được symbol: ${error.message}`;
@@ -2088,24 +2224,30 @@
       'click',
       () => controlAuto('pause')
     );
-    const autoPresetSelectEl = document.getElementById('autoPresetSelect');
-    if (autoPresetSelectEl) {
-      const PRESET_MAP = {
-        '15m_1h_4h': ['15min', '1h', '4h'],
-        '9m_45m_3h': ['9min', '45min', '3h'],
-        '5m_15m_1h': ['5min', '15min', '1h'],
-        '5m_15m_4h': ['5min', '15min', '4h'],
-        '3m_9m_1h': ['3min', '9min', '1h'],
-      };
-      autoPresetSelectEl.addEventListener('change', () => {
-        const pair = PRESET_MAP[autoPresetSelectEl.value];
+    const PRESET_MAP = {
+      '15m_1h_4h': ['15min', '1h', '4h'],
+      '9m_45m_3h': ['9min', '45min', '3h'],
+      '5m_15m_1h': ['5min', '15min', '1h'],
+      '5m_15m_4h': ['5min', '15min', '4h'],
+      '3m_9m_1h': ['3min', '9min', '1h'],
+    };
+    const bindPresetSelect = (selectId, trigId, setupId, macroId) => {
+      const sel = document.getElementById(selectId);
+      if (!sel) return;
+      sel.addEventListener('change', () => {
+        const pair = PRESET_MAP[sel.value];
         if (pair) {
-          document.getElementById('autoTriggerTf').value = pair[0];
-          document.getElementById('autoSetupTf').value = pair[1];
-          document.getElementById('autoMacroTf').value = pair[2];
+          const tEl = document.getElementById(trigId);
+          const sEl = document.getElementById(setupId);
+          const mEl = document.getElementById(macroId);
+          if (tEl) tEl.value = pair[0];
+          if (sEl) sEl.value = pair[1];
+          if (mEl) mEl.value = pair[2];
         }
       });
-    }
+    };
+    bindPresetSelect('autoPresetSelect', 'autoTriggerTf', 'autoSetupTf', 'autoMacroTf');
+    bindPresetSelect('l2PresetSelect', 'l2TriggerTf', 'l2SetupTf', 'l2MacroTf');
 
     const bypassDailyLossToggle = document.getElementById('bypassDailyLossToggle');
     if (bypassDailyLossToggle) {
@@ -2151,12 +2293,6 @@
       const bufferVal = bufferInput ? parseFloat(bufferInput.value) : 0.8;
       const swingInput = document.getElementById('autoSwingLeft');
       const swingVal = swingInput ? parseInt(swingInput.value, 10) : 2;
-      const maxPenInput = document.getElementById('autoMaxPenetrationAtr');
-      const maxPenVal = maxPenInput ? parseFloat(maxPenInput.value) : 1.0;
-      const minWickInput = document.getElementById('autoMinWickBodyRatio');
-      const minWickVal = minWickInput ? parseFloat(minWickInput.value) : 1.2;
-      const eqhTolInput = document.getElementById('autoEqhToleranceAtr');
-      const eqhTolVal = eqhTolInput ? parseFloat(eqhTolInput.value) : 0.12;
       const symbolSelect = document.getElementById('paperSymbol');
       const currentSymbol = symbolSelect ? symbolSelect.value : (paperStatus?.selected_symbol || 'BTCUSDc');
       const origText = applyBtn.textContent;
@@ -2165,7 +2301,7 @@
       const errBox = document.getElementById('autoError');
       const okBox = document.getElementById('autoSuccess');
       if (errBox) errBox.textContent = '';
-      if (okBox) okBox.textContent = `⏳ Đang tải nến và đồng bộ cấu hình 2 luồng cho ${currentSymbol}...`;
+      if (okBox) okBox.textContent = `⏳ Đang tải nến và đồng bộ cấu hình Luồng 1 cho ${currentSymbol}...`;
       try {
         const status = await paperRequest('/api/paper/auto/timeframes', {
           method: 'POST',
@@ -2178,9 +2314,6 @@
             displacement_mult: Number.isFinite(dispVal) && dispVal > 0 ? dispVal : 0.5,
             buffer_atr_mult: Number.isFinite(bufferVal) && bufferVal > 0 ? bufferVal : 0.8,
             swing_left: Number.isInteger(swingVal) && swingVal >= 1 ? swingVal : 2,
-            max_penetration_atr: Number.isFinite(maxPenVal) && maxPenVal > 0 ? maxPenVal : 1.0,
-            min_wick_body_ratio: Number.isFinite(minWickVal) && minWickVal > 0 ? minWickVal : 1.2,
-            eqh_tolerance_atr: Number.isFinite(eqhTolVal) && eqhTolVal > 0 ? eqhTolVal : 0.12,
           }),
         });
         renderAutoStatus(status);
@@ -2328,10 +2461,13 @@
 
       const drBar = document.getElementById('planDealingRangeBar');
       const dr = data.symbol_plan?.dealing_range_4h || {};
+      const minPoolSc = data.symbol_plan?.base_min_pool_score ?? 2.5;
+      const mLbl = (dr.macro_tf || '4h').toUpperCase();
+      const sLbl = (dr.setup_tf || '1h').toUpperCase();
       if (drBar) {
         drBar.innerHTML = dr.high
-          ? `📐 <b>Dealing Range 4H (${sym}):</b> Đáy <code>${dr.low}</code> — Cân bằng (EQ) <code>${dr.equilibrium}</code> — Đỉnh <code>${dr.high}</code> &nbsp;|&nbsp; Bias 4H: <b>${dr.bias_4h || 'neutral'}</b> / 1H: <b>${dr.bias_1h || 'neutral'}</b>`
-          : `📐 <b>${sym}:</b> Bấm <i>"🔄 Tự tính lại Plan 5 mã"</i> để nạp Dealing Range 4H & các mốc D1/W1/M1 mới nhất.`;
+          ? `📐 <b>Dealing Range ${mLbl} (${sym}):</b> Đáy <code>${dr.low}</code> — Cân bằng (EQ) <code>${dr.equilibrium}</code> — Đỉnh <code>${dr.high}</code> &nbsp;|&nbsp; Bias ${mLbl}: <b>${dr.bias_4h || 'neutral'}</b> / ${sLbl}: <b>${dr.bias_1h || 'neutral'}</b> &nbsp;|&nbsp; 🎯 Ngưỡng L2 cơ sở: <b>&ge; ${minPoolSc}đ</b>`
+          : `📐 <b>${sym}:</b> Bấm <i>"🔄 Tự tính lại Plan 5 mã"</i> để nạp Dealing Range & các mốc D1/W1/M1 chuyên biệt mới nhất.`;
       }
 
       // Render Key Levels table
@@ -2350,6 +2486,7 @@
         }
         const KIND_LABELS = {
           weekly_sr_anchor: '🎯 Điểm Tựa Tuần',
+          daily_sr_anchor: '🎯 Điểm Tựa Ngày',
           climax_high: '💥 Râu Thanh Lý Đỉnh H1',
           climax_low: '💥 Râu Thanh Lý Đáy H1',
           pmh: 'Đỉnh Tháng Trước (PMH)',
@@ -2358,10 +2495,12 @@
           pwl: 'Đáy Tuần Trước (PWL)',
           pdh: 'Đỉnh Ngày Trước (PDH)',
           pdl: 'Đáy Ngày Trước (PDL)',
-          asia_high: 'Đỉnh Phiên Á',
-          asia_low: 'Đáy Phiên Á',
-          london_high: 'Đỉnh Phiên Âu',
-          london_low: 'Đáy Phiên Âu',
+          asia_high: 'Đỉnh Phiên Á / Tokyo',
+          asia_low: 'Đáy Phiên Á / Tokyo',
+          london_high: 'Đỉnh Phiên Âu / London',
+          london_low: 'Đáy Phiên Âu / London',
+          ny_high: 'Đỉnh Phiên Mỹ / ETF',
+          ny_low: 'Đáy Phiên Mỹ / ETF',
           custom_key: '📌 Cản Tùy Chỉnh',
         };
         const pxInputEl = document.getElementById('planNewPrice');
@@ -2374,12 +2513,16 @@
           if (!enabled) tr.style.opacity = '0.45';
 
           const isPers = Boolean(kl.persistent_sr) || kl.kind === 'weekly_sr_anchor';
+          const isDailyAnchor = kl.kind === 'daily_sr_anchor';
           const srcLabel = kl.manual
             ? (isPers ? '📌🎯 Ghim Vòng lặp' : '📌 Thủ công')
-            : (isPers ? '🎯🔄 Điểm Tựa Tuần' : '🤖 Auto');
+            : (isPers ? '🎯🔄 Điểm Tựa Tuần' : (isDailyAnchor ? '🎯⚡ Điểm Tựa Ngày' : '🤖 Auto'));
           const srcCell = appendPaperCell(tr, srcLabel);
           if (isPers) {
             srcCell.style.color = '#fbbf24';
+            srcCell.style.fontWeight = '600';
+          } else if (isDailyAnchor) {
+            srcCell.style.color = '#38bdf8';
             srcCell.style.fontWeight = '600';
           }
           const sideCell = appendPaperCell(tr, kl.side === 'sell' ? '🔴 BSL (Đỉnh)' : '🟢 SSL (Đáy)');
@@ -2716,11 +2859,659 @@
       });
     }
 
+    const L2_SYMBOLS = ['BTCUSDc', 'XAUUSDc', 'EURUSDc', 'USDJPYc', 'GBPUSDc'];
+
+    function renderLuong2Screen(l2Data, radarStatuses) {
+      const errEl = document.getElementById('l2Error');
+      const statsEl = document.getElementById('l2AccountStats');
+      const radarEl = document.getElementById('l2RadarBody');
+      const openEl = document.getElementById('l2OpenPositions');
+      const histEl = document.getElementById('l2ClosedHistory');
+      if (!statsEl || !radarEl || !openEl || !histEl) return;
+
+      if (errEl) errEl.textContent = '';
+      statsEl.replaceChildren();
+      if (!l2Data || !l2Data.enabled) {
+        const s = document.createElement('span');
+        s.className = 'stat';
+        s.textContent = 'Luồng 2 Paper đang tắt (L2_PAPER_MODE = False).';
+        statsEl.appendChild(s);
+      } else {
+        const pnl = Number(l2Data.realized_pnl || 0);
+        const total = Number(l2Data.wins || 0) + Number(l2Data.losses || 0);
+        const wr = total > 0 ? `${Math.round((Number(l2Data.wins || 0) / total) * 100)}%` : '-';
+        [
+          ['Số dư ảo', `${Number(l2Data.balance || 0).toFixed(2)} USC`],
+          ['Equity ảo', `${Number(l2Data.equity || 0).toFixed(2)} USC`],
+          ['Margin đã dùng', `${Number(l2Data.margin_used || 0).toFixed(2)} USC`],
+          ['Margin khả dụng', `${Number(l2Data.margin_available || 0).toFixed(2)} USC`],
+          ['Đòn bẩy Paper', `1:${l2Data.leverage || 500}`],
+          ['Thành tích', `${l2Data.wins || 0}W / ${l2Data.losses || 0}L (WR ${wr})`],
+          ['Lãi/Lỗ đã chốt', `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} USC`],
+        ].forEach(([lbl, val]) => {
+          const st = document.createElement('span');
+          st.className = 'stat';
+          const strong = document.createElement('strong');
+          strong.textContent = `${lbl}: ${val}`;
+          st.appendChild(strong);
+          statsEl.appendChild(st);
+        });
+      }
+
+      radarEl.replaceChildren();
+      (radarStatuses || []).forEach(st => {
+        if (!st) return;
+        const row = document.createElement('tr');
+        appendPaperCell(row, st.symbol || '-');
+        const l2Tr = st.l2_trigger_tf || '-';
+        const l2St = st.l2_setup_tf || '-';
+        const l2Mc = st.l2_macro_tf || '-';
+        appendPaperCell(row, `${l2Tr} / ${l2St} / ${l2Mc}`);
+        appendPaperCell(row, `${st.l2_bias || '-'} / ${st.local_bias || '-'}`);
+        const sfpCell = appendPaperCell(row, st.sfp_status || '-');
+        sfpCell.style.color = String(st.sfp_status || '').includes('✅') ? '#00e676' : '#cbd5e1';
+        sfpCell.style.fontWeight = '500';
+        radarEl.appendChild(row);
+      });
+
+      openEl.replaceChildren();
+      const openList = Array.isArray(l2Data?.open_positions) ? l2Data.open_positions : [];
+      if (openList.length === 0) {
+        const r = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8;
+        td.className = 'muted';
+        td.textContent = 'Chưa có vị thế Luồng 2 Paper nào đang mở.';
+        r.appendChild(td);
+        openEl.appendChild(r);
+      } else {
+        openList.forEach(pos => {
+          const row = document.createElement('tr');
+          appendPaperCell(row, pos.symbol);
+          appendPaperCell(row, String(pos.side || '').toUpperCase());
+          appendPaperCell(row, pos.volume);
+          appendPaperCell(row, pos.entry_price);
+          appendPaperCell(row, pos.stop_loss);
+          appendPaperCell(row, pos.take_profit);
+          const pnlNum = Number(pos.unrealized_pnl);
+          const pnlTxt = Number.isFinite(pnlNum) ? `${pnlNum >= 0 ? '+' : ''}${pnlNum.toFixed(2)} USD (${pnlNum >= 0 ? '+' : ''}${Math.round(pnlNum * 100)} USC)` : '-';
+          const pnlCell = appendPaperCell(row, pnlTxt);
+          if (Number.isFinite(pnlNum)) {
+            pnlCell.style.color = pnlNum >= 0 ? '#7ce7ac' : '#ff7e67';
+            pnlCell.style.fontWeight = '600';
+          }
+          const tdAct = document.createElement('td');
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'paper-button danger';
+          closeBtn.textContent = 'Đóng Paper';
+          closeBtn.addEventListener('click', async () => {
+            closeBtn.disabled = true;
+            try {
+              await paperRequest(`/api/l2-paper/positions/${encodeURIComponent(pos.position_id)}/close`, { method: 'POST' });
+              await loadLuong2();
+            } catch (e) {
+              if (errEl) errEl.textContent = `Không đóng được lệnh Paper L2: ${e.message}`;
+              closeBtn.disabled = false;
+            }
+          });
+          tdAct.appendChild(closeBtn);
+          row.appendChild(tdAct);
+          openEl.appendChild(row);
+        });
+      }
+
+      histEl.replaceChildren();
+      const trades = Array.isArray(l2Data?.recent_trades) ? l2Data.recent_trades : [];
+      if (trades.length === 0) {
+        const r = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 8;
+        td.className = 'muted';
+        td.textContent = 'Chưa có lệnh Luồng 2 Paper nào đóng.';
+        r.appendChild(td);
+        histEl.appendChild(r);
+      } else {
+        const reasons = { manual: 'Đóng tay', stop_loss: 'Stop Loss', take_profit: 'Take Profit' };
+        trades.forEach(tr => {
+          const p = tr.position || {};
+          const row = document.createElement('tr');
+          appendPaperCell(row, p.symbol || '-');
+          appendPaperCell(row, String(p.side || '').toUpperCase());
+          appendPaperCell(row, p.volume ?? '-');
+          appendPaperCell(row, p.entry_price ?? '-');
+          appendPaperCell(row, tr.exit_price ?? '-');
+          appendPaperCell(row, reasons[tr.reason] || tr.reason || '-');
+          const rpnl = Number(tr.realized_pnl);
+          const rpnlCell = appendPaperCell(row, Number.isFinite(rpnl) ? `${rpnl >= 0 ? '+' : ''}${rpnl.toFixed(2)}` : '-');
+          if (Number.isFinite(rpnl)) {
+            rpnlCell.style.color = rpnl >= 0 ? '#7ce7ac' : '#ff7e67';
+            rpnlCell.style.fontWeight = '600';
+          }
+          const dt = tr.closed_at_msc ? new Date(Number(tr.closed_at_msc)).toLocaleString('vi-VN') : '-';
+          appendPaperCell(row, dt);
+          histEl.appendChild(row);
+        });
+      }
+    }
+
+    const EXP_TRIG_TFS = ['1min', '2min', '3min', '5min', '9min', '15min', '30min', '45min', '1h'];
+    const EXP_SETUP_TFS = ['5min', '9min', '15min', '20min', '30min', '45min', '1h', '3h', '4h'];
+    const EXP_MACRO_TFS = ['15min', '30min', '45min', '1h', '2h', '3h', '4h', '1d'];
+
+    function _makeExpSelect(id, options, val) {
+      const sel = document.createElement('select');
+      sel.id = id;
+      options.forEach(opt => {
+        const o = document.createElement('option');
+        o.value = opt;
+        o.textContent = opt.replace('min', 'm');
+        sel.appendChild(o);
+      });
+      if (val) sel.value = val;
+      sel.addEventListener('change', () => { sel.dataset.dirty = '1'; });
+      return sel;
+    }
+
+    function _makeExpNumber(id, val, min, max, step) {
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.id = id;
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = String(step);
+      if (val !== undefined && val !== null) inp.value = String(val);
+      inp.addEventListener('input', () => { inp.dataset.dirty = '1'; });
+      return inp;
+    }
+
+    function _makeExpField(labelTxt, controlEl) {
+      const lbl = document.createElement('label');
+      lbl.className = 'paper-field';
+      lbl.appendChild(document.createTextNode(labelTxt));
+      lbl.appendChild(controlEl);
+      return lbl;
+    }
+
+    function buildExperimentalFlowCard(flow) {
+      const fid = flow.flow_id;
+      const card = document.createElement('div');
+      card.className = 'flow-config-card';
+      card.id = `exp-card-${fid}`;
+      card.style.borderColor = 'rgba(251,191,36,0.30)';
+      card.style.background = 'rgba(251,191,36,0.035)';
+
+      // Header
+      const header = document.createElement('div');
+      header.className = 'flow-config-header';
+      const title = document.createElement('span');
+      title.className = 'flow-config-title';
+      title.style.color = '#fbbf24';
+      title.textContent = `⚡ ${flow.name || fid}`;
+      const rightBox = document.createElement('div');
+      rightBox.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+
+      const balBadge = document.createElement('span');
+      balBadge.className = 'flow-config-badge';
+      balBadge.id = `exp-${fid}-balance`;
+      balBadge.style.cssText = 'background:rgba(16,185,129,0.14);color:#6ee7b7;border-color:rgba(16,185,129,0.35);';
+
+      const poiBadge = document.createElement('span');
+      poiBadge.className = 'flow-config-badge';
+      poiBadge.style.cssText = 'background:rgba(251,191,36,0.14);color:#fde68a;border-color:rgba(251,191,36,0.35);';
+      poiBadge.textContent = `${flow.poi_kind} · ${flow.db_path}`;
+
+      const togLbl = document.createElement('label');
+      togLbl.className = 'paper-toggle';
+      const togInp = document.createElement('input');
+      togInp.type = 'checkbox';
+      togInp.id = `exp-${fid}-enabled`;
+      togInp.checked = Boolean(flow.enabled);
+      togInp.addEventListener('change', () => { togInp.dataset.dirty = '1'; });
+      const track = document.createElement('span');
+      track.className = 'paper-switch-track';
+      const thumb = document.createElement('span');
+      thumb.className = 'paper-switch-thumb';
+      track.appendChild(thumb);
+      const togTxt = document.createElement('span');
+      togTxt.className = 'paper-toggle-label';
+      togTxt.textContent = `Bật ${fid}`;
+      togLbl.append(togInp, track, togTxt);
+
+      rightBox.append(balBadge, poiBadge, togLbl);
+      header.append(title, rightBox);
+      card.appendChild(header);
+
+      // 3 Groups
+      const groups = document.createElement('div');
+      groups.className = 'flow-config-groups';
+
+      const g1 = document.createElement('div');
+      g1.className = 'flow-config-group';
+      g1.innerHTML = `<div class="flow-config-group-title">1. Khung thời gian (${fid})</div>`;
+      const f1 = document.createElement('div');
+      f1.className = 'flow-config-fields';
+      f1.append(
+        _makeExpField('Symbol', _makeExpSelect(`exp-${fid}-symbol`, ['XAUUSDc', 'BTCUSDc', 'GBPUSDc', 'EURUSDc', 'USDJPYc'], flow.symbol)),
+        _makeExpField('Trigger TF', _makeExpSelect(`exp-${fid}-trigger_tf`, EXP_TRIG_TFS, flow.trigger_tf)),
+        _makeExpField('Setup TF', _makeExpSelect(`exp-${fid}-setup_tf`, EXP_SETUP_TFS, flow.setup_tf)),
+        _makeExpField('Macro TF', _makeExpSelect(`exp-${fid}-macro_tf`, EXP_MACRO_TFS, flow.macro_tf)),
+      );
+      g1.appendChild(f1);
+
+      const g2 = document.createElement('div');
+      g2.className = 'flow-config-group';
+      g2.innerHTML = `<div class="flow-config-group-title">2. Tín hiệu &amp; Bộ lọc (${fid})</div>`;
+      const f2 = document.createElement('div');
+      f2.className = 'flow-config-fields';
+      f2.append(
+        _makeExpField('Displacement (ATR)', _makeExpNumber(`exp-${fid}-displacement_mult`, flow.displacement_mult, 0.1, 3.0, 0.05)),
+        _makeExpField('Swing Left', _makeExpNumber(`exp-${fid}-swing_left`, flow.swing_left, 1, 10, 1)),
+        _makeExpField('Max Chase (ATR)', _makeExpNumber(`exp-${fid}-max_chase_atr`, flow.max_chase_atr, 0.5, 10.0, 0.1)),
+        _makeExpField('Max MSS Body', _makeExpNumber(`exp-${fid}-max_mss_body_atr`, flow.max_mss_body_atr, 0.5, 5.0, 0.05)),
+      );
+      g2.appendChild(f2);
+
+      const g3 = document.createElement('div');
+      g3.className = 'flow-config-group';
+      g3.innerHTML = `<div class="flow-config-group-title">3. Quản trị Lệnh &amp; TTL (${fid})</div>`;
+      const f3 = document.createElement('div');
+      f3.className = 'flow-config-fields';
+      f3.append(
+        _makeExpField('SL Buffer (ATR)', _makeExpNumber(`exp-${fid}-buffer_atr_mult`, flow.buffer_atr_mult, 0.1, 3.0, 0.05)),
+        _makeExpField('Primary R:R', _makeExpNumber(`exp-${fid}-primary_rr`, flow.primary_rr, 0.5, 5.0, 0.1)),
+        _makeExpField('Zone TTL (bars)', _makeExpNumber(`exp-${fid}-zone_ttl_bars`, flow.zone_ttl_bars, 4, 200, 1)),
+        _makeExpField('Retest Win (bars)', _makeExpNumber(`exp-${fid}-retest_window_bars`, flow.retest_window_bars, 2, 60, 1)),
+      );
+      g3.appendChild(f3);
+
+      groups.append(g1, g2, g3);
+      card.appendChild(groups);
+
+      // Footer
+      const footer = document.createElement('div');
+      footer.className = 'flow-config-footer';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'paper-button primary';
+      saveBtn.id = `exp-${fid}-save`;
+      saveBtn.textContent = `Áp dụng ${fid}`;
+
+      const statusSpan = document.createElement('span');
+      statusSpan.className = 'muted';
+      statusSpan.id = `exp-${fid}-live_status`;
+      statusSpan.style.fontSize = '12px';
+
+      const msgSpan = document.createElement('span');
+      msgSpan.className = 'paper-success';
+      msgSpan.id = `exp-${fid}-msg`;
+      msgSpan.style.margin = '0';
+
+      saveBtn.addEventListener('click', async () => {
+        const errEl = document.getElementById('expError');
+        if (errEl) errEl.textContent = '';
+        saveBtn.disabled = true;
+        try {
+          const payload = {
+            enabled: Boolean(document.getElementById(`exp-${fid}-enabled`)?.checked),
+            symbol: document.getElementById(`exp-${fid}-symbol`)?.value,
+            trigger_tf: document.getElementById(`exp-${fid}-trigger_tf`)?.value,
+            setup_tf: document.getElementById(`exp-${fid}-setup_tf`)?.value,
+            macro_tf: document.getElementById(`exp-${fid}-macro_tf`)?.value,
+            displacement_mult: parseFloat(document.getElementById(`exp-${fid}-displacement_mult`)?.value || '0.5'),
+            swing_left: parseInt(document.getElementById(`exp-${fid}-swing_left`)?.value || '2', 10),
+            max_chase_atr: parseFloat(document.getElementById(`exp-${fid}-max_chase_atr`)?.value || '3.5'),
+            max_mss_body_atr: parseFloat(document.getElementById(`exp-${fid}-max_mss_body_atr`)?.value || '1.65'),
+            buffer_atr_mult: parseFloat(document.getElementById(`exp-${fid}-buffer_atr_mult`)?.value || '0.8'),
+            primary_rr: parseFloat(document.getElementById(`exp-${fid}-primary_rr`)?.value || '1.8'),
+            zone_ttl_bars: parseInt(document.getElementById(`exp-${fid}-zone_ttl_bars`)?.value || '48', 10),
+            retest_window_bars: parseInt(document.getElementById(`exp-${fid}-retest_window_bars`)?.value || '12', 10),
+          };
+          await paperRequest(`/api/paper/experimental-flows/${encodeURIComponent(fid)}/config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          card.querySelectorAll('input, select').forEach(el => { delete el.dataset.dirty; });
+          await loadExperimentalFlows();
+          msgSpan.textContent = `✓ Đã lưu độc lập ${fid}!`;
+          setTimeout(() => { if (msgSpan.textContent.startsWith('✓')) msgSpan.textContent = ''; }, 3000);
+        } catch (e) {
+          if (errEl) errEl.textContent = `Lỗi lưu ${fid}: ${e.message}`;
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+
+      footer.append(saveBtn, msgSpan, statusSpan);
+      card.appendChild(footer);
+      return card;
+    }
+
+    function syncExperimentalFlowCard(flow) {
+      const fid = flow.flow_id;
+      const syncCtrl = (field, val) => {
+        const el = document.getElementById(`exp-${fid}-${field}`);
+        if (!el || el.matches(':focus') || el.dataset.dirty === '1') return;
+        if (el.type === 'checkbox') el.checked = Boolean(val);
+        else if (val !== undefined && val !== null) el.value = String(val);
+      };
+      ['enabled', 'symbol', 'trigger_tf', 'setup_tf', 'macro_tf', 'displacement_mult', 'swing_left',
+       'max_chase_atr', 'max_mss_body_atr', 'buffer_atr_mult', 'primary_rr', 'zone_ttl_bars', 'retest_window_bars']
+        .forEach(k => syncCtrl(k, flow[k]));
+      const balEl = document.getElementById(`exp-${fid}-balance`);
+      if (balEl) {
+        const pnl = Number(flow.realized_pnl || 0);
+        balEl.textContent = `Số dư: ${Number(flow.balance || 0).toFixed(2)} USC • ${flow.wins || 0}W/${flow.losses || 0}L (${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)})`;
+      }
+      const stEl = document.getElementById(`exp-${fid}-live_status`);
+      if (stEl) stEl.textContent = `Bias: ${flow.bias || '-'} | ${flow.status || '-'}`;
+    }
+
+    function _renderFlowGroupSection(flows, ids) {
+      const cardsWrap = document.getElementById(ids.cards);
+      if (cardsWrap) {
+        flows.forEach(f => {
+          let card = document.getElementById(`exp-card-${f.flow_id}`);
+          if (!card) {
+            card = buildExperimentalFlowCard(f);
+            cardsWrap.appendChild(card);
+          } else if (card.parentElement !== cardsWrap) {
+            cardsWrap.appendChild(card);
+          }
+          syncExperimentalFlowCard(f);
+        });
+      }
+
+      const bodyEl = document.getElementById(ids.body);
+      if (bodyEl) {
+        bodyEl.replaceChildren();
+        if (flows.length === 0) {
+          const r = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 8;
+          td.className = 'muted';
+          td.textContent = `Chưa có luồng ${ids.label} nào được nạp.`;
+          r.appendChild(td);
+          bodyEl.appendChild(r);
+        } else {
+          flows.forEach(f => {
+            const row = document.createElement('tr');
+            appendPaperCell(row, f.name || f.flow_id);
+            appendPaperCell(row, f.poi_kind || '-');
+            appendPaperCell(row, `${f.trigger_tf} / ${f.setup_tf} / ${f.macro_tf}`);
+            appendPaperCell(row, f.bias || '-');
+            appendPaperCell(row, f.status || '-');
+            appendPaperCell(row, Number.isFinite(Number(f.balance)) ? Number(f.balance).toFixed(2) : '-');
+            const pnl = Number(f.realized_pnl || 0);
+            const wlCell = appendPaperCell(row, `${f.wins || 0}W / ${f.losses || 0}L (${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)})`);
+            wlCell.style.color = pnl >= 0 ? '#7ce7ac' : '#ff7e67';
+            const tdAct = document.createElement('td');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = f.enabled ? 'paper-button primary' : 'paper-button';
+            btn.style.padding = '3px 9px';
+            btn.style.fontSize = '11px';
+            btn.textContent = f.enabled ? 'Đang bật' : 'Đã tắt';
+            btn.addEventListener('click', async () => {
+              btn.disabled = true;
+              try {
+                await paperRequest(`/api/paper/experimental-flows/${encodeURIComponent(f.flow_id)}/config`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ enabled: !f.enabled }),
+                });
+                await loadExperimentalFlows();
+              } finally {
+                btn.disabled = false;
+              }
+            });
+            tdAct.appendChild(btn);
+            row.appendChild(tdAct);
+            bodyEl.appendChild(row);
+          });
+        }
+      }
+
+      const openEl = document.getElementById(ids.open);
+      if (openEl) {
+        openEl.replaceChildren();
+        const openRows = [];
+        flows.forEach(f => {
+          (f.open_positions || []).forEach(p => openRows.push({ flow_id: f.flow_id, ...p }));
+        });
+        if (openRows.length === 0) {
+          const r = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 9;
+          td.className = 'muted';
+          td.textContent = `Chưa có vị thế nào đang mở trên ${ids.label}.`;
+          r.appendChild(td);
+          openEl.appendChild(r);
+        } else {
+          openRows.forEach(p => {
+            const row = document.createElement('tr');
+            appendPaperCell(row, p.flow_id);
+            appendPaperCell(row, p.symbol);
+            appendPaperCell(row, String(p.side || '').toUpperCase());
+            appendPaperCell(row, p.volume);
+            appendPaperCell(row, p.entry_price);
+            appendPaperCell(row, p.stop_loss);
+            appendPaperCell(row, p.take_profit);
+            const upnl = Number(p.unrealized_pnl);
+            const upnlCell = appendPaperCell(row, Number.isFinite(upnl) ? `${upnl >= 0 ? '+' : ''}${upnl.toFixed(2)}` : '-');
+            if (Number.isFinite(upnl)) {
+              upnlCell.style.color = upnl >= 0 ? '#7ce7ac' : '#ff7e67';
+              upnlCell.style.fontWeight = '600';
+            }
+            const tdAct = document.createElement('td');
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'paper-button danger';
+            closeBtn.textContent = 'Đóng lệnh';
+            closeBtn.addEventListener('click', async () => {
+              closeBtn.disabled = true;
+              try {
+                await paperRequest(
+                  `/api/paper/experimental-flows/${encodeURIComponent(p.flow_id)}/positions/${encodeURIComponent(p.position_id)}/close`,
+                  { method: 'POST' }
+                );
+                await loadExperimentalFlows();
+              } catch (e) {
+                const errEl = document.getElementById(ids.error);
+                if (errEl) errEl.textContent = `Không đóng được lệnh ${p.flow_id}: ${e.message}`;
+                closeBtn.disabled = false;
+              }
+            });
+            tdAct.appendChild(closeBtn);
+            row.appendChild(tdAct);
+            openEl.appendChild(row);
+          });
+        }
+      }
+
+      const histEl = document.getElementById(ids.history);
+      if (histEl) {
+        histEl.replaceChildren();
+        const histRows = [];
+        flows.forEach(f => {
+          (f.history || []).forEach(h => histRows.push({ flow_id: f.flow_id, ...h }));
+        });
+        histRows.sort((a, b) => Number(b.closed_at_msc || 0) - Number(a.closed_at_msc || 0));
+        if (histRows.length === 0) {
+          const r = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 8;
+          td.className = 'muted';
+          td.textContent = `Chưa có lệnh đóng nào trên ${ids.label}.`;
+          r.appendChild(td);
+          histEl.appendChild(r);
+        } else {
+          histRows.slice(0, 50).forEach(h => {
+            const row = document.createElement('tr');
+            appendPaperCell(row, h.flow_id);
+            appendPaperCell(row, h.symbol || '-');
+            appendPaperCell(row, String(h.side || '').toUpperCase());
+            appendPaperCell(row, h.entry_price ?? '-');
+            appendPaperCell(row, h.exit_price ?? '-');
+            appendPaperCell(row, h.reason || '-');
+            const rpnl = Number(h.realized_pnl || 0);
+            const c = appendPaperCell(row, `${rpnl >= 0 ? '+' : ''}${rpnl.toFixed(2)}`);
+            c.style.color = rpnl >= 0 ? '#7ce7ac' : '#ff7e67';
+            appendPaperCell(row, h.closed_at_msc ? new Date(Number(h.closed_at_msc)).toLocaleString('vi-VN') : '-');
+            histEl.appendChild(row);
+          });
+        }
+      }
+    }
+
+    function renderExperimentalScreen(expData) {
+      const allFlows = Array.isArray(expData?.flows) ? expData.flows : [];
+      const curSym = String(activeSymCode() || 'BTCUSDc').toUpperCase();
+      const flows = allFlows.filter(f => String(f?.symbol || '').toUpperCase() === curSym);
+      const grpLabel = curSym === 'BTCUSDC' ? 'BTCUSDc (B3–B5)' : (curSym === 'XAUUSDC' ? 'XAUUSDc (L4–L10)' : curSym);
+
+      const titleEl = document.getElementById('expTitle');
+      if (titleEl) titleEl.textContent = `⚡ NHÓM ${curSym} — CÁC LUỒNG ĐỘC LẬP (${flows.map(f => f.flow_id).join(', ') || 'Không có'})`;
+      const ovTitle = document.getElementById('expOverviewTitle');
+      if (ovTitle) ovTitle.textContent = `📡 Bảng Tổng Quan Luồng Độc Lập Của ${grpLabel}`;
+      const opTitle = document.getElementById('expOpenTitle');
+      if (opTitle) opTitle.textContent = `🟢 Vị thế đang mở (${grpLabel})`;
+      const hiTitle = document.getElementById('expHistTitle');
+      if (hiTitle) hiTitle.textContent = `📜 Lịch sử lệnh đã đóng (${grpLabel})`;
+
+      const cardsWrap = document.getElementById('experimentalFlowCards');
+      if (cardsWrap) {
+        const wantedIds = new Set(flows.map(f => `exp-card-${f.flow_id}`));
+        Array.from(cardsWrap.children).forEach(ch => {
+          if (!wantedIds.has(ch.id)) ch.remove();
+        });
+      }
+
+      _renderFlowGroupSection(flows, {
+        cards: 'experimentalFlowCards',
+        body: 'experimentalFlowsBody',
+        open: 'expOpenPositionsBody',
+        history: 'expClosedHistoryBody',
+        error: 'expError',
+        label: grpLabel,
+      });
+    }
+
+    async function loadExperimentalFlows() {
+      try {
+        const expData = await paperRequest('/api/paper/experimental-flows');
+        renderExperimentalScreen(expData);
+      } catch (e) {
+        const errEl = document.getElementById('expError');
+        if (errEl) errEl.textContent = `Lỗi tải các luồng độc lập: ${e.message}`;
+      }
+    }
+
+    const refreshExpBtn = document.getElementById('refreshExpBtn');
+    if (refreshExpBtn) refreshExpBtn.addEventListener('click', () => loadExperimentalFlows());
+
+    async function loadLuong2() {
+      try {
+        const [l2Res, ...radarRes] = await Promise.allSettled([
+          paperRequest('/api/l2-paper/status'),
+          ...L2_SYMBOLS.map(s => paperRequest(`/api/paper/auto/status?symbol=${encodeURIComponent(s)}`)),
+        ]);
+        const l2Data = l2Res.status === 'fulfilled' ? l2Res.value : null;
+        const radarList = radarRes.map(r => (r.status === 'fulfilled' ? r.value : null));
+        renderLuong2Screen(l2Data, radarList);
+      } catch (e) {
+        const errEl = document.getElementById('l2Error');
+        if (errEl) errEl.textContent = `Lỗi tải Luồng 2 Paper: ${e.message}`;
+      }
+    }
+
+    const refreshL2Btn = document.getElementById('refreshL2Btn');
+    if (refreshL2Btn) {
+      refreshL2Btn.addEventListener('click', () => loadLuong2());
+    }
+
+    const applyL2ParamsBtn = document.getElementById('applyL2ParamsBtn');
+    if (applyL2ParamsBtn) {
+      applyL2ParamsBtn.addEventListener('click', async () => {
+        const sym = document.getElementById('l2ActiveSymbolLabel')?.textContent?.trim() || paperStatus?.selected_symbol || 'BTCUSDc';
+        const l2Enabled = document.getElementById('l2EnabledToggle')?.checked;
+        const l2TriggerTf = document.getElementById('l2TriggerTf')?.value;
+        const l2SetupTf = document.getElementById('l2SetupTf')?.value;
+        const l2MacroTf = document.getElementById('l2MacroTf')?.value;
+        const l2Buffer = parseFloat(document.getElementById('l2BufferAtrMult')?.value || '0.8');
+        const l2Swing = parseInt(document.getElementById('l2SwingLeft')?.value || '2', 10);
+        const maxPen = parseFloat(document.getElementById('l2MaxPenetrationAtr')?.value || '1.0');
+        const minPen = parseFloat(document.getElementById('l2MinPenetrationAtr')?.value || '0.025');
+        const minWick = parseFloat(document.getElementById('l2MinWickBodyRatio')?.value || '1.2');
+        const eqhTol = parseFloat(document.getElementById('l2EqhToleranceAtr')?.value || '0.12');
+        const primRr = parseFloat(document.getElementById('l2PrimaryRr')?.value || '1.6');
+        const minOppRr = parseFloat(document.getElementById('l2MinOpposingRr')?.value || '1.3');
+        const maxOppRr = parseFloat(document.getElementById('l2MaxOpposingRr')?.value || '2.0');
+        const minPoolRaw = document.getElementById('l2MinPoolScore')?.value?.trim() || '';
+        const counterRaw = document.getElementById('l2AllowCounterSetup')?.value || 'default';
+        const payload = {
+          symbol: sym,
+          l2_enabled: typeof l2Enabled === 'boolean' ? l2Enabled : true,
+          l2_trigger_tf: l2TriggerTf,
+          l2_setup_tf: l2SetupTf,
+          l2_macro_tf: l2MacroTf,
+          l2_buffer_atr_mult: Number.isFinite(l2Buffer) && l2Buffer > 0 ? l2Buffer : 0.8,
+          l2_swing_left: Number.isInteger(l2Swing) && l2Swing >= 1 ? l2Swing : 2,
+          max_penetration_atr: Number.isFinite(maxPen) && maxPen > 0 ? maxPen : 1.0,
+          l2_min_penetration_atr: Number.isFinite(minPen) && minPen >= 0 ? minPen : 0.025,
+          min_wick_body_ratio: Number.isFinite(minWick) && minWick > 0 ? minWick : 1.2,
+          eqh_tolerance_atr: Number.isFinite(eqhTol) && eqhTol > 0 ? eqhTol : 0.12,
+          l2_primary_rr: Number.isFinite(primRr) && primRr > 0 ? primRr : 1.6,
+          l2_min_opposing_rr: Number.isFinite(minOppRr) && minOppRr > 0 ? minOppRr : 1.3,
+          l2_max_opposing_rr: Number.isFinite(maxOppRr) && maxOppRr > 0 ? maxOppRr : 2.0,
+        };
+        if (minPoolRaw === '') {
+          payload.clear_l2_min_pool_score = true;
+        } else {
+          const parsedPool = parseFloat(minPoolRaw);
+          if (Number.isFinite(parsedPool) && parsedPool > 0) {
+            payload.l2_min_pool_score = parsedPool;
+          }
+        }
+        if (counterRaw === 'default') {
+          payload.clear_l2_allow_counter_setup = true;
+        } else {
+          payload.l2_allow_counter_setup = counterRaw === 'true';
+        }
+        const okEl = document.getElementById('l2SaveOk');
+        const errEl = document.getElementById('l2Error');
+        applyL2ParamsBtn.disabled = true;
+        if (errEl) errEl.textContent = '';
+        try {
+          const st = await paperRequest('/api/paper/auto/l2-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          renderAutoStatus(st);
+          await loadLuong2();
+          if (okEl) {
+            okEl.textContent = `✓ Đã lưu cấu hình ĐỘC LẬP Luồng 2 cho ${sym}!`;
+            setTimeout(() => { if (okEl.textContent.startsWith('✓')) okEl.textContent = ''; }, 3500);
+          }
+        } catch (e) {
+          if (errEl) errEl.textContent = `Lỗi lưu Luồng 2: ${e.message}`;
+        } finally {
+          applyL2ParamsBtn.disabled = false;
+        }
+      });
+    }
+
     async function initializeDashboard() {
       const statusReady = await loadPaper();
       if (!statusReady) return;
       sharedSymbolReady = true;
-      if (activeScreen === 'analysis') {
+      if (activeScreen === 'luong2') {
+        await loadLuong2();
+      } else if (activeScreen === 'experimental') {
+        await loadExperimentalFlows();
+      } else if (activeScreen === 'analysis') {
         await loadSnapshot();
       } else if (activeScreen === 'pools') {
         await loadSnapshot();
@@ -2730,12 +3521,23 @@
 
     initializeDashboard();
     setInterval(() => {
-      if (sharedSymbolReady) loadPaper();
-      else initializeDashboard();
-    }, 2000);
+      if (document.hidden) return;
+      if (sharedSymbolReady) {
+        loadPaper();
+        if (activeScreen === 'luong2') loadLuong2();
+        if (activeScreen === 'experimental') loadExperimentalFlows();
+      } else initializeDashboard();
+    }, 4000);
     setInterval(() => {
-      if (sharedSymbolReady && activeScreen === 'plan') {
+      if (!document.hidden && sharedSymbolReady && activeScreen === 'plan') {
         loadPlanManager();
       }
     }, 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && sharedSymbolReady) {
+        loadPaper();
+        if (activeScreen === 'luong2') loadLuong2();
+        if (activeScreen === 'experimental') loadExperimentalFlows();
+      }
+    });
 

@@ -63,12 +63,7 @@ class MT5MarketDataService:
     def __init__(self, settings: Settings, feed: Any | None = None) -> None:
         self.settings = settings
         if feed is None:
-            provider = getattr(settings, "data_provider", "mt5") or "mt5"
-            if str(provider).strip().lower() == "binance":
-                from .binance_feed import BinanceFeed
-                feed = BinanceFeed(settings)
-            else:
-                feed = MT5Feed(settings)
+            feed = MT5Feed(settings)
         self.feed = feed
         self._watchlist = {(settings.symbol or "XAUUSDm").strip()}
         self._latest_quotes: dict[str, Quote] = {}
@@ -76,6 +71,10 @@ class MT5MarketDataService:
         self._last_seen_msc: dict[str, int] = {}
         self._seen_cursors: dict[str, OrderedDict[str, int]] = {}
         self._tick_store: ParquetTickStore | None = None
+        self._pending_parquet_rows: dict[str, list[dict[str, Any]]] = {}
+        self._last_parquet_flush_mono: float = 0.0
+        self._empty_poll_streaks: dict[str, int] = {}
+        self._next_symbol_poll_mono: dict[str, float] = {}
         self._stop_event = asyncio.Event()
         self.connected = False
         self.connection_error: str | None = None
@@ -231,68 +230,134 @@ class MT5MarketDataService:
             logger.warning("Không thể đồng bộ tất cả nến OHLCV từ MT5 cho %s: %s", symbol, exc)
             return {}
 
+    def _flush_pending_parquet_sync(self) -> None:
+        if not self._pending_parquet_rows:
+            return
+        if self._tick_store is None:
+            self._tick_store = ParquetTickStore(self.settings.parquet_dir)
+        combined_condensed: list[dict[str, Any]] = []
+        pending_snapshot = list(self._pending_parquet_rows.items())
+        self._pending_parquet_rows.clear()
+        for _, rows in pending_snapshot:
+            if rows:
+                combined_condensed.extend(downsample_per_second_extremes(rows))
+        if combined_condensed:
+            self._tick_store.append_ticks_sync(combined_condensed)
+        self._last_parquet_flush_mono = time.monotonic()
+
+    def _poll_watchlist_batches_sync(self, symbols: list[str]) -> tuple[list[tuple[str, list[dict[str, Any]]]], list[tuple[str, Exception]]]:
+        batches: list[tuple[str, list[dict[str, Any]]]] = []
+        sym_errors: list[tuple[str, Exception]] = []
+        lookback = max(1, self.settings.batch_seconds)
+        use_idle_backoff = float(getattr(self.settings, "poll_interval_seconds", 1.0) or 0.0) >= 0.5
+        now_mono = time.monotonic()
+        for symbol in symbols:
+            if use_idle_backoff and now_mono < self._next_symbol_poll_mono.get(symbol, 0.0):
+                batches.append((symbol, []))
+                continue
+            try:
+                canonical_symbol = self.feed.resolve_symbol(symbol)
+                ticks = self.feed.fetch_since(
+                    canonical_symbol,
+                    self._last_seen_msc.get(canonical_symbol),
+                    lookback_seconds=lookback,
+                )
+                batches.append((canonical_symbol, ticks))
+                if use_idle_backoff:
+                    last_msc = self._last_seen_msc.get(canonical_symbol)
+                    has_fresh = bool(ticks) and (
+                        last_msc is None or max(int(t["time_msc"]) for t in ticks) > last_msc
+                    )
+                    if has_fresh:
+                        self._empty_poll_streaks[symbol] = 0
+                        self._next_symbol_poll_mono.pop(symbol, None)
+                    else:
+                        streak = self._empty_poll_streaks.get(symbol, 0) + 1
+                        self._empty_poll_streaks[symbol] = streak
+                        if streak >= 10:
+                            self._next_symbol_poll_mono[symbol] = now_mono + 10.0
+            except Exception as sym_exc:
+                sym_errors.append((symbol, sym_exc))
+                logger.warning("Lỗi lấy tick cho %s (cô lập không chặn mã khác): %s", symbol, sym_exc)
+        return batches, sym_errors
+
     async def run(self, on_tick: Callable[[Quote], Any]) -> None:
         reconnect_delay = 0.25
-        while not self._stop_event.is_set():
-            try:
-                if not self.connected:
-                    symbols = self.feed.list_symbols()
-                    if not symbols:
-                        raise MarketDataError("MT5 không trả về danh sách symbol.")
-                    self.connected = True
-                    self.connection_error = None
-
-                batches = []
-                for symbol in sorted(self._watchlist):
-                    canonical_symbol = await asyncio.to_thread(
-                        self.feed.resolve_symbol, symbol
-                    )
-                    ticks = await asyncio.to_thread(
-                        self.feed.fetch_since,
-                        canonical_symbol,
-                        self._last_seen_msc.get(canonical_symbol),
-                        lookback_seconds=max(1, self.settings.batch_seconds),
-                    )
-                    batches.append((canonical_symbol, ticks))
-            except Exception as exc:
-                self._set_connection_error(exc)
+        flush_interval_sec = max(15.0, float(getattr(self.settings, "batch_seconds", 5) or 5))
+        self._last_parquet_flush_mono = time.monotonic()
+        try:
+            while not self._stop_event.is_set():
                 try:
-                    self.feed.close()
-                except Exception:
-                    logger.exception("Không thể đóng phiên MT5 sau lỗi kết nối.")
-                await self._wait_or_stop(reconnect_delay)
-                reconnect_delay = min(reconnect_delay * 2, 30.0)
-                continue
+                    if not self.connected:
+                        symbols = self.feed.list_symbols()
+                        if not symbols:
+                            raise MarketDataError("MT5 không trả về danh sách symbol.")
+                        self.connected = True
+                        self.connection_error = None
 
-            reconnect_delay = 0.25
-            new_rows: dict[str, list[dict[str, Any]]] = {}
-            ordered_ticks = [
-                (symbol, tick)
-                for symbol, ticks in batches
-                for tick in ticks
-            ]
-            ordered_ticks.sort(key=lambda item: int(item[1]["time_msc"]))
-            for symbol, tick in ordered_ticks:
-                if not self._is_new_tick(symbol, tick):
+                    batches, sym_errors = await asyncio.to_thread(
+                        self._poll_watchlist_batches_sync,
+                        sorted(self._watchlist),
+                    )
+                    if not batches and sym_errors:
+                        raise sym_errors[0][1]
+                    if batches and self.connection_error is not None:
+                        self.connected = True
+                        self.connection_error = None
+                except Exception as exc:
+                    self._set_connection_error(exc)
+                    try:
+                        self.feed.close()
+                    except Exception:
+                        logger.exception("Không thể đóng phiên MT5 sau lỗi kết nối.")
+                    await self._wait_or_stop(reconnect_delay)
+                    reconnect_delay = min(reconnect_delay * 2, 30.0)
                     continue
-                quote = self._quote_from_tick(symbol, tick)
-                self._observe_quote(quote)
-                result = on_tick(quote)
-                if inspect.isawaitable(result):
-                    await result
-                self._remember_tick(symbol, tick)
-                row = dict(tick)
-                row["symbol"] = symbol
-                new_rows.setdefault(symbol, []).append(row)
 
-            if new_rows:
-                if self._tick_store is None:
-                    self._tick_store = ParquetTickStore(self.settings.parquet_dir)
-                for rows in new_rows.values():
-                    condensed = downsample_per_second_extremes(rows)
-                    await asyncio.to_thread(self._tick_store.append_ticks_sync, condensed)
+                reconnect_delay = 0.25
+                ordered_ticks = [
+                    (symbol, tick)
+                    for symbol, ticks in batches
+                    for tick in ticks
+                ]
+                if len(ordered_ticks) > 1:
+                    ordered_ticks.sort(key=lambda item: int(item[1]["time_msc"]))
+                batch_sync = getattr(on_tick, "_batch_sync", None)
+                quotes_to_dispatch: list[Quote] = []
+                for symbol, tick in ordered_ticks:
+                    cursor = _tick_cursor(tick)
+                    seen = self._seen_cursors.get(symbol)
+                    if seen is not None and cursor in seen:
+                        continue
+                    quote = self._quote_from_tick(symbol, tick, cursor=cursor)
+                    self._observe_quote(quote)
+                    if callable(batch_sync):
+                        quotes_to_dispatch.append(quote)
+                    else:
+                        result = on_tick(quote)
+                        if inspect.isawaitable(result):
+                            await result
+                    self._remember_tick(symbol, tick, cursor=cursor)
+                    row = dict(tick)
+                    row["symbol"] = symbol
+                    self._pending_parquet_rows.setdefault(symbol, []).append(row)
 
-            await self._wait_or_stop(self.settings.poll_interval_seconds)
+                if quotes_to_dispatch and callable(batch_sync):
+                    await asyncio.to_thread(batch_sync, quotes_to_dispatch)
+
+                if (
+                    self._pending_parquet_rows
+                    and (time.monotonic() - self._last_parquet_flush_mono) >= flush_interval_sec
+                ):
+                    await asyncio.to_thread(self._flush_pending_parquet_sync)
+
+                await self._wait_or_stop(self.settings.poll_interval_seconds)
+        finally:
+            if self._pending_parquet_rows:
+                try:
+                    await asyncio.to_thread(self._flush_pending_parquet_sync)
+                except Exception as exc:
+                    logger.debug("Không thể flush parquet ticks cuối phiên: %s", exc)
 
     async def replay_ticks(
         self,
@@ -369,7 +434,7 @@ class MT5MarketDataService:
         self.connected = False
         self.connection_error = str(exc)
 
-    def _quote_from_tick(self, symbol: str, tick: dict[str, Any]) -> Quote:
+    def _quote_from_tick(self, symbol: str, tick: dict[str, Any], *, cursor: str | None = None) -> Quote:
         bid = tick.get("bid")
         ask = tick.get("ask")
         if bid is None or ask is None:
@@ -379,7 +444,7 @@ class MT5MarketDataService:
             time_msc=int(tick["time_msc"]),
             bid=Decimal(str(bid)),
             ask=Decimal(str(ask)),
-            cursor=_tick_cursor(tick),
+            cursor=cursor if cursor is not None else _tick_cursor(tick),
         )
 
     def _observe_quote(self, quote: Quote) -> None:
@@ -395,10 +460,10 @@ class MT5MarketDataService:
         seen = self._seen_cursors.get(symbol)
         return seen is None or cursor not in seen
 
-    def _remember_tick(self, symbol: str, tick: dict[str, Any]) -> None:
+    def _remember_tick(self, symbol: str, tick: dict[str, Any], *, cursor: str | None = None) -> None:
         timestamp = int(tick["time_msc"])
         cursors = self._seen_cursors.setdefault(symbol, OrderedDict())
-        cursors[_tick_cursor(tick)] = timestamp
+        cursors[cursor if cursor is not None else _tick_cursor(tick)] = timestamp
         latest = max(timestamp, self._last_seen_msc.get(symbol, timestamp))
         self._last_seen_msc[symbol] = latest
         prune_before = latest - max(1, self.settings.batch_seconds) * 2_000

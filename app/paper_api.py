@@ -8,7 +8,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -16,8 +16,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from .configs import MAX_QUOTE_AGE_SECONDS
 from .market_data import HistoryUnavailableError, MarketDataError, MT5MarketDataService
-from .paper_store import PaperAutoState, PaperScalpCycle, PaperStore
+from .paper_store import PaperAutoState, PaperStore
 from .paper_trading import (
     PAPER_LEVERAGE,
     SUPPORTED_TRADE_CALC_MODES,
@@ -40,13 +41,11 @@ from .smc_risk import (
     NEAR_TP_TRIGGER_FRACTION,
     check_break_even_trigger,
     check_momentum_tp_extension,
-    daily_loss_reached,
     get_current_session_checkpoint,
     size_volume_for_risk,
 )
 
 logger = logging.getLogger(__name__)
-MAX_QUOTE_AGE_SECONDS = 5.0
 USD_CURRENCY = "USD"
 USD_EQUIVALENT_CURRENCIES = {"USD", "USC", "CENT", "CENTS", "EUC"}
 DAILY_LOSS_FRACTION = Decimal("0.08")
@@ -112,7 +111,7 @@ class AutoControlRequest(BaseModel):
 class AutoStrategyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    strategy_mode: Literal["smc", "scalp_9m_3m"]
+    strategy_mode: Literal["smc"] = "smc"
     symbol: str | None = None
 
 
@@ -130,6 +129,37 @@ class AutoTimeframeRequest(BaseModel):
     max_penetration_atr: float | None = None
     min_wick_body_ratio: float | None = None
     eqh_tolerance_atr: float | None = None
+    primary_rr: float | None = None
+    max_chase_atr: float | None = None
+    max_mss_body_atr: float | None = None
+
+
+class AutoL2ConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str | None = None
+    l2_enabled: bool | None = None
+    l2_timeframe_preset: str | None = None
+    l2_trigger_tf: str | None = None
+    l2_setup_tf: str | None = None
+    l2_macro_tf: str | None = None
+    l2_buffer_atr_mult: float | None = None
+    l2_swing_left: int | None = None
+    max_penetration_atr: float | None = None
+    min_wick_body_ratio: float | None = None
+    eqh_tolerance_atr: float | None = None
+    primary_rr: float | None = None
+    max_chase_atr: float | None = None
+    max_mss_body_atr: float | None = None
+    l2_min_penetration_atr: float | None = None
+    l2_primary_rr: float | None = None
+    l2_min_opposing_rr: float | None = None
+    l2_max_opposing_rr: float | None = None
+    l2_min_pool_score: float | None = None
+    clear_l2_min_pool_score: bool = False
+    l2_allow_counter_setup: bool | None = None
+    clear_l2_allow_counter_setup: bool = False
+    l2_live_mode: bool | None = None
 
 
 class BypassDailyLossRequest(BaseModel):
@@ -141,9 +171,16 @@ class BypassDailyLossRequest(BaseModel):
 
 
 class PaperTradingService:
-    def __init__(self, store: PaperStore, market_data: MT5MarketDataService) -> None:
+    def __init__(
+        self,
+        store: PaperStore,
+        market_data: MT5MarketDataService,
+        *,
+        isolated_paper_label: str | None = None,
+    ) -> None:
         self.store = store
         self.market_data = market_data
+        self.isolated_paper_label = isolated_paper_label
         self._configured_symbol = (
             (market_data.settings.symbol or "").strip()
             if hasattr(market_data, "settings") and market_data.settings is not None
@@ -162,7 +199,7 @@ class PaperTradingService:
         self.recovery_complete = False
         self.recovery_error: str | None = None
         self.bypass_daily_loss: bool = False
-        self._active_symbols: set[str] = {"BTCUSDc", "XAUUSDc", "EURUSDc", "EURJPYc", "USDJPYc"}
+        self._active_symbols: set[str] = {"BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"}
         self._specs: dict[str, SymbolSpec] = {}
         self._quotes: dict[str, Quote] = {}
         self._lock = threading.RLock()
@@ -182,7 +219,8 @@ class PaperTradingService:
         return canonical == self.selected_symbol.casefold()
 
     async def recover(self) -> None:
-        self.store.initialize()
+        if not self.isolated_paper_label:
+            self.store.initialize()
         auto_state = self.store.get_auto_state()
         self.bypass_daily_loss = getattr(auto_state, "bypass_daily_loss", False)
         positions = self.store.get_open_positions()
@@ -223,7 +261,7 @@ class PaperTradingService:
                 first_open = next((p.symbol for p in positions if p.symbol.casefold() in self._specs), None)
                 if first_open:
                     selected = self._specs[first_open.casefold()]
-        else:
+        elif not self.isolated_paper_label:
             # Nếu symbol được chọn đang đóng cửa (báo giá cũ >30s), tự động chọn symbol đang mở cửa có báo giá mới
             quote = self.market_data.get_latest_quote(selected.symbol)
             age = self.market_data.get_quote_age_seconds(selected.symbol) if quote else None
@@ -242,7 +280,7 @@ class PaperTradingService:
 
         self.store.save_selected_symbol(selected.symbol)
         self._selected_symbol = selected.symbol
-        if hasattr(self.market_data, "settings") and self.market_data.settings is not None:
+        if not self.isolated_paper_label and hasattr(self.market_data, "settings") and self.market_data.settings is not None:
             self.market_data.settings.symbol = selected.symbol
 
         self._update_watchlist(positions)
@@ -258,7 +296,8 @@ class PaperTradingService:
             for position in positions:
                 spec = self._get_supported_spec(position.symbol)
                 replay_symbols.update(self._conversion_symbols_for_spec(spec))
-            self.market_data.set_watchlist(replay_symbols | {self.selected_symbol})
+            if not self.isolated_paper_label:
+                self.market_data.set_watchlist(replay_symbols | {self.selected_symbol})
 
             end_msc = int(time.time() * 1000)
             earliest_opened = min(position.opened_at_msc for position in positions)
@@ -377,7 +416,7 @@ class PaperTradingService:
         side: Side,
         stop_loss: Decimal,
         take_profit: Decimal,
-        origin: Literal["manual", "auto_smc"] = "auto_smc",
+        origin: str = "auto_smc",
     ) -> PaperPosition:
         requested = symbol.strip()
         if not self.is_symbol_active(requested):
@@ -411,280 +450,6 @@ class PaperTradingService:
             snapped_tp,
             origin=origin,
         )
-
-    def open_scalp_cycle_with_risk(
-        self,
-        symbol: str,
-        side: Side,
-        stop_loss: Decimal,
-        frozen_atr: Decimal,
-    ) -> tuple[PaperScalpCycle, PaperPosition]:
-        with self._lock:
-            requested = symbol.strip()
-            if not self.is_symbol_active(requested):
-                raise PaperTradingError(
-                    f"Requested trade must match the selected symbol ({self.selected_symbol}) or active ({self._active_symbols})."
-                )
-            if self.store.get_active_scalp_cycle() is not None:
-                raise PaperTradingError("An auto-managed cycle is already active.")
-            spec = self._get_supported_spec(requested)
-            quote = self._fresh_quote(spec.symbol)
-            self._require_daily_loss_allowed(quote.time_msc)
-            if not isinstance(frozen_atr, Decimal) or not frozen_atr.is_finite() or frozen_atr <= 0:
-                raise PaperTradingError("Frozen ATR must be a positive finite decimal value.")
-            initial_equity = self.current_equity()
-            risk_budget = initial_equity * TRADE_RISK_FRACTION
-            risk_conversion = self._currency_to_usd(
-                spec.currency_profit,
-                quote.time_msc,
-                live=True,
-            )
-            first_fill_budget = risk_budget / Decimal("4")
-            snapped_sl = _snap_price(stop_loss, spec)
-            try:
-                volume = size_volume_for_risk(
-                    side,
-                    entry_price(side, quote),
-                    snapped_sl,
-                    first_fill_budget,
-                    Decimal("1"),
-                    spec,
-                    risk_conversion,
-                )
-            except PaperTradingError as exc:
-                if str(exc) != "Risk budget cannot support the symbol's minimum volume.":
-                    raise
-                volume = size_volume_for_risk(
-                    side,
-                    entry_price(side, quote),
-                    snapped_sl,
-                    risk_budget,
-                    Decimal("1"),
-                    spec,
-                    risk_conversion,
-                )
-            target = _scalp_take_profit(side, entry_price(side, quote), frozen_atr, quote, spec)
-            preview = self.preview_order(
-                spec.symbol,
-                side,
-                volume,
-                snapped_sl,
-                target,
-            )
-            cycle = PaperScalpCycle(
-                cycle_id=str(uuid4()),
-                symbol=spec.symbol,
-                side=side,
-                stop_loss=snapped_sl,
-                frozen_atr=frozen_atr,
-                initial_equity=initial_equity,
-                risk_budget=risk_budget,
-                take_profit=target,
-                fill_count=1,
-                opened_at_msc=quote.time_msc,
-                status="active",
-            )
-            position = PaperPosition(
-                position_id=str(uuid4()),
-                symbol=spec.symbol,
-                side=side,
-                volume=volume,
-                entry_price=preview.entry_price,
-                stop_loss=snapped_sl,
-                take_profit=target,
-                opened_at_msc=quote.time_msc,
-                margin_used=preview.margin_required,
-            )
-            self.store.open_scalp_cycle(cycle, position, quote.cursor)
-            self._update_watchlist()
-            return cycle, position
-
-    def add_scalp_cycle_position_with_risk(
-        self, cycle_id: str
-    ) -> PaperPosition:
-        with self._lock:
-            self._require_ready_to_trade()
-            cycle = self.store.get_active_scalp_cycle()
-            if cycle is None or cycle.cycle_id != cycle_id:
-                raise PaperTradingError("Active scalp cycle was not found.")
-            if cycle.fill_count >= 4:
-                raise PaperTradingError("Scalp cycle already has the maximum of four fills.")
-            if not self.is_symbol_active(cycle.symbol):
-                raise PaperTradingError(
-                    f"Requested trade must match the selected symbol ({self.selected_symbol}) or active ({self._active_symbols})."
-                )
-            spec = self._get_supported_spec(cycle.symbol)
-            quote = self._fresh_quote(cycle.symbol)
-            self._require_daily_loss_allowed(quote.time_msc, quote=quote)
-            positions = self.store.get_scalp_cycle_positions(cycle_id)
-            if len(positions) != cycle.fill_count:
-                raise PaperTradingError("Scalp cycle membership is incomplete.")
-            profit_to_usd = self._currency_to_usd(
-                spec.currency_profit,
-                quote.time_msc,
-                live=True,
-            )
-            risk_used = sum(
-                (
-                    abs(position.entry_price - cycle.stop_loss)
-                    * position.volume
-                    * spec.contract_size
-                    * profit_to_usd
-                    for position in positions
-                ),
-                Decimal("0"),
-            )
-            remaining_risk = cycle.risk_budget - risk_used
-            if remaining_risk <= 0:
-                raise PaperTradingError("No cycle risk budget remains for another fill.")
-
-            candidate_entry = entry_price(cycle.side, quote)
-            previous_volume = sum(
-                (position.volume for position in positions), Decimal("0")
-            )
-            previous_average = sum(
-                (position.entry_price * position.volume for position in positions),
-                Decimal("0"),
-            ) / previous_volume
-            adverse = (
-                candidate_entry < previous_average
-                if cycle.side == "buy"
-                else candidate_entry > previous_average
-            )
-            if not adverse:
-                raise PaperTradingError(
-                    "DCA requires price adverse to the cycle weighted-average entry."
-                )
-
-            volume = size_volume_for_risk(
-                cycle.side,
-                candidate_entry,
-                cycle.stop_loss,
-                remaining_risk,
-                Decimal("1"),
-                spec,
-                profit_to_usd,
-            )
-            new_average = (
-                previous_average * previous_volume + candidate_entry * volume
-            ) / (previous_volume + volume)
-            take_profit = _scalp_take_profit(
-                cycle.side, new_average, cycle.frozen_atr, quote, spec
-            )
-
-            margin_to_usd = self._currency_to_usd(
-                spec.currency_margin,
-                quote.time_msc,
-                live=True,
-            )
-            summary = self.account_summary()
-            validate_open_order(
-                cycle.side,
-                volume,
-                cycle.stop_loss,
-                take_profit,
-                quote,
-                spec,
-                summary.margin_available,
-                margin_to_usd,
-            )
-            executable_price = entry_price(cycle.side, quote)
-            margin = required_margin(
-                spec,
-                executable_price,
-                volume,
-                self.store.get_account().leverage,
-                margin_to_usd,
-            )
-            position = PaperPosition(
-                position_id=str(uuid4()),
-                symbol=cycle.symbol,
-                side=cycle.side,
-                volume=volume,
-                entry_price=executable_price,
-                stop_loss=cycle.stop_loss,
-                take_profit=take_profit,
-                opened_at_msc=quote.time_msc,
-                margin_used=margin,
-            )
-            added_risk = (
-                abs(position.entry_price - cycle.stop_loss)
-                * position.volume
-                * spec.contract_size
-                * profit_to_usd
-            )
-            if risk_used + added_risk > cycle.risk_budget:
-                raise PaperTradingError("Cycle risk budget would be exceeded by this fill.")
-            self.store.add_scalp_cycle_position(
-                cycle_id,
-                position,
-                quote.cursor,
-                take_profit=take_profit,
-            )
-            self._update_watchlist()
-            return position
-
-    def preview_scalp_cycle_add_with_risk(
-        self, cycle_id: str
-    ) -> tuple[Decimal, Decimal]:
-        with self._lock:
-            cycle = self.store.get_active_scalp_cycle()
-            if cycle is None or cycle.cycle_id != cycle_id:
-                raise PaperTradingError("Active scalp cycle was not found.")
-            if cycle.fill_count >= 4:
-                raise PaperTradingError("Scalp cycle already has the maximum of four fills.")
-            spec = self._get_supported_spec(cycle.symbol)
-            quote = self._fresh_quote(cycle.symbol)
-            self._require_daily_loss_allowed(quote.time_msc)
-            positions = self.store.get_scalp_cycle_positions(cycle_id)
-            if len(positions) != cycle.fill_count:
-                raise PaperTradingError("Scalp cycle membership is incomplete.")
-            profit_to_usd = self._currency_to_usd(
-                spec.currency_profit, quote.time_msc, live=True
-            )
-            risk_used = sum(
-                (
-                    abs(position.entry_price - cycle.stop_loss)
-                    * position.volume
-                    * spec.contract_size
-                    * profit_to_usd
-                    for position in positions
-                ),
-                Decimal("0"),
-            )
-            remaining_risk = cycle.risk_budget - risk_used
-            if remaining_risk <= 0:
-                raise PaperTradingError("No cycle risk budget remains for another fill.")
-            candidate_entry = entry_price(cycle.side, quote)
-            volume = size_volume_for_risk(
-                cycle.side,
-                candidate_entry,
-                cycle.stop_loss,
-                remaining_risk,
-                Decimal("1"),
-                spec,
-                profit_to_usd,
-            )
-            candidate_target = _scalp_take_profit(
-                cycle.side, candidate_entry, cycle.frozen_atr, quote, spec
-            )
-            preview = self.preview_order(
-                cycle.symbol, cycle.side, volume, cycle.stop_loss, candidate_target
-            )
-            return preview.entry_price, volume
-
-    def scalp_cycle_take_profit(
-        self, cycle_id: str, average_entry: Decimal
-    ) -> Decimal:
-        with self._lock:
-            cycle = self.store.get_active_scalp_cycle()
-            if cycle is None or cycle.cycle_id != cycle_id:
-                raise PaperTradingError("Active scalp cycle was not found.")
-            quote = self._fresh_quote(cycle.symbol)
-            spec = self._get_supported_spec(cycle.symbol)
-            return _scalp_take_profit(
-                cycle.side, average_entry, cycle.frozen_atr, quote, spec
-            )
 
     def _historical_quote(self, symbol: str, timestamp_msc: int) -> Quote:
         timestamp = datetime.fromtimestamp(timestamp_msc / 1000, timezone.utc)
@@ -737,33 +502,22 @@ class PaperTradingService:
         baseline = state.baseline_equity
         if state.baseline_date != checkpoint_key or baseline is None:
             boundary_msc = int(start_dt.timestamp() * 1000)
-            baseline = self.equity_at(boundary_msc)
+            try:
+                baseline = self.equity_at(boundary_msc)
+            except Exception:
+                if self.isolated_paper_label:
+                    baseline = self.current_equity()
+                else:
+                    raise
             if not isinstance(baseline, Decimal) or not baseline.is_finite() or baseline <= 0:
                 raise TradingUnavailableError("Daily baseline equity is invalid.")
+            from dataclasses import replace as _dc_replace
             self.store.save_auto_state(
-                PaperAutoState(
-                    enabled=state.enabled,
-                    setup_json=state.setup_json,
+                _dc_replace(
+                    state,
                     baseline_date=checkpoint_key,
                     baseline_equity=baseline,
-                    strategy_mode=state.strategy_mode,
-                    timeframe_preset=state.timeframe_preset,
-                    trigger_tf=state.trigger_tf,
-                    setup_tf=state.setup_tf,
-                    macro_tf=state.macro_tf,
-                    displacement_mult=state.displacement_mult,
-                    bypass_daily_loss=state.bypass_daily_loss,
-                    buffer_atr_mult=getattr(state, "buffer_atr_mult", 0.8),
-                    swing_left=getattr(state, "swing_left", 2),
-                    max_penetration_atr=getattr(state, "max_penetration_atr", 1.0),
-                    min_wick_body_ratio=getattr(state, "min_wick_body_ratio", 1.2),
-                    eqh_tolerance_atr=getattr(state, "eqh_tolerance_atr", 0.12),
                 )
-            )
-        equity = self.current_equity(quote_override=quote)
-        if daily_loss_reached(baseline, equity, DAILY_LOSS_FRACTION):
-            raise PaperTradingError(
-                f"Session loss limit reached; new entries blocked until {next_dt.strftime('%H:%M')}."
             )
 
     def set_bypass_daily_loss(self, bypass: bool, reset_capital: bool = True) -> None:
@@ -776,24 +530,13 @@ class PaperTradingService:
                     new_balance=Decimal("500"),
                     baseline_date=now_iso,
                 )
+            from dataclasses import replace as _dc_replace
             self.store.save_auto_state(
-                PaperAutoState(
-                    enabled=state.enabled,
-                    setup_json=state.setup_json,
+                _dc_replace(
+                    state,
                     baseline_date=now_iso if (bypass and reset_capital) else state.baseline_date,
                     baseline_equity=Decimal("500") if (bypass and reset_capital) else state.baseline_equity,
-                    strategy_mode=state.strategy_mode,
-                    timeframe_preset=state.timeframe_preset,
-                    trigger_tf=state.trigger_tf,
-                    setup_tf=state.setup_tf,
-                    macro_tf=state.macro_tf,
-                    displacement_mult=state.displacement_mult,
                     bypass_daily_loss=bool(bypass),
-                    buffer_atr_mult=getattr(state, "buffer_atr_mult", 0.8),
-                    swing_left=getattr(state, "swing_left", 2),
-                    max_penetration_atr=getattr(state, "max_penetration_atr", 1.0),
-                    min_wick_body_ratio=getattr(state, "min_wick_body_ratio", 1.2),
-                    eqh_tolerance_atr=getattr(state, "eqh_tolerance_atr", 0.12),
                 )
             )
 
@@ -860,7 +603,7 @@ class PaperTradingService:
         volume: Decimal,
         stop_loss: Decimal | None = None,
         take_profit: Decimal | None = None,
-        origin: Literal["manual", "auto_smc"] = "manual",
+        origin: str = "manual",
     ) -> PaperPosition:
         with self._lock:
             preview = self.preview_order(symbol, side, volume, stop_loss, take_profit)
@@ -883,51 +626,6 @@ class PaperTradingService:
                 self._notify_position_opened(position, origin)
             return position
 
-    def close_scalp_cycle(
-        self,
-        cycle_id: str,
-        reason: Literal["stop_loss", "take_profit", "manual"],
-        quote: Quote,
-    ) -> list[PaperTrade]:
-        with self._lock:
-            cycle = self.store.get_active_scalp_cycle()
-            if cycle is None or cycle.cycle_id != cycle_id:
-                raise PaperTradingError("Active scalp cycle was not found.")
-            if reason not in ("stop_loss", "take_profit", "manual"):
-                raise PaperTradingError(f"Unsupported cycle close reason: {reason!r}.")
-            if quote.symbol.casefold() != cycle.symbol.casefold():
-                raise PaperTradingError("Quote symbol does not match the scalp cycle.")
-            positions = self.store.get_scalp_cycle_positions(cycle_id)
-            if not positions or len(positions) != cycle.fill_count:
-                raise PaperTradingError("Scalp cycle membership is incomplete.")
-            if reason != "manual":
-                exit_result = protective_exit(positions[0], quote)
-                if exit_result is None or exit_result[1] != reason:
-                    raise PaperTradingError("Cycle protection has not been reached at this quote.")
-            spec = self._get_supported_spec(cycle.symbol)
-            profit_to_usd = self._currency_to_usd(
-                spec.currency_profit,
-                quote.time_msc,
-                live=False,
-            )
-            exit_price = quote.bid if cycle.side == "buy" else quote.ask
-            trades = [
-                PaperTrade(
-                    position=position,
-                    exit_price=exit_price,
-                    closed_at_msc=quote.time_msc,
-                    reason=reason,
-                    realized_pnl=unrealized_pnl(position, quote, spec, profit_to_usd),
-                )
-                for position in positions
-            ]
-            self.store.close_scalp_cycle(cycle_id, trades, quote.time_msc)
-            self.store.set_tick_cursor(cycle.symbol, quote.cursor)
-            self._update_watchlist()
-            for trade in trades:
-                self._notify_position_closed(trade)
-            return trades
-
     def close_position(self, position_id: str) -> PaperTrade:
         with self._lock:
             position = next(
@@ -947,15 +645,6 @@ class PaperTradingService:
                 raise PositionNotFoundError("Open position was not found.")
 
             quote = self._fresh_quote(position.symbol)
-            if self.store.get_position_origin(position_id) == "auto_scalp":
-                cycle = self.store.get_active_scalp_cycle()
-                if cycle is None or all(
-                    member.position_id != position_id
-                    for member in self.store.get_scalp_cycle_positions(cycle.cycle_id)
-                ):
-                    raise PaperTradingError("Active scalp cycle membership is incomplete.")
-                trades = self.close_scalp_cycle(cycle.cycle_id, "manual", quote)
-                return next(trade for trade in trades if trade.position.position_id == position_id)
             spec = self._get_supported_spec(position.symbol)
             profit_to_usd = self._currency_to_usd(
                 spec.currency_profit,
@@ -981,19 +670,8 @@ class PaperTradingService:
         with self._lock:
             self._quotes[quote.symbol] = quote
             try:
-                cycle = self.store.get_active_scalp_cycle()
-                if cycle is not None and cycle.symbol.casefold() == quote.symbol.casefold():
-                    cycle_positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
-                    if not cycle_positions or len(cycle_positions) != cycle.fill_count:
-                        raise PaperTradingError("Scalp cycle membership is incomplete.")
-                    exit_result = protective_exit(cycle_positions[0], quote)
-                    if exit_result is not None:
-                        self.close_scalp_cycle(cycle.cycle_id, exit_result[1], quote)
-
                 for position in self.store.get_open_positions():
                     if position.symbol.casefold() != quote.symbol.casefold():
-                        continue
-                    if self.store.get_position_origin(position.position_id) == "auto_scalp":
                         continue
                     exit_result = protective_exit(position, quote)
                     if exit_result is not None:
@@ -1143,21 +821,26 @@ class PaperTradingService:
                                     else:
                                         self.store.update_position_protection(position.position_id, snapped_sl, snapped_tp)
                                     tp_ext_counts[position.position_id] = ext_cnt + 1
-                                    if self.store.get_position_origin(position.position_id) != "manual":
-                                        settings_obj = getattr(self.market_data, "settings", None)
-                                        if settings_obj is not None:
-                                            from .notifier import notify_tp_extended
+                                    pos_origin = (
+                                        f"paper_{self.isolated_paper_label}"
+                                        if self.isolated_paper_label
+                                        else self.store.get_position_origin(position.position_id)
+                                    )
+                                    if pos_origin != "manual":
+                                        settings_obj = self._resolve_settings()
+                                        from .notifier import notify_tp_extended
 
-                                            notify_tp_extended(
-                                                settings_obj,
-                                                position,
-                                                old_tp=old_tp,
-                                                new_tp=snapped_tp,
-                                                new_sl=snapped_sl,
-                                                step_note=ext_note,
-                                                partial_closed_vol=part_vol if did_partial else None,
-                                                remaining_vol=rem_vol if did_partial else None,
-                                            )
+                                        notify_tp_extended(
+                                            settings_obj,
+                                            position,
+                                            old_tp=old_tp,
+                                            new_tp=snapped_tp,
+                                            new_sl=snapped_sl,
+                                            step_note=ext_note,
+                                            partial_closed_vol=part_vol if did_partial else None,
+                                            remaining_vol=rem_vol if did_partial else None,
+                                            origin=pos_origin,
+                                        )
                                 elif ext_cnt == 0:
                                     from .smc_risk import check_defensive_profit_lock
 
@@ -1172,17 +855,22 @@ class PaperTradingService:
                                     if def_ok and def_sl is not None:
                                         snapped_def_sl = _snap_price(def_sl, spec)
                                         self.store.update_position_stop_loss(position.position_id, snapped_def_sl)
-                                        if self.store.get_position_origin(position.position_id) != "manual":
-                                            settings_obj = getattr(self.market_data, "settings", None)
-                                            if settings_obj is not None:
-                                                from .notifier import notify_defensive_profit_lock
+                                        pos_origin = (
+                                            f"paper_{self.isolated_paper_label}"
+                                            if self.isolated_paper_label
+                                            else self.store.get_position_origin(position.position_id)
+                                        )
+                                        if pos_origin != "manual":
+                                            settings_obj = self._resolve_settings()
+                                            from .notifier import notify_defensive_profit_lock
 
-                                                notify_defensive_profit_lock(
-                                                    settings_obj,
-                                                    position,
-                                                    new_sl=snapped_def_sl,
-                                                    note=def_note,
-                                                )
+                                            notify_defensive_profit_lock(
+                                                settings_obj,
+                                                position,
+                                                new_sl=snapped_def_sl,
+                                                note=def_note,
+                                                origin=pos_origin,
+                                            )
                     except Exception as be_exc:
                         logger.warning("Lỗi xử lý Break-Even/TP-Ext cho vị thế %s: %s", position.position_id, be_exc)
 
@@ -1219,7 +907,19 @@ class PaperTradingService:
 
     def open_positions(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
-        for position in self.store.get_open_positions():
+        open_list = self.store.get_open_positions()
+        if not open_list:
+            return rows
+        bulk_fn = getattr(self.store, "get_position_origins_bulk", None)
+        origins_map: dict[str, str] | None = None
+        if callable(bulk_fn):
+            try:
+                cand = bulk_fn([p.position_id for p in open_list])
+                if isinstance(cand, dict):
+                    origins_map = cand
+            except Exception:
+                origins_map = None
+        for position in open_list:
             pnl: Decimal | None = None
             quote_error: str | None = None
             try:
@@ -1233,10 +933,13 @@ class PaperTradingService:
                 pnl = unrealized_pnl(position, quote, spec, profit_to_usd)
             except (PaperTradingError, TradingUnavailableError) as exc:
                 quote_error = str(exc)
-            try:
-                origin = self.store.get_position_origin(position.position_id)
-            except Exception:
-                origin = "manual"
+            if origins_map is not None:
+                origin = origins_map.get(position.position_id, "manual")
+            else:
+                try:
+                    origin = self.store.get_position_origin(position.position_id)
+                except Exception:
+                    origin = "manual"
             rows.append(
                 {
                     **_position_data(position),
@@ -1285,48 +988,7 @@ class PaperTradingService:
             "ask": _decimal_text(quote.ask) if quote is not None else None,
             "can_open": can_open,
             "symbol_error": symbol_error,
-            "scalp_cycle": self.scalp_cycle_status(),
-        }
-
-    def scalp_cycle_status(self) -> dict[str, Any] | None:
-        cycle = self.store.get_latest_scalp_cycle()
-        if cycle is None:
-            return None
-        planned_loss: Decimal | None = None
-        if cycle.status == "active":
-            try:
-                positions = self.store.get_scalp_cycle_positions(cycle.cycle_id)
-                quote = self._quote_for_account(cycle.symbol)
-                spec = self._get_supported_spec(cycle.symbol)
-                profit_to_usd = self._currency_to_usd(
-                    spec.currency_profit,
-                    quote.time_msc,
-                    live=True,
-                )
-                planned_loss = sum(
-                    (
-                        abs(position.entry_price - cycle.stop_loss)
-                        * position.volume
-                        * spec.contract_size
-                        * profit_to_usd
-                        for position in positions
-                    ),
-                    Decimal("0"),
-                )
-            except (PaperTradingError, TradingUnavailableError):
-                planned_loss = None
-        return {
-            "cycle_id": cycle.cycle_id,
-            "status": cycle.status,
-            "risk_budget": _decimal_text(cycle.risk_budget),
-            "planned_loss_to_stop": (
-                None if planned_loss is None else _decimal_text(planned_loss)
-            ),
-            "actual_realized_pnl": (
-                None
-                if cycle.realized_pnl is None
-                else _decimal_text(cycle.realized_pnl)
-            ),
+            "scalp_cycle": None,
         }
 
     def symbol_status(self) -> list[dict[str, Any]]:
@@ -1342,7 +1004,30 @@ class PaperTradingService:
         ]
 
     def history(self, limit: int = 100) -> list[dict[str, Any]]:
-        return [_trade_data(trade) for trade in self.store.get_history(limit)]
+        trades = self.store.get_history(limit)
+        if not trades:
+            return []
+        bulk_fn = getattr(self.store, "get_position_origins_bulk", None)
+        origins_map: dict[str, str] | None = None
+        if callable(bulk_fn):
+            try:
+                cand = bulk_fn([t.position.position_id for t in trades])
+                if isinstance(cand, dict):
+                    origins_map = cand
+            except Exception:
+                origins_map = None
+        rows: list[dict[str, Any]] = []
+        for trade in trades:
+            item = _trade_data(trade)
+            if origins_map is not None:
+                item["origin"] = origins_map.get(trade.position.position_id)
+            else:
+                try:
+                    item["origin"] = self.store.get_position_origin(trade.position.position_id)
+                except Exception:
+                    item["origin"] = None
+            rows.append(item)
+        return rows
 
     def mark_runtime_error(self, message: str) -> None:
         self.recovery_error = message
@@ -1500,6 +1185,8 @@ class PaperTradingService:
         raise PaperTradingError(f"Không có cặp symbol để quy đổi {start} sang USD.")
 
     def _update_watchlist(self, positions: list[PaperPosition] | None = None) -> None:
+        if self.isolated_paper_label:
+            return
         open_positions = positions if positions is not None else self.store.get_open_positions()
         symbols = {self.selected_symbol} | set(getattr(self, "_active_symbols", set()))
         configured_symbol = (self.market_data.settings.symbol or "").strip().casefold()
@@ -1522,33 +1209,54 @@ class PaperTradingService:
                 continue
         self.market_data.set_watchlist(symbols)
 
+    def _resolve_settings(self) -> Settings:
+        st = getattr(self.market_data, "settings", None)
+        return st if st is not None else get_settings()
+
     def _notify_position_opened(self, position: PaperPosition, origin: str = "manual") -> None:
         try:
-            settings = getattr(self.market_data, "settings", None)
-            if settings is not None:
-                from .notifier import notify_position_opened
-                notify_position_opened(settings, position, origin)
+            settings = self._resolve_settings()
+            eff_origin = f"paper_{self.isolated_paper_label}" if self.isolated_paper_label else origin
+            from .notifier import notify_position_opened
+            notify_position_opened(settings, position, eff_origin)
         except Exception as exc:
             logger.warning("Không thể gửi thông báo mở vị thế qua Telegram: %s", exc)
 
     def _notify_position_closed(self, trade: PaperTrade) -> None:
+        if self.isolated_paper_label:
+            logger.info(
+                "🧪 [%s] Đóng vị thế Paper %s %s (%s): Exit=%s, P&L=%s",
+                self.isolated_paper_label,
+                trade.position.side.upper(),
+                trade.position.symbol,
+                trade.reason,
+                trade.exit_price,
+                trade.realized_pnl,
+            )
         try:
-            settings = getattr(self.market_data, "settings", None)
-            if settings is not None:
-                from .notifier import notify_position_closed
+            settings = self._resolve_settings()
+            from .notifier import notify_position_closed
+            if self.isolated_paper_label:
+                notify_position_closed(settings, trade, origin=f"paper_{self.isolated_paper_label}")
+            else:
                 notify_position_closed(settings, trade)
         except Exception as exc:
             logger.warning("Không thể gửi thông báo đóng vị thế qua Telegram: %s", exc)
-        try:
-            export_trade_history_md(self.store)
-        except Exception as exc:
-            logger.debug("Không thể cập nhật trade_history.md: %s", exc)
+        if not self.isolated_paper_label:
+            try:
+                export_trade_history_md(self.store)
+            except Exception as exc:
+                logger.debug("Không thể cập nhật trade_history.md: %s", exc)
 
     def _notify_break_even(self, position: PaperPosition, new_sl: Decimal) -> None:
         try:
-            settings = getattr(self.market_data, "settings", None)
-            if settings is not None:
-                from .notifier import notify_break_even_triggered
+            settings = self._resolve_settings()
+            from .notifier import notify_break_even_triggered
+            if self.isolated_paper_label:
+                notify_break_even_triggered(
+                    settings, position, new_sl, origin=f"paper_{self.isolated_paper_label}"
+                )
+            else:
                 notify_break_even_triggered(settings, position, new_sl)
         except Exception as exc:
             logger.warning("Không thể gửi thông báo Break-Even qua Telegram: %s", exc)
@@ -1703,6 +1411,9 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
                 max_penetration_atr=payload.max_penetration_atr,
                 min_wick_body_ratio=payload.min_wick_body_ratio,
                 eqh_tolerance_atr=payload.eqh_tolerance_atr,
+                primary_rr=payload.primary_rr,
+                max_chase_atr=payload.max_chase_atr,
+                max_mss_body_atr=payload.max_mss_body_atr,
             )
         if payload.displacement_mult is not None and hasattr(engine, "set_displacement_mult"):
             return engine.set_displacement_mult(payload.displacement_mult)
@@ -1722,6 +1433,119 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
             raise _http_error(exc) from exc
         logger.exception("SMC auto timeframe selection failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/auto/l2-config")
+def set_auto_l2_config(payload: AutoL2ConfigRequest, request: Request) -> Any:
+    try:
+        engine = _auto_engine(request, symbol=payload.symbol)
+        return engine.set_l2_config(
+            l2_enabled=payload.l2_enabled,
+            l2_timeframe_preset=payload.l2_timeframe_preset,
+            l2_trigger_tf=payload.l2_trigger_tf,
+            l2_setup_tf=payload.l2_setup_tf,
+            l2_macro_tf=payload.l2_macro_tf,
+            l2_buffer_atr_mult=payload.l2_buffer_atr_mult,
+            l2_swing_left=payload.l2_swing_left,
+            max_penetration_atr=payload.max_penetration_atr,
+            min_wick_body_ratio=payload.min_wick_body_ratio,
+            eqh_tolerance_atr=payload.eqh_tolerance_atr,
+            l2_min_penetration_atr=payload.l2_min_penetration_atr,
+            l2_primary_rr=payload.l2_primary_rr,
+            l2_min_opposing_rr=payload.l2_min_opposing_rr,
+            l2_max_opposing_rr=payload.l2_max_opposing_rr,
+            l2_min_pool_score=payload.l2_min_pool_score,
+            clear_l2_min_pool_score=payload.clear_l2_min_pool_score,
+            l2_allow_counter_setup=payload.l2_allow_counter_setup,
+            clear_l2_allow_counter_setup=payload.clear_l2_allow_counter_setup,
+            l2_live_mode=payload.l2_live_mode,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
+            raise _http_error(exc) from exc
+        logger.exception("SMC auto L2 config update failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+class ExperimentalFlowConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    live_mode: bool | None = None
+    symbol: str | None = None
+    trigger_tf: str | None = None
+    setup_tf: str | None = None
+    macro_tf: str | None = None
+    displacement_mult: float | None = None
+    buffer_atr_mult: float | None = None
+    swing_left: int | None = None
+    primary_rr: float | None = None
+    max_chase_atr: float | None = None
+    max_mss_body_atr: float | None = None
+    zone_ttl_bars: int | None = None
+    retest_window_bars: int | None = None
+    min_penetration_atr: float | None = None
+    max_penetration_atr: float | None = None
+    min_wick_body_ratio: float | None = None
+    eqh_tolerance_atr: float | None = None
+    allow_counter_setup: bool | None = None
+    min_pool_score: float | None = None
+    exclude_htf_swing: bool | None = None
+    breakout_lookback: int | None = None
+    london_ny_only: bool | None = None
+    align_setup_bias: bool | None = None
+    buffer_cap_atr: float | None = None
+    sl_min_dist: float | None = None
+    sl_max_dist: float | None = None
+    max_sl_atr: float | None = None
+    max_sl_chase_atr: float | None = None
+    tp_floor: float | None = None
+    tp_ceiling: float | None = None
+
+
+@router.get("/experimental-flows")
+def get_experimental_flows(request: Request) -> dict[str, Any]:
+    mgr = getattr(request.app.state, "experimental_flows", None)
+    if mgr is None:
+        return {"flows": [], "generated_at": datetime.now(timezone.utc).isoformat()}
+    return mgr.status_all()
+
+
+@router.post("/experimental-flows/{flow_id}/config")
+def update_experimental_flow_config(
+    flow_id: str,
+    payload: ExperimentalFlowConfigRequest,
+    request: Request,
+) -> dict[str, Any]:
+    mgr = getattr(request.app.state, "experimental_flows", None)
+    if mgr is None:
+        raise HTTPException(status_code=503, detail="ExperimentalFlowManager is not initialized.")
+    try:
+        return mgr.update_flow_config(flow_id, **payload.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/experimental-flows/{flow_id}/positions/{position_id}/close")
+def close_experimental_flow_position(
+    flow_id: str,
+    position_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    mgr = getattr(request.app.state, "experimental_flows", None)
+    if mgr is None:
+        raise HTTPException(status_code=503, detail="ExperimentalFlowManager is not initialized.")
+    try:
+        trade = mgr.close_position(flow_id, position_id)
+        return _trade_data(trade)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise _http_error(exc) from exc
 
 
 @router.post("/auto/bypass-daily-loss")
@@ -1921,12 +1745,27 @@ def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
     return file_path
 
 
+_LAST_EXPORTED_HISTORY_SIG: dict[str, tuple[int, str, int, str]] = {}
+
+
 @router.get("/history")
 def get_history(request: Request, limit: int = 100) -> list[dict[str, Any]]:
     try:
-        trades = _service(request).history(limit)
+        svc = _service(request)
+        trades = svc.history(limit)
         try:
-            export_trade_history_md(_service(request).store)
+            today_key = datetime.now(HCM).strftime("%Y-%m-%d")
+            top = trades[0] if trades else {}
+            sig = (
+                len(trades),
+                str(top.get("position_id", "")),
+                int(top.get("closed_at_msc", 0) or 0),
+                today_key,
+            )
+            store_key = str(getattr(svc.store, "db_path", "default"))
+            if _LAST_EXPORTED_HISTORY_SIG.get(store_key) != sig:
+                export_trade_history_md(svc.store)
+                _LAST_EXPORTED_HISTORY_SIG[store_key] = sig
         except Exception as exc:
             logger.debug("Lỗi cập nhật trade_history.md: %s", exc)
         return trades
@@ -1962,27 +1801,6 @@ def _default_manual_sl_tp(
         sl = _snap_price(executable_price + MANUAL_SL_TP_OFFSET, spec)
         tp = _snap_price(executable_price - MANUAL_SL_TP_OFFSET, spec)
     return sl, tp
-
-
-def _scalp_take_profit(
-    side: Side,
-    average_entry: Decimal,
-    frozen_atr: Decimal,
-    quote: Quote,
-    spec: SymbolSpec,
-) -> Decimal:
-    spread_floor = (quote.ask - quote.bid) * Decimal("2")
-    distance = max(frozen_atr * Decimal("0.5"), spread_floor)
-    if side == "buy":
-        raw_target = average_entry + distance
-        ticks = (raw_target / spec.tick_size).to_integral_value(rounding=ROUND_CEILING)
-    else:
-        raw_target = average_entry - distance
-        ticks = (raw_target / spec.tick_size).to_integral_value(rounding=ROUND_FLOOR)
-    target = ticks * spec.tick_size
-    if target <= 0:
-        raise PaperTradingError("Scalp Take Profit must be a positive price.")
-    return target
 
 
 def _decimal_text(value: Decimal) -> str:

@@ -1,0 +1,18 @@
+# Kiến Trúc Cấu Hình Chuyên Biệt Từng Mã (`app/configs/` & `configs/`)
+
+Toàn bộ cấu hình giao dịch, quản trị rủi ro, bản đồ thanh khoản (Plan) và lịch kinh tế vĩ mô của **RadarTrading** được tách bạch thành **5 module chuẩn duy nhất (Single Source of Truth)** trong [`app/configs/`](../app/configs/):
+
+| File Cấu Hình | Trách Nhiệm Chuyên Biệt | Các Module Đọc Trực Tiếp |
+| :--- | :--- | :--- |
+| [`app/configs/symbol_profiles.py`](../app/configs/symbol_profiles.py) | Danh sách `LIVE_SYMBOLS`, bộ khung gốc (`5m/1h/4h` & `5m/15m/4h` cho `BTC`, `9m/45m/3h` & `15m/1h/4h` cho `XAU`, `5m/15m/1h` & `15m/1h/4h` cho FX), override SL/TP chống quét râu khung nhỏ cho `L1/L2`, `l2_live_mode`, cờ `is_24_7` và Khiên Chống Bẫy riêng từng mã. | `app/smc_auto.py`, `app/smc_strategy.py`, `app/plan_api.py`, `scripts/tuning_common.py`, `scripts/backtest_live_parity.py` |
+| [`app/configs/plan_profiles.py`](../app/configs/plan_profiles.py) | **Hồ sơ Plan riêng từng mã (`SymbolPlanProfile`)**: khung tính Swings & Dealing Range (`3h/45min` cho `XAU`, `1h/15min` cho `USDJPY`, `4h/1h` cho `BTC/GBP/EUR`), bật/tắt `Điểm Tựa Ngày`, trọng số phiên Tokyo/London/NY/ETF và `base_min_pool_score` (`2.50`; riêng `XAU L2` & `L8` yêu cầu `>= 3.00`). | `scripts/build_daily_liquidity_map.py`, `app/liquidity_context.py`, `app/plan_api.py` |
+| [`app/configs/risk_profiles.py`](../app/configs/risk_profiles.py) | Sàn/trần SL–TP chuẩn hóa (`XAU: max 20/28`, `BTC: max 800/1250`), trần ATR động (`MAX_SL_ATR_L1=2.2`, `MAX_SL_ATR_L2=1.8`), neo `50% CE` vùng dày (`1.5x ATR`), giới hạn lỗ ngày `8%`, trần `5` lệnh mở. | `app/smc_auto.py`, `app/experimental_flows.py`, `app/live_trading.py`, `app/smc_risk.py`, `scripts/tuning_common.py` |
+| [`app/configs/macro_calendar_config.py`](../app/configs/macro_calendar_config.py) | Tiền tệ theo dõi (`USD, GBP, EUR, JPY, XAU, BTC`), bộ từ khóa Tin Đỏ Tier-1 đầy đủ cho `Fed / BoE / ECB / BoJ`, thời gian khóa trước/sau tin (`20p / 25–45p`) & ngưỡng `Pre-News BE Shield` (`+0.35R`). | `app/econ_calendar.py`, `app/liquidity_context.py` |
+| [`app/configs/strategy_constants.py`](../app/configs/strategy_constants.py) | Hằng số `BUILDER_VERSION = 18`, `PRIMARY_RR = 1.6`, `OPPOSING_RR = [1.3, 2.0]`, `Luồng 1 V2` (`3-Zone POI Stack`, `Max Chase 3.5 ATR`) + `Luồng 2 V3` (`High Conviction 3.4đ`), khung giờ `Dead Rollover` (`21:00–00:29 UTC`) và `7 Cổng Kiểm Định Tuning`. | `app/smc_auto.py`, `app/experimental_flows.py`, `app/smc_strategy.py`, `scripts/tuning_common.py`, `scripts/tuning_build_dataset.py` |
+| [`configs/experimental_flows_config.json`](experimental_flows_config.json) | Cấu hình nóng cho các luồng độc lập `L4, L5, L7, L8, L9, L10` thuộc **Nhóm `XAUUSDc`** (ngang hàng với `XAU L1, L2`), DB `data/l4..l10_paper_trading.sqlite3`, hot-reload theo `mtime`. | `app/experimental_flows.py`, `scripts/backtest_live_parity.py` |
+| [`configs/btc_flows_config.json`](btc_flows_config.json) | Cấu hình nóng cho các luồng độc lập `B3, B4, B5` thuộc **Nhóm `BTCUSDc`** (ngang hàng với `BTC L1, L2`), DB `data/btc_b3..btc_b5_paper_trading.sqlite3`, hot-reload theo `mtime`. | `app/experimental_flows.py`, `scripts/backtest_live_parity.py` |
+
+## Ghi Đè Nóng Không Cần Sửa Python (Tùy Chọn)
+- Sao chép [`symbol_plan_overrides.example.json`](symbol_plan_overrides.example.json) thành `configs/symbol_plan_overrides.json` để tùy biến nhanh bất kỳ thông số Plan nào của từng mã (hệ thống tự nhận diện theo `mtime` ngay ở tick tiếp theo).
+- Tham số kết nối hạ tầng (`.env` / MT5 / Port / Telegram Token) tiếp tục nằm độc lập tại [`app/config.py`](../app/config.py).
+- Thông số hợp đồng sàn Exness Cent (`digits`, `tick_size`, `contract_size`) nằm độc lập tại [`app/symbol_specs.py`](../app/symbol_specs.py).

@@ -64,6 +64,32 @@ class ParquetOHLCVStore:
                 except FileNotFoundError:
                     pass
 
+    def merge_frame(self, timeframe: str, symbol: str, df: pd.DataFrame, max_bars: int = 35_000) -> int:
+        """Hợp nhất nến mới vào lịch sử sẵn có theo mốc `datetime` (không làm cụt lịch sử sâu)."""
+        if df is None or df.empty:
+            return 0
+        existing = self.load_frame(timeframe, symbol)
+        if existing is not None and not existing.empty and "datetime" in existing.columns and "datetime" in df.columns:
+            e_norm = existing.copy()
+            n_norm = df.copy()
+            e_norm["datetime"] = pd.to_datetime(e_norm["datetime"], utc=True)
+            n_norm["datetime"] = pd.to_datetime(n_norm["datetime"], utc=True)
+            merged = (
+                pd.concat([e_norm, n_norm], ignore_index=True)
+                .drop_duplicates(subset=["datetime"], keep="last")
+                .sort_values("datetime")
+            )
+            if max_bars > 0 and len(merged) > max_bars:
+                merged = merged.tail(max_bars)
+            merged = merged.reset_index(drop=True)
+        else:
+            merged = df.copy()
+            if "datetime" in merged.columns:
+                merged["datetime"] = pd.to_datetime(merged["datetime"], utc=True)
+                merged = merged.sort_values("datetime").reset_index(drop=True)
+        self.save_frame(timeframe, symbol, merged)
+        return len(merged)
+
     def load_frame(self, timeframe: str, symbol: str) -> pd.DataFrame:
         path = self._file_path(timeframe, symbol)
         with self._write_lock_for(path):

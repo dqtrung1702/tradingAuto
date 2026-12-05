@@ -1,181 +1,140 @@
-# ARCHITECTURE - KIẾN TRÚC KỸ THUẬT HỆ THỐNG (SYSTEM ARCHITECTURE)
+# ARCHITECTURE - KIẾN TRÚC KỸ THUẬT & CHUỖI CỔNG LỌC HỆ THỐNG
 
-> **Dự án:** RadarTrading - Hệ thống SMC 2 Luồng.  
-> **Mục tiêu:** Cung cấp tài liệu thiết kế kiến trúc kỹ thuật toàn diện, sơ đồ luồng dữ liệu, cấu trúc module, cơ sở dữ liệu và cơ chế thực thi lệnh.  
-> **Tài liệu tham chiếu:** [BA.md](BA.md) | [SMC_CONCEPT.md](SMC_CONCEPT.md) | [OPTIMIZATION.md](OPTIMIZATION.md) | [OPERATION.md](OPERATION.md)
+> **Dự án:** RadarTrading — Kiến trúc SMC Hybrid Đa Khung Thời Gian (`v3.2`).  
+> **Mục tiêu:** Đặc tả kiến trúc phần mềm, gói cấu hình trung tâm `app/configs/`, luồng dữ liệu thời gian thực, **chuỗi 6 tầng cổng lọc tín hiệu (Filter Pipeline)** và giao thức liên kết App 1 ↔ App 2.  
+> **Tài liệu tham chiếu:** [BA.md](BA.md) | [SMC_CONCEPT.md](SMC_CONCEPT.md) | [OPTIMIZATION.md](OPTIMIZATION.md) | [OPERATION.md](OPERATION.md) | [RadarTrading_Academic_Whitepaper.md](RadarTrading_Academic_Whitepaper.md)
 
 ---
 
-## 1. TỔNG QUAN KIẾN TRÚC HỆ THỐNG (HIGH-LEVEL ARCHITECTURE)
+## 1. KIẾN TRÚC TỔNG THỂ HỆ THỐNG (SYSTEM TOPOLOGY)
 
-Hệ thống được thiết kế theo kiến trúc hướng module (Modular Monolith), phân tầng chặt chẽ giữa tầng Dữ liệu, tầng Xử lý nghiệp vụ SMC, tầng Quản lý rủi ro & Khớp lệnh, và tầng Giao diện / Thông báo:
+Hệ thống vận hành tập trung trên kiến trúc **FastAPI WebApp (`app/main.py`)** kết hợp **Bộ Script Tự Động Hóa Định Lượng (`scripts/`)**, cùng tham chiếu về **Gói Cấu Hình Chuẩn Duy Nhất (`app/configs/`)**:
+- **WebApp Runtime (`app/main.py`):** Động cơ thu thập tick MT5, các cá thể luồng SMC độc lập gom nhóm theo mã, quản lý Plan & Lịch Kinh Tế trực quan (`app/econ_calendar.py`), khớp lệnh Paper/Live MT5 và phát cảnh báo Telegram thời gian thực.
+- **Quant Automation CLI (`scripts/`):** Các tiến trình tự động hóa chạy theo lịch (cập nhật Plan & Lịch Tin Đỏ 3 phiên/ngày, tự tinh chỉnh tham số 14 ngày lúc `04:00`, kiểm toán chiến lược hàng tháng ngày `01`).
 
 ```mermaid
 flowchart TD
-    subgraph Data_Layer ["1. DATA INGESTION & PIPELINE"]
-        MT5["MetaTrader 5 Terminal"] -->|"Tick Feed (Bid/Ask)"| Ingest["app/ingestion.py"]
-        Ingest -->|"1s Min/Max Aggregation"| ParquetStore["data/parquet_ticks/ (Parquet)"]
-        ParquetStore -->|"Resample Engine"| Resample["app/indicators.py (OHLCV Store)"]
+    subgraph Config_SSOT ["0. SINGLE SOURCE OF TRUTH (app/configs/)"]
+        CFG1["symbol_profiles.py (5 Mã, TF, L1/L2)"]
+        CFG2["plan_profiles.py (Plan, Phiên, Min Score)"]
+        CFG3["risk_profiles.py (SL/TP Clamp, BE, Sizing)"]
+        CFG4["macro_calendar_config.py (Fed/BoE/ECB/BoJ)"]
+        CFG5["strategy_constants.py (L1 Stack, 7 Gates)"]
     end
 
-    subgraph Core_Engine ["2. SMC CORE STRATEGY & DUAL-MODEL ENGINE"]
-        Resample --> StateMachine["app/smc_auto.py (SMC State Machine)"]
-        Strategy["app/smc_strategy.py"] --> StateMachine
-        
-        StateMachine --> L1["Layer 1: Macro Structure Bias (1h/4h)"]
-        L1 --> L2["Layer 2: Setup POI Detection (OB/FVG 9m/15m)"]
-        L2 --> L3["Layer 3: Retest & Invalidation Tracker"]
-        L3 --> L4{"Layer 4: Execution Engine"}
-        
-        L4 -->|"Model 1"| M1["POI Retest + MSS/SFP Trigger"]
-        L4 -->|"Model 2"| M2["Standalone SFP Liquidity Sweep"]
+    subgraph Data_Layer ["1. DATA INGESTION & STORAGE"]
+        MT5["MetaTrader 5 Terminal"] -->|"Realtime Bid/Ask & OHLCV"| MktSvc["app/market_data.py + ingestion.py"]
+        MktSvc -->|"1s Extreme Downsample"| TickStore["data/parquet_ticks/"]
+        MktSvc -->|"23 Timeframes incl. 9m/45m/3h"| OhlcvStore["data/ohlcv/ (ParquetOHLCVStore)"]
     end
 
-    subgraph Risk_Execution ["3. RISK & ORDER EXECUTION"]
-        M1 & M2 --> RiskCheck{"Risk & Limits Check"}
-        RiskCheck -->|"Limit 3 Trades / Global"| Sizer["Dynamic Sizing & SL/TP Clamping"]
-        Sizer --> Execution["app/paper_trading.py (Tick-by-Tick Simulator)"]
-        Execution --> DB[("data/paper_trading.sqlite3")]
+    subgraph Core_SMC ["2. ISOLATED 5-SYMBOL SMC ENGINE (app/smc_auto.py)"]
+        OhlcvStore --> DQ["smc_data_quality.py (Clean Bar Filter)"]
+        DQ --> Mgr["SMCAutoManager (5 Isolated Symbol Engines)"]
+        LiqMap["data/daily_liquidity_map.json (0ms Hot-Reload)"] --> LiqCtx["app/liquidity_context.py"]
+        LiqCtx --> Mgr
+        CFG1 & CFG2 & CFG3 & CFG5 --> Mgr
     end
 
-    subgraph UI_Notification ["4. UI & NOTIFICATIONS"]
-        Execution --> Notifier["app/notifier.py (Telegram Dispatcher)"]
-        Notifier --> Telegram["Telegram Channel / Group"]
-        DB --> WebApp["app/main.py (FastHTML / Lightweight Charts)"]
+    subgraph Risk_Live ["3. EXECUTION & 4-STAGE LIFECYCLE"]
+        Mgr -->|"Validated Signal"| Exec["paper_trading.py / live_trading.py"]
+        Exec --> RiskMgr["smc_risk.py (BE 1.2R, Partial 50% + Runner, Lock 38%)"]
+        RiskMgr --> SQLite[("data/paper_trading.sqlite3")]
+        Exec --> Tg["app/notifier.py (Multi-Channel Telegram)"]
+    end
+
+    subgraph Quant_CLI ["4. QUANT AUTOMATION SCRIPTS & BRIDGE API"]
+        App2["scripts/tuning_*.py + build_daily_liquidity_map.py"] <-->|"/api/bridge/*"| Bridge["app/bridge_api.py"]
+        CFG1 & CFG2 & CFG3 & CFG4 & CFG5 --> App2
+        App2 -->|"06:30 / 13:30 / 18:30"| LiqMap
     end
 ```
 
 ---
 
-## 2. CÔNG NGHỆ SỬ DỤNG (TECH STACK)
+## 2. GÓI CẤU HÌNH TRUNG TÂM (`app/configs/` & `configs/`)
 
-| Thành phần | Công nghệ / Thư viện | Vai trò |
-| :--- | :--- | :--- |
-| **Ngôn ngữ lõi** | Python 3.10+ | Xử lý logic, tính toán định lượng và quản trị tiến trình |
-| **Dữ liệu Tick** | MetaTrader5 API | Kết nối terminal MT5 nhận báo giá trực tiếp |
-| **Xử lý dữ liệu lớn** | Pandas / Polars / PyArrow | Resample nến đa khung, lưu trữ và đọc Parquet tốc độ cao |
-| **Lưu trữ trạng thái** | SQLite3 | Quản lý vị thế mở, lịch sử giao dịch và trạng thái runtime |
-| **Giao diện Web** | FastHTML / FastAPI / Starlette | Cung cấp Web UI nhẹ, không cần frontend framework nặng |
-| **Hiển thị biểu đồ** | TradingView Lightweight Charts | Vẽ biểu đồ nến, overlay vùng thanh khoản, FVG, OB theo thời gian thực |
-| **Thông báo** | Async Telegram Bot API | Phát tín hiệu, cảnh báo mở lệnh, dời BE, chốt lệnh |
+Mọi hằng số nghiệp vụ được tách khỏi mã thực thi thành 5 module độc lập:
 
----
-
-## 3. CƠ CHẾ BỘ LỌC 4 TẦNG & KIẾN TRÚC 2 LUỒNG (DUAL-MODEL PIPELINE)
-
-Hệ thống sử dụng State Machine trong `app/smc_auto.py` để duyệt qua từng nến đóng của symbol:
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        QUY TRÌNH 4 TẦNG LỌC SMC                        │
-├────────────────────────────────────────────────────────────────────────┤
-│ TẦNG 1: MACRO BIAS (1h / 4h)                                           │
-│  • Động cơ 4 trường hợp (HH/HL, LH/LL, Nén tam giác, Mở rộng loa kèn). │
-│  • Bắt buộc phải có Bias xác định (BUY hoặc SELL).                      │
-│                                                                        │
-│ TẦNG 2: SETUP POI (9m / 15m)                                           │
-│  • Tìm Order Block (OB) hoặc Fair Value Gap (FVG) cùng hướng Macro.    │
-│                                                                        │
-│ TẦNG 3: RETEST ZONE                                                    │
-│  • Theo dõi giá hồi về chạm vào vùng POI. Vô hiệu nếu giá đâm thủng.   │
-│                                                                        │
-│ TẦNG 4: KÍCH HOẠT ENTRY (DUAL-MODEL EXECUTION)                         │
-│  ├─ LUỒNG 1 (POI Retest):                                              │
-│  │   • Đạt Tầng 3 (Retest) -> Nến Trigger xác nhận MSS hoặc SFP.       │
-│  │   • Mở lệnh Luồng 1.                                                │
-│  └─ LUỒNG 2 (Standalone SFP Liquidity Sweep):                          │
-│      • Không có POI Tầng 2 & 3.                                        │
-│      • Nến Trigger quét râu qua Đỉnh/Đáy của khung Setup hoặc Macro.   │
-│      • Thân nến đóng nến xác nhận thuận xu hướng.                      │
-│      • Mở lệnh Luồng 2.                                                │
-└────────────────────────────────────────────────────────────────────────┘
-```
+| Module | Vai trò Kỹ thuật |
+| :--- | :--- |
+| [`app/configs/symbol_profiles.py`](../app/configs/symbol_profiles.py) | Định nghĩa `LIVE_SYMBOLS = ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc")`, bộ khung `trigger/setup/macro`, cờ `enable_luong_1`, `is_24_7`, `enable_fvg_inducement_shield`, `weekend_require_mss`. |
+| [`app/configs/plan_profiles.py`](../app/configs/plan_profiles.py) | Định nghĩa `SymbolPlanProfile` riêng cho từng mã (`mid_swing_tf`, `dealing_range_macro_tf/setup_tf`, `enable_daily_anchor`, trọng số phiên `Tokyo/London/NY/US ETF`, `base_min_pool_score`, `weekend_min_pool_score`) + hỗ trợ ghi đè nóng từ `configs/symbol_plan_overrides.json`. |
+| [`app/configs/risk_profiles.py`](../app/configs/risk_profiles.py) | Định nghĩa `SymbolRiskProfile` (`abs_min_dist`, `min_dist`, `atr_floor_mult`, `max_dist`, `tp_floor`, `tp_ceiling`, `be_offset`), trần `5` lệnh mở, lỗ phiên `8%`, nới trần Phiên Mỹ `1.25x`. Dùng chung 100% giữa `smc_auto.py`, `live_trading.py` và `tuning_common.py`. |
+| [`app/configs/macro_calendar_config.py`](../app/configs/macro_calendar_config.py) | Danh mục tiền tệ và bộ từ khóa Tin Đỏ Tier-1 đầy đủ cho Mỹ (`Fed/FOMC/NFP/CPI`), Anh (`BoE/MPC/Bailey`), Âu (`ECB/Lagarde`), Nhật (`BoJ/Ueda`) cùng tham số `Pre-News Shield (+0.35R)`. |
+| [`app/configs/strategy_constants.py`](../app/configs/strategy_constants.py) | Hằng số lõi Luồng 1 V2 (`L1_POI_STACK_SIZE=3`, `L1_MAX_PRIOR_TOUCHES=2`, `L1_MAX_CHASE_ATR=3.5`, `L1_EXPIRE_RUNAWAY_ATR=4.5`, `L1_RETEST_BREATHING_ATR=0.35`, `L1_ALLOW_SFP_WITHOUT_MSS=False`), Luồng 2 V3 (`HIGH_CONVICTION_L2_SCORE=3.4`, `PRIMARY_RR=1.6`, `OPPOSING_RR=[1.3, 2.0]`), giờ Rollover (`21:00–00:29 UTC`) và `TUNING_RULES` (`BUILDER_VERSION=18`). |
+| [`app/experimental_flows.py`](../app/experimental_flows.py) | `ExperimentalFlowManager` điều phối tách biệt **6 luồng XAUUSDc (`L4, L5, L7, L8, L9, L10` — `configs/experimental_flows_config.json`)** và **3 luồng BTCUSDc (`B3, B4, B5` — `configs/btc_flows_config.json`)**, chạy `live_mode=True` qua `LiveMT5TradingService` với DB Paper dự phòng riêng từng luồng. |
 
 ---
 
-## 4. BỘ ĐIỀU PHỐI QUẢN TRỊ RỦI RO (RISK & SIZING ENGINE)
+## 3. ĐẶC TẢ TOÀN DIỆN CHUỖI 6 TẦNG CỔNG LỌC TÍN HIỆU (COMPLETE FILTER PIPELINE)
 
-1. **Bộ tính toán khối lượng vị thế (Dynamic Sizing):**
-   - Đọc số dư Equity hiện tại từ SQLite.
-   - Xác định số tiền chấp nhận rủi ro: $\text{Risk} = \text{Equity} \times 1\%$.
-   - Tự động chuẩn hóa Contract Size:
-     * Với tài khoản Cent: Tự động nhân/chia tỷ giá quy đổi để số tiền hiển thị và trừ tiền luôn phản ánh USD chuẩn.
-2. **Bộ giới hạn SL/TP (Clamping Engine):**
-   - Áp dụng trần/sàn khoảng cách an toàn cho từng nhóm symbol:
-     * `EURUSDc`: SL 6–25 pips, TP 9–35 pips.
-     * `USDJPYc` / `EURJPYc`: SL 7–30 pips, TP 10–45 pips.
-     * `XAUUSDc`: SL 1.8–5.0$, TP 2.4–8.0$.
-     * `BTCUSDc`: SL 120–400$, TP 160–600$.
-3. **Bộ quản lý số lệnh mở đồng thời (Concurrent Limit Manager):**
-   - Tối đa **1 lệnh** cho mỗi mã giao dịch (ngăn chặn overtrading).
-   - Tối đa **3 lệnh** đồng thời trên toàn danh mục (ngăn chặn rủi ro hệ thống).
+Mỗi khi một cây nến `Trigger_TF` đóng cửa hoàn tất, dữ liệu phải đi qua tuần tự **6 tầng lọc nghiêm ngặt** trước khi được phép phát lệnh ra sàn:
 
----
-
-## 5. THIẾT KẾ CƠ SỞ DỮ LIỆU (DATABASE SCHEMA)
-
-Toàn bộ dữ liệu vị thế và trạng thái được lưu trong file SQLite `data/paper_trading.sqlite3`:
-
-### 5.1 Bảng `open_positions` (Vị thế đang mở)
-```sql
-CREATE TABLE IF NOT EXISTS open_positions (
-    position_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    symbol TEXT NOT NULL,
-    side TEXT NOT NULL CHECK(side IN ('buy', 'sell')),
-    volume REAL NOT NULL,
-    entry_price REAL NOT NULL,
-    stop_loss REAL NOT NULL,
-    take_profit REAL NOT NULL,
-    open_time TEXT NOT NULL,
-    model TEXT DEFAULT 'model_1_poi',
-    be_activated INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_open_positions_symbol ON open_positions(symbol);
 ```
-
-### 5.2 Bảng `closed_trades` (Lịch sử lệnh đã chốt)
-```sql
-CREATE TABLE IF NOT EXISTS closed_trades (
-    trade_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    symbol TEXT NOT NULL,
-    side TEXT NOT NULL,
-    volume REAL NOT NULL,
-    entry_price REAL NOT NULL,
-    exit_price REAL NOT NULL,
-    stop_loss REAL NOT NULL,
-    take_profit REAL NOT NULL,
-    open_time TEXT NOT NULL,
-    close_time TEXT NOT NULL,
-    pnl_usd REAL NOT NULL,
-    outcome TEXT CHECK(outcome IN ('WIN', 'LOSS', 'BE')),
-    model TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_closed_trades_symbol ON closed_trades(symbol);
-```
-
-### 5.3 Bảng `paper_symbol_auto_state` (Trạng thái Runtime)
-```sql
-CREATE TABLE IF NOT EXISTS paper_symbol_auto_state (
-    symbol TEXT PRIMARY KEY,
-    is_auto_enabled INTEGER DEFAULT 0,
-    timeframe_preset TEXT DEFAULT '3m_9m_1h',
-    trigger_tf TEXT DEFAULT '3min',
-    setup_tf TEXT DEFAULT '9min',
-    macro_tf TEXT DEFAULT '1h',
-    macro_bias TEXT,
-    stage TEXT DEFAULT 'zone',
-    setup_json TEXT,
-    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
+┌──────────────────────────────────────────────────────────────────────────────────────────┐
+│                     CHUỖI 6 TẦNG CỔNG LỌC ĐỊNH LƯỢNG (FILTER FUNNEL)                     │
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ TẦNG 1 — CHẤT LƯỢNG DỮ LIỆU & ĐỒNG BỘ NẾN ĐÓNG (smc_data_quality.py)                     │
+│  • Chỉ đánh giá trên nến ĐÃ ĐÓNG (t_bar + Δ_tf <= t_quote); loại nến rỗng / dị biệt.     │
+│  • Đảm bảo đủ >= 14 nến sạch để tính ATR(14) hợp lệ (> 0).                               │
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ TẦNG 2 — ĐỊNH HƯỚNG CẤU TRÚC VĨ MÔ (Macro Structure Bias — 4 Cases)                      │
+│  • Phân tích 60 nến đóng gần nhất của Macro_TF (4h / 3h / 1h):                           │
+│    - HH+HL -> BUY | LH+LL -> SELL | Tam giác nén LH+HL -> KHÓA (None) trừ khi Breakout  │
+│    - Loa kèn HH+LL -> Bám theo hướng phá vỡ hoặc cực trị hình thành sau cùng.            │
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ TẦNG 3 — PHÁT HIỆN ỨNG VIÊN SONG SONG (L1 V2 & L2 V3 Độc lập — Không Nuốt Lệnh)          │
+│  ├─ [Nhánh A] LUỒNG 1 V2 (Bật trên BTC, XAU, GBP | Khóa cứng trên EUR, JPY):             │
+│  │   1. Strong OB (body phá >= 1.05 ATR hoặc tạo Imbalance >= 0.10 ATR) & Fresh FVG.     │
+│  │   2. Độ tươi: max_prior_touches <= 2, chưa đóng thủng biên xa.                        │
+│  │   3. Smart Discount Pullback: nếu Setup ngược Macro, chỉ giữ POI ở <= 55% biên độ.    │
+│  │   4. 3-Zone Stack: giữ 2 vùng gần nhất + 1 vùng Extreme Origin; dung sai chạm 0.35 ATR│
+│  │   5. Chống Đu Đỉnh: hủy retest nếu giá chạy > 4.5 ATR; chặn nếu ChaseDist > 3.5 ATR.  │
+│  │   6. Xác nhận Trigger: Bắt buộc nến đóng MSS Displacement (L1_ALLOW_SFP_WITHOUT_MSS=0).│
+│  └─ [Nhánh B] LUỒNG 2 V3 (Chạy trên cả 5 mã theo SymbolPlanProfile & bộ khung L2 riêng):  │
+│      1. Live Invalidation: tự hủy mọi mỏ persistent_sr=False đã bị nến đóng xuyên thủng. │
+│      2. Chấm điểm: S_eff = S_base + 0.5(cluster) ± 1.0(setup_align) + 0.5(body) + 0.3(PD)│
+│      3. Ngưỡng động S_min: 3.0đ trên XAU L2/L8 (bỏ HTF Swing), 2.5đ cơ sở (T7-CN 3.0đ),  │
+│         3.05–3.25đ (trong Avoid Zone lệch pha), 3.50đ (Bank Holiday).                    │
+│      4. Hình học râu quét: 0 < Pen <= max_pen * ATR VÀ (Wick/Body >= min_wick | >=35% Rng)│
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ TẦNG 4 — HÀNG ĐỢI ƯU TIÊN & KHIÊN CHỐNG BẪY VI CẤU TRÚC (Candidate Queue & Anti-Trap)    │
+│  • Xếp hàng: nếu cả L1 & L2 nổ cùng nến -> L2 >= 3.4đ xếp trước, ngược lại L1 xếp trước. │
+│  • Cổng Tường Tháng (riêng L1): chặn nếu đâm sát PMH/PML còn nguyên vẹn < 0.6R.          │
+│  • Khiên Anti-Trap 24/7 (smc_strategy.py::check_smart_antitrap_shield):                  │
+│    1. dead_rollover_session : Khóa cứng 21:00 – 00:29 UTC (04:00 – 07:30 GMT+7).         │
+│    2. weekend_crypto_no_mss : Thứ 7 & CN trên BTC cấm L1 vào bằng SFP thiếu nến MSS.     │
+│    3. weak_doji_vs_impulse  : Chặn nến ngược màu / Doji (<0.08 ATR) cản tàu (>=0.65 ATR).│
+│    4. fvg_inducement_under_ob: Chặn FVG nông nằm <=3 ATR trước OB lớn mà SL lọt lòng OB  │
+│       (bật trên BTC/GBP, miễn trừ trên XAU). Nếu ứng viên 1 trượt -> xét tiếp ứng viên 2!│
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ TẦNG 5 — ĐỊNH HÌNH SL/TP ĐỘNG, NEO 50% CE & ĐÓN ĐẦU CẢN HTF (Clamping & Front-Run)       │
+│  • Vùng OB/FVG dày > 1.5x ATR_trig tự động neo SL qua trung điểm 50% CE thay vì biên xa. │
+│  • SL cấu trúc + min(buffer, 0.6 ATR), kẹp trần ATR động (2.2x L1 / 1.8x L2; riêng L8    │
+│    3min dùng dải [12..25]), nới x1.25 trong Phiên Mỹ (14:00–21:00 UTC).                  │
+│  • TP: Opposing Pool [1.3R, 2.0R] (<= 2.5x ATR_trig) hoặc mặc định 1.6R, kẹp [tp_floor,  │
+│    tp_ceil]; kéo TP đón đầu 0.15 ATR trước cản cứng HTF trên toàn bộ các luồng (>=1.2R). │
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ TẦNG 6 — CỔNG AN TOÀN VẬN HÀNH TRƯỚC KHỚP LỆNH (_entry_gate_reason)                      │
+│  1. Báo giá tươi <= 15.0s & kết nối MT5 sẵn sàng.                                        │
+│  2. Khiên Tin Đỏ (check_news_blackout): không nằm trong cửa sổ khóa tin của đồng tiền đó.│
+│  3. Cô lập vị thế: tách biệt theo origin (auto_smc, auto_l2, auto_l4..auto_l10, manual). │
+│  4. Sức khỏe tài khoản: chưa chạm Session Loss 8% & mã không bị Circuit Breaker (2 SL).  │
+└──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 6. HỆ THỐNG CẢNH BÁO TỨC THỜI (TELEGRAM DISPATCHER)
+## 4. CẤU TRÚC LỮU TRỮ DỮ LIỆU (STORAGE & STATE ARCHITECTURE)
 
-Module `app/notifier.py` đảm nhiệm phát tin bất đồng bộ:
-- **Alert Mở lệnh:** Báo chi tiết Symbol, Chiều lệnh, Luồng (Model 1 / Model 2), Entry, SL, TP, Khối lượng Lot.
-- **Alert Dời BE:** Thông báo ngay khi giá chạm +1.0R và SL đã dời về hòa vốn (Risk-Free).
-- **Alert Chốt lệnh:** Báo kết quả chốt lời WIN (+$$$) hoặc chạm BE ($0) hoặc chạm SL (-$$$).
-- **Alert Ngắt mạch:** Báo động khi chạm Session Loss Limit (2%) hoặc Circuit Breaker (thua 2 lệnh liên tiếp).
+1. **`data/paper_trading.sqlite3` (SQLite Transactional Store — `app/paper_store.py`):**
+   - `open_positions` & `closed_trades`: Vị thế đang mở và lịch sử giao dịch đã tất toán.
+   - `paper_position_owners`: Phân biệt rạch ròi nguồn gốc vị thế (`auto_smc`, `auto_l2`, `auto_l4`..`auto_l10`, `manual`; `auto_scalp` đã đánh dấu deprecated) để cô lập các luồng trên cùng 1 mã và bảo vệ lệnh tay.
+   - `paper_symbol_auto_state`: Lưu độc lập cấu hình tham số, ngăn xếp `setup_stack` và trạng thái bật/tắt của từng mã.
+2. **`data/daily_liquidity_map.json` (Hot-Reload Liquidity & Macro Plan):**
+   - Lưu `key_levels` (`weekly_sr_anchor`, `daily_sr_anchor`, `climax_high/low`, `pmh/pml`, `pwh/pwl`, `pdh/pdl`, `asia/london/ny_high/low`, Swings `3h/1h/4h`), `dealing_range_4h`, `avoid_zones`, `news_blackout_windows`, `thin_liquidity_windows` và bảo toàn 100% các mốc ghim thủ công (`"manual": true`) qua `merge_preserving_manual_plan()`.
+3. **`data/ohlcv/` & `data/parquet_ticks/` (Apache Parquet Columnar Store):**
+   - Lưu trữ chuỗi thời gian tốc độ cao phục vụ biểu đồ Web, khởi động nóng Engine và kiểm định định lượng.
+4. **`data/tuning/` (Quantitative Audit & Walk-Forward Store):**
+   - `live_journal.jsonl` (nhật ký tín hiệu & lý do bị cổng chặn), `param_changes.jsonl` (lịch sử đổi tham số & kiểm soát `Cooldown 3 ngày`), `datasets/*_signals.parquet` và `recommendations.json`.

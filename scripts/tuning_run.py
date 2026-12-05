@@ -1,8 +1,8 @@
-"""Lệnh DUY NHẤT cho automation tinh chỉnh tham số (cửa sổ 1 tuần = 7 ngày):
+"""Lệnh DUY NHẤT cho automation tinh chỉnh tham số (cửa sổ 2 tuần = 14 ngày):
 backfill -> build dataset song song -> báo cáo + khuyến nghị -> dọn tick cũ.
 
-    .venv\\Scripts\\python.exe scripts/tuning_run.py              # chạy đủ pipeline (incremental, 7 ngày)
-    .venv\\Scripts\\python.exe scripts/tuning_run.py --full       # build lại dataset 7 ngày từ đầu (~2-3 phút)
+    .venv\\Scripts\\python.exe scripts/tuning_run.py              # chạy đủ pipeline (incremental, 14 ngày)
+    .venv\\Scripts\\python.exe scripts/tuning_run.py --full       # build lại dataset 14 ngày từ đầu
     .venv\\Scripts\\python.exe scripts/tuning_run.py --skip-backfill   # không kéo MT5 (dùng nến sẵn có)
 
 Kết quả: reports/tuning_report_latest.md  +  data/tuning/recommendations.json

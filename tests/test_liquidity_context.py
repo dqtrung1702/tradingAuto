@@ -343,6 +343,149 @@ class LiquidityContextAndMapTests(unittest.TestCase):
         )
         self.assertEqual(sc_az, 3.6)
 
+    def test_daily_sr_anchor_selective_extraction_and_live_intact_invalidation(self) -> None:
+        import math
+
+        n_1h = 24 * 16 + 2
+        bases_1h = [3600.0 + 18.0 * math.sin(i / 4.2) + 7.0 * math.cos(i / 11.0) for i in range(n_1h)]
+        opens_1h = [bases_1h[i - 1] if i > 0 else bases_1h[0] for i in range(n_1h)]
+        df_1h = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-12 00:00", periods=n_1h, freq="1h", tz="UTC"),
+            "open": opens_1h,
+            "high": [max(opens_1h[i], bases_1h[i]) + 4.5 + 0.25 * (i % 3) for i in range(n_1h)],
+            "low": [min(opens_1h[i], bases_1h[i]) - 4.5 - 0.25 * (i % 3) for i in range(n_1h)],
+            "close": bases_1h,
+        })
+        n_45m = 96
+        bases_45m = [3600.0 + 16.0 * math.sin(i / 3.5) for i in range(n_45m)]
+        opens_45m = [bases_45m[i - 1] if i > 0 else bases_45m[0] for i in range(n_45m)]
+        df_45m = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-25 00:00", periods=n_45m, freq="45min", tz="UTC"),
+            "open": opens_45m,
+            "high": [max(opens_45m[i], bases_45m[i]) + 4.0 for i in range(n_45m)],
+            "low": [min(opens_45m[i], bases_45m[i]) - 4.0 for i in range(n_45m)],
+            "close": bases_45m,
+        })
+
+        # 1. XAUUSDc nhận daily_sr_anchor từ khung 45min (persistent_sr=False), trong khi EURUSDc tắt chủ đích
+        xau_res = extract_symbol_map("XAUUSDc", {"1h": df_1h, "45min": df_45m})
+        eur_res = extract_symbol_map("EURUSDc", {"1h": df_1h.assign(open=1.08, high=1.085, low=1.075, close=1.081)})
+        xau_daily = [kl for kl in xau_res["key_levels"] if kl["kind"] == "daily_sr_anchor"]
+        eur_daily = [kl for kl in eur_res["key_levels"] if kl["kind"] == "daily_sr_anchor"]
+        self.assertGreaterEqual(len(xau_daily), 1)
+        self.assertTrue(all(kl.get("persistent_sr") is False and kl.get("source_tf") == "45min" for kl in xau_daily))
+        self.assertEqual(len(eur_daily), 0)
+
+        # 2. Kiểm tra Live Invalidation: daily_sr_anchor bị xóa ngay khi nến đóng xuyên thủng, còn weekly_sr_anchor vẫn tồn tại
+        anchor_map = Path(self.tmp.name) / "daily_vs_weekly_anchor.json"
+        anchor_map.write_text(
+            json.dumps({
+                "schema_version": 1,
+                "symbols": {
+                    "XAUUSDc": {
+                        "key_levels": [
+                            {
+                                "kind": "daily_sr_anchor",
+                                "side": "buy",
+                                "price": 3590.0,
+                                "source_tf": "45min",
+                                "base_score": 3.45,
+                                "persistent_sr": False,
+                                "formed_at": "2026-11-28T00:00:00+00:00",
+                                "label": "🎯 Điểm Tựa Ngày Đáy OB (3590)",
+                            },
+                            {
+                                "kind": "weekly_sr_anchor",
+                                "side": "buy",
+                                "price": 3590.0,
+                                "source_tf": "1h",
+                                "base_score": 3.90,
+                                "persistent_sr": True,
+                                "formed_at": "2026-11-23T00:00:00+00:00",
+                                "label": "🎯 Điểm Tựa Tuần H4 Mua (3590)",
+                            },
+                        ]
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        lc.reset_liquidity_map_cache()
+
+        # Khi nến 45m chỉ rút râu xuống 3587 nhưng đóng cửa tại 3593 (> 3590) -> cả 2 đều còn nguyên vẹn
+        intact_df = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-28 01:00", periods=4, freq="45min", tz="UTC"),
+            "open": [3598.0, 3595.0, 3593.0, 3596.0],
+            "high": [3601.0, 3597.0, 3598.0, 3600.0],
+            "low": [3594.0, 3587.0, 3591.0, 3594.0],
+            "close": [3595.0, 3593.0, 3596.0, 3598.0],
+        })
+        pools_intact = lc.get_external_liquidity_pools("XAUUSDc", htf_frame=intact_df, map_path=anchor_map)
+        self.assertEqual({p.kind for p in pools_intact}, {"daily_sr_anchor", "weekly_sr_anchor"})
+
+        # Khi nến đã đóng xuyên thủng xuống 3584 (< 3590) -> daily_sr_anchor tự hủy tức thì, weekly_sr_anchor giữ nguyên!
+        broken_df = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-28 01:00", periods=4, freq="45min", tz="UTC"),
+            "open": [3598.0, 3595.0, 3584.0, 3586.0],
+            "high": [3601.0, 3596.0, 3588.0, 3589.0],
+            "low": [3594.0, 3582.0, 3581.0, 3583.0],
+            "close": [3595.0, 3584.0, 3586.0, 3587.0],
+        })
+        pools_broken = lc.get_external_liquidity_pools("XAUUSDc", htf_frame=broken_df, map_path=anchor_map)
+        self.assertEqual({p.kind for p in pools_broken}, {"weekly_sr_anchor"})
+
+    def test_per_symbol_plan_profiles_and_macro_boe_config(self) -> None:
+        from app.configs import get_plan_profile, get_risk_profile, get_symbol_profile
+        from app.econ_calendar import is_tier1_high_impact
+
+        # 1. Ngưỡng lọc Luồng 2 mặc định chuyên biệt theo từng mã (khi không ép cứng base_score)
+        sc_xau, _ = lc.get_effective_min_pool_score("XAUUSDc", 3590.0, "2026-11-26T10:00:00+00:00", map_path=self.map_path)
+        sc_gbp, _ = lc.get_effective_min_pool_score("GBPUSDc", 1.3000, "2026-11-26T10:00:00+00:00", map_path=self.map_path)
+        sc_jpy, _ = lc.get_effective_min_pool_score("USDJPYc", 158.50, "2026-11-26T10:00:00+00:00", map_path=self.map_path)
+        sc_btc_wknd, note_wknd = lc.get_effective_min_pool_score(
+            "BTCUSDc", 59000.0, "2026-11-28T10:00:00+00:00", map_path=self.map_path  # Thứ Bảy
+        )
+        self.assertEqual(sc_xau, 2.5)
+        self.assertEqual(sc_gbp, 2.5)
+        self.assertEqual(sc_jpy, 2.5)
+        self.assertEqual(sc_btc_wknd, 3.0)
+        self.assertIn("weekend_thin_book", note_wknd or "")
+
+        # 2. Kiểm tra tách bạch hồ sơ 5 mã trong app.configs
+        self.assertEqual(get_plan_profile("XAUUSDc").mid_swing_tf, "3h")
+        self.assertEqual(get_plan_profile("USDJPYc").mid_swing_tf, "1h")
+        self.assertEqual(get_plan_profile("USDJPYc").asia_session_score, 3.15)
+        self.assertTrue(get_symbol_profile("GBPUSDc").enable_luong_1)
+        self.assertFalse(get_symbol_profile("EURUSDc").enable_luong_1)
+        self.assertEqual(get_risk_profile("EURUSDc").abs_min_dist, 0.00075)
+
+        # 3. Kiểm tra lịch kinh tế nhận diện đầy đủ sự kiện High-Impact của Ngân hàng Anh (BoE / GBP)
+        self.assertTrue(is_tier1_high_impact("BoE Official Bank Rate", "High", "GBP"))
+        self.assertTrue(is_tier1_high_impact("BoE Gov Bailey Speaks", "High", "GBP"))
+
+    def test_cluster_key_levels_merges_nearby_same_side_and_boosts_score(self) -> None:
+        from scripts.build_daily_liquidity_map import _cluster_key_levels
+
+        raw = [
+            {"kind": "pwh", "side": "sell", "price": 4510.0, "base_score": 3.2, "touch_count": 1, "label": "PWH (4510)"},
+            {"kind": "weekly_sr_anchor", "side": "sell", "price": 4511.2, "base_score": 3.4, "touch_count": 2, "persistent_sr": True, "label": "Anchor Sell"},
+            # Ngược side (buy) nằm sát 4510.5 -> tuyệt đối không gom vào cụm sell
+            {"kind": "daily_sr_anchor", "side": "buy", "price": 4510.5, "base_score": 3.35, "touch_count": 2, "persistent_sr": False, "label": "Anchor Buy"},
+            # Cùng side buy nhưng ở xa -> giữ nguyên
+            {"kind": "pwl", "side": "buy", "price": 4450.0, "base_score": 3.2, "touch_count": 1, "label": "PWL (4450)"},
+        ]
+        clustered = _cluster_key_levels("XAUUSDc", raw, cluster_tol=2.0)
+        self.assertEqual(len(clustered), 3)
+
+        sell_item = [x for x in clustered if x["side"] == "sell"][0]
+        self.assertEqual(sell_item["kind"], "pwh")
+        self.assertEqual(sell_item["price"], 4511.2)
+        self.assertEqual(sell_item["base_score"], 3.75)
+        self.assertEqual(sell_item["merged_count"], 2)
+        self.assertEqual(sell_item["merged_kinds"], ["pwh", "weekly_sr_anchor"])
+        self.assertTrue(sell_item.get("persistent_sr"))
+        self.assertIn("Hợp lưu: Điểm Tựa Tuần (4511.2)", sell_item["label"])
+
 
 if __name__ == "__main__":
     unittest.main()

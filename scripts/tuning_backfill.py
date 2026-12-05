@@ -1,9 +1,7 @@
-"""Bước 1: kéo/ghép nến OHLCV từ MT5 vào kho riêng `data/tuning/ohlcv` (cửa sổ cuốn chiếu 7 ngày + đệm warmup).
+"""Bước 1: kéo/ghép nến OHLCV từ MT5 & kho Live `data/ohlcv` vào `data/tuning/ohlcv` (cửa sổ cuốn chiếu 14 ngày + đệm warmup).
 
-- Dùng đúng Trigger/Setup/Macro TF đang chạy trên app (đọc từ SQLite) cho từng symbol.
-- Merge với dữ liệu đã có (không ghi đè lịch sử), cắt còn `--days` (mặc định 7 ngày = 1 tuần) + 2 ngày cuối tuần + 400 nến đệm.
-- Không đụng vào kho live `data/ohlcv` của bot đang chạy.
-Cần MT5 đang mở/đăng nhập.
+- Dùng đúng Trigger/Setup/Macro TF của CẢ Luồng 1 lẫn Luồng 2 đang chạy trên app (đọc từ SQLite) cho từng symbol.
+- Tự động hợp nhất nến sẵn có trong kho Live `data/ohlcv` trước khi gọi MT5, giúp scheduled automation chạy trong sandbox vẫn có nến mới khi MT5 IPC bị chặn.
 """
 
 from __future__ import annotations
@@ -50,18 +48,44 @@ def coverage_row(df: pd.DataFrame, days: int, tf_min: int) -> dict:
     }
 
 
-def backfill_symbol(feed, store, symbol: str, days: int) -> dict[str, dict]:
+def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dict[str, dict]:
     params = load_live_params(symbol)
     result: dict[str, dict] = {}
-    for role in ("trigger_tf", "setup_tf", "macro_tf"):
-        tf = params[role]
-        if tf in result:
-            continue
+    roles = ("trigger_tf", "setup_tf", "macro_tf", "l2_trigger_tf", "l2_setup_tf", "l2_macro_tf")
+    tf_list: list[str] = []
+    for role in roles:
+        tf_val = params.get(role)
+        if tf_val and tf_val not in tf_list:
+            tf_list.append(tf_val)
+    try:
+        from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS, load_all_flow_overrides
+
+        exp_ov = load_all_flow_overrides()
+        for b_cfg in DEFAULT_EXPERIMENTAL_FLOWS:
+            c_dict = exp_ov.get(b_cfg.flow_id, {}) if isinstance(exp_ov, dict) else {}
+            c_sym = str(c_dict.get("symbol", b_cfg.symbol)).strip()
+            c_en = bool(c_dict.get("enabled", b_cfg.enabled))
+            if c_en and c_sym.casefold() == symbol.strip().casefold():
+                for tf_k, tf_def in (("trigger_tf", b_cfg.trigger_tf), ("setup_tf", b_cfg.setup_tf), ("macro_tf", b_cfg.macro_tf)):
+                    tf_e = str(c_dict.get(tf_k, tf_def)).strip()
+                    if tf_e and tf_e not in tf_list:
+                        tf_list.append(tf_e)
+    except Exception:
+        pass
+    for tf in tf_list:
         tf_min = timeframe_minutes(tf)
-        fresh = feed.fetch_rates(symbol, tf, count=bars_needed(tf, days))
         key = clean_symbol(symbol)
         old = store.load_frame(tf, key)
-        parts = [to_utc(x) for x in (old, fresh) if x is not None and not x.empty]
+        live_df = live_store.load_frame(tf, key) if live_store is not None else None
+        fresh = None
+        if feed is not None:
+            try:
+                fresh = feed.fetch_rates(symbol, tf, count=bars_needed(tf, days))
+            except Exception as exc:  # noqa: BLE001
+                if (old is None or old.empty) and (live_df is None or live_df.empty):
+                    raise
+                print(f"  [i] {symbol} {tf}: bỏ qua MT5 IPC ({exc}), dùng nến từ data/ohlcv + tuning cache.")
+        parts = [to_utc(x) for x in (old, live_df, fresh) if x is not None and not x.empty]
         if not parts:
             result[tf] = coverage_row(pd.DataFrame(), days, tf_min)
             continue
@@ -85,14 +109,16 @@ def main() -> int:
     from app.market_data import MT5Feed
     from app.ohlcv_store import ParquetOHLCVStore
 
-    feed = MT5Feed(get_settings())
+    settings = get_settings()
+    feed = MT5Feed(settings)
     OHLCV_DIR.mkdir(parents=True, exist_ok=True)
     store = ParquetOHLCVStore(str(OHLCV_DIR))
+    live_store = ParquetOHLCVStore(str(OHLCV_DIR.parent.parent.parent / settings.ohlcv_dir))
 
     print(f"=== TUNING BACKFILL (window={args.days}d + warmup) ===")
     for symbol in [s.strip() for s in args.symbols.split(",") if s.strip()]:
         try:
-            cov = backfill_symbol(feed, store, symbol, args.days)
+            cov = backfill_symbol(feed, store, symbol, args.days, live_store=live_store)
         except Exception as exc:  # noqa: BLE001
             print(f"[!] {symbol}: lỗi backfill: {exc}")
             continue

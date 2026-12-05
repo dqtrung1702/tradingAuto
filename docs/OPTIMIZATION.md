@@ -1,129 +1,84 @@
-# OPTIMIZATION - HƯỚNG DẪN TỐI ƯU HÓA THAM SỐ & CHIẾN LƯỢC THỰC CHIẾN
+# OPTIMIZATION - HƯỚNG DẪN TỐI ƯU HÓA HỒ SƠ TỪNG MÃ & PIPELINE 7 CỔNG CHỐNG OVERFIT
 
-> **Dự án:** RadarTrading - Hệ thống SMC 2 Luồng.  
-> **Mục tiêu:** Cung cấp bộ quy tắc tinh chỉnh tham số chuyên sâu theo từng nhóm tài sản, xử lý trượt giá/spread, và đúc kết các bài học kinh nghiệm từ backtest thực tế.  
-> **Tài liệu tham chiếu:** [BA.md](BA.md) | [SMC_CONCEPT.md](SMC_CONCEPT.md) | [ARCHITECTURE.md](ARCHITECTURE.md) | [OPERATION.md](OPERATION.md)
+> **Dự án:** RadarTrading — Hệ thống Đa Luồng SMC Hybrid (`v3.6` — 13 Luồng Live).  
+> **Mục tiêu:** Đặc tả bộ hồ sơ tham số chuyên biệt từng mã (`app/configs/`, `configs/experimental_flows_config.json` cho XAU & `configs/btc_flows_config.json` cho BTC), định luật co giãn SL/TP theo ATR động & vi cấu trúc khung nhỏ, bộ lọc chống nhiễu thực chiến và quy trình tự tinh chỉnh cuốn chiếu 14 ngày không-overfit (`Builder v18`).  
+> **Tài liệu tham chiếu:** [BA.md](BA.md) | [ARCHITECTURE.md](ARCHITECTURE.md) | [SMC_CONCEPT.md](SMC_CONCEPT.md) | [OPERATION.md](OPERATION.md) | [RadarTrading_Academic_Whitepaper.md](RadarTrading_Academic_Whitepaper.md)
 
 ---
 
-## 1. PHƯƠNG PHÁP LUẬN TỐI ƯU THEO TỪNG NHÓM TÀI SẢN
+## 1. HỒ SƠ CHUYÊN BIỆT HÓA CHO TỪNG MÃ TRONG ĐỘI HÌNH 5 MÃ (`app/configs/`)
 
-Mỗi nhóm tài sản có đặc tính thanh khoản, độ co giãn biến động (volatility) và cấu trúc râu nến hoàn toàn khác nhau. Áp dụng chung một bộ tham số cho toàn bộ các cặp tiền là nguyên nhân hàng đầu dẫn đến thua lỗ.
+Mỗi mã giao dịch có vi cấu trúc sổ lệnh, phiên thanh khoản chính và độ nhiễu râu nến hoàn toàn khác nhau. Toàn bộ thông số dưới đây được tách bạch tại [`symbol_profiles.py`](../app/configs/symbol_profiles.py), [`plan_profiles.py`](../app/configs/plan_profiles.py) và [`risk_profiles.py`](../app/configs/risk_profiles.py):
 
-### 1.1 Nhóm Forex Majors & Crosses (`EURUSDc`, `EURJPYc`, `USDJPYc`)
+### 1.1 Bảng Hồ Sơ Chiến Lược & Bản Đồ Thanh Khoản Từng Mã
 
-#### Đặc thù thị trường:
-- Biên độ dao động tính bằng Pip/Point rất nhỏ (ví dụ 1 pip EURUSD = `0.00010`).
-- Biến động mượt mà, cấu trúc SMC rõ nét, ít bị giật râu quét vô lý như Crypto hay Vàng.
-- Rất dễ gặp lỗi: **Đặt khoảng cách SL quá xa $\rightarrow$ Volume bị co lại mức tối thiểu (0.01 - 0.03 lot) $\rightarrow$ TP quá xa $\rightarrow$ Lệnh bị ngâm nhiều ngày không đóng được**.
+| Mã | Bộ Khung Chuẩn | Luồng Chạy | Khung Swings & Dealing Range | Điểm Tựa Ngày | Trọng Số Phiên Á / Âu / Mỹ | Ngưỡng Lọc `L2` | Ghi Chú Kiểm Chứng Định Lượng |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`BTCUSDc`** | **`L1: 5m/1h/4h`<br>`L2: 5m/15m/4h`** | **`5 Luồng Live`**<br>(`L1, L2, B3, B4, B5`) | `4h` Swings • DR `4h / 1h` | **Bật (`1h`)** | `2.90 / 3.00 / 3.20 (US ETF)` | **`2.50đ`** *(T7–CN: `3.00đ`)* | `L1` (`SL [420..1000], +23.46R`) & `L2` (`SL [320..800], +21.47R`) đồng pha Setup/Macro; 3 luồng BTC riêng `B3 EMA21 (+20.60R)`, `B4 Breaker (+11.28R)`, `B5 Disp FVG (+11.53R)`. |
+| **`XAUUSDc`** | **`L1: 9m/45m/3h`<br>`L2: 15m/1h/4h`** | **`8 Luồng Live`**<br>(`L1, L2, L4, L5, L7, L8, L9, L10`) | **`3h` Swings • DR `3h / 45min`** | **Bật (`45min`)** | `2.95 / 3.05 / 3.10 (COMEX)` | **`3.00đ`** *(Bỏ HTF Swing)* | `L1` chỉ lấy Strong OB; `L8 (3m/9m/45m)` tách riêng dải `SL [12..25], TP [20..40], RR=1.8` chống quét râu phụ (`+20.94R`). |
+| **`GBPUSDc`** | **`15m / 1h / 4h`** | `L1 + L2` | `4h` Swings • DR `4h / 1h` | Tắt | `2.95 / 3.10 (London) / 3.05` | **`2.50đ`** | `L1` chỉ lấy Strong OB (`l1_ob_only=True`). |
+| **`EURUSDc`** | **`15m / 1h / 4h`** | **Chỉ `L2`** | `4h` Swings • DR `4h / 1h` | Tắt | `2.95 / 3.10 (London) / 3.05` | **`2.50đ`** | Tắt L1 chủ đích loại bỏ bẫy cấu trúc liên ngân hàng. |
+| **`USDJPYc`** | **`5m / 15m / 1h`** | **Chỉ `L2`** | **`1h` Swings • DR `1h / 15min`** | Tắt | **`3.15 (Tokyo)`** `/ 3.00 / 3.10` | **`2.50đ`** | Đồng bộ Plan `1h/15m` + Tokyo `3.15đ` trên khung Scalp `5m`. |
 
-#### Bộ tham số tối ưu chuẩn hóa:
+---
 
-| Cặp tiền | Khung thời gian (Trig/Setup/Macro) | Khoảng cách SL cho phép (Pip Clamp) | Khoảng cách TP mục tiêu (Pip Clamp) | Displacement Mult | SL Buffer Mult |
+### 1.2 Bảng Sàn / Trần Dừng Lỗ (SL), Chốt Lời (TP) & Hòa Vốn (`SymbolRiskProfile` + Trần ATR Động)
+
+Hệ thống kết hợp quy đổi khung Trigger ($\gamma_{\text{SL}}, \gamma_{\text{TP}}$), **Trần SL Động theo ATR (`MAX_SL_ATR_L1 = 2.2`, `MAX_SL_ATR_L2 = 1.8`)** và **Neo `50% CE` cho vùng dày (`> 1.5 × ATR_trig`)**:
+
+| Mã Giao Dịch | Sàn SL Tuyệt Đối (`abs_min_dist`) | Sàn SL Động Chuẩn (`min_dist` / `ATR mult`) | Trần SL Chuẩn (`max_dist × γ_SL`) | Dải Chốt Lời Chuẩn (`[tp_floor, tp_ceiling] × γ_TP`) | Đệm Hòa Vốn (`be_offset`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`EURUSDc`** | **3m / 15m / 1h** | **6 – 25 pips** (`0.00060 – 0.00250`) | **9 – 35 pips** (`0.00090 – 0.00350`) | 0.60 | 0.55 |
-| **`EURJPYc`** | **3m / 15m / 1h** | **7 – 30 pips** (`0.070 – 0.300`) | **10 – 45 pips** (`0.100 – 0.450`) | 0.68 | 0.70 |
-| **`USDJPYc`** | **3m / 15m / 1h** | **7 – 30 pips** (`0.070 – 0.300`) | **10 – 45 pips** (`0.100 – 0.450`) | 0.65 | 0.65 |
+| **`BTCUSDc` *(Cơ sở 15m)*** | `160.0` giá | `min(280.0, 0.85 × ATR)` | `800.0 × γ_SL` | `[450.0, 1250.0] × γ_TP` | `25.0` giá |
+| **`BTCUSDc [L1 5m / L2 5m]`** | **`420 / 320` giá** | `max(420/320, 0.85 × ATR)` | **`1000 / 800` (`4.2×/3.5× ATR`)** | **`[672..1750] / [512..1360]`** | `25.0` giá |
+| **`XAUUSDc` *(Chung)*** | `3.50` giá | `min(7.55, 1.10 × ATR)` | `20.00 × γ_SL` | `[10.95, 28.00] × γ_TP` | `0.60` giá |
+| **`XAUUSDc [L8 3min]`** | **`12.00` giá** | `max(12.0, 1.10 × ATR)` | **`25.00` (`<= 4.5 × ATR`)** | **`[20.00, 40.00]` (`RR = 1.8`)** | `0.60` giá |
+| **`GBPUSDc`** | `0.00075` (`7.5 pips`) | `min(0.00090, 0.80 × ATR)` | `0.00185 × γ_SL` (`18.5p`) | `[0.00125, 0.00300] × γ_TP` | `0.00020` (`2.0p`) |
+| **`EURUSDc`** | `0.00075` (`7.5 pips`) | `min(0.00075, 0.80 × ATR)` | `0.00150 × γ_SL` (`15.0p`) | `[0.00109, 0.00260] × γ_TP` | `0.00020` (`2.0p`) |
+| **`USDJPYc`** | `0.065` (`6.5 pips`) | `min(0.068, 0.80 × ATR)` | `0.200 × γ_SL` (`20.0p`) | `[0.099, 0.340] × γ_TP` | `0.025` (`2.5p`) |
 
-> **🌟 Bài học thực chiến:**
-> - Trước khi áp dụng cơ chế Clamp: Bot trên `EURUSDc` bị gán nhầm mức khoảng cách tối thiểu `0.01` (tương đương 100 pips!), khiến vị thế chỉ vào được 0.03 lot và TP nằm tít 130 pips, ngâm lệnh cả ngày ăn được vài cent.
-> - Sau khi Clamp SL 6–25 pips: Lệnh khớp volume lớn chuẩn tỷ lệ rủi ro (0.25 – 0.60 lot cho 10$ risk), TP nằm trong tầm 12–20 pips, cắn TP chốt lời trong 30–60 phút đạt **Winrate 100%**.
-
----
-
-### 1.2 Nhóm Vàng (`XAUUSDc` / `XAUUSDm`)
-
-#### Đặc thù thị trường:
-- Vàng là "vua biến động" (Volatile Beast): Quán tính xu hướng (momentum) cực kỳ mạnh, hay có các pha quét 2 đầu trước tin tức Mỹ (CPI, NFP, FOMC).
-- Hiện tượng **Cascading Sweeps (Quét tầng liên hoàn)**: Trong một con sóng xả mạnh, nến 1m liên tục tạo râu rút nhẹ nhưng sau đó lại cắm sâu tiếp.
-
-#### Bộ tham số tối ưu chuẩn hóa:
-
-| Tham số | Giá trị tối ưu | Giải thích kỹ thuật |
-| :--- | :---: | :--- |
-| **Khung thời gian** | **`3m_9m_1h`** hoặc **`5m_15m_1h`** | **Tuyệt đối không dùng khung 1m** làm Trigger vì tỷ lệ nhiễu râu nến lên tới 90%. |
-| **Stop Loss Clamp** | **1.8 – 5.0 USD** (`18 – 50 pips`) | Không để SL dưới 1.8$ để tránh bị spread cắn, không để quá 5.0$ để tránh lệnh swing. |
-| **Take Profit Clamp**| **2.4 – 8.0 USD** (`24 – 80 pips`) | Đảm bảo R:R tối thiểu 1.3R – 1.6R, chốt lời gọn gàng trong phiên. |
-| **Swing Left/Right** | **2 – 3 nến** | Xác định đỉnh đáy swing rõ ràng. |
-| **Displacement Mult** | **0.55 – 0.70** | Nến phá vỡ phải có thân nến tối thiểu $0.55 \times \text{ATR}(14)$ khung Trigger. |
-| **SL Buffer Mult** | **0.80** | Đệm thêm râu nến an toàn tránh bị săn SL cục bộ. |
-
-> **⚠️ Quy tắc sống còn trên Vàng:**
-> - Luồng 2 (Standalone SFP) **chỉ được quét các đỉnh/đáy của khung Setup (9m/15m) hoặc Macro (1h)**.
-> - Cây nến quét râu phải có **xác nhận đóng nến thuận chiều** (Nến Xanh cho Buy, Nến Đỏ cho Sell).
+> **Quy luật sống còn cho Khung Nhỏ (`1m / 3m / 5m`):** Khi hạ khung Trigger xuống `3min` (như `L8`), `ATR_trigger` giảm mạnh theo $\sqrt{\Delta t}$ nhưng biên độ râu quét phụ tại mỏ HTF không co nhỏ theo nến. Bắt buộc cấp trần ATR và sàn SL/TP tuyệt đối rộng hơn tương ứng với mỏ Setup/Macro để không bị quét râu oan trong vùng nhiễu trắng.
 
 ---
 
-### 1.3 Nhóm Crypto (`BTCUSDc`, `ETHUSDc`)
+## 2. CÁC BÀI HỌC ĐỊNH LƯỢNG CHỐNG OVERFIT (`BUILDER v18`)
 
-#### Đặc thù thị trường:
-- Giao dịch liên tục 24/7 không có ngày nghỉ. Thường xuyên sideway biên độ hẹp vào cuối tuần và bùng nổ biến động vào phiên Mỹ.
-- Độ trượt giá (Slippage) cao khi có tin tức lớn liên quan đến thanh lý phái sinh (Liquidation cascade).
+Từ kiểm toán pháp y dữ liệu tick thực tế và kiểm chứng ngoài mẫu 90 ngày, 4 nguyên tắc chống overfit đã được khóa cứng trong [`strategy_constants.py`](../app/configs/strategy_constants.py):
 
-#### Bộ tham số tối ưu chuẩn hóa:
-
-| Tham số | BTCUSDc | ETHUSDc | Ý nghĩa |
-| :--- | :---: | :---: | :--- |
-| **Khung thời gian** | **5m / 15m / 1h** | **3m / 15m / 1h** | Khung 5m lọc nhiễu sideway của BTC cực tốt |
-| **SL Clamp** | **120 – 400 USD** | **8 – 25 USD** | Khống chế biên độ cắt lỗ an toàn trong ngày |
-| **TP Clamp** | **160 – 600 USD** | **12 – 40 USD** | Đạt R:R 1.5R chuẩn |
-| **Displacement Mult** | **0.50 – 0.65** | **0.60** | Đòi hỏi xung lực nến dứt khoát |
-| **SL Buffer Mult** | **0.80** | **0.75** | Dự phòng râu nến quét của các sàn Crypto |
+1. **Không Siết Quá Chặt Độ Tươi Vùng POI (`L1_MAX_PRIOR_TOUCHES = 2`, `L1_REJECT_DEEP_MITIGATED = False`):** Việc cấm chạm lần 2 và xóa vùng ngay khi chạm `50% CE` từng làm bay mất `90–96%` vùng cầu/cung hợp lệ, khiến bot tê liệt sau nhịp giật đầu phiên. Cho phép tối đa `2` lần chạm trước khôi phục dòng tín hiệu chất lượng mà vẫn giữ nguyên chất lượng `Strong OB`.
+2. **Không Mở Rộng Khung Chặn Bừa Bài Sang Phiên Âu/Mỹ:** Chỉ khóa cứng khung giao phiên dãn spread thực sự **`21:00 – 00:29 UTC` (`04:00 – 07:30 GMT+7`)** (`dead_rollover_session`), tuyệt đối không cắt mù các khung giờ thanh khoản cao.
+3. **Sàn SL Forex Tối Thiểu `7.5 Pips` (`0.00075`):** Ngăn chặn triệt để hiện tượng SL quá mỏng (`5.0 pips`) bị cắn ngay bởi nhịp thở spread `1.5–2.0 pips` đầu phiên Á/Âu.
+4. **SFP Nội Khu Luồng 1 Phải Đóng Nến Thuận Chiều & Sát POI (`<= 0.6 ATR`):** Ngăn chặn lỗi bán trên cây nến đóng xanh (hoặc mua trên cây nến đóng đỏ) khi giá đã bật xa khỏi vùng cản.
 
 ---
 
-## 2. TỐI ƯU HÓA BỘ LỌC 2 LUỒNG (DUAL-MODEL TUNING)
+## 3. GIAO THỨC TỰ TINH CHỈNH THAM SỐ 14 NGÀY — 7 CỔNG THỐNG KÊ CỨNG
 
-```
-┌────────────────────────────────────────────────────────┐
-│             SO SÁNH ĐẶC TÍNH 2 LUỒNG SETUP             │
-├──────────────────────────┬─────────────────────────────┤
-│   LUỒNG 1: POI RETEST    │  LUỒNG 2: STANDALONE SFP    │
-├──────────────────────────┼─────────────────────────────┤
-│ • Tần suất: Vừa phải     │ • Tần suất: Cao             │
-│ • Độ tin cậy: Rất cao    │ • Độ nhạy: Rất cao          │
-│ • Vị trí: Đáy sâu nhịp   │ • Vị trí: Săn thanh khoản   │
-│   hồi (Discount/Premium) │   tiếp diễn xu hướng        │
-│ • Rủi ro: Bỏ lỡ nếu giá  │ • Rủi ro: Dễ dính dao rơi   │
-│   không chạm OB/FVG      │   nếu quét ở khung quá nhỏ  │
-└──────────────────────────┴─────────────────────────────┘
-```
+Vào lúc **`04:00 GMT+7` hàng ngày**, `scripts/tuning_run.py` quét cửa sổ cuốn chiếu **14 ngày** (`BUILDER_VERSION = 18`) cho 5 tham số (`displacement_mult` cho L1; `max_penetration_atr`, `min_wick_body_ratio`, `eqh_tolerance_atr` cho L2; `swing_left` chung). Một đề xuất chỉ được phép áp dụng khi **vượt đồng thời cả 7 cổng cứng** trong [`TUNING_RULES`](../app/configs/strategy_constants.py):
 
-### 2.1 Chiến lược phối hợp hoàn hảo:
-1. **Luồng 1 (Ưu tiên số 1):** Luôn kiểm tra trước. Nếu giá đang retest Order Block hoặc FVG hợp lệ và xuất hiện MSS $\rightarrow$ Vào lệnh Luồng 1.
-2. **Luồng 2 (Cơ chế lấp chỗ trống):** Chỉ kích hoạt khi giá **không nằm trong bất kỳ POI nào** nhưng thực hiện một cú quét thanh khoản sạch sẽ qua đỉnh/đáy của khung Setup/Macro $\rightarrow$ Vào lệnh Luồng 2.
-
-### 2.2 Các tham số tinh chỉnh SFP:
-- `max_penetration_atr = 1.0`: Độ sâu thọc râu qua đỉnh/đáy không được vượt quá 1.0 ATR (tránh nhầm lẫn với một cú phá vỡ cấu trúc thật - Real Breakout).
-- `min_wick_body_ratio = 1.5`: Độ dài râu nến rút lại phải gấp ít nhất 1.5 lần độ dày thân nến (chứng minh có lực từ chối giá quyết liệt).
+1. **Độ phủ dữ liệu:** $\ge 9.0$ ngày giao dịch thực tế trong 14 ngày.
+2. **Cỡ mẫu tối thiểu:** $n_{\text{tổng}} \ge 12$ lệnh đóng (hoặc riêng luồng đang xét $n_{\text{flow}} \ge 8$ lệnh).
+3. **Tác động thực chất:** Làm thay đổi kết quả của $\ge 3$ lệnh thực tế so với cấu hình đang chạy.
+4. **Kỳ vọng biên dương:** $\Delta \text{Exp}[R] \ge +0.12R/\text{lệnh}$ (hoặc riêng luồng xét $\Delta \text{Exp}[R_{\text{flow}}] \ge +0.15R$ mà không làm âm kỳ vọng gộp).
+5. **Tăng tổng lợi nhuận ròng:** $\Delta \Sigma R \ge +1.50R$ (nghiêm cấm cắt lệnh làm đẹp trung bình nhưng gây giảm tổng lãi).
+6. **Ổn định hai nửa thời gian & ưu thế ngày thắng:** Cả nửa đầu lẫn nửa sau cửa sổ không kém live quá `0.05R`; cải thiện trên $\ge 2$ ngày và số ngày tốt $>$ số ngày xấu.
+7. **Bình nguyên lân cận (`Anti-Spike Plateau`):** Trung bình kỳ vọng của 2 điểm lưới liền kề không thấp hơn cấu hình live + không vi phạm khóa **`Cooldown 3 ngày`** và hạn ngạch tối đa `1 tham số L1 + 1 tham số L2 / mã / lần chạy`.
 
 ---
 
-## 3. XỬ LÝ TRƯỢT GIÁ (SLIPPAGE), SPREAD & PHÍ GIAO DỊCH
+## 4. HẠNG MỤC GHI NHẬN CHỜ ĐÁNH GIÁ NÂNG CẤP (REVIEW BACKLOG)
 
-1. **Bù trừ Spread khi đặt lệnh:**
-   - Khi vào lệnh **BUY**: Giá khớp tại **Ask** (cao hơn Bid). Stop Loss kích hoạt khi giá **Bid** chạm SL.
-   - Khi vào lệnh **SELL**: Giá khớp tại **Bid** (thấp hơn Ask). Stop Loss kích hoạt khi giá **Ask** chạm SL $\rightarrow$ Hệ thống tự động cộng thêm khoảng Spread thả nổi vào mức giá SL để tránh bị giãn spread đêm quét oan.
-2. **Break-Even Offset (+1 tick / +1 pip):**
-   - Khi giá chạy đạt +1.0R, hệ thống không dời SL về đúng mức giá Entry chính xác mà dời về:
-     $$\text{SL}_{\text{BE}} = \text{Entry} \pm \text{Offset (1–2 pips)}$$
-   - Điều này đảm bảo khi lệnh đóng hòa vốn, tài khoản không bị âm do phí hoa hồng (commission) hoặc spread cắn nhẹ.
-3. **Bộ lọc thời gian tin tức mạnh (News Event Risk Windows):**
-   - Trước và sau các thời điểm ra tin đỏ (CPI, FOMC, NFP) **15 phút**: Spread có thể giãn gấp 5–10 lần bình thường. Khuyến nghị Pause bot hoặc chỉ cho phép theo dõi các vị thế đã dời BE.
+### 4.1 Đợt Đánh Giá Định Kỳ Ngày `2026-12-08` *(Ghi nhận ngày `2026-12-01` — Sau 1 tuần thu thập mẫu Live FX)*
 
----
+- **Bối cảnh thực chiến gốc (`2026-12-01 08:00:01 – 08:00:03 GMT+7`):**
+  - Hai lệnh khớp đồng thời ngay giây mở cửa nến `H1` mới (`08:00` phiên Tokyo):
+    1. `SELL EURUSDc` (`#85850206`, Luồng 2 SFP quét `HTF Swing High 1.08903`, `score = 3.5đ`, `wick/body = 1.43x`, khớp `1.08864`, SL `1.08941`, TP `1.08678`).
+    2. `SELL GBPUSDc` (`#85850615`, Luồng 1 retest `FVG 1H [1.30384–1.30554]`, xung lực `body = 1.79x ATR`, khớp `1.30387`, SL `1.30567`, TP `1.30103`).
+  - **Hiện tượng vi mô:** Cú xả dồn ở 3 phút cuối giờ (`07:57–07:59`) khiến nến `15m` đóng sát đáy không râu; việc khớp `Market` ngay giây `08:00:01` dính đúng nhịp giật tạo râu trên của cây nến `H1` mới (`~3.5–4.3 pips` trong 60 giây đầu) kèm rủi ro kép cùng chiều đồng `USD`.
 
-## 4. QUY TRÌNH TINH CHỈNH THAM SỐ TỰ ĐỘNG HÀNG NGÀY
-
-Vào lúc **22:00 mỗi ngày**, quy trình tối ưu hóa tự động được kích hoạt:
-
-```bash
-# 1. Trích xuất dữ liệu giao dịch trong ngày
-.venv\Scripts\python.exe scripts/run_daily_report.py
-
-# 2. Cập nhật bộ tham số tối ưu cho ngày tiếp theo vào SQLite DB
-.venv\Scripts\python.exe scripts/update_smc_params.py --symbol BTCUSDc --macro-tf 1h --displacement 0.65 --sl-buffer 0.85
-.venv\Scripts\python.exe scripts/update_smc_params.py --symbol XAUUSDc --macro-tf 1h --displacement 0.55 --sl-buffer 0.80
-```
-
-Bộ tham số mới sẽ có hiệu lực ngay lập tức trong phiên giao dịch của ngày kế tiếp mà không cần khởi động lại toàn bộ server.
+- **2 Giải pháp đề xuất đưa vào kiểm chứng định lượng ngày `2026-12-08`:**
+  1. **`Exhaustion Candle Pullback Entry` (Chống khớp Market ở cực trị nến dãn biên):**
+     - *Cơ chế:* Khi nến Trigger xác nhận có thân quá dài (`body >= 1.20 × ATR`, đặc biệt nến đóng trùng mốc chuyển giao `H1`) và đóng trọc sát cực trị (`close_wick / range < 0.10`), chuyển từ `Market Order` sang chờ nhịp hồi `30%–40%` thân nến xác nhận (hết hạn sau `1–2` nến Trigger nếu không khớp).
+     - *Tiêu chí thông qua (Chống Overfit):* Đối chiếu trên tập mẫu Live + Dataset 14 ngày của nhóm FX (`EURUSDc`, `GBPUSDc`, `USDJPYc`); chỉ áp dụng nếu mức giảm `MAE` đầu lệnh và tăng `Exp[R]` bù đắp dương hoàn toàn cho tỷ lệ lỡ sóng (`missed winners`), đạt $\Delta \Sigma R > 0$.
+  2. **`USD Correlation Exposure Cap` (Kiểm soát trùng phơi nhiễm đồng USD cùng thời điểm):**
+     - *Cơ chế:* Khi $\ge 2$ cặp tiền chung chân `USD` (`EURUSDc`, `GBPUSDc`, `USDJPYc`, `XAUUSDc`) phát tín hiệu cùng chiều đồng `USD` trong cùng một mốc đóng nến (`< 60s`), chỉ ưu tiên thực thi `1` mã có điểm hợp lưu / kỳ vọng cao nhất hoặc tự động chia hệ số rủi ro (`0.5x – 0.65x` mỗi mã).
+     - *Tiêu chí thông qua:* Thống kê toàn bộ các cụm lệnh mở đồng thời trong `data/tuning/live_journal.jsonl` & `closed_trades` sau 1 tuần; đánh giá hệ số tương quan thắng/thua thực tế và mức cải thiện `Max Intraday Drawdown` trước khi bật cứng.

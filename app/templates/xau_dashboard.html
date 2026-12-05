@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RadarTrading • Đông Phương Kim Mộc Đài</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #110d0b;
+      --bg-deep: #0b0807;
+      --panel: #1b1511;
+      --panel-2: #241c17;
+      --border: rgba(212, 168, 83, 0.20);
+      --border-strong: rgba(212, 168, 83, 0.52);
+      --text: #f0e6d2;
+      --muted: #a8967e;
+      --accent: #d4a853;
+      --gold-soft: #e8c77b;
+      --green: #58b592;
+      --amber: #d99b38;
+      --red: #d45342;
+      --cinnabar-bg: rgba(196, 62, 47, 0.18);
+      --jade-bg: rgba(88, 181, 146, 0.15);
+      --font-serif: 'Cormorant Garamond', Georgia, serif;
+      --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px 24px 40px;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(ellipse at 85% 0%, rgba(212, 168, 83, 0.11) 0%, transparent 48%),
+        radial-gradient(ellipse at 10% 15%, rgba(184, 58, 45, 0.09) 0%, transparent 42%),
+        url("data:image/svg+xml,%3Csvg width='44' height='44' viewBox='0 0 44 44' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23d4a853' stroke-opacity='0.038' stroke-width='0.8'%3E%3Cpath d='M22 0v44M0 22h44M11 11h22v22H11z'/%3E%3Ccircle cx='22' cy='22' r='6'/%3E%3C/g%3E%3C/svg%3E");
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .topbar {
+      position: relative;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 20px;
+      background: linear-gradient(180deg, rgba(38, 29, 23, 0.96), rgba(24, 18, 14, 0.96));
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      box-shadow:
+        inset 0 0 0 1px rgba(212, 168, 83, 0.08),
+        0 10px 30px rgba(0, 0, 0, 0.55);
+      margin-bottom: 16px;
+    }
+    .topbar::after {
+      content: "";
+      position: absolute;
+      left: 18px;
+      right: 18px;
+      top: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--gold-soft), transparent);
+      opacity: 0.65;
+    }
+
+    .brand-wrap {
+      margin-right: auto;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .oriental-seal {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border: 1.5px solid #e05a47;
+      border-radius: 3px;
+      background: rgba(185, 48, 34, 0.22);
+      color: #ff9c8b;
+      font-family: var(--font-serif);
+      font-weight: 700;
+      font-size: 15px;
+      line-height: 1;
+      letter-spacing: 0;
+      box-shadow: inset 0 0 0 1px rgba(224, 90, 71, 0.35), 0 2px 8px rgba(185, 48, 34, 0.28);
+      user-select: none;
+    }
+    .brand {
+      font-family: var(--font-serif);
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--gold-soft);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-shadow: 0 2px 10px rgba(212, 168, 83, 0.18);
+    }
+    .brand-tag {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 3px;
+      background: rgba(212, 168, 83, 0.13);
+      color: var(--gold-soft);
+      border: 1px solid rgba(212, 168, 83, 0.38);
+      letter-spacing: 0.03em;
+    }
+
+    .pill {
+      padding: 5px 11px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(240, 230, 210, 0.04);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    .pill.live {
+      background: var(--cinnabar-bg);
+      border-color: rgba(212, 83, 66, 0.5);
+      color: #ffafa2;
+    }
+    .pill.ok {
+      background: var(--jade-bg);
+      border-color: rgba(88, 181, 146, 0.45);
+      color: #8ce0bf;
+    }
+
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, #2a201a, #1d1612);
+      color: var(--text);
+      padding: 7px 14px;
+      border-radius: 4px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      transition: all 0.18s ease;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn:hover {
+      border-color: var(--accent);
+      color: var(--gold-soft);
+      box-shadow: 0 3px 12px rgba(212, 168, 83, 0.14);
+    }
+    .btn.primary {
+      background: linear-gradient(135deg, #9c3326, #7a2419);
+      border-color: #d95b49;
+      color: #fff5eb;
+      box-shadow: 0 3px 12px rgba(185, 48, 34, 0.32);
+    }
+    .btn.primary:hover {
+      background: linear-gradient(135deg, #b33b2c, #8c291d);
+      border-color: #f07b6a;
+      color: #fff;
+    }
+    .btn.danger {
+      background: rgba(212, 83, 66, 0.15);
+      border-color: rgba(212, 83, 66, 0.48);
+      color: #ffafa2;
+    }
+    .btn.danger:hover { background: rgba(212, 83, 66, 0.28); }
+
+    .symbol-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 9px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(212, 168, 83, 0.15);
+    }
+    .sym-tab {
+      cursor: pointer;
+      padding: 8px 15px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.18s ease;
+    }
+    .sym-tab:hover {
+      border-color: rgba(212, 168, 83, 0.45);
+      color: var(--text);
+    }
+    .sym-tab.active {
+      background: linear-gradient(135deg, rgba(212, 168, 83, 0.22), rgba(156, 51, 38, 0.14));
+      border-color: var(--accent);
+      color: var(--gold-soft);
+      box-shadow: inset 0 0 0 1px rgba(212, 168, 83, 0.18), 0 4px 16px rgba(0, 0, 0, 0.4);
+    }
+
+    .flow-tabs {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(128px, 1fr));
+      gap: 9px;
+      margin-bottom: 16px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .flow-tab {
+      position: relative;
+      cursor: pointer;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 5px;
+      background: linear-gradient(180deg, #1f1814, #17120f);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: inherit;
+      transition: all 0.18s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .flow-tab:hover {
+      border-color: rgba(212, 168, 83, 0.48);
+      transform: translateY(-1px);
+    }
+    .flow-tab.active {
+      background: linear-gradient(145deg, rgba(212, 168, 83, 0.20), rgba(88, 181, 146, 0.08));
+      border-color: var(--gold-soft);
+      box-shadow:
+        inset 0 0 0 1px rgba(212, 168, 83, 0.16),
+        0 6px 20px rgba(0, 0, 0, 0.45);
+    }
+    .flow-tab-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--gold-soft);
+    }
+    .flow-tab-sub {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+    }
+    .flow-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      transform: rotate(45deg);
+      background: #6b5c4c;
+      display: inline-block;
+    }
+    .flow-dot.on { background: var(--green); box-shadow: 0 0 8px rgba(88, 181, 146, 0.75); }
+    .flow-dot.live { background: var(--red); box-shadow: 0 0 8px rgba(212, 83, 66, 0.8); }
+
+    .card {
+      position: relative;
+      background: linear-gradient(180deg, rgba(31, 24, 19, 0.96), rgba(22, 17, 14, 0.97));
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+      box-shadow:
+        inset 0 0 0 1px rgba(212, 168, 83, 0.05),
+        0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .card::before, .card::after {
+      content: "";
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      border-color: rgba(212, 168, 83, 0.55);
+      pointer-events: none;
+    }
+    .card::before {
+      top: 5px;
+      left: 5px;
+      border-top: 1.5px solid rgba(212, 168, 83, 0.55);
+      border-left: 1.5px solid rgba(212, 168, 83, 0.55);
+    }
+    .card::after {
+      bottom: 5px;
+      right: 5px;
+      border-bottom: 1.5px solid rgba(212, 168, 83, 0.55);
+      border-right: 1.5px solid rgba(212, 168, 83, 0.55);
+    }
+
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 13px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(212, 168, 83, 0.14);
+    }
+    .card-title {
+      font-family: var(--font-serif);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--gold-soft);
+      margin: 0;
+    }
+
+    .status-banner {
+      padding: 11px 14px;
+      border-radius: 4px;
+      background: linear-gradient(90deg, rgba(212, 168, 83, 0.09), rgba(88, 181, 146, 0.05));
+      border: 1px solid rgba(212, 168, 83, 0.28);
+      border-left: 3px solid var(--accent);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .kpi {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 10px 13px;
+    }
+    .kpi-label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 15.5px;
+      font-weight: 700;
+      margin-top: 4px;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .field input, .field select {
+      background: #130e0c;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 9px;
+      border-radius: 4px;
+      font-family: inherit;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .field input:focus, .field select:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(212, 168, 83, 0.14);
+    }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    th, td {
+      padding: 9px 10px;
+      border-bottom: 1px solid rgba(212, 168, 83, 0.12);
+      text-align: left;
+      white-space: nowrap;
+    }
+    th {
+      color: var(--gold-soft);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      background: rgba(212, 168, 83, 0.04);
+    }
+    tbody tr:hover { background: rgba(212, 168, 83, 0.04); }
+    .pos { color: var(--green); font-weight: 600; font-family: var(--font-mono); }
+    .neg { color: var(--red); font-weight: 600; font-family: var(--font-mono); }
+    .muted { color: var(--muted); }
+    .empty { color: var(--muted); padding: 12px 4px; font-style: italic; }
+    .msg-ok { color: var(--green); font-size: 12.5px; font-weight: 600; }
+    .msg-err { color: var(--red); font-size: 12.5px; font-weight: 600; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+    .badge.buy { background: var(--jade-bg); color: #8ce0bf; border: 1px solid rgba(88, 181, 146, 0.4); }
+    .badge.sell { background: var(--cinnabar-bg); color: #ffafa2; border: 1px solid rgba(212, 83, 66, 0.45); }
+
+    .live-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      cursor: pointer;
+      user-select: none;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .live-switch.is-live {
+      border-color: rgba(212, 83, 66, 0.6);
+      background: var(--cinnabar-bg);
+      color: #ffafa2;
+    }
+    .live-switch input { display: none; }
+    .live-track {
+      position: relative;
+      width: 34px;
+      height: 18px;
+      border-radius: 999px;
+      background: #42342b;
+      transition: background 0.15s ease;
+    }
+    .live-switch.is-live .live-track { background: #c43e2f; }
+    .live-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f5ebd9;
+      transition: transform 0.15s ease;
+    }
+    .live-switch.is-live .live-thumb { transform: translateX(16px); }
+
+    .tag-live {
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 2px;
+      background: rgba(196, 62, 47, 0.26);
+      color: #ffafa2;
+      border: 1px solid rgba(212, 83, 66, 0.55);
+      margin-left: 4px;
+      letter-spacing: 0.04em;
+    }
+
+    .cfg-section-title {
+      font-family: var(--font-serif);
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--gold-soft);
+      letter-spacing: 0.04em;
+      margin: 12px 0 8px;
+    }
+
+    .info-groups {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(212, 168, 83, 0.15);
+    }
+    .info-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 11px 13px;
+    }
+    .info-box-title {
+      font-family: var(--font-serif);
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--gold-soft);
+      letter-spacing: 0.03em;
+      margin-bottom: 8px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid rgba(212, 168, 83, 0.16);
+    }
+    .kv-list { display: flex; flex-direction: column; gap: 4px; }
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .kv-key { color: var(--muted); }
+    .kv-val { color: var(--text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <span class="oriental-seal" title="Đông Phương Kim Mộc Ấn">印</span>
+      <div class="brand">
+        <span id="brandTitle">RadarTrading · XAUUSDc</span>
+        <span class="brand-tag" id="brandTag">8 Luồng Độc Lập</span>
+      </div>
+    </div>
+    <span class="pill" id="hdrPrice">Giá: -</span>
+    <span class="pill" id="hdrMt5">MT5: -</span>
+    <span class="pill live" id="hdrLiveAcct">Live MT5: -</span>
+    <span class="pill ok" id="hdrActiveFlows">Luồng bật: -</span>
+    <button type="button" class="btn" id="refreshAllBtn">↻ Làm mới</button>
+    <a href="/classic" class="btn">Thư phòng đầy đủ</a>
+  </header>
+
+  <div class="symbol-bar" id="symbolTabs" aria-label="Nhóm theo mã giao dịch">
+    <button type="button" class="sym-tab active" data-symbol="XAUUSDc">🪙 XAUUSDc <span class="muted" style="font-weight:500;">(8 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="BTCUSDc">🟡 BTCUSDc <span class="muted" style="font-weight:500;">(5 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="GBPUSDc">💷 GBPUSDc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="EURUSDc">💶 EURUSDc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="USDJPYc">💵 USDJPYc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
+  </div>
+
+  <nav class="flow-tabs" id="flowTabs" aria-label="Các Luồng Độc Lập Của Mã Đang Chọn">
+    <button type="button" class="flow-tab active" data-flow="L1">
+      <div class="flow-tab-top"><span id="lbl-L1">🎯 XAU L1</span><span class="flow-dot live" id="dot-L1"></span></div>
+      <div class="flow-tab-sub" id="sub-L1">Live MT5 • POI Retest</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="L2">
+      <div class="flow-tab-top"><span id="lbl-L2">🌊 XAU L2</span><span class="flow-dot live" id="dot-L2"></span></div>
+      <div class="flow-tab-sub" id="sub-L2">Live MT5 • Liquidity SFP</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="L4">
+      <div class="flow-tab-top"><span>🧱 XAU L4</span><span class="flow-dot live" id="dot-L4"></span></div>
+      <div class="flow-tab-sub" id="sub-L4">Live MT5 • OB Breaker</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="L5">
+      <div class="flow-tab-top"><span>⚡ XAU L5</span><span class="flow-dot live" id="dot-L5"></span></div>
+      <div class="flow-tab-sub" id="sub-L5">Live MT5 • FVG IFVG</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="L7">
+      <div class="flow-tab-top"><span>🚀 XAU L7</span><span class="flow-dot live" id="dot-L7"></span></div>
+      <div class="flow-tab-sub" id="sub-L7">Live MT5 • FVG Disp</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="L8">
+      <div class="flow-tab-top"><span>⚡ XAU L8</span><span class="flow-dot live" id="dot-L8"></span></div>
+      <div class="flow-tab-sub" id="sub-L8">Live MT5 • SFP 3m/9m/45m</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="L9">
+      <div class="flow-tab-top"><span>📈 XAU L9</span><span class="flow-dot live" id="dot-L9"></span></div>
+      <div class="flow-tab-sub" id="sub-L9">Live MT5 • EMA21 Pullback</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="L10">
+      <div class="flow-tab-top"><span>💥 XAU L10</span><span class="flow-dot live" id="dot-L10"></span></div>
+      <div class="flow-tab-sub" id="sub-L10">Live MT5 • Breakout-20</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B3">
+      <div class="flow-tab-top"><span>📈 BTC B3</span><span class="flow-dot live" id="dot-B3"></span></div>
+      <div class="flow-tab-sub" id="sub-B3">Live MT5 • EMA21 Pullback</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B4">
+      <div class="flow-tab-top"><span>🧱 BTC B4</span><span class="flow-dot live" id="dot-B4"></span></div>
+      <div class="flow-tab-sub" id="sub-B4">Live MT5 • OB Breaker</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B5">
+      <div class="flow-tab-top"><span>🚀 BTC B5</span><span class="flow-dot live" id="dot-B5"></span></div>
+      <div class="flow-tab-sub" id="sub-B5">Live MT5 • FVG Disp</div>
+    </button>
+  </nav>
+
+  <main id="flowStage">
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title" id="stageTitle">Đang tải dữ liệu XAUUSDc...</h2>
+        <div id="stageActions" style="display:flex; gap:8px; align-items:center;"></div>
+      </div>
+
+      <div class="status-banner" id="stageBanner">
+        <span id="stageStatusText">Đang kết nối...</span>
+        <span class="pill" id="stageBiasPill">Bias: -</span>
+      </div>
+
+      <div class="kpi-grid" id="stageKpis"></div>
+
+      <div id="stageConfigArea"></div>
+      <div id="stageFeedback" style="margin-top:8px;"></div>
+      <div id="stageDetailsArea"></div>
+    </div>
+
+    <div class="card" id="stageMapPlanCard" style="display:none;"></div>
+
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title" style="font-size:17.5px;">📌 Vị thế <span class="active-sym-lbl">XAUUSDc</span> đang mở (<span id="openCountBadge">0</span>)</h3>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Side</th><th>Vol</th><th>Entry</th><th>SL</th><th>TP</th><th>P&amp;L</th><th>Hành động</th></tr>
+          </thead>
+          <tbody id="stageOpenBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title" style="font-size:17.5px;">📜 Sổ nhật ký lệnh <span class="active-sym-lbl">XAUUSDc</span> đã đóng (<span id="historyCountBadge">0</span>)</h3>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Side</th><th>Entry</th><th>Exit</th><th>Lý do</th><th>Realized P&amp;L</th></tr>
+          </thead>
+          <tbody id="stageHistoryBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- {{SCRIPTS}} -->
+</body>
+</html>

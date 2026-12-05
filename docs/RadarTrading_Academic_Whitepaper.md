@@ -1,23 +1,23 @@
 # BÁO CÁO NGHIÊN CỨU HỌC THUẬT & ĐẶC TẢ THUẬT TOÁN HỆ THỐNG GIAO DỊCH ĐỊNH LƯỢNG ĐA TÀI SẢN RADARTRADING
 
-**Phiên bản Kiến trúc:** `Hybrid Multi-Timeframe V3` (`Builder v11`)  
-**Danh mục Tài sản Nghiên cứu:** `BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `EURJPYc`  
+**Phiên bản Kiến trúc:** `Hybrid Multi-Timeframe V3` (`Builder v14`)  
+**Danh mục Tài sản Nghiên cứu:** `BTCUSDc`, `XAUUSDc`, `GBPUSDc`, `EURUSDc`, `USDJPYc`  
 **Lĩnh vực:** Vi cấu trúc thị trường tài chính (*Market Microstructure*), Tài chính hành vi định lượng (*Behavioral Quantitative Finance*), Giao dịch thuật toán đa khung thời gian (*Multi-Timeframe Algorithmic Execution*).
 
 ---
 
 ## Tóm tắt Nghiên cứu (Abstract)
 
-Báo cáo này trình bày cơ sở lý thuyết, hệ thống phương trình toán học, kiến trúc máy trạng thái hữu hạn (*Finite-State Machine*) và kết quả kiểm chứng thực nghiệm ngoài mẫu (*Out-of-Sample Empirical Validation*) của hệ thống giao dịch tự động **RadarTrading**. Khác với các hệ thống giao dịch bán lẻ dựa trên chỉ báo trễ (*lagging oscillators*) hoặc áp dụng máy móc lý thuyết *Smart Money Concepts* (SMC) sơ khai trên mọi thị trường, RadarTrading giải quyết bài toán cốt lõi của vi cấu trúc thanh khoản hiện đại: **sự phân kỳ bản chất giữa tài sản dẫn dắt bởi dòng tiền xu hướng vĩ mô (Crypto, Kim loại quý) và thị trường tiền tệ liên ngân hàng hồi quy trung bình (Interbank Forex)**, đồng thời mô hình hóa trực tiếp **hành vi săn thanh khoản và neo tâm lý đám đông của Nhà tạo lập thị trường (*Market Maker*)**.
+Báo cáo này trình bày cơ sở lý thuyết, hệ thống phương trình toán học, kiến trúc máy trạng thái hữu hạn (*Finite-State Machine*) và kết quả kiểm chứng thực nghiệm ngoài mẫu (*Out-of-Sample Empirical Validation*) của hệ thống giao dịch tự động **RadarTrading**. Khác với các hệ thống giao dịch bán lẻ dựa trên chỉ báo trễ (*lagging oscillators*) hoặc áp dụng máy móc lý thuyết *Smart Money Concepts* (SMC) sơ khai trên mọi thị trường, RadarTrading giải quyết bài toán cốt lõi của vi cấu trúc thanh khoản hiện đại: **sự phân kỳ bản chất giữa nhóm tài sản có biên độ mở rộng xu hướng vĩ mô (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`) và nhóm tiền tệ liên ngân hàng biên độ hẹp hồi quy trung bình (`EURUSDc`, `USDJPYc`)**, đồng thời mô hình hóa trực tiếp **hành vi săn thanh khoản và neo tâm lý đám đông của Nhà tạo lập thị trường (*Market Maker*)**.
 
 Hệ thống kết hợp năm trụ cột thuật toán:
 1. **Kiến trúc Chuỗi thời gian Nhân quả Không Nhìn Trước Tương Lai (*Zero-Lookahead Causal Architecture*):** Đảm bảo tính đồng nhất toán học 100% giữa mô phỏng lịch sử và khớp lệnh thời gian thực qua giao thức đóng nến đa khung và bộ lọc nhiễu bất biến.
-2. **Phân Lớp Vi Cấu Trúc Tài Sản (*Asset-Class Microstructure Specialization*):** Vận hành song kiếm **Luồng 1 V2 + Luồng 2 V3** trên nhóm tài sản xu hướng (`BTCUSDc`, `XAUUSDc`), đồng thời chuyên biệt hóa hoàn toàn **Luồng 2 V3 Sniper** trên nhóm tiền tệ liên ngân hàng (`EURUSDc`, `USDJPYc`, `EURJPYc`).
+2. **Phân Lớp Vi Cấu Trúc Tài Sản (*Asset-Class Microstructure Specialization*):** Vận hành song kiếm **Luồng 1 V2 + Luồng 2 V3** trên nhóm tài sản biên độ mở rộng (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`), đồng thời chuyên biệt hóa hoàn toàn **Luồng 2 V3 Sniper** trên nhóm tiền tệ liên ngân hàng biên độ hẹp (`EURUSDc`, `USDJPYc`).
 3. **Động cơ Luồng 1 V2 (*Institutional 3-Zone POI Stack & Freshness Engine*):** Chuẩn hóa khối lệnh tổ chức có xung lực phá vỡ thực, kiểm định độ tươi thanh khoản qua mốc cân bằng $50\%$ (*Consequent Encroachment*), duy trì ngăn xếp 3 vùng cầu/cung (*Decisional + Extreme Origin*) và cơ chế đón sóng hồi chiết khấu thông minh (*Smart Discount Pullback*).
 4. **Động cơ Luồng 2 V3 & Bản đồ Thanh khoản Hành vi (*Behavioral Liquidity Map V3*):** Chấm điểm hợp lưu định lượng đa khung kết hợp hai thực thể hành vi cấp tổ chức: **Điểm Tựa Đổi Vai Tuần (*Weekly S/R Flip Anchor*)** và **Râu Thanh Lý Dây Chuyền H1 (*Climax Liquidation Cascade Wick*)**.
 5. **Hệ thống Quản trị Rủi ro Động & Tự Tinh chỉnh Thống kê 7 Cổng (*Ratchet Risk & Walk-Forward Tuning*):** Định cỡ khối lượng theo phân số rủi ro cố định $2\%$, chốt lời từng phần $50\%$ kết hợp trượt khóa lãi động (*Momentum Ratchet*), Khiên Chống Bẫy 24/7, Khiên Tin Đỏ kép và giao thức tự hiệu chỉnh tham số chống *overfitting*.
 
-Kiểm chứng thực nghiệm trên tập dữ liệu **3 tháng Vàng độc lập (`26/01 – 24/04/2026`)** và **danh mục 5 mã đa tài sản (`30,000 USC`, tháng `11/2026`)** xác nhận hệ thống đạt tỷ lệ thắng **`60.0%`**, hệ số sinh lời **`Profit Factor = 2.10`**, kỳ vọng dương **`+28.25R` (`+70.6%`)** với mức sụt giảm tài khoản tối đa (**`Max Drawdown`**) được nén xuống **`-7.8%`** (giảm hơn một nửa so với kiến trúc cơ sở `-17.9%` đến `-20.4%`).
+Kiểm chứng thực nghiệm trên tập dữ liệu **3 tháng Vàng độc lập (`26/01 – 24/04/2026`)**, **55 ngày Bảng Anh (`GBPUSDc`, `05/10 – 28/11/2026`)** và **danh mục 5 mã đa tài sản chuẩn hóa (`30,000 USC`, tháng `11/2026`)** xác nhận hệ thống đạt tỷ lệ thắng **`58.0% – 60.0%`**, hệ số sinh lời **`Profit Factor = 1.96 – 2.10`**, kỳ vọng dương **`+32.11R` (`+82.7%` / `+24,819.5 USC`)** với mức sụt giảm tài khoản tối đa (**`Max Drawdown`**) được nén xuống **`-6.3%`** (`Return / MaxDD = 13.04x`, giảm gần hai phần ba rủi ro sụt giảm so với kiến trúc cơ sở `-17.9%` đến `-20.4%`).
 
 ---
 
@@ -34,8 +34,8 @@ flowchart TD
     E --> G["Điều phối Phân lớp Tài sản (SMCAutoEngine)"]
     F --> G
     G --> H{"Phân loại Vi cấu trúc Mã"}
-    H -- "Tài sản Xu hướng (BTC, XAU)" --> I["Song kiếm: Luồng 1 V2 (3-Zone POI) + Luồng 2 V3 (SFP)"]
-    H -- "Tiền tệ Liên ngân hàng (EURUSD, USDJPY, EURJPY)" --> J["Chuyên biệt: Luồng 2 V3 Liquidity Sniper"]
+    H -- "Tài sản Biên độ Mở rộng (BTC, XAU, GBPUSD)" --> I["Song kiếm: Luồng 1 V2 (3-Zone POI) + Luồng 2 V3 (SFP)"]
+    H -- "Tiền tệ Liên ngân hàng Biên độ Hẹp (EURUSD, USDJPY)" --> J["Chuyên biệt: Luồng 2 V3 Liquidity Sniper"]
     I --> K["Hàng đợi Ưu tiên Thông minh & Dự phòng Chống Nuốt Lệnh"]
     J --> K
     K --> L["Khiên Phòng thủ Đa Tầng (Anti-Trap 24/7 + News Blackout)"]
@@ -87,8 +87,8 @@ Thay vì ép một bộ khung thời gian duy nhất cho mọi tài sản có t�
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **`BTCUSDc`** | Crypto 24/7 | `15min` | `1h` | `4h` | **Song kiếm `Luồng 1 V2 + Luồng 2 V3`** (Swing Trend) |
 | **`XAUUSDc`** | Kim loại quý | `9min` | `45min` | `3h` | **Song kiếm `Luồng 1 V2 + Luồng 2 V3`** (Fast Intraday) |
+| **`GBPUSDc`** | Major Forex (*Cable*) | `15min` | `1h` | `4h` | **Song kiếm `Luồng 1 V2 + Luồng 2 V3`** (Cable Dual-Flow) |
 | **`EURUSDc`** | Major Forex | `15min` | `1h` | `4h` | **Chuyên biệt `Luồng 2 V3 Sniper`** (Tắt Luồng 1) |
-| **`EURJPYc`** | Cross Forex | `15min` | `1h` | `4h` | **Chuyên biệt `Luồng 2 V3 Sniper`** (Tắt Luồng 1) |
 | **`USDJPYc`** | Major Forex | `5min` | `15min` | `1h` | **Chuyên biệt `Luồng 2 V3 Sniper`** (Smart Scalp) |
 
 ---
@@ -117,10 +117,10 @@ Gọi $(H^{(1)}, H^{(2)})$ là cặp đỉnh xoay xác nhận gần nhất và $
 ### 2.3. Cơ sở Kinh tế Lượng của Phân Lớp Tài Sản (*Asset-Class Specialization*)
 
 Phân tích chuỗi lợi suất đa tài sản cho thấy hai cơ chế định giá khác biệt căn bản:
-- **Nhóm Tài sản Xu hướng & Trú ẩn (`BTCUSDc`, `XAUUSDc`):** Chịu chi phối bởi chu kỳ thanh khoản vĩ mô toàn cầu, dòng vốn ETF và tâm lý phòng vệ lạm phát. Chuỗi giá có hệ số tự tương quan bậc nhất dương trong các pha bứt phá ($\text{Cov}(\Delta P_t, \Delta P_{t+1} \mid \text{Breakout}) > 0$). Do đó, các vùng mất cân bằng cầu/cung (`Order Block`, `FVG`) hoạt động như bệ phóng tiếp diễn xu hướng rất hiệu quả.
-- **Nhóm Tiền tệ Liên ngân hàng (`EURUSDc`, `USDJPYc`, `EURJPYc`):** Tỷ giá hối đoái giữa hai nền kinh tế lớn bị neo bởi chênh lệch lãi suất ngân hàng trung ương và dòng thanh toán thương mại hai chiều. Các bàn giao dịch liên ngân hàng (*Interbank Dealing Desks*) liên tục tạo các vùng FVG/OB nội phiên giả làm **thanh khoản mồi (*Inducement*)** trước khi quét qua đỉnh/đáy phiên Á – Âu để khớp khối lượng lớn.
+- **Nhóm Tài sản Biên độ Mở rộng & Xu hướng (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`):** Chịu chi phối bởi chu kỳ thanh khoản vĩ mô toàn cầu, dòng vốn ETF và lực đẩy đầu cơ phiên London – New York (riêng cặp *Cable* `GBPUSDc` có biên độ $\text{ATR}$ mở rộng và xung lực phá vỡ dứt khoát tại trung tâm tài chính London vượt trội hơn hẳn các cặp chéo như `EURJPYc`). Chuỗi giá có hệ số tự tương quan bậc nhất dương trong các pha bứt phá ($\text{Cov}(\Delta P_t, \Delta P_{t+1} \mid \text{Breakout}) > 0$). Do đó, các vùng mất cân bằng cầu/cung (`Institutional Order Block`, `Fresh FVG`) hoạt động như bệ phóng tiếp diễn xu hướng rất hiệu quả (`PF = 1.61 – 2.41`).
+- **Nhóm Tiền tệ Liên ngân hàng Biên độ Hẹp (`EURUSDc`, `USDJPYc`):** Tỷ giá hối đoái bị neo chặt bởi chênh lệch lãi suất ngân hàng trung ương và dòng thanh toán thương mại đối ứng hai chiều. Các bàn giao dịch liên ngân hàng (*Interbank Dealing Desks*) liên tục tạo các vùng FVG/OB nội phiên giả làm **thanh khoản mồi (*Inducement*)** trước khi quét qua đỉnh/đáy phiên Á – Âu để khớp khối lượng lớn.
 
-Từ phát hiện thực nghiệm này, hàm `is_forex_l2_only_symbol()` trong [smc_auto.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_auto.py#L130-L136) khóa hoàn toàn Luồng 1 trên nhóm Forex để tập trung $100\%$ hạn ngạch vị thế vào **Luồng 2 Liquidity Sweep**, giúp cắt giảm một nửa `Max Drawdown` toàn danh mục (từ `-17.9%` xuống `-9.1%`) mà vẫn gia tăng lợi nhuận ròng.
+Từ phát hiện thực nghiệm này, hàm `is_forex_l2_only_symbol()` trong [smc_auto.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_auto.py#L130-L136) khóa hoàn toàn Luồng 1 trên `EURUSDc` và `USDJPYc` để tập trung $100\%$ hạn ngạch vị thế vào **Luồng 2 Liquidity Sweep**, trong khi cho phép `BTCUSDc`, `XAUUSDc` và `GBPUSDc` khai thác trọn vẹn song kiếm `Luồng 1 V2 + Luồng 2 V3`.
 
 ---
 
@@ -145,11 +145,11 @@ Các lệnh chờ giới hạn (*institutional limit orders*) đặt tại vùng
 
 $$P_{\text{CE}}(Z) = \frac{Z_{\text{low}} + Z_{\text{high}}}{2}$$
 
-Trên miền lịch sử hoàn tất $[i_{\text{leave}},\, m-2]$ trước cây nến hiện tại, hệ thống đếm số đợt chạm rời rạc $N_{\text{touch}}(Z)$ và kiểm tra cờ cạn kiệt thanh khoản sâu $\mathcal{M}_{\text{deep}}(Z)$:
+Trên miền lịch sử hoàn tất $[i_{\text{leave}},\, m-2]$ trước cây nến hiện tại, hệ thống đếm số đợt chạm rời rạc $N_{\text{touch}}(Z)$ và hỗ trợ cờ kiểm định cạn kiệt sâu $\mathcal{M}_{\text{deep}}(Z)$ (mặc định đặt `L1_MAX_PRIOR_TOUCHES = 2` và `L1_REJECT_DEEP_MITIGATED = False` trong [strategy_constants.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/strategy_constants.py) sau kiểm toán chống *overfit* dữ liệu tick, bảo toàn các vùng cầu/cung tổ chức kiểm định lại lần 2):
 
 $$\mathcal{M}_{\text{deep}}(Z) = \begin{cases} \mathbb{I}\!\left(\min_{k \in [i_{\text{leave}},\, m-2]} L_k \le P_{\text{CE}}(Z)\right), & \text{nếu side} = \text{buy} \\[6pt] \mathbb{I}\!\left(\max_{k \in [i_{\text{leave}},\, m-2]} H_k \ge P_{\text{CE}}(Z)\right), & \text{nếu side} = \text{sell} \end{cases}$$
 
-Một vùng $Z$ chỉ đạt chuẩn **Fresh Unmitigated POI** khi đồng thời chưa bị đóng nến xuyên thủng biên xa, có $N_{\text{touch}}(Z) \le 1$, và $\mathcal{M}_{\text{deep}}(Z) = 0$.
+Một vùng $Z$ đạt chuẩn **Unbroken Institutional POI** khi chưa bị đóng nến xuyên thủng biên xa (có dung sai thở $0.35\,\text{ATR}_{14}(\text{trig})$ khi xét trên khung Trigger) và có $N_{\text{touch}}(Z) \le 2$.
 
 ### 3.3. Ngăn xếp Đa vùng `3-Zone POI Stack` & Đón Sóng Hồi Chiết Khấu (`Smart Discount Pullback`)
 
@@ -163,9 +163,9 @@ $$d_{\text{DR}}(Z) = \frac{P_{\text{entry\_edge}}(Z) - \min_{45} L}{\max_{45} H 
 
 Khi cấu trúc ngắn hạn khung Setup đang điều chỉnh ngược chiều khung Macro ($\text{Bias}_{\text{setup}} \ne \text{Bias}_{\text{macro}}$), thay vì xóa trắng trạng thái chờ như phiên bản cũ, cơ chế **Smart Discount Pullback** lọc giữ các vùng nằm sâu trong miền chiết khấu ($d_{\text{DR}}(Z) \le 0.55$ đối với `buy`; $d_{\text{DR}}(Z) \ge 0.45$ đối với `sell`), ngăn chặn bắt dao rơi trên ngọn sóng nhưng đón trọn đáy nhịp điều chỉnh tại chân sóng gốc.
 
-Khi nhiều vùng trong ngăn xếp cùng đang ở trạng thái `retest`, hệ thống sắp xếp ưu tiên theo thứ tự từ điển: **ưu tiên vùng hợp lưu kép chồng lấn `[OB + FVG]` trước**, sau đó đến vùng có mức chiết khấu tốt hơn. Tín hiệu Luồng 1 được kích hoạt trên khung Trigger ngay sau khi chạm vùng ($t_{\text{close}}^{(\text{trig})} > t_{\text{retest}}$) khi thỏa mãn điều kiện xác nhận kép:
+Khi nhiều vùng trong ngăn xếp cùng đang ở trạng thái `retest`, hệ thống sắp xếp ưu tiên theo thứ tự từ điển: **ưu tiên vùng hợp lưu kép chồng lấn `[OB + FVG]` trước**, sau đó đến vùng có mức chiết khấu tốt hơn. Đồng thời, để triệt tiêu hoàn toàn hiện tượng mua/bán đuổi cuối sóng khi giá đã rời quá xa vùng cầu/cung gốc (*Runaway Chase Trap*), Luồng 1 V2 áp đặt chốt chặn khoảng cách động: trạng thái `retest` tự động bị hủy để giải phóng ngăn xếp nếu giá trôi xa quá $4.5\,\text{ATR}_{14}(\text{trig})$ mà chưa kích hoạt, và cây nến xác nhận chỉ hợp lệ khi khoảng cách từ mép gần của vùng cản thỏa mãn $\text{ChaseDist}_t \le 3.5\,\text{ATR}_{14}(\text{trig})$. Tín hiệu Luồng 1 được kích hoạt trên khung Trigger ngay sau khi chạm vùng ($t_{\text{close}}^{(\text{trig})} > t_{\text{retest}}$) khi thỏa mãn điều kiện xác nhận kép (trong đó nhánh `Intra-POI SFP` bắt buộc đóng nến thuận chiều $\text{DirBody}_t$ và râu nến nằm trong bán kính $\le 0.6\,\text{ATR}_{14}$ tính từ mép vùng cản):
 
-$$\text{Trigger}_{\text{L1}} \iff \underbrace{\left(\text{BreakSwing}_{\text{trig}} \;\land\; \frac{|C_t - O_t|}{\text{ATR}_{14}} \ge \lambda_{\text{disp}}\right)}_{\text{MSS Displacement}} \;\lor\; \underbrace{\left(\text{SweepSwing}_{\text{trig}} \;\land\; \text{Pen} \le 1.0\,\text{ATR}_{14} \;\land\; \frac{W_{\text{rej}}}{|C_t - O_t|} \ge 1.5\right)}_{\text{Intra-POI SFP Absorption}}$$
+$$\text{Trigger}_{\text{L1}} \iff \underbrace{\left(\text{BreakSwing}_{\text{trig}} \;\land\; \frac{|C_t - O_t|}{\text{ATR}_{14}} \ge \lambda_{\text{disp}}\right)}_{\text{MSS Displacement}} \;\lor\; \underbrace{\left(\text{SweepSwing}_{\text{trig}} \;\land\; \text{Pen} \le 1.0\,\text{ATR}_{14} \;\land\; \frac{W_{\text{rej}}}{|C_t - O_t|} \ge 1.5 \;\land\; \text{DirBody}_t \;\land\; \text{Dist}_{\text{POI}} \le 0.6\,\text{ATR}_{14}\right)}_{\text{Intra-POI SFP Absorption}}$$
 
 ---
 
@@ -178,6 +178,7 @@ Luồng 2 V3 không tìm cách mua khi giá đã bứt phá, mà khai thác tr�
 | Phân loại Mỏ Thanh khoản (`kind`) | Khung gốc | Điểm cơ sở ($S_{\text{base}}$) | Cơ chế Tâm lý học Hành vi & Vi cấu trúc Sổ lệnh |
 | :--- | :---: | :---: | :--- |
 | **`weekly_sr_anchor`** *(Điểm Tựa Tuần)* | `1h / 4h / 10d` | **`3.65 – 3.95`** | **Thiên lệch Neo giá Hòa vốn (*Break-Even Anchoring*):** Các vùng đỉnh/đáy OB & Swing tuần nằm quanh trục cân bằng 10 ngày $E_{10\text{D}}$. Giữ cờ `persistent_sr = True` vì khi bị phá qua, phe kẹp hàng xả hòa vốn biến Hỗ trợ thành Kháng cự (*S/R Flip*). |
+| **`daily_sr_anchor`** *(Điểm Tựa Ngày)* | `45min / 1h` ($48\text{h}$) | **`3.25 – 3.45`** | **Thu phóng Tự đồng dạng 1:5 (*Intraday Intact Anchor*):** Neo trước `00:00 UTC` quanh trục cân bằng $E_{48\text{h}}$ chuyên biệt cho nhóm biên độ vĩ mô lớn (`XAUUSDc 45min`, `BTCUSDc 1h`). Gắn `persistent_sr = False` (tự hủy tức thì khi nến đóng xuyên thủng) và tắt trên FX biên độ hẹp để tránh nhiễu nội phiên. |
 | **`climax_high / climax_low`** *(Râu Thanh Lý)* | `1h` ($96\text{h}$) | **`3.75`** | **Thanh lý Đòn bẩy Dây chuyền (*Liquidation Cascade*):** Cây nến H1 có biên độ giãn cực đại $H - L \ge 1.9\,\text{ATR}_{\text{H1}}$ kèm râu từ chối $\ge 42\%$ toàn nến — dấu chân định lượng nơi tổ chức đã hấp thụ sạch lệnh *Margin Call*. |
 | **`pmh / pml`** *(Đỉnh/Đáy Tháng trước)* | `1M` | **`3.40`** | Ngưỡng tham chiếu danh mục của quỹ đầu tư tổ chức và quyền chọn tháng. |
 | **`pwh / pwl` & `d1_high / d1_low`** | `1w / 1d` | **`3.20`** | Điểm neo dừng lỗ tiêu chuẩn của nhà giao dịch *Swing* theo tuần/ngày. |
@@ -197,9 +198,10 @@ trong đó:
 - $\mathbb{I}_{\text{dir\_body}} = 1$ nếu thân nến quét đóng cửa cùng chiều đảo chiều kỳ vọng ($C_t > O_t$ với `buy`, $C_t < O_t$ với `sell`).
 - $\mathbb{I}_{\text{PD}} = 1$ nếu giá đóng cửa nằm ở nửa chiết khấu `Discount` ($C_t \le E_{30}^{(\text{macro})}$ cho `buy`) hoặc nửa đắt `Premium` ($C_t \ge E_{30}^{(\text{macro})}$ cho `sell`).
 
-Điểm hợp lưu phải vượt ngưỡng động thích nghi $S_{\text{eff}}(p) \ge S_{\min}(t, C_t)$ ([liquidity_context.py](file:///c:/Users/trung/Desktop/tradingAuto/app/liquidity_context.py#L250-L305)):
-- Phiên tiêu chuẩn: $S_{\min} = 2.50$.
-- Khi giá lọt vào vùng nhiễu lưng chừng giữa biên độ `4H Equilibrium Avoid Zone` ($\pm 12\%$ quanh trung điểm $4\text{H}$): nâng lên $S_{\min} = 3.05$.
+Điểm hợp lưu phải vượt ngưỡng động thích nghi chuyên biệt theo từng mã $S_{\text{eff}}(p) \ge S_{\min}(\text{sym}, t, C_t)$ ([plan_profiles.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/plan_profiles.py), [liquidity_context.py](file:///c:/Users/trung/Desktop/tradingAuto/app/liquidity_context.py#L246-L315)):
+- Phiên tiêu chuẩn nhóm biên độ vĩ mô lớn (`BTCUSDc`, `XAUUSDc`): $S_{\min} = 2.50$ (riêng Thứ Bảy – Chủ Nhật trên `BTCUSDc` nâng lên $S_{\min} = 3.00$).
+- Phiên tiêu chuẩn nhóm tiền tệ liên ngân hàng (`GBPUSDc`, `EURUSDc`, `USDJPYc`): $S_{\min} = 3.00$ (loại bỏ quét râu nội phiên không kèm cản lớn).
+- Khi giá lọt vào vùng nhiễu lưng chừng giữa biên độ `Equilibrium Avoid Zone` (`3H/45m` trên `XAU`, `1H/15m` trên `USDJPY`, `4H/1h` trên các mã khác): nâng lên $S_{\min} \in [3.05,\, 3.25]$.
 - Khi thị trường rơi vào ngày nghỉ lễ ngân hàng Mỹ/Anh/Nhật (`thin_liquidity_windows`): nâng lên $S_{\min} = 3.50$ (chỉ cho phép bắn tỉa tại các mỏ cấp tuần/tháng cực mạnh).
 
 ### 4.3. Điều kiện Hình học Nến Quét SFP & Mục tiêu Thanh khoản Đối ứng (*Draw on Liquidity*)
@@ -239,18 +241,18 @@ Cơ chế hàng đợi `candidate_queue` trong [smc_auto.py](file:///c:/Users/tr
 ### 5.1. Khiên Chống Bẫy Thông Minh 24/7 & Khiên Tin Đỏ Kép
 
 Mọi ứng viên trước khi phát lệnh đều phải vượt qua hai lớp khiên bảo vệ độc lập:
-1. **Khiên Chống Bẫy Vi Cấu Trúc (`check_smart_antitrap_shield` trong [smc_strategy.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_strategy.py#L1280-L1422)):**
-   - `dead_rollover_session`: Khóa toàn bộ tín hiệu trong khung giờ chuyển giao phiên giãn *spread* (`21:00 – 23:59 UTC`, tức `04:00 – 07:00 GMT+7`).
+1. **Khiên Chống Bẫy Vi Cấu Trúc (`check_smart_antitrap_shield` trong [smc_strategy.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_strategy.py#L1280-L1435)):**
+   - `dead_rollover_session`: Khóa toàn bộ tín hiệu trong khung giờ chuyển giao phiên giãn *spread* (`21:00 – 00:29 UTC`, tức `04:00 – 07:30 GMT+7`).
    - `weekend_crypto_no_mss`: Trong hai ngày Thứ Bảy & Chủ Nhật thanh khoản mỏng trên `BTC`, cấm Luồng 1 vào lệnh bằng râu đơn lẻ nếu chưa có nến `MSS Displacement` phá cấu trúc thực sự.
    - `weak_doji_vs_impulse`: Chặn bắt đảo chiều khi cây nến kích hoạt là nến *Doji* mỏng ($|C_t - O_t| < 0.08\,\text{ATR}$) hoặc đóng ngược màu đối đầu trực diện cây nến xả/kéo xung lực lớn ngay trước đó ($\ge 0.65\,\text{ATR}$ hoặc chuỗi 3 nến $\ge 1.20\,\text{ATR}$).
-   - `fvg_inducement_under_ob`: Chặn bẫy thanh khoản mồi khi vùng FVG nông của Luồng 1 nằm lọt trong phạm vi $\le 3.0\,\text{ATR}_{\text{setup}}$ trước một Order Block lớn chưa chạm mà mức dừng lỗ dự kiến lại đặt lọt vào lòng Order Block đó (áp dụng cho `BTC` — miễn trừ cho `XAU` theo kết quả kiểm chứng Pareto).
-2. **Khiên Tin Đỏ Kép (`News Blackout` & `Pre-News Break-Even Shield`):**
-   - Khóa mở vị thế mới từ trước `20 phút` đến sau `25–45 phút` đối với các tin tức vĩ mô Tier-1 (`CPI`, `NFP`, `FOMC`, `BoJ`, `ECB`) khớp theo đồng tiền cấu thành mã giao dịch.
+   - `fvg_inducement_under_ob`: Chặn bẫy thanh khoản mồi khi vùng FVG nông của Luồng 1 nằm lọt trong phạm vi $\le 3.0\,\text{ATR}_{\text{setup}}$ trước một Order Block lớn chưa chạm mà mức dừng lỗ dự kiến lại đặt lọt vào lòng Order Block đó (áp dụng cho `BTCUSDc` & `GBPUSDc` — miễn trừ cho `XAUUSDc` theo kết quả kiểm chứng Pareto).
+2. **Khiên Tin Đỏ Kép (`News Blackout` & `Pre-News Break-Even Shield` — [macro_calendar_config.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/macro_calendar_config.py)):**
+   - Khóa mở vị thế mới từ trước `20 phút` đến sau `25–45 phút` đối với các tin tức vĩ mô Tier-1 (`CPI`, `NFP`, `FOMC`, `BoE`, `BoJ`, `ECB`) khớp theo đồng tiền cấu thành mã giao dịch (`USD`, `GBP`, `EUR`, `JPY`, `XAU`, `BTC`).
    - Đồng thời, trong cửa sổ chuẩn bị ra tin, [live_trading.py](file:///c:/Users/trung/Desktop/tradingAuto/app/live_trading.py) tự động quét các vị thế Auto đang mở có lợi nhuận nổi $\ge +0.35R$ và kéo ngay `Stop Loss` về hòa vốn (`Entry + be_offset`) trước khi tin công bố.
 
 ### 5.2. Định vị Dừng lỗ Cấu trúc, Co giãn $\sqrt{\Delta_{\text{trig}}/15}$ & Định cỡ Khối lượng $2\%$
 
-Khoảng cách dừng lỗ trong `_stop_price()` ([smc_auto.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_auto.py#L3007-L3095)) kết hợp cấu trúc nến quét cục bộ (cửa sổ $w = \max(6, 3k)$ nến) và mép bảo vệ ngoài của vùng POI (đối với Luồng 1), với đệm biến động bị kẹp trần $\delta_{\text{buf}} = \min(\beta_{\text{buf}}, 0.60) \cdot \text{ATR}_{14}$:
+Khoảng cách dừng lỗ trong `_stop_price()` ([risk_profiles.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/risk_profiles.py)) kết hợp cấu trúc nến quét cục bộ (cửa sổ $w = \max(6, 3k)$ nến) và mép bảo vệ ngoài của vùng POI (đối với Luồng 1), với đệm biến động bị kẹp trần $\delta_{\text{buf}} = \min(\beta_{\text{buf}}, 0.60) \cdot \text{ATR}_{14}$:
 
 $$P_{\text{SL}}^{\text{raw}} = \begin{cases}
 \min\!\left(\min_{j \in [t-w+1, t]} L_j - \delta_{\text{buf}},\; Z_{\text{low}} - \delta_{\text{buf}}\right), & \text{nếu buy (L1; L2 bỏ hạng tử } Z_{\text{low}}\text{)} \\[8pt]
@@ -266,9 +268,10 @@ Trong phiên Mỹ (`14:00 – 21:00 UTC`), trần $D_{\text{SL},\max}$ tự đ�
 | Nhóm Tài sản | Sàn SL Động ($D_{\text{SL},\min}$) | Trần SL Chuẩn ($D_{\text{SL},\max}$) | Dải Chốt lời Chuẩn 15m ($[D_{\text{TP},\min}, D_{\text{TP},\max}]$) | Đệm Hòa vốn (`be_offset`) |
 | :--- | :---: | :---: | :---: | :---: |
 | **`BTCUSDc`** | $\max(160,\; \min(280,\; 0.85\,\text{ATR}))$ | $850 \cdot \gamma_{\text{SL}}$ | $[450,\; 1700] \cdot \gamma_{\text{TP}}$ | `25.0` giá |
-| **`XAUUSDc`** | $\max(3.5,\; \min(6.0,\; 0.75\,\text{ATR}))$ | $18.0 \cdot \gamma_{\text{SL}}$ | $[10.0,\; 36.0] \cdot \gamma_{\text{TP}}$ | `0.60` giá |
-| **`USDJPYc / EURJPYc`** | $\max(0.065,\; \min(0.150,\; 0.80\,\text{ATR}))$ | $0.450 \cdot \gamma_{\text{SL}}$ | $[0.220,\; 0.900] \cdot \gamma_{\text{TP}}$ | `0.025` (`2.5 pips`) |
-| **`EURUSDc`** | $\max(0.00050,\; \min(0.00080,\; 0.80\,\text{ATR}))$ | $0.00250 \cdot \gamma_{\text{SL}}$ | $[0.00120,\; 0.00550] \cdot \gamma_{\text{TP}}$ | `0.00020` (`2.0 pips`) |
+| **`XAUUSDc`** | $\max(3.5,\; \min(7.55,\; 0.75\,\text{ATR}))$ | $32.46 \cdot \gamma_{\text{SL}}$ | $[10.95,\; 68.17] \cdot \gamma_{\text{TP}}$ | `0.60` giá |
+| **`USDJPYc`** | $\max(0.065,\; \min(0.068,\; 0.80\,\text{ATR}))$ | $0.265 \cdot \gamma_{\text{SL}}$ | $[0.099,\; 0.557] \cdot \gamma_{\text{TP}}$ | `0.025` (`2.5 pips`) |
+| **`GBPUSDc`** | $\max(0.00075,\; \min(0.00090,\; 0.80\,\text{ATR}))$ | $0.00260 \cdot \gamma_{\text{SL}}$ | $[0.00125,\; 0.00560] \cdot \gamma_{\text{TP}}$ | `0.00020` (`2.0 pips`) |
+| **`EURUSDc`** | $\max(0.00075,\; \min(0.00075,\; 0.80\,\text{ATR}))$ | $0.00181 \cdot \gamma_{\text{SL}}$ | $[0.00109,\; 0.00380] \cdot \gamma_{\text{TP}}$ | `0.00020` (`2.0 pips`) |
 
 Khối lượng vào lệnh $V$ (tính bằng *lot*) được xác định chặt chẽ trong `size_volume_for_risk()` ([smc_risk.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_risk.py#L46-L82)) với phân số rủi ro cố định $f_{\text{risk}} = 0.02$ ($2\%$ vốn chủ sở hữu hiện tại $E_t$):
 
@@ -294,10 +297,10 @@ Sau khi khớp lệnh trên MT5, luồng giám sát thời gian thực ([smc_ris
 
 ## 6. Giao thức Tự Tinh chỉnh Tham số Không-Overfit (`Walk-Forward 7-Gate Auto-Tuning`)
 
-Để thích nghi với sự dịch chuyển chế độ biến động (*regime shift*) mà không rơi vào bẫy tối ưu hóa quá khớp (*curve-fitting*), tiến trình tự động lúc `04:00 GMT+7` hàng ngày ([tuning_report.py](file:///c:/Users/trung/Desktop/tradingAuto/scripts/tuning_report.py)) vận hành trên cửa sổ trượt **14 ngày lịch** (`BUILDER_VERSION = 11`):
+Để thích nghi với sự dịch chuyển chế độ biến động (*regime shift*) mà không rơi vào bẫy tối ưu hóa quá khớp (*curve-fitting*), tiến trình tự động lúc `04:00 GMT+7` hàng ngày ([tuning_report.py](file:///c:/Users/trung/Desktop/tradingAuto/scripts/tuning_report.py)) vận hành trên cửa sổ trượt **14 ngày lịch** (`BUILDER_VERSION = 15`, dùng chung `Single Source of Truth` với Live qua [`app/configs/`](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/__init__.py)):
 
 1. **Tập Sự kiện Độc lập Tham số (*Parameter-Agnostic Event Replay*):** `tuning_build_dataset.py` ghi lại toàn bộ đặc trưng liên tục (`mss_ratio`, `pen_atr`, `wick_ratio`, `pool_score`, `mfe_r`, `mae_r`) của mọi ứng viên tín hiệu kèm kết quả mô phỏng bảo thủ (**xét chạm `SL` trước `TP` nếu xảy ra trong cùng 1 cây nến**).
-2. **Hạn ngạch Song hành & Khóa Chuyên biệt:** Cho phép tối đa `1` tham số Luồng 1 (`displacement_mult` — chỉ mở khóa trên `BTCUSDc`, `XAUUSDc`) và `1` tham số Luồng 2 (`max_penetration_atr`, `min_wick_body_ratio`, `eqh_tolerance_atr`) cập nhật độc lập trong phạm vi bước nhảy hẹp `step_limit`, kèm khóa **`Cooldown 3 ngày`** sau mỗi lần thay đổi.
+2. **Hạn ngạch Song hành & Khóa Chuyên biệt:** Cho phép tối đa `1` tham số Luồng 1 (`displacement_mult` — mở khóa trên `BTCUSDc`, `XAUUSDc`, `GBPUSDc`; khóa cứng trên `EURUSDc`, `USDJPYc`) và `1` tham số Luồng 2 (`max_penetration_atr`, `min_wick_body_ratio`, `eqh_tolerance_atr`) cập nhật độc lập trong phạm vi bước nhảy hẹp `step_limit`, kèm khóa **`Cooldown 3 ngày`** sau mỗi lần thay đổi.
 3. **Bảy Cổng Kiểm định Thống kê Cứng (Bắt buộc vượt đồng thời $7/7$ cổng mới được phép đổi):**
    - *Cổng 1 (Độ phủ thời gian):* Tối thiểu $\ge 9.0$ ngày giao dịch thực tế trong 14 ngày.
    - *Cổng 2 (Cỡ mẫu thống kê):* $n_{\text{all}} \ge 12$ lệnh đóng hoặc riêng luồng đang xét đạt $n_{\text{flow}} \ge 8$ lệnh.
@@ -332,16 +335,28 @@ Phương pháp nghiên cứu tuân thủ nghiêm ngặt quy trình **Cắt bỏ 
 | **Phân Lớp Tài Sản Chuẩn** *(`BTC,XAU`: L1+L2 \| `FX`: Chỉ L2)* | **`72`** | **`55.6%`** | **`1.69`** | **`+24.62R`** | **`+17,551.2 USC`** | **`-9.1%`** | **`6.43x`** |
 
 > [!TIP]
-> Việc tắt Luồng 1 trên 3 cặp Forex liên ngân hàng giúp `USDJPYc` đạt **`WR = 70.0%`, `PF = 3.07` (`+4,478.7 USC`)**, loại bỏ `27%` giao dịch nhiễu và nâng hiệu suất điều chỉnh theo rủi ro (`Return / MaxDD`) từ **`2.79x` lên `6.43x`**.
+> Việc tắt Luồng 1 trên nhóm Forex liên ngân hàng biên độ hẹp giúp `USDJPYc` đạt **`WR = 70.0%`, `PF = 3.07` (`+4,478.7 USC`)**, loại bỏ `27%` giao dịch nhiễu và nâng hiệu suất điều chỉnh theo rủi ro (`Return / MaxDD`) từ **`2.79x` lên `6.43x`**.
 
 ### 7.3. Kiểm chứng Đại phẫu Luồng 1 V2 (`Institutional 3-Zone POI Stack`) Đa Giai đoạn (`Vốn 30,000 USC`)
 
-| Cấu hình Luồng 1 & Danh mục | **3 Tháng Vàng OOS (Riêng L1)**<br>`26/01 – 24/04/2026` | **20 Ngày Riêng L1 (`BTC + XAU`)**<br>`09/11 – 29/11/2026` | **20–23 Ngày Toàn Danh mục 5 Mã**<br>`L1 V2 + L2 V3 + Phân lớp FX` |
+| Cấu hình Luồng 1 & Danh mục | **3 Tháng Vàng OOS (Riêng L1)**<br>`26/01 – 24/04/2026` | **20 Ngày Riêng L1 (`BTC + XAU`)**<br>`09/11 – 29/11/2026` | **20–23 Ngày Danh mục 5 Mã Trước Tái Cơ Cấu**<br>`L1 V2 + L2 V3 + Phân lớp FX` |
 | :--- | :---: | :---: | :---: |
 | **Luồng 1 V1 (Cơ sở đơn vùng, OB thô)** | `87` lệnh \| `WR 44.8%` \| `PF 1.29`<br>`+8,977 USC` \| **`DD -20.4%`** | `31` lệnh \| `WR 51.6%` \| `PF 1.57`<br>`+6,078 USC` \| `DD -7.8%` | `55` lệnh \| `WR 56.4%` \| `PF 1.81`<br>`+15,907 USC` |
 | *Thử nghiệm Bác bỏ: Tắt SFP nội khu L1* | `56` lệnh \| `WR 40.0%` \| `PF 0.99`<br>`-127 USC` \| `DD -24.1%` ❌ | `22` lệnh \| `WR 52.4%` \| `PF 1.79`<br>`+5,000 USC` | `49` lệnh \| `WR 55.1%` \| `PF 1.75`<br>`+11,972 USC` |
 | **Luồng 1 V2 (`W1` — Khắt khe `Strict Local`)** | `57` lệnh \| `WR 49.1%` \| **`PF 1.63`**<br>**`+13,548 USC`** \| **`DD -9.6%`** | `26` lệnh \| `WR 61.5%` \| `PF 2.33`<br>`+9,934 USC` \| `DD -5.8%` | `52` lệnh \| `WR 59.6%` \| `PF 2.05`<br>`+18,731 USC` \| `DD -7.8%` |
 | **Luồng 1 V2 (`W4` — Tích hợp Chính thức)**<br>*(Strong OB + Fresh CE + 3-Zone Stack + Smart Discount)* | `69` lệnh \| **`WR 47.8%`** \| **`PF 1.45`**<br>**`+12,624 USC` *(+41%)* \| `DD -10.7%`** | `29` lệnh \| **`WR 62.1%`** \| **`PF 2.41`**<br>**`+11,919 USC` *(+96%)* \| `DD -5.8%`** | **`55` lệnh \| `WR 60.0%` \| `PF 2.10`**<br>**`+28.25R` \| `+21,190 USC` *(+70.6%)* \| `DD -7.8%`** |
+
+### 7.4. Tái cơ cấu Danh mục Bot 5: Thay thế `EURJPYc` bằng `GBPUSDc` (`55 ngày MT5`, Vốn `30,000 USC`)
+
+Kiểm định đối chứng trực tiếp trên 55 ngày dữ liệu MT5 (`05/10 – 28/11/2026`) xác nhận cặp *Cable* **`GBPUSDc` (`15min / 1h / 4h`, Song kiếm `Luồng 1 V2 + Luồng 2 V3`)** vượt trội toàn diện so với mã chéo `EURJPYc` (vốn chỉ đóng góp `+117.2 USC` trong 20 ngày do bị tổng hợp nhiễu từ hai chân tỷ giá):
+- **Độc lập 55 ngày (`05/10 – 28/11/2026`):** `41` lệnh (`21W / 20L`), `WR = 51.2%`, **`PF = 1.61`**, tổng **`+12.95R` (`+8,220.5 USC`)**, `MaxDD = -11.4%` (so với chỉ `+2,140.3 USC`, `PF = 1.29` nếu khóa Luồng 1; các khung hẹp `5m` và `9m` bị bác bỏ với `DD -17.0%` và `PF 0.65`).
+- **Đối đầu Danh mục 5 Mã Hoàn chỉnh (`20 ngày`, Vốn `30,000 USC`):** Thay thế `EURJPYc` bằng `GBPUSDc` nâng lợi nhuận ròng toàn danh mục từ `+21,190.0 USC` lên **`+24,819.5 USC` (`+82.7%`, `+32.11R`, `69` lệnh, `WR = 58.0%`, `PF = 1.96`)**, đồng thời nhờ phân tán tương quan chéo phiên London – New York giúp **kéo giảm `Max Drawdown` toàn danh mục từ `-7.8%` xuống còn `-6.3%` (`Return / MaxDD = 13.04x`)**.
+
+### 7.5. Thu phóng Tự đồng dạng `1:5` Điểm Tựa Ngày Tự Hủy (`Daily Intact Anchor`) & Hồ sơ Plan Chuyên biệt Từng Mã
+
+Kiểm chứng giả thuyết thu phóng bất biến tỷ lệ `1:5` từ `Điểm Tựa Tuần` xuống `Điểm Tựa Ngày` cùng chuyên biệt hóa [`SymbolPlanProfile`](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/plan_profiles.py) trên từng lớp tài sản mang lại ba định luật thực nghiệm quan trọng:
+- **Trên Vàng (`XAUUSDc`, `90 ngày OOS`):** Kết hợp `Weekly Anchor` với `Daily Intact Anchor` trích xuất trên khung gốc `45min` quanh trục cân bằng `48h H1` (gắn `persistent_sr = False` tự hủy ngay khi nến đóng xuyên thủng) nâng lợi nhuận ròng Luồng 2 thêm **`+84%`** (`+3,124.0 USC`, `PF = 1.40` ➔ **`+5,756.2 USC`, `WR = 52.2%`, `PF = 1.60`**) mà giữ nguyên `MaxDD = -14.3%`; trong khi lấy vùng từ `15m` bị bác bỏ (`PF = 0.85`). Trên `BTCUSDc` (`21 ngày`), `Daily Intact Anchor` (`1h`) cải thiện thêm **`+1.19R` (`+689.4 USC`, `2W / 0L`)**.
+- **Trên Nhóm Tiền tệ Liên ngân hàng (`GBPUSDc`, `EURUSDc`, `USDJPYc`):** Do biên ngày FX hẹp (`50–80 pips`) đã bão hòa mốc `PDH/PDL` và `Asian/London/NY High-Low`, tắt `Daily Anchor` đồng thời nâng ngưỡng lọc cơ sở Luồng 2 lên **`base_min_pool_score = 3.0`** (cùng đồng bộ `USDJPYc` về `1H Swings + 1H/15min Dealing Range + Tokyo 3.15đ`) đã **cứu `+3.59R` (`+2,071.5 USC`, giảm DD xuống `-9.6%`) trên `GBPUSDc` (56d)**, **cứu `+1.64R` (`+886.8 USC`) trên `USDJPYc` (21d)** và bảo toàn **`100%` kèo thắng (`+2.45R`, `PF = 2.14`) trên `EURUSDc`**.
 
 ---
 
@@ -357,6 +372,7 @@ Dù đạt lợi thế thống kê bền vững trên nhiều giai đoạn độ
 
 ## Tài liệu Tham chiếu Mã nguồn & Kiểm định Tự động
 
+- **Gói Cấu hình Chuyên biệt Từng Mã (`Single Source of Truth`):** [app/configs/symbol_profiles.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/symbol_profiles.py), [app/configs/plan_profiles.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/plan_profiles.py), [app/configs/risk_profiles.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/risk_profiles.py), [app/configs/macro_calendar_config.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/macro_calendar_config.py), [app/configs/strategy_constants.py](file:///c:/Users/trung/Desktop/tradingAuto/app/configs/strategy_constants.py)
 - **Động cơ Chiến lược & Tín hiệu:** [app/smc_strategy.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_strategy.py), [app/smc_auto.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_auto.py)
 - **Bản đồ Hành vi & Ngữ cảnh Vĩ mô:** [scripts/build_daily_liquidity_map.py](file:///c:/Users/trung/Desktop/tradingAuto/scripts/build_daily_liquidity_map.py), [app/liquidity_context.py](file:///c:/Users/trung/Desktop/tradingAuto/app/liquidity_context.py)
 - **Quản trị Rủi ro & Khớp lệnh Thực chiến:** [app/smc_risk.py](file:///c:/Users/trung/Desktop/tradingAuto/app/smc_risk.py), [app/live_trading.py](file:///c:/Users/trung/Desktop/tradingAuto/app/live_trading.py)

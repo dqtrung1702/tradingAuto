@@ -1,102 +1,70 @@
 # BA - PHÂN TÍCH NGHIỆP VỤ & YÊU CẦU HỆ THỐNG (BUSINESS ANALYSIS)
 
-> **Dự án:** RadarTrading - Hệ thống giao dịch tự động & bán tự động theo trường phái Smart Money Concepts (SMC).  
-> **Phiên bản:** 2.0 (Dual-Model SMC Architecture).  
-> **Tài liệu tham chiếu:** [README.md](../README.md) | [ARCHITECTURE.md](ARCHITECTURE.md) | [SMC_CONCEPT.md](SMC_CONCEPT.md) | [OPTIMIZATION.md](OPTIMIZATION.md) | [OPERATION.md](OPERATION.md)
+> **Dự án:** RadarTrading — Hệ thống Giao dịch Định lượng Đa Khung Thời Gian Theo Trường Phái Smart Money Concepts (SMC).  
+> **Phiên bản:** `3.6` (Đa luồng SMC Hybrid — `13 Luồng Live` tách biệt rõ `XAU L1, L2, L4..L10` & `BTC L1, L2, B3..B5`).  
+> **Tài liệu tham chiếu:** [ARCHITECTURE.md](ARCHITECTURE.md) | [SMC_CONCEPT.md](SMC_CONCEPT.md) | [OPTIMIZATION.md](OPTIMIZATION.md) | [OPERATION.md](OPERATION.md) | [RadarTrading_Academic_Whitepaper.md](RadarTrading_Academic_Whitepaper.md)
 
 ---
 
 ## 1. TỔNG QUAN DỰ ÁN & MỤC TIÊU NGHIỆP VỤ
 
-### 1.1 Mục tiêu kinh doanh (Business Goals)
-1. **Tự động hóa giao dịch kỷ luật:** Loại bỏ hoàn toàn yếu tố tâm lý (sợ hãi, tham lam, FOMO, gồng lỗ) bằng cách tự động hóa 100% quy trình quét tín hiệu, định cỡ vị thế, vào lệnh và thoát lệnh.
-2. **Chiến lược Smart Money Concepts (SMC) chuẩn mực:** Bám theo dấu chân dòng tiền của các tổ chức tài chính lớn (Market Maker / Liquidity Providers), săn tìm thanh khoản tại các vùng Cung - Cầu uy tín và các pha quét râu nến (SFP - Swing Failure Pattern).
-3. **Môi trường Paper Trading an toàn trước khi Live:** Cho phép mô phỏng thực chiến (Paper Trading) từng tick giá với dữ liệu Bid/Ask thật từ MT5, kiểm thử toàn diện tỷ lệ thắng (Winrate), PnL, Drawdown trước khi chuyển sang tài khoản Live.
-4. **Bảo toàn vốn tối đa (Capital Preservation First):** Đặt mục tiêu sống sót trên thị trường lên hàng đầu với hệ số R:R chuẩn hóa $\ge 1:1.5$, cơ chế dời Stop Loss về hòa vốn (Break-Even), ngắt mạch khi thua liên tiếp (Circuit Breaker) và giới hạn lỗ theo phiên (Session Loss Limit).
+1. **Kỷ luật Định lượng Tuyệt đối (`Zero Discretion`):** Loại bỏ 100% cảm tính (FOMO, gồng lỗ, đoán đỉnh đáy) bằng chuỗi cổng lọc toán học khép kín từ xác nhận nến đóng đến quản trị vòng đời vị thế.
+2. **Kiến trúc Song Kiếm & Chuyên Biệt Hóa Theo Vi Cấu Trúc Tài Sản:** Kết hợp **Luồng 1 V2 (`3-Zone Institutional POI Stack`)** đón nhịp hồi xu hướng và **Luồng 2 V3 (`Behavioral Key Liquidity Sweep`)** săn quét thanh khoản, phân vai riêng cho từng mã dựa trên kiểm chứng thực nghiệm đa giai đoạn.
+3. **Đồng nhất Tuyệt đối Paper — Live — Tuning (`Single Source of Truth`):** Toàn bộ hồ sơ chiến lược, bản đồ thanh khoản, biên độ rủi ro SL/TP và từ khóa tin tức vĩ mô được quản lý tập trung tại [`app/configs/`](../app/configs/), bảo đảm mô phỏng Paper, khớp lệnh MT5 Live và bộ tự tinh chỉnh 14 ngày không bao giờ lệch nhau.
+4. **Ưu tiên Bảo toàn Vốn Đa Tầng (`Defense-in-Depth`):** Trang bị Khiên Chống Bẫy Vi Cấu Trúc 24/7, Khiên Tin Đỏ Kép (`News Blackout + Pre-News Break-Even`), Chốt lời từng phần `50%` + Nuôi sóng `Runner` 3 nấc, Ngắt mạch theo mã (`Circuit Breaker`) và Trần lỗ theo phiên (`Session Loss Limit`).
 
 ---
 
-## 2. PHẠM VI NGHIỆP VỤ & TÀI SẢN GIAO DỊCH
+## 2. DANH MỤC 5 MÃ GIAO DỊCH CHÍNH THỨC & PHÂN VAI CHUYÊN BIỆT
 
-Hệ thống hỗ trợ danh mục tài sản đa dạng, tối ưu đặc thù cho cả tài khoản USD chuẩn và tài khoản **Cent (Exness Cent / USC)**:
+Hệ thống vận hành trên 5 mã tài khoản **Exness Cent (`USC`)** và **USD chuẩn**, định nghĩa tại [`app/configs/symbol_profiles.py`](../app/configs/symbol_profiles.py):
 
-| Mã giao dịch (Broker Symbol) | Loại tài sản | Khung thời gian khuyến nghị | Đặc điểm thanh khoản |
-| :--- | :--- | :---: | :--- |
-| **`EURUSDc`** | Forex Major (Cent) | 3m / 15m / 1h | Spread siêu mỏng, biến động chuẩn mực, tôn trọng cấu trúc SMC cao |
-| **`EURJPYc`** | Forex Cross (Cent) | 3m / 15m / 1h | Biên độ sóng tốt, nhịp hồi rõ ràng |
-| **`USDJPYc`** | Forex Major (Cent) | 3m / 15m / 1h | Phụ thuộc mạnh vào biến động lãi suất DXY & BoJ |
-| **`XAUUSDc`** / `XAUUSDm` | Vàng (Gold Cent/Mini) | 3m / 9m / 1h | Quán tính mạnh, quét thanh khoản dữ dội, lợi nhuận cao kèm rủi ro trượt giá |
-| **`BTCUSDc`** | Crypto (Cent) | 5m / 15m / 1h | Giao dịch 24/7, biên độ dao động rộng, dễ quét râu phiên Mỹ |
-| **`ETHUSDc`** | Crypto (Cent) | 3m / 15m / 1h | Đồng pha với BTC, hỗ trợ đa dạng hóa danh mục crypto |
+| Mã Giao Dịch | Phân Lớp Tài Sản | Bộ Khung Gốc (`Trig / Setup / Macro`) | Phân Vai Chiến Lược | Hồ Sơ Plan & Điểm Nhấn Vi Cấu Trúc |
+| :--- | :--- | :---: | :--- | :--- |
+| **`BTCUSDc`** | Crypto Vĩ mô `24/7` | **`L1: 5m/1h/4h`<br>`L2: 5m/15m/4h`** | **Đa luồng `5 Luồng Live` (`L1, L2, B3, B4, B5`)** | `L1` (`SL [420..1000]`) & `L2` (`SL [320..800]`) đồng thuận Setup/Macro chống quét râu; 3 luồng BTC riêng `B3` EMA21 (`15m/1h/4h`), `B4` OB Breaker (`9m/20m/4h`), `B5` Disp FVG (`5m/1h/4h`). |
+| **`XAUUSDc`** | Kim loại quý (Vàng) | **`L1: 9m/45m/3h`<br>`L2: 15m/1h/4h`** | **Đa luồng `8 Luồng Live` (`L1, L2, L4, L5, L7, L8, L9, L10`)** | `L1` chỉ lấy Strong OB; `L2` & `L8 (3m/9m/45m)` lọc mốc cứng `>= 3.0đ` (bỏ HTF Swing); `L4/L5/L7/L9/L10` chuyên trách Breaker, IFVG, Disp FVG, EMA21, Breakout-20. |
+| **`GBPUSDc`** | FX Biên độ Mở rộng (*Cable*) | **`15min / 1h / 4h`** *(Dual-Flow Swing)* | **Song kiếm `L1 V2 + L2 V3`** | `L1` chỉ lấy Strong OB (`l1_ob_only=True`), ưu tiên phiên `London 3.10đ` & Khiên tin Ngân hàng Anh (`BoE`). |
+| **`EURUSDc`** | FX Liên ngân hàng (*Fiber*) | **`15min / 1h / 4h`** *(Swing Sniper)* | **Chuyên biệt `Luồng 2 Sniper`** *(Tắt L1)* | Khóa L1 chống bẫy cấu trúc liên ngân hàng, ưu tiên phiên `Frankfurt/London 3.10đ` & tin `ECB`. |
+| **`USDJPYc`** | FX Yên Nhật (*Yen Scalp*) | **`5min / 15min / 1h`** *(Smart Scalp)* | **Chuyên biệt `Luồng 2 Sniper`** *(Tắt L1)* | Đồng bộ Plan về `1H Swings` & Dealing Range `1H / 15min`, nâng phiên gốc `Tokyo 3.15đ` & tin `BoJ`. |
 
 ---
 
 ## 3. CÁC TÍNH NĂNG NGHIỆP VỤ CỐT LÕI
 
-### 3.1 Kiến trúc 2 Luồng Setup Độc lập (Dual-Model SMC)
-Hệ thống giải quyết triệt để vấn đề "bỏ lỡ cơ hội khi giá không hồi về Order Block":
-1. **Luồng 1 (Model 1 - POI Retest):** Dành cho các đợt hồi sâu về vùng Cung/Cầu giá trị cao.
-   - Điều kiện: Macro Bias xác nhận $\rightarrow$ Có Order Block (OB) hoặc Fair Value Gap (FVG) hợp lệ $\rightarrow$ Giá chạm Retest vùng $\rightarrow$ Nến Trigger xác nhận MSS (Market Structure Shift) hoặc SFP.
-2. **Luồng 2 (Model 2 - Standalone SFP Liquidity Sweep):** Dành cho các đợt săn thanh khoản tiếp diễn xu hướng.
-   - Điều kiện: Macro Bias xác nhận $\rightarrow$ Giá quét qua đỉnh/đáy (BSL/SSL) của khung Setup (9m/15m) hoặc Macro (1h) $\rightarrow$ Nến Trigger rút râu đóng nến xác nhận thuận xu hướng $\rightarrow$ Kích hoạt Entry ngay lập tức mà không cần chờ OB/FVG.
+### 3.1 Kiến trúc Song Kiếm Độc lập & Hàng đợi Ứng viên Thông minh
+1. **Luồng 1 V2 (`Institutional 3-Zone POI Stack`):**
+   - Duy trì ngăn xếp tối đa `3` vùng cầu/cung tổ chức chưa thủng (`2` vùng Decisional gần nhất + `1` vùng Extreme Origin chân sóng).
+   - Bảo vệ chống mua/bán đuổi cuối sóng (`ChaseDist <= 3.5 × ATR_trig`, tự hủy vùng trôi xa `> 4.5 × ATR_trig`), cho phép đón sóng hồi chiết khấu (`Smart Discount Pullback <= 55%`).
+2. **Luồng 2 V3 (`Behavioral Key Liquidity Sweep`):**
+   - Bắn tỉa các pha quét thanh khoản rút râu (`SFP`) tại các mỏ tâm lý hành vi: `Điểm Tựa Đổi Vai Tuần` (`persistent_sr=True`), `Điểm Tựa Ngày Tự Hủy` (`persistent_sr=False` trên `XAU/BTC`), `Râu Thanh Lý Dây Chuyền H1`, `PMH/PML`, `PWH/PWL`, `PDH/PDL`, `Tokyo/London/NY/ETF Session H-L` và cụm `EQH/EQL`.
+   - Tự động đặt mục tiêu chốt lời về mỏ thanh khoản đối ứng (`Opposing Pool Draw on Liquidity [1.3R, 2.0R]`, mặc định `PRIMARY_RR = 1.6`) và kéo TP đón đầu cản cứng `0.15 × ATR` (`HTF Barrier Front-Run`, áp dụng cho cả L1, L2, XAU `L4..L10` và BTC `B3..B5`).
+3. **Điều phối Không Nuốt Lệnh:** Nếu cả hai luồng cùng nổ trên một cây nến, `L2 >= 3.4đ` được ưu tiên trước `L1`; nếu ứng viên đầu bị Khiên Chống Bẫy từ chối, hệ thống tự động xét ứng viên còn lại ngay trên cây nến đó.
 
-### 3.2 Bộ Quy tắc Quản lý Vốn & Rủi ro Nghiệp vụ (Risk Management)
+### 3.2 Quy tắc Quản trị Vốn, Rủi ro & Vòng đời Vị thế (`app/configs/risk_profiles.py`)
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        QUY TẮC QUẢN LÝ VỐN                              │
-├─────────────────────────────────────────────────────────────────────────┤
-│ 1. Rủi ro cố định mỗi lệnh: 1% Equity tài khoản (hoặc cố định 10 USD)  │
-│ 2. Dynamic Sizing: Tự tính Volume (Lot) = Rủi ro / Khoảng cách SL       │
-│ 3. Giới hạn đồng thời: Tối đa 3 lệnh toàn sàn, tối đa 1 lệnh / mã       │
-│ 4. Auto Break-Even: Đạt +1.0R lợi nhuận -> Dời SL về Entry + 1 tick    │
-│ 5. Circuit Breaker: Thua 2 lệnh liên tiếp -> Tạm dừng vào lệnh 2 giờ    │
-│ 6. Session Loss Limit: Thua quá 2% vốn trong phiên -> Khóa lệnh hết phiên│
-└─────────────────────────────────────────────────────────────────────────┘
-```
-
-1. **Dynamic Position Sizing (Định cỡ vị thế linh hoạt):**
-   - Hệ thống tự động tính toán khối lượng lệnh (Lot size) dựa trên khoảng cách Stop Loss thực tế:
-     $$\text{Volume (Lot)} = \frac{\text{Risk Amount (USD)}}{\text{Stop Loss Distance} \times \text{Contract Size} \times \text{Tick Value}}$$
-   - Đảm bảo dù SL ngắn hay dài, số tiền mất khi chạm SL luôn cố định đúng mức cho phép (mặc định 10 USD hoặc 1% equity).
-2. **Giới hạn số lệnh mở đồng thời (Concurrent Positions Limit):**
-   - **Tối đa 1 lệnh cho mỗi mã giao dịch:** Tuyệt đối không nhồi lệnh cùng chiều hay DCA ngược chiều trên cùng một cặp tiền.
-   - **Tối đa 3 lệnh đồng thời trên toàn bộ danh mục:** Đảm bảo tổng mức rủi ro mở cùng lúc của toàn tài khoản không bao giờ vượt quá $3 \times 1\% = 3\%$ Equity.
-3. **Cơ chế Dời SL Bảo toàn vốn tự động (Auto Break-Even Trailing):**
-   - Khi vị thế có lãi đạt tỷ lệ $1.0R$ (khoảng cách giá chạy bằng đúng khoảng cách từ Entry đến SL ban đầu), hệ thống tự động dời Stop Loss về mức giá hòa vốn (Entry + 1 pip bù spread). Lệnh chuyển sang trạng thái **Risk-Free (Không rủi ro)**.
-4. **Cơ chế Ngắt mạch tự động (Circuit Breaker):**
-   - Nếu hệ thống ghi nhận **2 lệnh dính Stop Loss liên tiếp** trên cùng một mã, bot tự động kích hoạt trạng thái ngắt mạch tạm dừng mở lệnh mới trên mã đó trong vòng **2 giờ** để phòng chống bão quét thanh khoản (whipsaw / black swan).
-5. **Giới hạn lỗ theo 4 mốc phiên (Session Drawdown Limit):**
-   - 4 mốc phiên cố định mỗi ngày (Giờ Việt Nam GMT+7): `00:00`, `07:00` (Phiên Á), `14:00` (Phiên Âu), `19:00` (Phiên Mỹ).
-   - Nếu tổng lỗ đã chốt + chưa chốt trong phiên vượt quá **2% Equity**, bot tự động khóa vào lệnh và chỉ mở lại khi bước sang phiên kế tiếp.
+| Cơ chế Bảo vệ | Quy tắc Nghiệp vụ Chuẩn Hóa |
+| :--- | :--- |
+| **Định cỡ Vị thế Động (`Dynamic Sizing`)** | Rủi ro chuẩn **`2%` Equity / lệnh**; khối lượng Lot tự co giãn chính xác theo khoảng cách SL thực tế và tỷ giá quy đổi tài khoản Cent/USD. |
+| **Trần Vị thế Mở Đồng thời** | Tối đa **`1` lệnh / mã** (không nhồi lệnh, không đè lên lệnh mở tay `Manual`) và tối đa **`5` lệnh Auto đồng thời** toàn danh mục. |
+| **Khóa Hòa vốn Tự động (`Auto Break-Even`)** | Khi lãi nổi đạt **`+1.2R`**, tự động dời SL về `Entry ± be_offset` bù đủ spread và phí. |
+| **Chốt lời `50%` & Nuôi Sóng `Runner` 3 Nấc** | Khi giá đạt **`>= 85%` quãng TP**: chốt trước **`50%` khối lượng** đút túi lãi; nếu xung lực `15m` mạnh thì nới TP tối đa `3` nấc, nếu xung lực yếu thì khóa lãi phòng thủ tại **`38%` quãng TP (`~ +0.68R`)**. |
+| **Khiên Tin Đỏ Kép (`News & Pre-News Shield`)** | Khóa mở lệnh mới trước `20 phút` đến sau `25–45 phút` quanh tin Tier-1 (`Fed, BoE, ECB, BoJ`); đồng thời mọi lệnh Auto đang lãi `>= +0.35R` được kéo SL về Hòa vốn ngay trước giờ ra tin. |
+| **Ngắt mạch & Trần Lỗ Phiên** | **Circuit Breaker:** Thua `2` lệnh liên tiếp trên một mã ➔ tạm nghỉ `120 phút` trên mã đó.<br>**Session Loss Limit:** Lỗ chạm **`8%` Equity** tính từ mốc đầu phiên (`00:00, 07:00, 14:00, 19:00 GMT+7`) ➔ khóa mở lệnh mới đến phiên kế tiếp. |
 
 ---
 
-## 4. QUY TRÌNH VẬN HÀNH NGHIỆP VỤ HÀNG NGÀY
+## 4. CHU TRÌNH VẬN HÀNH TỰ ĐỘNG HÓA 3 TẦNG
 
-Quy trình vận hành khép kín kết hợp giữa Trợ lý AI và Hệ thống tự động:
-
-1. **Đầu mỗi phiên (07:00, 13:30, 19:30 GMT+7) - Kế hoạch Giao dịch:**
-   - Trợ lý AI quét tin tức vĩ mô (Lịch kinh tế, CPI, Fed, DXY, Dòng tiền BTC ETF, OI Phái sinh).
-   - Xác định vùng Dealing Range, Premium/Discount, OTE, BSL/SSL trong ngày.
-   - Cập nhật trực tiếp kế hoạch vào `app/daily_plan_xau.py` và `app/daily_plan_btc.py`.
-2. **Trong phiên - Bot thực thi tự động (Autonomous Execution):**
-   - Bot nhận dữ liệu tick trực tiếp từ MT5 terminal.
-   - Liên tục tổng hợp nến đa khung, xác định xu hướng Macro, tìm vùng Setup POI và quét SFP.
-   - Mở lệnh, dời Break-Even, chốt lời TP hoặc cắt lỗ SL hoàn toàn tự động.
-   - Phát cảnh báo Telegram theo thời gian thực (vào lệnh, dời BE, đóng lệnh, chạm mốc lỗ).
-3. **Cuối ngày (22:00 GMT+7) - Báo cáo Tổng kết & Tinh chỉnh tham số:**
-   - Xuất toàn bộ nhật ký giao dịch trong ngày bằng `scripts/run_daily_report.py`.
-   - AI phân tích nguyên nhân các lệnh thắng/thua, đánh giá độ nhiễu thị trường.
-   - Chạy `scripts/update_smc_params.py` để tự động tinh chỉnh bộ tham số tối ưu (khung thời gian, ATR buffer, displacement) áp dụng cho ngày hôm sau.
+1. **Tầng 1 — Đầu mỗi phiên Á – Âu – Mỹ (`06:30, 13:30, 18:30 GMT+7`):** Quét lịch Tin Đỏ quốc tế (`48–60h` tới) và tái tạo Bản đồ Key Liquidity chuyên biệt 5 mã (`data/daily_liquidity_map.json`, hot-reload `0ms`).
+2. **Tầng 2 — Hàng ngày (`04:00 GMT+7`):** Chạy Pipeline tự tinh chỉnh cuốn chiếu `14 ngày` (`scripts/tuning_run.py`), chỉ cập nhật tham số vượt qua đồng thời **`7/7` cổng thống kê cứng** + `Cooldown 3 ngày`.
+3. **Tầng 3 — Hàng tháng (`09:00 GMT+7` ngày `01`):** Kiểm toán sức khỏe chiến lược 30 ngày (`scripts/monthly_strategy_audit.py`, 100% Read-Only) để đánh giá hiệu quả từng luồng, từng khiên bảo vệ và đề xuất R&D.
 
 ---
 
-## 5. CÁC TIÊU CHÍ NGHIỆM THU NGHIỆP VỤ (ACCEPTANCE CRITERIA)
+## 5. TIÊU CHÍ NGHIỆM THU HỆ THỐNG (ACCEPTANCE CRITERIA)
 
-- [x] **AC-1:** Hệ thống vào lệnh tự động không cần can thiệp thủ công khi thỏa mãn đủ điều kiện của Luồng 1 hoặc Luồng 2.
-- [x] **AC-2:** Tỷ lệ R:R tối thiểu đạt $\ge 1:1.5$ trên mọi lệnh được mở.
-- [x] **AC-3:** Không bao giờ mở quá 1 lệnh trên 1 mã và không quá 3 lệnh trên toàn hệ thống.
-- [x] **AC-4:** Khi giá chạm ngưỡng +1.0R, SL phải được dời về Entry trong vòng 1 tick giá.
-- [x] **AC-5:** Tất cả vị thế, số dư, PnL mô phỏng phải được bảo toàn chính xác trong cơ sở dữ liệu SQLite sau mỗi lần khởi động lại server.
-- [x] **AC-6:** Thông báo tức thời gửi về Telegram khi mở lệnh, dời BE, đóng lệnh và ngắt mạch.
+- [x] **AC-1:** Cô lập trạng thái hoàn toàn giữa 5 mã trong `SMCAutoManager`; không có rò rỉ setup hoặc xung đột luồng dữ liệu chéo.
+- [x] **AC-2:** Mọi tín hiệu đều được xác nhận trên **nến đã đóng hoàn tất** (`0%` look-ahead bias) và vượt qua toàn bộ 6 tầng cổng lọc trước khi phát lệnh.
+- [x] **AC-3:** Bảo đảm tối đa `1` vị thế/mã (tôn trọng cả vị thế `Manual`), tối đa `5` vị thế Auto toàn danh mục, kẹp chặt SL/TP trong biên an toàn của `SymbolRiskProfile`.
+- [x] **AC-4:** Hỗ trợ chỉnh sửa, ghim mốc thủ công (`📌`) và khóa tin khẩn cấp 1-click ngay trên giao diện Quản lý Plan mà không bị ghi đè khi chạy tự động đầu phiên.
+- [x] **AC-5:** Toàn bộ thông số Chiến lược, Plan, Rủi ro và Lịch Vĩ mô đọc từ nguồn chuẩn duy nhất `app/configs/`, kiểm chứng qua bộ Unit Test đích danh đạt `100% PASS`.

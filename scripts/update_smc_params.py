@@ -21,6 +21,33 @@ from app.paper_store import PaperStore
 logger = logging.getLogger("update_smc_params")
 
 
+def _state_snapshot(state: object) -> dict:
+    return {
+        "trigger_tf": getattr(state, "trigger_tf", "3min"),
+        "setup_tf": getattr(state, "setup_tf", "9min"),
+        "macro_tf": getattr(state, "macro_tf", "1h"),
+        "displacement_mult": getattr(state, "displacement_mult", 0.5),
+        "buffer_atr_mult": getattr(state, "buffer_atr_mult", 0.8),
+        "swing_left": getattr(state, "swing_left", 2),
+        "max_penetration_atr": getattr(state, "max_penetration_atr", 1.0),
+        "min_wick_body_ratio": getattr(state, "min_wick_body_ratio", 1.2),
+        "eqh_tolerance_atr": getattr(state, "eqh_tolerance_atr", 0.12),
+        "l2_enabled": bool(getattr(state, "l2_enabled", True)),
+        "l2_timeframe_preset": getattr(state, "l2_timeframe_preset", getattr(state, "timeframe_preset", "3m_9m_1h")),
+        "l2_trigger_tf": getattr(state, "l2_trigger_tf", getattr(state, "trigger_tf", "3min")),
+        "l2_setup_tf": getattr(state, "l2_setup_tf", getattr(state, "setup_tf", "9min")),
+        "l2_macro_tf": getattr(state, "l2_macro_tf", getattr(state, "macro_tf", "1h")),
+        "l2_buffer_atr_mult": getattr(state, "l2_buffer_atr_mult", getattr(state, "buffer_atr_mult", 0.8)),
+        "l2_swing_left": getattr(state, "l2_swing_left", getattr(state, "swing_left", 2)),
+        "l2_min_penetration_atr": getattr(state, "l2_min_penetration_atr", 0.025),
+        "l2_primary_rr": getattr(state, "l2_primary_rr", 1.6),
+        "l2_min_opposing_rr": getattr(state, "l2_min_opposing_rr", 1.3),
+        "l2_max_opposing_rr": getattr(state, "l2_max_opposing_rr", 2.0),
+        "l2_min_pool_score": getattr(state, "l2_min_pool_score", None),
+        "l2_allow_counter_setup": getattr(state, "l2_allow_counter_setup", None),
+    }
+
+
 def update_params(
     symbol: str,
     trigger_tf: str | None = None,
@@ -32,6 +59,19 @@ def update_params(
     max_penetration_atr: float | None = None,
     min_wick_body_ratio: float | None = None,
     eqh_tolerance_atr: float | None = None,
+    l2_enabled: bool | None = None,
+    l2_timeframe_preset: str | None = None,
+    l2_trigger_tf: str | None = None,
+    l2_setup_tf: str | None = None,
+    l2_macro_tf: str | None = None,
+    l2_buffer_atr_mult: float | None = None,
+    l2_swing_left: int | None = None,
+    l2_min_penetration_atr: float | None = None,
+    l2_primary_rr: float | None = None,
+    l2_min_opposing_rr: float | None = None,
+    l2_max_opposing_rr: float | None = None,
+    l2_min_pool_score: float | None = None,
+    l2_allow_counter_setup: bool | None = None,
     db_path: Path | None = None,
     api_url: str = "http://127.0.0.1:8000",
     log_cooldown: bool = True,
@@ -41,17 +81,7 @@ def update_params(
     store.initialize()
 
     state = store.get_auto_state(symbol)
-    old_state = {
-        "trigger_tf": state.trigger_tf,
-        "setup_tf": state.setup_tf,
-        "macro_tf": state.macro_tf,
-        "displacement_mult": state.displacement_mult,
-        "buffer_atr_mult": state.buffer_atr_mult,
-        "swing_left": state.swing_left,
-        "max_penetration_atr": getattr(state, "max_penetration_atr", 1.0),
-        "min_wick_body_ratio": getattr(state, "min_wick_body_ratio", 1.2),
-        "eqh_tolerance_atr": getattr(state, "eqh_tolerance_atr", 0.12),
-    }
+    old_state = _state_snapshot(state)
 
     updates = {}
     if trigger_tf:
@@ -72,8 +102,35 @@ def update_params(
         updates["min_wick_body_ratio"] = round(float(min_wick_body_ratio), 2)
     if eqh_tolerance_atr is not None:
         updates["eqh_tolerance_atr"] = round(float(eqh_tolerance_atr), 3)
+    if l2_enabled is not None:
+        updates["l2_enabled"] = bool(l2_enabled)
+    if l2_timeframe_preset:
+        updates["l2_timeframe_preset"] = str(l2_timeframe_preset).strip()
+    if l2_trigger_tf:
+        updates["l2_trigger_tf"] = str(l2_trigger_tf).strip()
+    if l2_setup_tf:
+        updates["l2_setup_tf"] = str(l2_setup_tf).strip()
+    if l2_macro_tf:
+        updates["l2_macro_tf"] = str(l2_macro_tf).strip()
+    if l2_buffer_atr_mult is not None:
+        updates["l2_buffer_atr_mult"] = round(float(l2_buffer_atr_mult), 2)
+    if l2_swing_left is not None:
+        updates["l2_swing_left"] = int(l2_swing_left)
+    if l2_min_penetration_atr is not None:
+        updates["l2_min_penetration_atr"] = round(float(l2_min_penetration_atr), 4)
+    if l2_primary_rr is not None:
+        updates["l2_primary_rr"] = round(float(l2_primary_rr), 2)
+    if l2_min_opposing_rr is not None:
+        updates["l2_min_opposing_rr"] = round(float(l2_min_opposing_rr), 2)
+    if l2_max_opposing_rr is not None:
+        updates["l2_max_opposing_rr"] = round(float(l2_max_opposing_rr), 2)
+    if l2_min_pool_score is not None:
+        updates["l2_min_pool_score"] = round(float(l2_min_pool_score), 2)
+    if l2_allow_counter_setup is not None:
+        updates["l2_allow_counter_setup"] = bool(l2_allow_counter_setup)
 
     if updates:
+        from app.smc_auto import TIMEFRAME_PRESETS
         next_trig = updates.get("trigger_tf", state.trigger_tf)
         next_setup = updates.get("setup_tf", state.setup_tf)
         next_macro = updates.get("macro_tf", state.macro_tf)
@@ -82,64 +139,100 @@ def update_params(
             or next_setup != state.setup_tf
             or next_macro != state.macro_tf
         )
+        matched_preset = "custom"
+        for p_name, p_cfg in TIMEFRAME_PRESETS.items():
+            if (
+                p_name != "custom"
+                and p_cfg["trigger"] == next_trig
+                and p_cfg["setup"] == next_setup
+                and p_cfg["macro"] == next_macro
+            ):
+                matched_preset = p_name
+                break
+        if tf_changed or getattr(state, "timeframe_preset", "custom") != matched_preset:
+            updates["timeframe_preset"] = matched_preset
         if tf_changed:
-            from app.smc_auto import TIMEFRAME_PRESETS
-            matched_preset = "custom"
+            updates["setup_json"] = None
+
+        cur_l2_trig = getattr(state, "l2_trigger_tf", state.trigger_tf)
+        cur_l2_setup = getattr(state, "l2_setup_tf", state.setup_tf)
+        cur_l2_macro = getattr(state, "l2_macro_tf", state.macro_tf)
+        next_l2_trig = updates.get("l2_trigger_tf", cur_l2_trig)
+        next_l2_setup = updates.get("l2_setup_tf", cur_l2_setup)
+        next_l2_macro = updates.get("l2_macro_tf", cur_l2_macro)
+        if (
+            next_l2_trig != cur_l2_trig
+            or next_l2_setup != cur_l2_setup
+            or next_l2_macro != cur_l2_macro
+        ) and "l2_timeframe_preset" not in updates:
+            matched_l2_preset = "custom"
             for p_name, p_cfg in TIMEFRAME_PRESETS.items():
                 if (
                     p_name != "custom"
-                    and p_cfg["trigger"] == next_trig
-                    and p_cfg["setup"] == next_setup
-                    and p_cfg["macro"] == next_macro
+                    and p_cfg["trigger"] == next_l2_trig
+                    and p_cfg["setup"] == next_l2_setup
+                    and p_cfg["macro"] == next_l2_macro
                 ):
-                    matched_preset = p_name
+                    matched_l2_preset = p_name
                     break
-            updates["timeframe_preset"] = matched_preset
-            updates["setup_json"] = None
+            updates["l2_timeframe_preset"] = matched_l2_preset
         state = replace(state, **updates)
 
     # 1. Lưu trực tiếp vào Database SQLite
     store.save_auto_state(state, symbol=symbol)
 
-    new_state = {
-        "trigger_tf": state.trigger_tf,
-        "setup_tf": state.setup_tf,
-        "macro_tf": state.macro_tf,
-        "displacement_mult": state.displacement_mult,
-        "buffer_atr_mult": state.buffer_atr_mult,
-        "swing_left": state.swing_left,
-        "max_penetration_atr": state.max_penetration_atr,
-        "min_wick_body_ratio": state.min_wick_body_ratio,
-        "eqh_tolerance_atr": state.eqh_tolerance_atr,
-    }
+    new_state = _state_snapshot(state)
 
     # 2. Đồng bộ qua HTTP API nếu server FastAPI đang chạy live
     api_synced = False
     api_message = ""
     try:
-        req_data = {
-            "symbol": symbol,
-            "trigger_tf": new_state["trigger_tf"],
-            "setup_tf": new_state["setup_tf"],
-            "macro_tf": new_state["macro_tf"],
-            "displacement_mult": new_state["displacement_mult"],
-            "buffer_atr_mult": new_state["buffer_atr_mult"],
-            "swing_left": new_state["swing_left"],
-            "max_penetration_atr": new_state["max_penetration_atr"],
-            "min_wick_body_ratio": new_state["min_wick_body_ratio"],
-            "eqh_tolerance_atr": new_state["eqh_tolerance_atr"],
+        l1_keys = {"trigger_tf", "setup_tf", "macro_tf", "displacement_mult", "buffer_atr_mult", "swing_left"}
+        l2_keys = {
+            "l2_enabled", "l2_timeframe_preset", "l2_trigger_tf", "l2_setup_tf", "l2_macro_tf",
+            "l2_buffer_atr_mult", "l2_swing_left", "max_penetration_atr", "min_wick_body_ratio",
+            "eqh_tolerance_atr", "l2_min_penetration_atr", "l2_primary_rr", "l2_min_opposing_rr",
+            "l2_max_opposing_rr", "l2_min_pool_score", "l2_allow_counter_setup",
         }
-        url = f"{api_url.rstrip('/')}/api/paper/auto/timeframes"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(req_data).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=3) as resp:
-            if resp.status in (200, 201):
-                api_synced = True
-                api_message = "Đã đồng bộ trực tiếp vào bộ nhớ Live Engine."
+        has_l1_update = any(k in updates for k in l1_keys)
+        has_l2_update = any(k in updates for k in l2_keys)
+        if has_l1_update or not has_l2_update:
+            req_data = {
+                "symbol": symbol,
+                "trigger_tf": new_state["trigger_tf"],
+                "setup_tf": new_state["setup_tf"],
+                "macro_tf": new_state["macro_tf"],
+                "displacement_mult": new_state["displacement_mult"],
+                "buffer_atr_mult": new_state["buffer_atr_mult"],
+                "swing_left": new_state["swing_left"],
+            }
+            url = f"{api_url.rstrip('/')}/api/paper/auto/timeframes"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(req_data).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                if resp.status in (200, 201):
+                    api_synced = True
+                    api_message = "Đã đồng bộ L1 vào Live Engine."
+        if has_l2_update:
+            l2_req_data = {
+                "symbol": symbol,
+                **{k: new_state[k] for k in l2_keys if new_state[k] is not None},
+            }
+            l2_url = f"{api_url.rstrip('/')}/api/paper/auto/l2-config"
+            l2_req = urllib.request.Request(
+                l2_url,
+                data=json.dumps(l2_req_data).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(l2_req, timeout=3) as resp:
+                if resp.status in (200, 201):
+                    api_synced = True
+                    api_message = (api_message + " Đã đồng bộ L2 vào Live Engine.").strip()
     except urllib.error.HTTPError as he:
         try:
             err_body = json.loads(he.read().decode("utf-8"))
@@ -204,8 +297,31 @@ def main() -> int:
     parser.add_argument("--max-penetration", type=float, default=None, help="Max Penetration ATR multiplier cho Luồng 2 (ví dụ: 0.85, 1.0).")
     parser.add_argument("--min-wick-ratio", type=float, default=None, help="Min Wick/Body Ratio cho Luồng 2 (ví dụ: 1.1, 1.2).")
     parser.add_argument("--eqh-tolerance", type=float, default=None, help="EQH Tolerance ATR cho Luồng 2 (ví dụ: 0.10, 0.12).")
+    parser.add_argument("--l2-enabled", type=str, default=None, help="Bật/tắt Luồng 2 riêng cho mã (true/false).")
+    parser.add_argument("--l2-preset", type=str, default=None, help="Preset khung thời gian độc lập cho Luồng 2.")
+    parser.add_argument("--l2-trigger-tf", type=str, default=None, help="Trigger TF độc lập cho Luồng 2.")
+    parser.add_argument("--l2-setup-tf", type=str, default=None, help="Setup TF độc lập cho Luồng 2.")
+    parser.add_argument("--l2-macro-tf", type=str, default=None, help="Macro TF độc lập cho Luồng 2.")
+    parser.add_argument("--l2-sl-buffer", type=float, default=None, help="Buffer ATR multiplier cho SL Luồng 2.")
+    parser.add_argument("--l2-swing-left", type=int, default=None, help="Swing Left độc lập cho Luồng 2.")
+    parser.add_argument("--l2-min-penetration", type=float, default=None, help="Min Sweep Penetration ATR cho Luồng 2.")
+    parser.add_argument("--l2-primary-rr", type=float, default=None, help="Primary R:R mặc định cho Luồng 2.")
+    parser.add_argument("--l2-min-opposing-rr", type=float, default=None, help="Min Opposing Pool R:R cho Luồng 2.")
+    parser.add_argument("--l2-max-opposing-rr", type=float, default=None, help="Max Opposing Pool R:R cho Luồng 2.")
+    parser.add_argument("--l2-min-pool-score", type=float, default=None, help="Ngưỡng điểm Pool tối thiểu riêng cho Luồng 2.")
+    parser.add_argument("--l2-allow-counter-setup", type=str, default=None, help="Cho phép L2 đánh ngược Setup (true/false).")
     parser.add_argument("--no-log-cooldown", action="store_true", help="Không ghi vào param_changes.jsonl (dùng khi chuyển đổi profile hệ thống).")
     args = parser.parse_args()
+
+    def _parse_bool(val: str | None) -> bool | None:
+        if val is None:
+            return None
+        s = val.strip().lower()
+        if s in ("1", "true", "yes", "on"):
+            return True
+        if s in ("0", "false", "no", "off"):
+            return False
+        raise ValueError(f"Giá trị boolean không hợp lệ: {val!r}")
 
     result = update_params(
         symbol=args.symbol,
@@ -218,6 +334,19 @@ def main() -> int:
         max_penetration_atr=args.max_penetration,
         min_wick_body_ratio=args.min_wick_ratio,
         eqh_tolerance_atr=args.eqh_tolerance,
+        l2_enabled=_parse_bool(args.l2_enabled),
+        l2_timeframe_preset=args.l2_preset,
+        l2_trigger_tf=args.l2_trigger_tf,
+        l2_setup_tf=args.l2_setup_tf,
+        l2_macro_tf=args.l2_macro_tf,
+        l2_buffer_atr_mult=args.l2_sl_buffer,
+        l2_swing_left=args.l2_swing_left,
+        l2_min_penetration_atr=args.l2_min_penetration,
+        l2_primary_rr=args.l2_primary_rr,
+        l2_min_opposing_rr=args.l2_min_opposing_rr,
+        l2_max_opposing_rr=args.l2_max_opposing_rr,
+        l2_min_pool_score=args.l2_min_pool_score,
+        l2_allow_counter_setup=_parse_bool(args.l2_allow_counter_setup),
         log_cooldown=not args.no_log_cooldown,
     )
 
