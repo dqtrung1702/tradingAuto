@@ -45,6 +45,16 @@ def main() -> int:
             print("[!] Backfill lỗi — dừng pipeline (không phân tích trên dữ liệu cũ khi chưa rõ lý do).")
             return rc
 
+    try:
+        from build_daily_liquidity_map import refresh_regime_volatility_in_map
+
+        scales = refresh_regime_volatility_in_map(symbols)
+        if scales:
+            sc_txt = ", ".join(f"{k}={v:.2f}x" for k, v in scales.items())
+            print(f"[✓] Đã đồng bộ Rolling ATR_15m Regime Scale: {sc_txt}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[!] Bỏ qua làm mới nhanh regime_volatility: {exc}", flush=True)
+
     procs = []
     for sym in symbols:
         cmd = [PY, "-u", "scripts/tuning_build_dataset.py", "--symbol", sym, "--days", str(args.days)]

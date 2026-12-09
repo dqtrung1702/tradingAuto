@@ -1,6 +1,9 @@
-"""Backtest đối chiếu chuẩn 1:1 với thực tế (True Live-Parity) cho 5 mã & 10 luồng (L1–L10).
+"""Backtest đối chiếu Continuous-History 1:1 Signal & Tick-Lifecycle Parity cho đội hình đa mã & đa luồng.
 
-Khớp 100% vật lý khớp lệnh & vòng đời vị thế của MT5 Live / Paper (`app/smc_auto.py`, `app/live_trading.py`, `app/experimental_flows.py`, `app/smc_risk.py`):
+Phạm vi: Mô phỏng chuỗi lịch sử liên tục với vật lý khớp lệnh & vòng đời vị thế 1:1 theo runtime
+(`app/smc_auto.py`, `app/live_trading.py`, `app/experimental_flows.py`, `app/smc_risk.py`);
+không mô phỏng các sự kiện vận hành ngoài thị trường (dừng/khởi động lại app giữa phiên, thao tác đổi mode
+hoặc trạng thái vị thế đã tồn tại sẵn trong DB khi khởi động):
   1. Dữ liệu Tick thật (`data/parquet_ticks/<SYMBOL>/*.parquet` với `bid`, `ask`, `time_msc`) — tự động fallback sang nến con `1min`/`3min` nhân quả 4 điểm (`O->L->H->C` / `O->H->L->C` + `Ask = Bid + spread`) nếu ngoài vùng lưu trữ tick.
   2. Điểm vào lệnh (`entry_price`): `BUY` khớp tại `Ask` (+ slippage khi fallback OHLCV), `SELL` khớp tại `Bid`; thoát lệnh `BUY` theo `Bid`, `SELL` theo `Ask`.
   3. Công thức SL & TP khớp từng dòng code Live:
@@ -21,6 +24,7 @@ import bisect
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -41,6 +45,7 @@ from portfolio_replay import format_replay_report, replay_portfolio  # noqa: E40
 from app.config import get_settings
 from app.configs import (
     BE_TRIGGER_RR,
+    BUILDER_VERSION,
     DEAD_ROLLOVER_END_HOUR_UTC,
     DEAD_ROLLOVER_END_MINUTE_UTC,
     DEAD_ROLLOVER_START_HOUR_UTC,
@@ -57,6 +62,8 @@ from app.configs import (
     L1_SFP_NEAR_POI_ATR,
     LIVE_SFP_TRIGGER,
     LIVE_SYMBOLS,
+    LONDON_NY_SESSION_END_HOUR_UTC,
+    LONDON_NY_SESSION_START_HOUR_UTC,
     MAX_OPPOSING_RR,
     MAX_SL_ATR_L1,
     MAX_SL_ATR_L2,
@@ -65,19 +72,23 @@ from app.configs import (
     MIN_OPPOSING_RR,
     PRIMARY_RR,
     QUOTE_FRESHNESS_RETRY_SECONDS,
+    REGIME_ATR_WINDOW_BARS_15M,
     THICK_ZONE_CE_THRESHOLD_ATR,
+    TRADE_RISK_FRACTION,
     US_SESSION_HOURS_UTC,
     US_SESSION_MAX_SL_MULT,
     get_risk_profile,
     get_symbol_profile,
+    resolve_dynamic_sl_tp_bounds,
 )
 from app.experimental_flows import (
     DEFAULT_EXPERIMENTAL_FLOWS,
     ExperimentalFlowConfig,
     TIMEFRAMES,
-    load_all_flow_overrides,
+    in_session_window,
+    resolve_effective_flow_configs,
 )
-from app.indicators import atr
+from app.indicators import atr, wilder_rsi
 from app.liquidity import LiquidityPool, Zone, build_pools_for_frame
 from app import liquidity_context
 from app.ohlcv_store import ParquetOHLCVStore
@@ -94,6 +105,7 @@ from app.smc_risk import (
 )
 from app.smc_strategy import (
     SMCZone,
+    allowed_l1_zone_kinds,
     check_sfp_sweep_trigger,
     check_smart_antitrap_shield,
     confirmed_swings,
@@ -101,6 +113,7 @@ from app.smc_strategy import (
     determine_structure_bias,
     find_fvgs,
     find_institutional_pois,
+    find_liquidity_pools,
     find_order_blocks,
     find_standalone_sfp_sweep,
     has_mss_displacement,
@@ -233,6 +246,49 @@ class SymbolPriceStream:
         self.sub_bid = all_b[order]
         self.sub_ask = self.sub_bid + float(self.rp.spread_cost)
 
+    def data_quality_summary(self, start_utc: pd.Timestamp, *, is_24_7: bool = False) -> dict[str, Any]:
+        """Thống kê độ phủ & khoảng đứt dữ liệu tick thực tế (`> 120s` trong phiên) từ `start_utc`."""
+        start_msc = int(start_utc.timestamp() * 1000)
+        if len(self.tick_msc) == 0:
+            return {
+                "symbol": self.symbol,
+                "tick_count": 0,
+                "tick_first_utc": None,
+                "tick_last_utc": None,
+                "max_intraday_tick_gap_sec": None,
+                "stale_gaps_gt_120s_count": 0,
+                "has_tick_data": False,
+                "quality_warning": "no_ticks_ohlc_fallback_only",
+            }
+        i0 = int(np.searchsorted(self.tick_msc, start_msc, side="left"))
+        sub = self.tick_msc[i0:]
+        if len(sub) == 0:
+            return {
+                "symbol": self.symbol,
+                "tick_count": 0,
+                "tick_first_utc": None,
+                "tick_last_utc": None,
+                "max_intraday_tick_gap_sec": None,
+                "stale_gaps_gt_120s_count": 0,
+                "has_tick_data": False,
+                "quality_warning": "no_ticks_in_window_ohlc_fallback_only",
+            }
+        diffs_sec = np.diff(sub).astype(np.float64) / 1000.0
+        intraday = diffs_sec[diffs_sec <= 6 * 3600.0] if (not is_24_7 and len(diffs_sec) > 0) else diffs_sec
+        max_gap = float(np.max(intraday)) if len(intraday) > 0 else 0.0
+        stale_cnt = int(np.sum(intraday > 120.0)) if len(intraday) > 0 else 0
+        warn = f"{stale_cnt} intraday tick gaps > 120s (max={max_gap:.1f}s)" if stale_cnt > 0 else None
+        return {
+            "symbol": self.symbol,
+            "tick_count": int(len(sub)),
+            "tick_first_utc": datetime.fromtimestamp(int(sub[0]) / 1000.0, tz=timezone.utc).isoformat(),
+            "tick_last_utc": datetime.fromtimestamp(int(sub[-1]) / 1000.0, tz=timezone.utc).isoformat(),
+            "max_intraday_tick_gap_sec": round(max_gap, 1),
+            "stale_gaps_gt_120s_count": stale_cnt,
+            "has_tick_data": True,
+            "quality_warning": warn,
+        }
+
     def resolve_entry(self, side: str, bar_close: pd.Timestamp, bar_close_bid: float) -> tuple[float, int, bool]:
         """Trả (entry_price, fill_time_msc, used_real_tick)."""
         close_msc = int(bar_close.timestamp() * 1000)
@@ -307,7 +363,7 @@ def _estimate_position_volume(symbol: str, side: str, entry: float, sl: float, *
             entry=_snap_dec(symbol, Decimal(str(entry))),
             stop_loss=_snap_dec(symbol, Decimal(str(sl))),
             equity=risk_eq,
-            risk_fraction=Decimal("0.02"),
+            risk_fraction=TRADE_RISK_FRACTION,
             spec=spec,
             profit_to_usd=prof_to_usd,
         )
@@ -318,7 +374,7 @@ def _estimate_position_volume(symbol: str, side: str, entry: float, sl: float, *
 def _precompute_news_windows_msc(symbol: str) -> list[tuple[int, int, str]]:
     """Đọc sẵn các cửa sổ `news_blackout_windows` áp dụng cho `symbol` thành `(start_msc, end_msc, title)`."""
     try:
-        data = liquidity_context._load_daily_map_cached(None)
+        data = liquidity_context.load_liquidity_map()
     except Exception:
         data = None
     if not data:
@@ -326,8 +382,12 @@ def _precompute_news_windows_msc(symbol: str) -> list[tuple[int, int, str]]:
     sym_ccys = liquidity_context.resolve_symbol_currencies(symbol)
     out: list[tuple[int, int, str]] = []
     for win in data.get("news_blackout_windows", []):
-        ccy = str(win.get("currency", "")).upper()
-        if ccy and ccy not in sym_ccys and ccy != "ALL":
+        raw_ccys = win.get("currencies")
+        win_ccys = {str(c).strip().upper() for c in (raw_ccys or []) if str(c).strip()}
+        single_ccy = str(win.get("currency", "")).strip().upper()
+        if single_ccy:
+            win_ccys.add(single_ccy)
+        if win_ccys and ("ALL" not in win_ccys) and not (win_ccys & sym_ccys):
             continue
         try:
             st = int(pd.Timestamp(win["start_utc"]).tz_convert("UTC").timestamp() * 1000)
@@ -346,13 +406,7 @@ def _in_rollover(ts_utc: pd.Timestamp) -> bool:
 
 
 def _load_experimental_configs() -> list[ExperimentalFlowConfig]:
-    overrides = load_all_flow_overrides()
-    out: list[ExperimentalFlowConfig] = []
-    for base in DEFAULT_EXPERIMENTAL_FLOWS:
-        ov = overrides.get(base.flow_id, {})
-        merged_dict = {**asdict(base), **{k: v for k, v in ov.items() if k in asdict(base)}}
-        out.append(ExperimentalFlowConfig(**merged_dict))
-    return out
+    return resolve_effective_flow_configs()
 
 
 def _sync_mt5_frames(store: ParquetOHLCVStore, symbols: list[str], tfs: set[str]) -> None:
@@ -471,6 +525,7 @@ def _compute_live_sl_tp(
     max_sl_chase_atr: float | None = None,
     tp_floor_override: float | None = None,
     tp_ceiling_override: float | None = None,
+    regime_atr_15m: float | None = None,
 ) -> tuple[float, float, float] | None:
     """Tính `(sl, tp, risk)` khớp từng dòng `_stop_price` & `_evaluate_candidate_order` / `_compute_sl_tp`."""
     if len(trig_df) < 14:
@@ -520,25 +575,33 @@ def _compute_live_sl_tp(
         return None
 
     tf_mins = TIMEFRAMES.get(trig_tf, pd.Timedelta(minutes=15)).total_seconds() / 60.0
-    max_tf_scale = Decimal(str(round(min(1.15, max(0.75, math.sqrt(tf_mins / 15.0))), 3)))
-    tp_tf_scale = Decimal(str(round(min(1.15, max(0.55, math.sqrt(tf_mins / 15.0))), 3)))
+    max_tf_scale_f = round(min(1.15, max(0.75, math.sqrt(tf_mins / 15.0))), 3)
+    tp_tf_scale_f = round(min(1.15, max(0.55, math.sqrt(tf_mins / 15.0))), 3)
     eff_max_sl_atr = max_sl_atr if max_sl_atr is not None else (MAX_SL_ATR_L2 if is_sfp else MAX_SL_ATR_L1)
     atr_sl_cap = atr_d * Decimal(str(eff_max_sl_atr))
 
-    if sl_min_dist is not None:
+    dyn_b = resolve_dynamic_sl_tp_bounds(
+        symbol,
+        sl_min_override=sl_min_dist,
+        sl_max_override=sl_max_dist,
+        tp_floor_override=tp_floor_override,
+        tp_ceiling_override=tp_ceiling_override,
+        max_tf_scale=max_tf_scale_f,
+        tp_tf_scale=tp_tf_scale_f,
+        regime_atr_15m=regime_atr_15m,
+        current_price=float(entry),
+    )
+    if dyn_b["sl_min_override"] is not None:
         min_dist = max(
-            Decimal(str(sl_min_dist)),
+            Decimal(str(round(dyn_b["sl_min_override"], 6))),
             atr_d * Decimal(str(rp.atr_floor_mult)),
         )
     else:
         min_dist = max(
-            Decimal(str(rp.abs_min_dist)),
-            min(Decimal(str(rp.min_dist)), atr_d * Decimal(str(rp.atr_floor_mult))),
+            Decimal(str(round(dyn_b["abs_min_dist"], 6))),
+            min(Decimal(str(round(dyn_b["min_dist"], 6))), atr_d * Decimal(str(rp.atr_floor_mult))),
         )
-    if sl_max_dist is not None:
-        max_dist = Decimal(str(sl_max_dist))
-    else:
-        max_dist = Decimal(str(rp.max_dist)) * max_tf_scale
+    max_dist = Decimal(str(round(dyn_b["sl_max_dist"], 6)))
 
     try:
         bar_open_hr = int(pd.to_datetime(trig_df.iloc[-1]["datetime"], utc=True).hour)
@@ -607,8 +670,8 @@ def _compute_live_sl_tp(
     else:
         target_d = entry_d + default_rew if side == "buy" else entry_d - default_rew
 
-    tp_floor = Decimal(str(tp_floor_override)) if tp_floor_override is not None else Decimal(str(rp.tp_floor)) * tp_tf_scale
-    tp_ceiling = Decimal(str(tp_ceiling_override)) if tp_ceiling_override is not None else Decimal(str(rp.tp_ceiling)) * tp_tf_scale
+    tp_floor = Decimal(str(round(dyn_b["tp_floor"], 6)))
+    tp_ceiling = Decimal(str(round(dyn_b["tp_ceiling"], 6)))
     rew_final = abs(target_d - entry_d)
     if rew_final > tp_ceiling:
         target_d = entry_d + tp_ceiling if side == "buy" else entry_d - tp_ceiling
@@ -950,6 +1013,98 @@ def _opposing_macro_walls(symbol: str, side: str, htf_frame: pd.DataFrame) -> li
         return []
 
 
+_MAP_ARCHIVE_CACHE: dict[str, Any] = {}
+
+
+def _get_pit_external_pools(
+    symbol: str,
+    at_utc: pd.Timestamp,
+    htf_frame: pd.DataFrame,
+) -> list:
+    """Ưu tiên đọc mốc Map Plan Point-In-Time từ kho Parquet `data/map_plan_history/`; fallback về `daily_liquidity_map.json` cho dữ liệu cũ trước ngày bắt đầu lưu kho."""
+    sym_up = symbol.strip().upper()
+    if sym_up not in _MAP_ARCHIVE_CACHE:
+        try:
+            from app.map_plan_archive import MapPlanArchiveIndex
+
+            _MAP_ARCHIVE_CACHE[sym_up] = MapPlanArchiveIndex(symbol)
+        except Exception:
+            _MAP_ARCHIVE_CACHE[sym_up] = None
+    idx = _MAP_ARCHIVE_CACHE.get(sym_up)
+    if idx is not None and idx.snapshot_count > 0:
+        pit_pools = idx.get_pools_at(at_utc, htf_frame=htf_frame)
+        if pit_pools is not None:
+            return pit_pools
+    return liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
+
+
+def _merge_archived_news_windows(symbol: str, current_wins: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    try:
+        from app.map_plan_archive import load_archived_news_windows_msc
+
+        archived = load_archived_news_windows_msc(symbol)
+    except Exception:
+        archived = []
+    if not archived:
+        return current_wins
+    seen = {(s, e, t) for s, e, t in current_wins}
+    merged = list(current_wins)
+    for item in archived:
+        if item not in seen:
+            seen.add(item)
+            merged.append(item)
+    merged.sort(key=lambda x: x[0])
+    return merged
+
+
+def _prep_f15_momentum(
+    frames: dict[str, pd.DataFrame],
+    t_df: pd.DataFrame,
+    t_dt: pd.Timedelta,
+    t_cls_msc: np.ndarray,
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Chuẩn bị khung `15min` cho Momentum TP Extension & Defensive Profit Lock khớp 1:1 Live/Paper runtime."""
+    f15 = frames.get("15min", pd.DataFrame())
+    if f15 is None or f15.empty:
+        return t_df, t_cls_msc
+    f15_sorted = f15.sort_values("datetime").reset_index(drop=True)
+    f15_dt = TIMEFRAMES["15min"]
+    f15_msc = ((pd.to_datetime(f15_sorted["datetime"], utc=True) + f15_dt).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+    return f15_sorted, f15_msc
+
+
+def _build_f15_atr_lookup(frames: dict[str, pd.DataFrame]) -> tuple[np.ndarray, np.ndarray]:
+    """Chuẩn bị mảng đóng cửa & `ATR_15m` để tra cứu nhân quả `Rolling Median ATR_15m` (`2,400` nến = 25 ngày)."""
+    f15 = frames.get("15min", pd.DataFrame())
+    if f15 is None or len(f15) < 20:
+        return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
+    f15_sorted = f15.sort_values("datetime").reset_index(drop=True)
+    f15_msc = (
+        (pd.to_datetime(f15_sorted["datetime"], utc=True) + TIMEFRAMES["15min"]).astype("int64") // 1_000_000
+    ).to_numpy(dtype=np.int64)
+    atr15 = atr(f15_sorted, period=14).to_numpy(dtype=np.float64)
+    return f15_msc, atr15
+
+
+def _lookup_causal_regime_atr15(
+    bar_close: pd.Timestamp,
+    f15_atr_msc: np.ndarray,
+    f15_atr_arr: np.ndarray,
+    symbol: str,
+    entry_price: float,
+) -> float | None:
+    """Tra cứu nhân quả `Rolling Median ATR_15m` của các nến `15m` đã đóng trước/tại `bar_close` (0 lookahead)."""
+    if len(f15_atr_msc) >= 64:
+        bc_msc = int(bar_close.timestamp() * 1000)
+        k = int(bisect.bisect_right(f15_atr_msc, bc_msc))
+        if k >= 64:
+            slc = f15_atr_arr[max(0, k - REGIME_ATR_WINDOW_BARS_15M) : k]
+            fin = slc[np.isfinite(slc) & (slc > 0)]
+            if len(fin) >= 48:
+                return float(np.median(fin))
+    return liquidity_context.get_symbol_regime_atr_15m(symbol, current_price=entry_price)
+
+
 def backtest_l1_v2_flow(
     symbol: str,
     trig_tf: str,
@@ -961,21 +1116,28 @@ def backtest_l1_v2_flow(
     start_utc: pd.Timestamp,
     *,
     ob_only: bool,
+    composite_poi: bool = False,
     swing_left: int,
     disp_mult: float,
     buf_mult: float,
     primary_rr: float,
     align_setup: bool,
+    london_ny_only: bool = False,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
+    max_chase: float = L1_MAX_CHASE_ATR,
+    max_mss_body: float = L1_MAX_MSS_BODY_ATR,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
 ) -> list[SimTrade]:
-    """Mô phỏng Luồng 1 V2 khớp 100% stateful `3-Zone Institutional POI Stack` của `SMCAutoEngine`."""
+    """Mô phỏng Luồng 1 V2 (`L1 / X1 / B1 / J1`) khớp 100% stateful `3-Zone Institutional POI Stack` của `SMCAutoEngine`."""
     t_raw = frames.get(trig_tf, pd.DataFrame())
     s_raw = frames.get(setup_tf, pd.DataFrame())
     m_raw = frames.get(macro_tf, pd.DataFrame())
     if len(t_raw) < 35 or len(s_raw) < 12 or len(m_raw) < 12:
         return []
 
+    allowed_kinds = allowed_l1_zone_kinds(ob_only=ob_only, composite_poi=composite_poi)
     t_df = t_raw.sort_values("datetime").reset_index(drop=True)
     s_df = s_raw.sort_values("datetime").reset_index(drop=True)
     m_df = m_raw.sort_values("datetime").reset_index(drop=True)
@@ -986,6 +1148,8 @@ def backtest_l1_v2_flow(
     m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
     t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
     t_atr_arr = atr(t_df, 14).to_numpy(dtype=np.float64)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
     warmup_cut = start_utc - pd.Timedelta(days=5)
     i0 = max(30, int(t_cls.searchsorted(warmup_cut)))
@@ -1037,9 +1201,10 @@ def backtest_l1_v2_flow(
                     reject_deep_mitigated=L1_REJECT_DEEP_MITIGATED,
                     is_counter_local=is_counter_local,
                     discount_pullback_cap=L1_DISCOUNT_PULLBACK_CAP,
+                    composite_poi=composite_poi,
                 )
                 if pd.Timestamp(ep.zone.formed_at) < s_last_time
-                and (not ob_only or ep.zone.kind == "order_block")
+                and (allowed_kinds is None or ep.zone.kind in allowed_kinds)
             ]
             eps_sorted = sorted(eps, key=lambda ep: pd.Timestamp(ep.zone.formed_at), reverse=True)
             picked = eps_sorted[:L1_POI_STACK_SIZE]
@@ -1120,13 +1285,20 @@ def backtest_l1_v2_flow(
             continue
         if liquidity_context.check_news_blackout(symbol, bar_close) or _in_rollover(bar_close):
             continue
+        if not in_session_window(
+            int(bar_close.hour),
+            london_ny_only=london_ny_only,
+            session_start_utc=session_start_utc,
+            session_end_utc=session_end_utc,
+        ):
+            continue
         if align_setup and cached_setup_struct != bias:
             continue
 
         retested_setups = []
         for it in active_stack:
             z = it["zone"]
-            if ob_only and z.kind != "order_block":
+            if allowed_kinds is not None and z.kind not in allowed_kinds:
                 continue
             if not (
                 it["stage"] == "retest"
@@ -1137,7 +1309,7 @@ def backtest_l1_v2_flow(
             ):
                 continue
             chase_atr = (c_t - z.upper) / cur_atr if z.side == "buy" else (z.lower - c_t) / cur_atr
-            if chase_atr > L1_MAX_CHASE_ATR:
+            if chase_atr > max_chase:
                 continue
             retested_setups.append(it)
 
@@ -1149,12 +1321,12 @@ def backtest_l1_v2_flow(
 
         body_atr = abs(c_t - o_t) / cur_atr
         dir_candle_ok = (c_t > o_t) if z_sel.side == "buy" else (c_t < o_t)
-        if not L1_ALLOW_SFP_WITHOUT_MSS and (not dir_candle_ok or body_atr < disp_mult or body_atr > L1_MAX_MSS_BODY_ATR):
+        if not L1_ALLOW_SFP_WITHOUT_MSS and (not dir_candle_ok or body_atr < disp_mult or body_atr > max_mss_body):
             continue
 
         t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
         has_mss = has_mss_displacement(t_sub, z_sel.side, displacement_atr=disp_mult, swing_window=swing_left)
-        mss_ok = has_mss and (body_atr <= L1_MAX_MSS_BODY_ATR)
+        mss_ok = has_mss and (body_atr <= max_mss_body)
 
         has_sfp = False
         if L1_ALLOW_SFP_WITHOUT_MSS and not mss_ok:
@@ -1170,11 +1342,13 @@ def backtest_l1_v2_flow(
 
         entry, fill_msc, _ = stream.resolve_entry(z_sel.side, bar_close, c_t)
         m_sub = m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True)
+        reg_atr15 = _lookup_causal_regime_atr15(bar_close, f15_atr_msc, f15_atr_arr, symbol, entry)
         sl_tp = _compute_live_sl_tp(
             symbol, "L1", z_sel.side, entry, z_sel, t_sub, s_sub, m_sub,
             trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
             swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
             use_select_target=True, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15,
             **(sl_tp_overrides or {}),
         )
         if sl_tp is None:
@@ -1198,8 +1372,8 @@ def backtest_l1_v2_flow(
         opp_walls = _opposing_macro_walls(symbol, z_sel.side, s_sub)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, z_sel.side, entry, sl, tp, risk, vol,
-            momentum_df=t_df, momentum_close_msc=t_cls_msc,
-            opposing_walls=opp_walls, news_windows_msc=news_windows_msc,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
+            opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
         )
         # Sau khi khớp lệnh thành công, Live tiêu thụ setup đó khỏi stack
         active_stack = [it for it in active_stack if it is not chosen_it]
@@ -1237,6 +1411,8 @@ def backtest_experimental_poi_flow(
     zone_ttl_bars: int = 48,
     retest_win: int = 12,
     london_ny_only: bool = False,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
     align_setup: bool = False,
     live_cent_mode: bool = False,
     sl_tp_overrides: dict[str, Any] | None = None,
@@ -1257,6 +1433,8 @@ def backtest_experimental_poi_flow(
     m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
     t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
     t_atr_arr = atr(t_df, 14).to_numpy(dtype=np.float64)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
     i0 = max(30, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
@@ -1268,9 +1446,16 @@ def backtest_experimental_poi_flow(
         bar_close = t_cls.iloc[i]
         if in_pos_until is not None and bar_close <= in_pos_until:
             continue
-        if london_ny_only and not (7 <= int(bar_close.hour) < 20):
+        if not in_session_window(
+            int(bar_close.hour),
+            london_ny_only=london_ny_only,
+            session_start_utc=session_start_utc,
+            session_end_utc=session_end_utc,
+        ):
             continue
         if _in_rollover(bar_close):
+            continue
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bar_close):
             continue
 
         idx_m = bisect.bisect_right(m_cls, bar_close)
@@ -1358,11 +1543,13 @@ def backtest_experimental_poi_flow(
             continue
 
         entry, fill_msc, _ = stream.resolve_entry(z.side, bar_close, last_c)
+        reg_atr15 = _lookup_causal_regime_atr15(bar_close, f15_atr_msc, f15_atr_arr, symbol, entry)
         sl_tp = _compute_live_sl_tp(
             symbol, flow_id, z.side, entry, z, t_sub, s_sub, m_sub,
             trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
             swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
             use_select_target=False, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15,
             **(sl_tp_overrides or {}),
         )
         if sl_tp is None:
@@ -1370,15 +1557,9 @@ def backtest_experimental_poi_flow(
         sl, tp, risk = sl_tp
         vol = _estimate_position_volume(symbol, z.side, entry, sl, live_cent_mode=live_cent_mode)
         opp_walls = _opposing_macro_walls(symbol, z.side, s_sub)
-        f15 = frames.get("15min", t_df)
-        f15_sorted = f15.sort_values("datetime").reset_index(drop=True) if not f15.empty else t_df
-        f15_dt = TIMEFRAMES["15min"] if not f15.empty else t_dt
-        f15_msc = ((pd.to_datetime(f15_sorted["datetime"], utc=True) + f15_dt).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
-        mom_df = t_df if live_cent_mode else f15_sorted
-        mom_msc = t_cls_msc if live_cent_mode else f15_msc
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, z.side, entry, sl, tp, risk, vol,
-            momentum_df=mom_df, momentum_close_msc=mom_msc,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
             opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
         )
         trades.append(
@@ -1415,6 +1596,9 @@ def backtest_sfp_flow(
     allow_counter_setup: bool = True,
     min_pool_score: float = 0.0,
     exclude_htf_swing: bool = False,
+    london_ny_only: bool = False,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
     apply_antitrap_shield: bool = False,
     use_select_target: bool = True,
     live_cent_mode: bool = True,
@@ -1457,6 +1641,7 @@ def backtest_sfp_flow(
     f15_sorted = f15.sort_values("datetime").reset_index(drop=True) if not f15.empty else t_df
     f15_dt = TIMEFRAMES["15min"] if not f15.empty else t_dt
     f15_msc = ((pd.to_datetime(f15_sorted["datetime"], utc=True) + f15_dt).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
     i0 = max(30, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
@@ -1473,6 +1658,13 @@ def backtest_sfp_flow(
             continue
         bar_close = t_cls.iloc[i]
         if in_pos_until is not None and bar_close <= in_pos_until:
+            continue
+        if not in_session_window(
+            int(bar_close.hour),
+            london_ny_only=london_ny_only,
+            session_start_utc=session_start_utc,
+            session_end_utc=session_end_utc,
+        ):
             continue
         if _in_rollover(bar_close):
             continue
@@ -1514,7 +1706,7 @@ def backtest_sfp_flow(
         if cached_s_ctx[0] != idx_s:
             s_sub_b = s_df.iloc[max(0, idx_s - 120) : idx_s].reset_index(drop=True)
             sb_now = determine_structure_bias(s_sub_b.tail(60).reset_index(drop=True), left=swing_left)
-            ext_now = liquidity_context.get_external_liquidity_pools(symbol, htf_frame=s_sub_b)
+            ext_now = _get_pit_external_pools(symbol, t_cls.iloc[i], s_sub_b)
             s_sw = confirmed_swings(s_sub_b, left=swing_left, right=swing_left)
             s_iso = pd.to_datetime(s_sub_b["datetime"], utc=True).dt.isocalendar()
             s_yw = s_iso["year"].to_numpy(int) * 100 + s_iso["week"].to_numpy(int)
@@ -1574,7 +1766,7 @@ def backtest_sfp_flow(
         if not hit_cand:
             continue
 
-        if flow_id in ("L2", "B2") and liquidity_context.check_news_blackout(symbol, bar_close):
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bar_close):
             continue
 
         t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
@@ -1617,11 +1809,13 @@ def backtest_sfp_flow(
         )
         opp_tp = float(sfp.target_swing.price) if (sfp.target_swing is not None and sfp.target_swing.price > 0) else None
         entry, fill_msc, _ = stream.resolve_entry(sfp.side, bar_close, last_c)
+        reg_atr15 = _lookup_causal_regime_atr15(bar_close, f15_atr_msc, f15_atr_arr, symbol, entry)
         sl_tp = _compute_live_sl_tp(
             symbol, flow_id, sfp.side, entry, z, t_sub, s_sub, m_sub,
             trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
             swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
             cand_opp_tp=opp_tp, use_select_target=use_select_target, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15,
             **(sl_tp_overrides or {}),
         )
         if sl_tp is None:
@@ -1639,11 +1833,9 @@ def backtest_sfp_flow(
 
         vol = _estimate_position_volume(symbol, sfp.side, entry, sl, live_cent_mode=live_cent_mode)
         opp_walls = _opposing_macro_walls(symbol, sfp.side, s_sub)
-        mom_df = t_df if live_cent_mode else f15_sorted
-        mom_msc = t_cls_msc if live_cent_mode else f15_msc
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, sfp.side, entry, sl, tp, risk, vol,
-            momentum_df=mom_df, momentum_close_msc=mom_msc,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
             opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
         )
         pool_lbl = sfp.liquidity_pool.name if sfp.liquidity_pool else "swing"
@@ -1677,6 +1869,9 @@ def backtest_ema_flow(
     buf_mult: float = 0.55,
     primary_rr: float = PRIMARY_RR,
     london_ny_only: bool = True,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
+    align_setup: bool = True,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
 ) -> list[SimTrade]:
@@ -1697,6 +1892,8 @@ def backtest_ema_flow(
     ema21_s = t_df["close"].astype(float).ewm(span=21, adjust=False).mean()
     ema50_s = t_df["close"].astype(float).ewm(span=50, adjust=False).mean()
     t_atr_s = atr(t_df, 14)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
     i0 = max(55, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
@@ -1707,7 +1904,14 @@ def backtest_ema_flow(
         bc = t_cls.iloc[i]
         if in_pos_until is not None and bc <= in_pos_until:
             continue
-        if (london_ny_only and not (7 <= int(bc.hour) < 20)) or _in_rollover(bc):
+        if (not in_session_window(
+            int(bc.hour),
+            london_ny_only=london_ny_only,
+            session_start_utc=session_start_utc,
+            session_end_utc=session_end_utc,
+        )) or _in_rollover(bc):
+            continue
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
             continue
         cur_atr = float(t_atr_s.iloc[i])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
@@ -1726,7 +1930,7 @@ def backtest_ema_flow(
         if cached_s[0] != idx_s:
             cached_s = (idx_s, determine_structure_bias(s_df.iloc[max(0, idx_s - 80) : idx_s].reset_index(drop=True), left=swing_left))
         mb, sb = cached_m[1], cached_s[1]
-        if mb is None or sb != mb:
+        if mb is None or (align_setup and sb != mb):
             continue
         m_sub = m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True)
         s_sub = s_df.iloc[max(0, idx_s - 80) : idx_s].reset_index(drop=True)
@@ -1742,11 +1946,13 @@ def backtest_ema_flow(
         t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
         z = SMCZone(lower=l, upper=h, side=mb, kind="ema_pullback", formed_at=bc)
         entry, fill_msc, _ = stream.resolve_entry(mb, bc, c)
+        reg_atr15 = _lookup_causal_regime_atr15(bc, f15_atr_msc, f15_atr_arr, symbol, entry)
         sl_tp = _compute_live_sl_tp(
             symbol, flow_id, mb, entry, z, t_sub, s_sub, m_sub,
             trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
             swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
             use_select_target=False, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15,
             **(sl_tp_overrides or {}),
         )
         if sl_tp is None:
@@ -1756,7 +1962,7 @@ def backtest_ema_flow(
         opp_walls = _opposing_macro_walls(symbol, mb, s_sub)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,
-            momentum_df=t_df, momentum_close_msc=t_cls_msc,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
             opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
         )
         trades.append(
@@ -1790,6 +1996,8 @@ def backtest_breakout_flow(
     buf_mult: float = 0.55,
     primary_rr: float = PRIMARY_RR,
     london_ny_only: bool = True,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
     align_setup: bool = True,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
@@ -1808,6 +2016,8 @@ def backtest_breakout_flow(
     m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
     t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
     t_atr_s = atr(t_df, 14)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
     i0 = max(lookback + 10, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
@@ -1818,7 +2028,14 @@ def backtest_breakout_flow(
         bc = t_cls.iloc[i]
         if in_pos_until is not None and bc <= in_pos_until:
             continue
-        if (london_ny_only and not (7 <= int(bc.hour) < 20)) or _in_rollover(bc):
+        if (not in_session_window(
+            int(bc.hour),
+            london_ny_only=london_ny_only,
+            session_start_utc=session_start_utc,
+            session_end_utc=session_end_utc,
+        )) or _in_rollover(bc):
+            continue
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
             continue
         cur_atr = float(t_atr_s.iloc[i])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
@@ -1856,11 +2073,13 @@ def backtest_breakout_flow(
         t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
         z = SMCZone(lower=l, upper=h, side=mb, kind="range_breakout", formed_at=bc)
         entry, fill_msc, _ = stream.resolve_entry(mb, bc, c)
+        reg_atr15 = _lookup_causal_regime_atr15(bc, f15_atr_msc, f15_atr_arr, symbol, entry)
         sl_tp = _compute_live_sl_tp(
             symbol, flow_id, mb, entry, z, t_sub, s_sub, m_sub,
             trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
             swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
             use_select_target=False, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15,
             **(sl_tp_overrides or {}),
         )
         if sl_tp is None:
@@ -1870,7 +2089,7 @@ def backtest_breakout_flow(
         opp_walls = _opposing_macro_walls(symbol, mb, s_sub)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,
-            momentum_df=t_df, momentum_close_msc=t_cls_msc,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
             opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
         )
         trades.append(
@@ -1880,6 +2099,810 @@ def backtest_breakout_flow(
                 tp=tp, final_tp=sim["final_tp"], exit_px=sim["exit_px"],
                 risk=risk, volume=float(vol), outcome=sim["outcome"], r_mult=sim["r_mult"],
                 note=f"bo_{lookback}", lifecycle_note=sim["lifecycle_note"], tick_exact=sim["tick_exact"],
+            )
+        )
+        in_pos_until = sim["exit_utc"]
+    return trades
+
+
+def backtest_v_reversal_breakout_flow(
+    symbol: str,
+    flow_id: str,
+    trig_tf: str,
+    setup_tf: str,
+    macro_tf: str,
+    frames: dict[str, pd.DataFrame],
+    stream: SymbolPriceStream,
+    news_windows_msc: list[tuple[int, int, str]],
+    start_utc: pd.Timestamp,
+    *,
+    swing_left: int = 2,
+    macro_swing_left: int | None = 3,
+    lookback: int = 18,
+    disp_mult: float = 0.50,
+    max_chase: float = 1.20,
+    buf_mult: float = 0.75,
+    primary_rr: float = PRIMARY_RR,
+    min_stretch_atr: float = 1.0,
+    max_macro_e21_overshoot_atr: float | None = None,
+    london_ny_only: bool = False,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
+    live_cent_mode: bool = True,
+    sl_tp_overrides: dict[str, Any] | None = None,
+) -> list[SimTrade]:
+    t_raw = frames.get(trig_tf, pd.DataFrame())
+    s_raw = frames.get(setup_tf, pd.DataFrame())
+    m_raw = frames.get(macro_tf, pd.DataFrame())
+    if len(t_raw) < lookback + 15 or len(s_raw) < 25 or len(m_raw) < 25:
+        return []
+    t_df = t_raw.sort_values("datetime").reset_index(drop=True)
+    s_df = s_raw.sort_values("datetime").reset_index(drop=True)
+    m_df = m_raw.sort_values("datetime").reset_index(drop=True)
+    t_dt, s_dt, m_dt = TIMEFRAMES[trig_tf], TIMEFRAMES[setup_tf], TIMEFRAMES[macro_tf]
+    t_cls = pd.to_datetime(t_df["datetime"], utc=True) + t_dt
+    s_cls = (pd.to_datetime(s_df["datetime"], utc=True) + s_dt).tolist()
+    m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
+    t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+    t_atr_s = atr(t_df, 14)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
+
+    s_close_arr = s_df["close"].to_numpy(dtype=np.float64)
+    s_high_arr = s_df["high"].to_numpy(dtype=np.float64)
+    s_low_arr = s_df["low"].to_numpy(dtype=np.float64)
+    s_e21_arr = s_df["close"].astype(float).ewm(span=21, adjust=False).mean().to_numpy(dtype=np.float64)
+    m_e21_arr = m_df["close"].astype(float).ewm(span=21, adjust=False).mean().to_numpy(dtype=np.float64)
+    m_atr_arr = atr(m_df, 14).to_numpy(dtype=np.float64)
+    eff_macro_left = int(macro_swing_left or swing_left)
+
+    i0 = max(lookback + 10, int(t_cls.searchsorted(start_utc)))
+    trades: list[SimTrade] = []
+    in_pos_until: pd.Timestamp | None = None
+    cached_m: tuple[int, str | None] = (-1, None)
+    cached_s: tuple[int, str | None] = (-1, None)
+    for i in range(i0, len(t_df)):
+        bc = t_cls.iloc[i]
+        if in_pos_until is not None and bc <= in_pos_until:
+            continue
+        if (not in_session_window(
+            int(bc.hour),
+            london_ny_only=london_ny_only,
+            session_start_utc=session_start_utc,
+            session_end_utc=session_end_utc,
+        )) or _in_rollover(bc):
+            continue
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+            continue
+        cur_atr = float(t_atr_s.iloc[i])
+        if not math.isfinite(cur_atr) or cur_atr <= 0:
+            continue
+        row = t_df.iloc[i]
+        o, h, l, c = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
+        if abs(c - o) < disp_mult * cur_atr:
+            continue
+        idx_s = bisect.bisect_right(s_cls, bc)
+        idx_m = bisect.bisect_right(m_cls, bc)
+        if idx_s < 25 or idx_m < 25:
+            continue
+        if cached_s[0] != idx_s:
+            cached_s = (idx_s, determine_structure_bias(s_df.iloc[max(0, idx_s - 80) : idx_s].reset_index(drop=True), left=swing_left))
+        side = cached_s[1]
+        if side is None:
+            continue
+        if cached_m[0] != idx_m:
+            cached_m = (idx_m, determine_structure_bias(m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True), left=eff_macro_left))
+        if cached_m[1] == side:
+            continue
+        s_c = float(s_close_arr[idx_s - 1])
+        s_e21 = float(s_e21_arr[idx_s - 1])
+        if (side == "buy" and s_c <= s_e21) or (side == "sell" and s_c >= s_e21):
+            continue
+        if min_stretch_atr > 0.0 or max_macro_e21_overshoot_atr is not None:
+            m_a = float(m_atr_arr[idx_m - 1])
+            m_e = float(m_e21_arr[idx_m - 1])
+            if not math.isfinite(m_a) or m_a <= 0:
+                continue
+            if min_stretch_atr > 0.0:
+                if side == "buy":
+                    stretch = (m_e - float(np.min(s_low_arr[max(0, idx_s - 24) : idx_s]))) / m_a
+                else:
+                    stretch = (float(np.max(s_high_arr[max(0, idx_s - 24) : idx_s])) - m_e) / m_a
+                if stretch < min_stretch_atr:
+                    continue
+            if max_macro_e21_overshoot_atr is not None:
+                ov_e21 = ((c - m_e) / m_a) if side == "buy" else ((m_e - c) / m_a)
+                if ov_e21 > float(max_macro_e21_overshoot_atr):
+                    continue
+
+        win = t_df.iloc[i - lookback : i]
+        hi_box, lo_box = float(win["high"].max()), float(win["low"].min())
+        prev_c = float(t_df.iloc[i - 1]["close"])
+        ok = (
+            (side == "buy" and prev_c <= hi_box and c > hi_box and (c - hi_box) <= max_chase * cur_atr)
+            or (side == "sell" and prev_c >= lo_box and c < lo_box and (lo_box - c) <= max_chase * cur_atr)
+        )
+        if not ok:
+            continue
+
+        m_sub = m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True)
+        s_sub = s_df.iloc[max(0, idx_s - 80) : idx_s].reset_index(drop=True)
+        t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
+        z = SMCZone(lower=l, upper=h, side=side, kind="range_breakout", formed_at=bc)
+        entry, fill_msc, _ = stream.resolve_entry(side, bc, c)
+        reg_atr15 = _lookup_causal_regime_atr15(bc, f15_atr_msc, f15_atr_arr, symbol, entry)
+        sl_tp = _compute_live_sl_tp(
+            symbol, flow_id, side, entry, z, t_sub, s_sub, m_sub,
+            trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
+            swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
+            use_select_target=False, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15,
+            **(sl_tp_overrides or {}),
+        )
+        if sl_tp is None:
+            continue
+        sl, tp, risk = sl_tp
+        vol = _estimate_position_volume(symbol, side, entry, sl, live_cent_mode=live_cent_mode)
+        opp_walls = _opposing_macro_walls(symbol, side, s_sub)
+        sim = _sim_forward_live_parity(
+            symbol, stream, fill_msc, side, entry, sl, tp, risk, vol,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
+            opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
+        )
+        trades.append(
+            SimTrade(
+                symbol=symbol, flow_id=flow_id, entry_utc=bc, exit_utc=sim["exit_utc"],
+                side=side, entry=entry, sl=sl, final_sl=sim["final_sl"],
+                tp=tp, final_tp=sim["final_tp"], exit_px=sim["exit_px"],
+                risk=risk, volume=float(vol), outcome=sim["outcome"], r_mult=sim["r_mult"],
+                note=f"v_bo_{lookback}", lifecycle_note=sim["lifecycle_note"], tick_exact=sim["tick_exact"],
+            )
+        )
+        in_pos_until = sim["exit_utc"]
+    return trades
+
+
+def backtest_swing_sweep_div_flow(
+    symbol: str,
+    flow_id: str,
+    trig_tf: str,
+    setup_tf: str,
+    macro_tf: str,
+    frames: dict[str, pd.DataFrame],
+    stream: SymbolPriceStream,
+    news_windows_msc: list[tuple[int, int, str]],
+    start_utc: pd.Timestamp,
+    *,
+    swing_left: int = 2,
+    div_lookback_bars: int = 60,
+    rsi_period: int = 14,
+    min_rsi_diff: float = 2.0,
+    rsi_extreme_low: float = 38.0,
+    rsi_extreme_high: float = 62.0,
+    min_rsi_mid_cool: float = 6.0,
+    min_pen: float = 0.05,
+    max_pen: float = 0.90,
+    min_wick: float = 1.20,
+    buf_mult: float = 0.75,
+    primary_rr: float = PRIMARY_RR,
+    london_ny_only: bool = False,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
+    live_cent_mode: bool = False,
+    sl_tp_overrides: dict[str, Any] | None = None,
+) -> list[SimTrade]:
+    """Mô phỏng Intact Swing-Sweep + Causal Wilder RSI-Extreme Divergence khớp 1:1 `app/experimental_flows.py`."""
+    sw = max(1, int(swing_left))
+    div_lb = max(15, int(div_lookback_bars))
+    rsi_p = max(5, int(rsi_period))
+    min_bars = max(div_lb + 5, rsi_p + 10, 2 * sw + 10)
+    t_raw = frames.get(trig_tf, pd.DataFrame())
+    s_raw = frames.get(setup_tf, pd.DataFrame())
+    m_raw = frames.get(macro_tf, pd.DataFrame())
+    if len(t_raw) < min_bars or len(s_raw) < 12 or len(m_raw) < 12:
+        return []
+
+    t_df = t_raw.sort_values("datetime").reset_index(drop=True)
+    s_df = s_raw.sort_values("datetime").reset_index(drop=True)
+    m_df = m_raw.sort_values("datetime").reset_index(drop=True)
+    t_dt, s_dt, m_dt = TIMEFRAMES[trig_tf], TIMEFRAMES[setup_tf], TIMEFRAMES[macro_tf]
+    t_cls = pd.to_datetime(t_df["datetime"], utc=True) + t_dt
+    s_cls = (pd.to_datetime(s_df["datetime"], utc=True) + s_dt).tolist()
+    m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
+    t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+
+    o_a = t_df["open"].to_numpy(dtype=np.float64)
+    h_a = t_df["high"].to_numpy(dtype=np.float64)
+    l_a = t_df["low"].to_numpy(dtype=np.float64)
+    c_a = t_df["close"].to_numpy(dtype=np.float64)
+    a_a = atr(t_df, 14).to_numpy(dtype=np.float64)
+    r_a = wilder_rsi(t_df["close"].astype(float), period=rsi_p).to_numpy(dtype=np.float64)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
+
+    n = len(t_df)
+    w = 2 * sw + 1
+    sw_lo = np.zeros(n, dtype=bool)
+    sw_hi = np.zeros(n, dtype=bool)
+    sw_lo[sw : n - sw] = l_a[sw : n - sw] <= np.lib.stride_tricks.sliding_window_view(l_a, w).min(axis=1)
+    sw_hi[sw : n - sw] = h_a[sw : n - sw] >= np.lib.stride_tricks.sliding_window_view(h_a, w).max(axis=1)
+
+    i0 = max(div_lb + 5, int(t_cls.searchsorted(start_utc)))
+    trades: list[SimTrade] = []
+    in_pos_until: pd.Timestamp | None = None
+    cached_s: tuple[int, pd.DataFrame] = (-1, pd.DataFrame())
+    cached_m: tuple[int, pd.DataFrame] = (-1, pd.DataFrame())
+
+    for i in range(i0, n):
+        bc = t_cls.iloc[i]
+        if in_pos_until is not None and bc <= in_pos_until:
+            continue
+        if (not in_session_window(
+            int(bc.hour),
+            london_ny_only=london_ny_only,
+            session_start_utc=session_start_utc,
+            session_end_utc=session_end_utc,
+        )) or _in_rollover(bc):
+            continue
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+            continue
+        ak = float(a_a[i])
+        if not math.isfinite(ak) or ak <= 0:
+            continue
+
+        o, h, l, c = float(o_a[i]), float(h_a[i]), float(l_a[i]), float(c_a[i])
+        rng, body = max(h - l, 1e-9), max(abs(c - o), 1e-9)
+        bw, sw_w = min(o, c) - l, h - max(o, c)
+        p_end = i - (sw + 1)
+        p_start = max(rsi_p + 1, i - div_lb)
+        if p_end <= p_start:
+            continue
+
+        cand_side: str | None = None
+        swept_p1: int | None = None
+        swept_px = 0.0
+        if bw > 0 and (bw / body >= min_wick or bw / rng >= 0.35):
+            for p1 in (np.nonzero(sw_lo[p_start:p_end])[0] + p_start)[::-1][:3]:
+                pl = float(l_a[p1])
+                if l < pl - min_pen * ak and c > pl and (pl - l) <= max_pen * ak and float(l_a[p1 + 1 : i].min()) >= pl:
+                    cand_side = "buy"
+                    swept_p1 = int(p1)
+                    swept_px = pl
+                    break
+        if cand_side is None and sw_w > 0 and (sw_w / body >= min_wick or sw_w / rng >= 0.35):
+            for p1 in (np.nonzero(sw_hi[p_start:p_end])[0] + p_start)[::-1][:3]:
+                ph = float(h_a[p1])
+                if h > ph + min_pen * ak and c < ph and (h - ph) <= max_pen * ak and float(h_a[p1 + 1 : i].max()) <= ph:
+                    cand_side = "sell"
+                    swept_p1 = int(p1)
+                    swept_px = ph
+                    break
+        if cand_side is None or swept_p1 is None:
+            continue
+
+        rsi_p1 = float(r_a[swept_p1])
+        rsi_cur = float(r_a[i])
+        if cand_side == "buy":
+            div_ok = (rsi_cur > rsi_p1 + min_rsi_diff) and (rsi_p1 <= rsi_extreme_low)
+        else:
+            div_ok = (rsi_cur < rsi_p1 - min_rsi_diff) and (rsi_p1 >= rsi_extreme_high)
+        if not div_ok:
+            continue
+
+        if min_rsi_mid_cool > 0.0:
+            mid_slice = r_a[swept_p1 + 1 : i]
+            if len(mid_slice) == 0:
+                continue
+            mid_cool = (
+                (float(np.nanmax(mid_slice)) - rsi_p1)
+                if cand_side == "buy"
+                else (rsi_p1 - float(np.nanmin(mid_slice)))
+            )
+            if not math.isfinite(mid_cool) or mid_cool < min_rsi_mid_cool:
+                continue
+
+        idx_s = bisect.bisect_right(s_cls, bc)
+        idx_m = bisect.bisect_right(m_cls, bc)
+        if idx_s < 12 or idx_m < 12:
+            continue
+        if cached_s[0] != idx_s:
+            cached_s = (idx_s, s_df.iloc[max(0, idx_s - 80) : idx_s].reset_index(drop=True))
+        if cached_m[0] != idx_m:
+            cached_m = (idx_m, m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True))
+        s_sub = cached_s[1]
+        m_sub = cached_m[1]
+
+        z = SMCZone(
+            lower=l if cand_side == "buy" else swept_px,
+            upper=swept_px if cand_side == "buy" else h,
+            side=cand_side,
+            kind="sfp_sweep",
+            formed_at=bc,
+        )
+        t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
+        entry, fill_msc, _ = stream.resolve_entry(cand_side, bc, c)
+        reg_atr15 = _lookup_causal_regime_atr15(bc, f15_atr_msc, f15_atr_arr, symbol, entry)
+        sl_tp = _compute_live_sl_tp(
+            symbol, flow_id, cand_side, entry, z, t_sub, s_sub, m_sub,
+            trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
+            swing_left=sw, buf_mult=buf_mult, primary_rr=primary_rr,
+            use_select_target=False, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15,
+            **(sl_tp_overrides or {}),
+        )
+        if sl_tp is None:
+            continue
+        sl, tp, risk = sl_tp
+        vol = _estimate_position_volume(symbol, cand_side, entry, sl, live_cent_mode=live_cent_mode)
+        opp_walls = _opposing_macro_walls(symbol, cand_side, s_sub)
+        sim = _sim_forward_live_parity(
+            symbol, stream, fill_msc, cand_side, entry, sl, tp, risk, vol,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
+            opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
+        )
+        trades.append(
+            SimTrade(
+                symbol=symbol, flow_id=flow_id, entry_utc=bc, exit_utc=sim["exit_utc"],
+                side=cand_side, entry=entry, sl=sl, final_sl=sim["final_sl"],
+                tp=tp, final_tp=sim["final_tp"], exit_px=sim["exit_px"],
+                risk=risk, volume=float(vol), outcome=sim["outcome"], r_mult=sim["r_mult"],
+                note=f"sw_div({rsi_p1:.0f}->{rsi_cur:.0f})", lifecycle_note=sim["lifecycle_note"], tick_exact=sim["tick_exact"],
+            )
+        )
+        in_pos_until = sim["exit_utc"]
+    return trades
+
+
+def _scan_broken_liq_pools_fast(
+    symbol: str,
+    t_df: pd.DataFrame,
+    s_df: pd.DataFrame,
+    m_df: pd.DataFrame,
+    t_cls: pd.Series,
+    s_cls: list[pd.Timestamp],
+    m_cls: list[pd.Timestamp],
+    t_atr_arr: np.ndarray,
+    i0: int,
+    *,
+    swing_left: int,
+    eqh_tol: float,
+    exclude_htf_swing: bool,
+    min_disp_prefilter: float,
+) -> dict[int, dict[str, Any]]:
+    """Quét nhanh 100% không mất nghiệm (lossless O(1) prefilter) các cây nến đóng xuyên thủng mỏ thanh khoản cấp major."""
+    t_open_utc = pd.to_datetime(t_df["datetime"], utc=True)
+    o_a = t_df["open"].to_numpy(dtype=np.float64)
+    h_a = t_df["high"].to_numpy(dtype=np.float64)
+    l_a = t_df["low"].to_numpy(dtype=np.float64)
+    c_a = t_df["close"].to_numpy(dtype=np.float64)
+    day_arr = (t_open_utc.astype("int64") // 86_400_000_000_000).to_numpy(dtype=np.int64)
+    hour_arr = t_open_utc.dt.hour.to_numpy(dtype=np.int8)
+
+    n_bars = len(t_df)
+    sw_low_mask = np.zeros(n_bars, dtype=bool)
+    sw_high_mask = np.zeros(n_bars, dtype=bool)
+    w_len = 2 * swing_left + 1
+    if n_bars >= w_len:
+        sw_low_mask[swing_left : n_bars - swing_left] = (
+            l_a[swing_left : n_bars - swing_left] <= np.lib.stride_tricks.sliding_window_view(l_a, w_len).min(axis=1)
+        )
+        sw_high_mask[swing_left : n_bars - swing_left] = (
+            h_a[swing_left : n_bars - swing_left] >= np.lib.stride_tricks.sliding_window_view(h_a, w_len).max(axis=1)
+        )
+
+    cached_m: tuple[int, Any, list[float], list[float]] = (-1, None, [], [])
+    cached_s: tuple[int, Any, list[Any], list[float], list[float]] = (-1, None, [], [], [])
+    cached_htf_key = (-1, -1)
+    htf_buy_arr = np.empty(0, dtype=np.float64)
+    htf_sell_arr = np.empty(0, dtype=np.float64)
+
+    bar_info: dict[int, dict[str, Any]] = {}
+    for i in range(max(25, i0), n_bars):
+        bc = t_cls.iloc[i]
+        a = float(t_atr_arr[i])
+        if not math.isfinite(a) or a <= 0:
+            continue
+        idx_m = bisect.bisect_right(m_cls, bc)
+        idx_s = bisect.bisect_right(s_cls, bc)
+        if idx_m < 12 or idx_s < 12:
+            continue
+        if cached_m[0] != idx_m:
+            m_sub_c = m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True)
+            mb_c = determine_structure_bias(m_sub_c, left=swing_left)
+            m_sw = confirmed_swings(m_sub_c, left=swing_left, right=swing_left)
+            m_iso = pd.to_datetime(m_sub_c["datetime"], utc=True).dt.isocalendar()
+            m_yw = m_iso["year"].to_numpy(int) * 100 + m_iso["week"].to_numpy(int)
+            m_buys = [s.price for s in m_sw if s.kind == "low"] + m_sub_c.groupby(m_yw)["low"].min().tolist()
+            m_sells = [s.price for s in m_sw if s.kind == "high"] + m_sub_c.groupby(m_yw)["high"].max().tolist()
+            cached_m = (idx_m, mb_c, m_buys, m_sells)
+        if cached_s[0] != idx_s:
+            s_sub_c = s_df.iloc[max(0, idx_s - 120) : idx_s].reset_index(drop=True)
+            sb_c = determine_structure_bias(s_sub_c.tail(80).reset_index(drop=True), left=swing_left)
+            ext_now = _get_pit_external_pools(symbol, bc, s_sub_c)
+            s_sw = confirmed_swings(s_sub_c, left=swing_left, right=swing_left)
+            s_iso = pd.to_datetime(s_sub_c["datetime"], utc=True).dt.isocalendar()
+            s_yw = s_iso["year"].to_numpy(int) * 100 + s_iso["week"].to_numpy(int)
+            s_buys = [s.price for s in s_sw if s.kind == "low"] + [p.price for p in ext_now if p.side == "buy"] + s_sub_c.groupby(s_yw)["low"].min().tolist()
+            s_sells = [s.price for s in s_sw if s.kind == "high"] + [p.price for p in ext_now if p.side == "sell"] + s_sub_c.groupby(s_yw)["high"].max().tolist()
+            cached_s = (idx_s, sb_c, ext_now, s_buys, s_sells)
+        if cached_htf_key != (idx_s, idx_m):
+            htf_buy_arr = np.sort(np.unique(np.asarray(cached_m[2] + cached_s[3], dtype=np.float64)))
+            htf_sell_arr = np.sort(np.unique(np.asarray(cached_m[3] + cached_s[4], dtype=np.float64)))
+            cached_htf_key = (idx_s, idx_m)
+
+        o, h, l, c = float(o_a[i]), float(h_a[i]), float(l_a[i]), float(c_a[i])
+        prev_c = float(c_a[i - 1])
+        body = abs(c - o)
+        rng = max(h - l, 1e-9)
+
+        broken: list[tuple[float, str, float, str, str]] = []
+        if body >= min_disp_prefilter * a and ((c > o and c > prev_c) or (c < o and c < prev_c)):
+            is_up = c > o
+            lo_p = prev_c if is_up else c
+            hi_p = c if is_up else prev_c
+            cand_arr = htf_sell_arr if is_up else htf_buy_arr
+            j_c = int(np.searchsorted(cand_arr, lo_p, side="left"))
+            hit_cand = j_c < len(cand_arr) and cand_arr[j_c] <= hi_p
+            if not hit_cand:
+                i_st = max(0, i - 140)
+                i_sw_e = max(i_st, i - swing_left)
+                sw_px = h_a[i_st:i_sw_e][sw_high_mask[i_st:i_sw_e]] if is_up else l_a[i_st:i_sw_e][sw_low_mask[i_st:i_sw_e]]
+                if len(sw_px) >= 2:
+                    tol_m = (eqh_tol + 0.05) * a
+                    in_rng = sw_px[(sw_px >= lo_p - tol_m) & (sw_px <= hi_p + tol_m)]
+                    if len(in_rng) > 0 and any(int(np.sum(np.abs(sw_px - px) <= tol_m)) >= 2 for px in in_rng):
+                        hit_cand = True
+            if not hit_cand:
+                i_st = max(0, i - 140)
+                p_days = day_arr[i_st:i]
+                p_hrs = hour_arr[i_st:i]
+                cur_d, cur_h = day_arr[i], hour_arr[i]
+                sess_lvls: list[float] = []
+                u_days, u_cnts = np.unique(p_days, return_counts=True)
+                valid_prev = u_days[(u_days < cur_d) & (u_cnts >= 8)]
+                if len(valid_prev) > 0:
+                    pd_m = p_days == valid_prev[-1]
+                    sess_lvls.append(float(h_a[i_st:i][pd_m].max() if is_up else l_a[i_st:i][pd_m].min()))
+                    ny_m = pd_m & (p_hrs >= 12) & (p_hrs < 21)
+                    if int(ny_m.sum()) >= 6:
+                        sess_lvls.append(float(h_a[i_st:i][ny_m].max() if is_up else l_a[i_st:i][ny_m].min()))
+                td_m = p_days == cur_d
+                if cur_h >= 7:
+                    as_m = td_m & (p_hrs < 7)
+                    if int(as_m.sum()) >= 6:
+                        sess_lvls.append(float(h_a[i_st:i][as_m].max() if is_up else l_a[i_st:i][as_m].min()))
+                if cur_h >= 12:
+                    ln_m = td_m & (p_hrs >= 7) & (p_hrs < 12)
+                    if int(ln_m.sum()) >= 6:
+                        sess_lvls.append(float(h_a[i_st:i][ln_m].max() if is_up else l_a[i_st:i][ln_m].min()))
+                hit_cand = any(lo_p <= px <= hi_p for px in sess_lvls)
+            if hit_cand:
+                t_sub = t_df.iloc[max(0, i - 140) : i + 1].reset_index(drop=True)
+                s_sub = s_df.iloc[max(0, idx_s - 120) : idx_s].reset_index(drop=True)
+                m_sub = m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True)
+                pools = find_liquidity_pools(
+                    t_sub, s_sub, m_sub,
+                    swing_left=swing_left,
+                    eqh_tolerance_atr=eqh_tol,
+                    external_pools=cached_s[2],
+                )
+                for p in pools:
+                    if p.tier != "major":
+                        continue
+                    if exclude_htf_swing and "HTF Swing" in (p.name or ""):
+                        continue
+                    if p.side == "sell" and is_up and prev_c <= p.price < c:
+                        broken.append((float(p.price), "buy", float(p.score), str(p.kind), str(p.name or p.kind)))
+                    elif p.side == "buy" and (not is_up) and c < p.price <= prev_c:
+                        broken.append((float(p.price), "sell", float(p.score), str(p.kind), str(p.name or p.kind)))
+
+        bar_info[i] = {
+            "bc": bc, "idx_s": idx_s, "idx_m": idx_m,
+            "mb": cached_m[1], "sb": cached_s[1], "atr": a,
+            "o": o, "h": h, "l": l, "c": c, "prev_c": prev_c,
+            "body": body, "rng": rng, "broken": broken,
+        }
+    return bar_info
+
+
+def backtest_liq_breakout_flow(
+    symbol: str,
+    flow_id: str,
+    trig_tf: str,
+    setup_tf: str,
+    macro_tf: str,
+    frames: dict[str, pd.DataFrame],
+    stream: SymbolPriceStream,
+    news_windows_msc: list[tuple[int, int, str]],
+    start_utc: pd.Timestamp,
+    *,
+    swing_left: int,
+    disp_mult: float,
+    min_body_ratio: float,
+    min_pen: float,
+    max_chase: float,
+    eqh_tol: float,
+    min_pool_score: float,
+    exclude_htf_swing: bool,
+    buf_mult: float,
+    primary_rr: float,
+    align_setup: bool,
+    london_ny_only: bool,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
+    live_cent_mode: bool = True,
+    sl_tp_overrides: dict[str, Any] | None = None,
+) -> list[SimTrade]:
+    t_raw = frames.get(trig_tf, pd.DataFrame())
+    s_raw = frames.get(setup_tf, pd.DataFrame())
+    m_raw = frames.get(macro_tf, pd.DataFrame())
+    if len(t_raw) < 40 or len(s_raw) < 12 or len(m_raw) < 12:
+        return []
+    t_df = t_raw.sort_values("datetime").reset_index(drop=True)
+    s_df = s_raw.sort_values("datetime").reset_index(drop=True)
+    m_df = m_raw.sort_values("datetime").reset_index(drop=True)
+    t_dt, s_dt, m_dt = TIMEFRAMES[trig_tf], TIMEFRAMES[setup_tf], TIMEFRAMES[macro_tf]
+    t_cls = pd.to_datetime(t_df["datetime"], utc=True) + t_dt
+    s_cls = (pd.to_datetime(s_df["datetime"], utc=True) + s_dt).tolist()
+    m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
+    t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+    t_atr_arr = atr(t_df, 14).to_numpy(dtype=np.float64)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
+
+    i_start = max(40, int(t_cls.searchsorted(start_utc)))
+    bar_info = _scan_broken_liq_pools_fast(
+        symbol, t_df, s_df, m_df, t_cls, s_cls, m_cls, t_atr_arr, i_start,
+        swing_left=swing_left, eqh_tol=eqh_tol, exclude_htf_swing=exclude_htf_swing,
+        min_disp_prefilter=disp_mult,
+    )
+    trades: list[SimTrade] = []
+    in_pos_until: pd.Timestamp | None = None
+
+    for i in range(i_start, len(t_df)):
+        inf = bar_info.get(i)
+        if not inf or not inf["broken"]:
+            continue
+        bc: pd.Timestamp = inf["bc"]
+        if in_pos_until is not None and bc <= in_pos_until:
+            continue
+        if (not in_session_window(int(bc.hour), london_ny_only=london_ny_only, session_start_utc=session_start_utc, session_end_utc=session_end_utc)) or _in_rollover(bc):
+            continue
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+            continue
+        mb, sb = inf["mb"], inf["sb"]
+        if mb is None or (align_setup and sb != mb):
+            continue
+        a, body, rng = inf["atr"], inf["body"], inf["rng"]
+        if body < disp_mult * a or (body / rng) < min_body_ratio:
+            continue
+        c, h, l = inf["c"], inf["h"], inf["l"]
+        cands = []
+        for px, b_side, sc, _, name in inf["broken"]:
+            if b_side != mb or sc < min_pool_score:
+                continue
+            pen = (c - px) / a if mb == "buy" else (px - c) / a
+            if min_pen <= pen <= max_chase:
+                cands.append((sc, -pen, px, name))
+        if not cands:
+            continue
+        cands.sort(reverse=True)
+        _, _, lvl_px, lvl_name = cands[0]
+
+        t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
+        s_sub = s_df.iloc[max(0, inf["idx_s"] - 80) : inf["idx_s"]].reset_index(drop=True)
+        m_sub = m_df.iloc[max(0, inf["idx_m"] - 80) : inf["idx_m"]].reset_index(drop=True)
+        zl = min(l, lvl_px) if mb == "buy" else lvl_px
+        zu = lvl_px if mb == "buy" else max(h, lvl_px)
+        z = SMCZone(lower=zl, upper=zu, side=mb, kind="liq_breakout", formed_at=bc)
+        entry, fill_msc, _ = stream.resolve_entry(mb, bc, c)
+        reg_atr15 = _lookup_causal_regime_atr15(bc, f15_atr_msc, f15_atr_arr, symbol, entry)
+        sl_tp = _compute_live_sl_tp(
+            symbol, flow_id, mb, entry, z, t_sub, s_sub, m_sub,
+            trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
+            swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
+            use_select_target=False, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15, **(sl_tp_overrides or {}),
+        )
+        if sl_tp is None:
+            continue
+        sl, tp, risk = sl_tp
+        if liquidity_context.check_htf_wall_room_gate(
+            symbol, mb, Decimal(str(round(entry, 5))), Decimal(str(round(risk, 5))),
+            min_room_rr=Decimal("0.8"), htf_frame=s_sub,
+        ):
+            continue
+        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
+        opp_walls = _opposing_macro_walls(symbol, mb, s_sub)
+        sim = _sim_forward_live_parity(
+            symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
+            opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
+        )
+        trades.append(
+            SimTrade(
+                symbol=symbol, flow_id=flow_id, entry_utc=bc, exit_utc=sim["exit_utc"],
+                side=mb, entry=entry, sl=sl, final_sl=sim["final_sl"],
+                tp=tp, final_tp=sim["final_tp"], exit_px=sim["exit_px"],
+                risk=risk, volume=float(vol), outcome=sim["outcome"], r_mult=sim["r_mult"],
+                note=f"liq_bo:{lvl_name}", lifecycle_note=sim["lifecycle_note"], tick_exact=sim["tick_exact"],
+            )
+        )
+        in_pos_until = sim["exit_utc"]
+    return trades
+
+
+def backtest_liq_flip_retest_flow(
+    symbol: str,
+    flow_id: str,
+    trig_tf: str,
+    setup_tf: str,
+    macro_tf: str,
+    frames: dict[str, pd.DataFrame],
+    stream: SymbolPriceStream,
+    news_windows_msc: list[tuple[int, int, str]],
+    start_utc: pd.Timestamp,
+    *,
+    swing_left: int,
+    disp_mult: float,
+    retest_win: int,
+    min_pen: float,
+    retest_tol: float,
+    max_pen: float,
+    max_chase: float,
+    eqh_tol: float,
+    min_pool_score: float,
+    exclude_htf_swing: bool,
+    buf_mult: float,
+    primary_rr: float,
+    align_setup: bool,
+    london_ny_only: bool,
+    session_start_utc: int | None = None,
+    session_end_utc: int | None = None,
+    live_cent_mode: bool = True,
+    sl_tp_overrides: dict[str, Any] | None = None,
+) -> list[SimTrade]:
+    t_raw = frames.get(trig_tf, pd.DataFrame())
+    s_raw = frames.get(setup_tf, pd.DataFrame())
+    m_raw = frames.get(macro_tf, pd.DataFrame())
+    if len(t_raw) < 45 or len(s_raw) < 12 or len(m_raw) < 12:
+        return []
+    t_df = t_raw.sort_values("datetime").reset_index(drop=True)
+    s_df = s_raw.sort_values("datetime").reset_index(drop=True)
+    m_df = m_raw.sort_values("datetime").reset_index(drop=True)
+    t_dt, s_dt, m_dt = TIMEFRAMES[trig_tf], TIMEFRAMES[setup_tf], TIMEFRAMES[macro_tf]
+    t_cls = pd.to_datetime(t_df["datetime"], utc=True) + t_dt
+    s_cls = (pd.to_datetime(s_df["datetime"], utc=True) + s_dt).tolist()
+    m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
+    t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+    t_atr_arr = atr(t_df, 14).to_numpy(dtype=np.float64)
+    o_arr = t_df["open"].to_numpy(dtype=np.float64)
+    h_arr = t_df["high"].to_numpy(dtype=np.float64)
+    l_arr = t_df["low"].to_numpy(dtype=np.float64)
+    c_arr = t_df["close"].to_numpy(dtype=np.float64)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
+    f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
+
+    retest_ttl = max(2, int(retest_win))
+    i_start = max(45, int(t_cls.searchsorted(start_utc)))
+    bar_info = _scan_broken_liq_pools_fast(
+        symbol, t_df, s_df, m_df, t_cls, s_cls, m_cls, t_atr_arr, max(25, i_start - retest_ttl - 5),
+        swing_left=swing_left, eqh_tol=eqh_tol, exclude_htf_swing=exclude_htf_swing,
+        min_disp_prefilter=disp_mult,
+    )
+    trades: list[SimTrade] = []
+    in_pos_until: pd.Timestamp | None = None
+
+    def _bar_bounces_flip(k: int, b_idx: int, px: float, side_b: str) -> bool:
+        ak = float(t_atr_arr[k])
+        if not math.isfinite(ak) or ak <= 0:
+            return False
+        ok_v, hk_v, lk_v, ck_v = float(o_arr[k]), float(h_arr[k]), float(l_arr[k]), float(c_arr[k])
+        if (side_b == "buy" and ck_v <= ok_v) or (side_b == "sell" and ck_v >= ok_v):
+            return False
+        if abs(ck_v - ok_v) < 0.25 * ak:
+            return False
+        mid_c = c_arr[b_idx + 1 : k + 1]
+        if side_b == "buy":
+            if float(np.min(mid_c)) < px - max_pen * ak:
+                return False
+            dip_lo = min(lk_v, float(l_arr[k - 1])) if k - 1 > b_idx else lk_v
+            if not (px - max_pen * ak <= dip_lo <= px + retest_tol * ak):
+                return False
+            return px < ck_v <= px + max_chase * ak
+        if float(np.max(mid_c)) > px + max_pen * ak:
+            return False
+        spike_hi = max(hk_v, float(h_arr[k - 1])) if k - 1 > b_idx else hk_v
+        if not (px - retest_tol * ak <= spike_hi <= px + max_pen * ak):
+            return False
+        return px - max_chase * ak <= ck_v < px
+
+    for i in range(i_start, len(t_df)):
+        inf = bar_info.get(i)
+        if not inf:
+            continue
+        bc: pd.Timestamp = inf["bc"]
+        if in_pos_until is not None and bc <= in_pos_until:
+            continue
+        if (not in_session_window(int(bc.hour), london_ny_only=london_ny_only, session_start_utc=session_start_utc, session_end_utc=session_end_utc)) or _in_rollover(bc):
+            continue
+        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+            continue
+        mb, sb = inf["mb"], inf["sb"]
+        if mb is None or (align_setup and sb != mb):
+            continue
+        a, o, h, l, c = inf["atr"], inf["o"], inf["h"], inf["l"], inf["c"]
+        if (mb == "buy" and c <= o) or (mb == "sell" and c >= o):
+            continue
+        if abs(c - o) < 0.25 * a:
+            continue
+
+        best_flip: tuple[int, float, float, str] | None = None
+        b_min = max(25, i - retest_ttl)
+        for b in range(i - 2, b_min - 1, -1):
+            b_inf = bar_info.get(b)
+            if not b_inf or not b_inf["broken"]:
+                continue
+            b_atr = b_inf["atr"]
+            if b_inf["body"] < disp_mult * b_atr:
+                continue
+            cands_b = []
+            for px, b_side, sc, _, name in b_inf["broken"]:
+                if b_side != mb or sc < min_pool_score:
+                    continue
+                b_pen = (b_inf["c"] - px) / b_atr if mb == "buy" else (px - b_inf["c"]) / b_atr
+                if b_pen >= min_pen:
+                    cands_b.append((sc, px, name))
+            cands_b.sort(reverse=True)
+            for sc, px, name in cands_b:
+                if any(_bar_bounces_flip(k_prev, b, px, mb) for k_prev in range(b + 2, i)):
+                    continue
+                if _bar_bounces_flip(i, b, px, mb):
+                    best_flip = (b, px, sc, name)
+                    break
+            if best_flip is not None:
+                break
+
+        if best_flip is None:
+            continue
+        _, lvl_px, _, lvl_name = best_flip
+        t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
+        s_sub = s_df.iloc[max(0, inf["idx_s"] - 80) : inf["idx_s"]].reset_index(drop=True)
+        m_sub = m_df.iloc[max(0, inf["idx_m"] - 80) : inf["idx_m"]].reset_index(drop=True)
+        zl = min(l, lvl_px) if mb == "buy" else lvl_px
+        zu = lvl_px if mb == "buy" else max(h, lvl_px)
+        z = SMCZone(lower=zl, upper=zu, side=mb, kind="liq_flip_retest", formed_at=bc)
+        entry, fill_msc, _ = stream.resolve_entry(mb, bc, c)
+        reg_atr15 = _lookup_causal_regime_atr15(bc, f15_atr_msc, f15_atr_arr, symbol, entry)
+        sl_tp = _compute_live_sl_tp(
+            symbol, flow_id, mb, entry, z, t_sub, s_sub, m_sub,
+            trig_tf=trig_tf, setup_tf=setup_tf, macro_tf=macro_tf,
+            swing_left=swing_left, buf_mult=buf_mult, primary_rr=primary_rr,
+            use_select_target=False, adjust_tp_barriers=True,
+            regime_atr_15m=reg_atr15, **(sl_tp_overrides or {}),
+        )
+        if sl_tp is None:
+            continue
+        sl, tp, risk = sl_tp
+        if liquidity_context.check_htf_wall_room_gate(
+            symbol, mb, Decimal(str(round(entry, 5))), Decimal(str(round(risk, 5))),
+            min_room_rr=Decimal("0.8"), htf_frame=s_sub,
+        ):
+            continue
+        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
+        opp_walls = _opposing_macro_walls(symbol, mb, s_sub)
+        sim = _sim_forward_live_parity(
+            symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,
+            momentum_df=f15_sorted, momentum_close_msc=f15_msc,
+            opposing_walls=opp_walls, news_windows_msc=news_windows_msc if live_cent_mode else [],
+        )
+        trades.append(
+            SimTrade(
+                symbol=symbol, flow_id=flow_id, entry_utc=bc, exit_utc=sim["exit_utc"],
+                side=mb, entry=entry, sl=sl, final_sl=sim["final_sl"],
+                tp=tp, final_tp=sim["final_tp"], exit_px=sim["exit_px"],
+                risk=risk, volume=float(vol), outcome=sim["outcome"], r_mult=sim["r_mult"],
+                note=f"liq_flip:{lvl_name}", lifecycle_note=sim["lifecycle_note"], tick_exact=sim["tick_exact"],
             )
         )
         in_pos_until = sim["exit_utc"]
@@ -1960,11 +2983,25 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
     out: list[str] = []
 
     iso_path: Path | None = None
-    if flow_id in ("L2", "B2"):
+    if flow_id in ("L1", "X1", "B1", "J1"):
+        iso_path = ROOT / "data" / f"l1_{symbol.lower()}_paper_trading.sqlite3"
+    elif flow_id in ("L2", "B2"):
         iso_path = ROOT / "data" / f"l2_{symbol.lower()}_paper_trading.sqlite3"
     elif flow_id.startswith("B") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 3:
         iso_path = ROOT / "data" / f"btc_{flow_id.lower()}_paper_trading.sqlite3"
     elif flow_id.startswith("L") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 3:
+        iso_path = ROOT / "data" / f"{flow_id.lower()}_paper_trading.sqlite3"
+    elif flow_id == "T1":
+        iso_path = ROOT / "data" / "ustec_t1_paper_trading.sqlite3"
+    elif flow_id == "U1":
+        iso_path = ROOT / "data" / "usoil_u1_paper_trading.sqlite3"
+    elif flow_id == "U2":
+        iso_path = ROOT / "data" / "usoil_u2_paper_trading.sqlite3"
+    elif flow_id in ("E2", "E3"):
+        iso_path = ROOT / "data" / f"eur_{flow_id.lower()}_paper_trading.sqlite3"
+    elif flow_id == "G2":
+        iso_path = ROOT / "data" / f"gbp_{flow_id.lower()}_paper_trading.sqlite3"
+    elif flow_id.startswith(("T", "U", "E", "G")) and flow_id[1:].isdigit():
         iso_path = ROOT / "data" / f"{flow_id.lower()}_paper_trading.sqlite3"
     if iso_path and iso_path.exists():
         st_iso = PaperStore(iso_path)
@@ -1992,12 +3029,18 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
     if live_db.exists():
         st_live = PaperStore(live_db)
         is_btc_sym = "BTC" in symbol.upper()
+        is_jpy_sym = "USDJPY" in symbol.upper()
+        is_xau_sym = "XAU" in symbol.upper() or "GOLD" in symbol.upper()
         if flow_id == "B1" or (flow_id == "L1" and is_btc_sym):
-            expected_origins: set[str | None] = {"auto_b1", "auto_smc", None}
+            expected_origins: set[str | None] = {"auto_b1", "auto_smc"}
+        elif flow_id == "J1" or (flow_id == "L1" and is_jpy_sym):
+            expected_origins = {"auto_j1", "auto_smc"}
+        elif flow_id == "X1" or (flow_id == "L1" and is_xau_sym):
+            expected_origins = {"auto_x1", "auto_l1", "auto_smc"}
         elif flow_id == "B2" or (flow_id == "L2" and is_btc_sym):
             expected_origins = {"auto_b2", "auto_l2"}
         elif flow_id == "L1":
-            expected_origins = {"auto_smc", None}
+            expected_origins = {"auto_l1", "auto_smc"}
         else:
             expected_origins = {f"auto_{flow_id.lower()}"}
         for p in st_live.get_open_positions():
@@ -2026,15 +3069,144 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
     return out
 
 
+DEFAULT_MANIFEST_DIR = ROOT / "data" / "backtest_runs"
+
+
+def _git_commit_short_bt(root: Path) -> str:
+    try:
+        head = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            ref_path = root / ".git" / head.split(":", 1)[1].strip()
+            if ref_path.exists():
+                return ref_path.read_text(encoding="utf-8").strip()[:8]
+        return head[:8] or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def summarize_execution_source_split(trades: list[SimTrade]) -> dict[str, dict[str, Any]]:
+    """Tách bạch hiệu suất giữa lệnh khớp trên Tick Bid/Ask thật và lệnh fallback OHLCV."""
+    out: dict[str, dict[str, Any]] = {}
+    for key, subset in (
+        ("tick_exact", [t for t in trades if getattr(t, "tick_exact", False)]),
+        ("ohlc_fallback", [t for t in trades if not getattr(t, "tick_exact", False)]),
+    ):
+        closed = [t for t in subset if t.outcome != "OPEN"]
+        tp = sum(1 for t in subset if t.outcome == "TP")
+        tr = sum(1 for t in subset if t.outcome == "TRAIL")
+        be = sum(1 for t in subset if t.outcome == "BE")
+        sl = sum(1 for t in subset if t.outcome == "SL")
+        op = sum(1 for t in subset if t.outcome == "OPEN")
+        gw = sum(float(t.r_mult) for t in closed if float(t.r_mult) > 0)
+        gl = abs(sum(float(t.r_mult) for t in closed if float(t.r_mult) < 0))
+        pf = round(gw / gl, 2) if gl > 1e-6 else (99.0 if gw > 0 else 0.0)
+        wr = round((tp + tr) / len(closed) * 100.0, 1) if closed else None
+        out[key] = {
+            "n": len(subset),
+            "closed_n": len(closed),
+            "tp": tp,
+            "trail": tr,
+            "be": be,
+            "sl": sl,
+            "open": op,
+            "wr_pct": wr,
+            "pf": pf,
+            "net_r": round(sum(float(t.r_mult) for t in subset), 2),
+        }
+    return out
+
+
+def build_backtest_run_manifest(
+    *,
+    cli_args: str,
+    start_utc: pd.Timestamp,
+    config_snapshot: dict[str, Any],
+    cost_model: dict[str, Any],
+    data_quality_by_symbol: dict[str, Any],
+    trades: list[SimTrade],
+    portfolio_summary: dict[str, Any] | None = None,
+    db_comparison_notes: list[dict[str, Any]] | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Tạo hồ sơ chạy backtest bất biến phục vụ đối chiếu và tái lập hoàn toàn."""
+    now = now_utc.astimezone(timezone.utc) if now_utc is not None else datetime.now(timezone.utc)
+    cfg_raw = json.dumps(config_snapshot, sort_keys=True, ensure_ascii=False, default=str)
+    cfg_sha = hashlib.sha256(cfg_raw.encode("utf-8")).hexdigest()
+    run_id = f"run_{now:%Y%m%dT%H%M%SZ}_{cfg_sha[:8]}"
+    return {
+        "schema_version": 1,
+        "run_id": run_id,
+        "generated_at_utc": now.isoformat(),
+        "generated_at_vn": now.astimezone(VN_TZ).strftime("%Y-%m-%d %H:%M:%S GMT+7"),
+        "timezone": "Asia/Ho_Chi_Minh",
+        "git_commit": _git_commit_short_bt(ROOT),
+        "builder_version": BUILDER_VERSION,
+        "scope": "continuous_history_signal_and_tick_lifecycle_parity",
+        "cli_args": cli_args,
+        "start_utc": start_utc.isoformat(),
+        "config_sha256": cfg_sha,
+        "config_snapshot": config_snapshot,
+        "cost_model": cost_model,
+        "data_quality_by_symbol": data_quality_by_symbol,
+        "execution_source_split": summarize_execution_source_split(trades),
+        "portfolio_replay": portfolio_summary or {},
+        "trades": [
+            {
+                "symbol": t.symbol,
+                "flow_id": t.flow_id,
+                "side": t.side,
+                "entry_utc": t.entry_utc.isoformat(),
+                "exit_utc": t.exit_utc.isoformat(),
+                "entry": t.entry,
+                "sl": t.sl,
+                "final_sl": t.final_sl,
+                "tp": t.tp,
+                "final_tp": t.final_tp,
+                "exit_px": t.exit_px,
+                "risk": t.risk,
+                "volume": t.volume,
+                "outcome": t.outcome,
+                "r_mult": round(float(t.r_mult), 4),
+                "tick_exact": bool(t.tick_exact),
+                "note": t.note,
+                "lifecycle_note": t.lifecycle_note,
+            }
+            for t in trades
+        ],
+        "db_comparison_notes": db_comparison_notes or [],
+    }
+
+
+def save_backtest_run_manifest(
+    manifest: dict[str, Any],
+    manifest_dir: Path | None = None,
+) -> Path:
+    """Lưu bất biến hồ sơ backtest ra `data/backtest_runs/<run_id>.json` (không ghi đè run cũ)."""
+    out_dir = Path(manifest_dir) if manifest_dir is not None else DEFAULT_MANIFEST_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_name = str(manifest.get("run_id") or f"run_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}")
+    target = out_dir / f"{base_name}.json"
+    suffix = 2
+    while target.exists():
+        target = out_dir / f"{base_name}_{suffix}.json"
+        suffix += 1
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    tmp.replace(target)
+    return target
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Backtest True Live-Parity (Tick + Lifecycle) cho 5 mã, XAU (L1, L2, L4..L10) & BTC (B1..B5).")
+    parser = argparse.ArgumentParser(description="Backtest Continuous-History Live-Parity (Tick + Lifecycle) cho toàn bộ 7 mã & 21 luồng.")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
-    parser.add_argument("--flows", default="L1,L2,L4,L5,L7,L8,L9,L10,B1,B2,B3,B4,B5")
+    parser.add_argument("--flows", default="X1,X2,X3,L1,L2,L8,L9,L10,B1,B2,B3,B4,B6,B7,B8,B9,J1,T1,U1")
     parser.add_argument("--since-vn", default=None, help="Mốc bắt đầu giờ VN, vd '2026-12-01 00:00'")
     parser.add_argument("--days", type=float, default=4.0, help="Số ngày lùi lại nếu không truyền --since-vn")
     parser.add_argument("--full", action="store_true", help="Chạy toàn bộ lịch sử OHLCV + Tick dài nhất sẵn có trong kho")
     parser.add_argument("--sync-mt5", action="store_true", help="Kéo nến mới nhất từ MT5 trước khi backtest")
     parser.add_argument("--compare-db", action="store_true", help="In đối chiếu với lệnh thực tế trong SQLite DB")
+    parser.add_argument("--no-save-manifest", action="store_true", help="Không lưu hồ sơ run bất biến vào data/backtest_runs/")
+    parser.add_argument("--manifest-dir", default=None, help="Thư mục lưu hồ sơ run bất biến (tùy chọn)")
     args = parser.parse_args()
 
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
@@ -2061,13 +3233,30 @@ def main() -> int:
     grand_r = 0.0
     grand_tp = grand_trail = grand_be = grand_sl = grand_open = 0
     all_sim_trades: list[SimTrade] = []
+    config_snapshot: dict[str, Any] = {"symbols": {}, "experimental_flows": {}}
+    cost_model: dict[str, Any] = {}
+    data_quality_by_symbol: dict[str, Any] = {}
+    db_comparison_notes: list[dict[str, Any]] = []
     live_state_store = PaperStore(ROOT / "data" / "paper_trading.sqlite3") if (ROOT / "data" / "paper_trading.sqlite3").exists() else None
 
     for sym in symbols:
         prof = get_symbol_profile(sym)
         if prof is None:
             continue
-        auto_st = live_state_store.get_auto_state(sym) if live_state_store is not None else None
+        rp_sym = get_risk_profile(sym)
+        cost_model[sym] = {
+            "spread_cost_fallback": float(rp_sym.spread_cost),
+            "slippage_cost_fallback": float(rp_sym.slippage_cost),
+            "be_offset": float(rp_sym.be_offset),
+            "commission_per_lot_usd": 0.0,
+            "swap_model": "swap_free_exness_cent_unmodeled",
+            "note": "Tick-exact dùng trực tiếp Bid/Ask; OHLC-fallback cộng spread_cost + slippage_cost.",
+        }
+        auto_st = (
+            live_state_store.get_auto_state(sym)
+            if (live_state_store is not None and live_state_store.has_symbol_auto_state(sym))
+            else None
+        )
         frames: dict[str, pd.DataFrame] = {}
         for tf in all_tfs:
             df_main = store.load_frame(tf, sym)
@@ -2087,9 +3276,16 @@ def main() -> int:
                 frames[tf] = df_tune
         stream = SymbolPriceStream(sym, frames, start_utc, parquet_dir)
         _merge_ohlcv_from_ticks(frames, stream, {"3min", "5min", "9min", "15min", "20min", "45min", "1h", "3h", "4h"})
-        news_wins = _precompute_news_windows_msc(sym)
+        news_wins = _merge_archived_news_windows(sym, _precompute_news_windows_msc(sym))
+        dq = stream.data_quality_summary(start_utc, is_24_7=bool(getattr(prof, "is_24_7", False)))
+        data_quality_by_symbol[sym] = dq
         tk_tag = f"ticks={len(stream.tick_msc):,}" if len(stream.tick_msc) else "sub-bars"
-        print(f"\n--- {sym} ({tk_tag}) ---", flush=True)
+        gap_tag = (
+            f"max_gap={dq['max_intraday_tick_gap_sec']}s, gaps>120s={dq['stale_gaps_gt_120s_count']}"
+            if dq["has_tick_data"]
+            else "NO_TICKS"
+        )
+        print(f"\n--- {sym} ({tk_tag} | {gap_tag}) ---", flush=True)
 
         def _report_flow(fid: str, desc: str, trs: list[SimTrade]) -> None:
             nonlocal grand_trades, grand_r, grand_tp, grand_trail, grand_be, grand_sl, grand_open
@@ -2144,42 +3340,106 @@ def main() -> int:
                     flush=True,
                 )
             if args.compare_db:
-                for row in _load_actual_db_trades(sym, fid, start_utc):
+                db_rows = _load_actual_db_trades(sym, fid, start_utc)
+                for row in db_rows:
                     print(f"      DB      : {row}", flush=True)
+                if db_rows:
+                    db_comparison_notes.append({
+                        "symbol": sym,
+                        "flow_id": fid,
+                        "db_rows": db_rows,
+                        "caveat": "Backtest liên tục từ start_utc; lệnh DB mở trước start_utc hoặc bỏ qua khi restart warm_up(allow_open=False) cần đối chiếu theo đúng --since-vn bật ca.",
+                    })
 
         is_btc_sym = "BTC" in sym.upper()
-        want_slot1 = (("B1" in wanted_flows) or ("L1" in wanted_flows)) if is_btc_sym else ("L1" in wanted_flows)
+        is_jpy_sym = "USDJPY" in sym.upper()
+        is_xau_sym = "XAU" in sym.upper() or "GOLD" in sym.upper()
+        if is_btc_sym:
+            want_slot1 = ("B1" in wanted_flows) or ("L1" in wanted_flows)
+        elif is_jpy_sym:
+            want_slot1 = ("J1" in wanted_flows) or ("L1" in wanted_flows)
+        elif is_xau_sym:
+            want_slot1 = ("X1" in wanted_flows) or ("L1" in wanted_flows)
+        else:
+            want_slot1 = "L1" in wanted_flows
         want_slot2 = (("B2" in wanted_flows) or ("L2" in wanted_flows)) if is_btc_sym else ("L2" in wanted_flows)
-        slot1_id = "B1" if is_btc_sym else "L1"
+        slot1_id = "B1" if is_btc_sym else ("J1" if is_jpy_sym else ("X1" if is_xau_sym else "L1"))
         slot2_id = "B2" if is_btc_sym else "L2"
 
         if want_slot1 and prof.enable_luong_1:
-            l1_poi = "ob_only" if prof.l1_ob_only else "ob_and_fvg"
-            l1_trig = (auto_st.trigger_tf if (auto_st and auto_st.timeframe_preset != "custom") else None) or prof.trigger_tf
-            l1_setup = (auto_st.setup_tf if (auto_st and auto_st.timeframe_preset != "custom") else None) or prof.setup_tf
-            l1_macro = (auto_st.macro_tf if (auto_st and auto_st.timeframe_preset != "custom") else None) or prof.macro_tf
-            if auto_st and auto_st.trigger_tf:
-                l1_trig, l1_setup, l1_macro = auto_st.trigger_tf, auto_st.setup_tf, auto_st.macro_tf
+            l1_ob_only = (
+                bool(auto_st.l1_ob_only)
+                if (auto_st is not None and getattr(auto_st, "l1_ob_only", None) is not None)
+                else bool(prof.l1_ob_only)
+            )
+            l1_comp = bool(getattr(prof, "l1_composite_poi", False))
+            l1_align = (
+                bool(auto_st.l1_align_setup)
+                if (auto_st is not None and getattr(auto_st, "l1_align_setup", None) is not None)
+                else bool(getattr(prof, "l1_align_setup", False))
+            )
+            l1_lon_ny = (
+                bool(auto_st.l1_london_ny_only)
+                if (auto_st is not None and getattr(auto_st, "l1_london_ny_only", None) is not None)
+                else bool(getattr(prof, "l1_london_ny_only", False))
+            )
+            l1_poi = "composite_poi" if l1_comp else ("ob_only" if l1_ob_only else "ob_and_fvg")
+            l1_trig = (auto_st.trigger_tf if (auto_st and auto_st.trigger_tf) else None) or prof.trigger_tf
+            l1_setup = (auto_st.setup_tf if (auto_st and auto_st.setup_tf) else None) or prof.setup_tf
+            l1_macro = (auto_st.macro_tf if (auto_st and auto_st.macro_tf) else None) or prof.macro_tf
             l1_disp = float(auto_st.displacement_mult) if auto_st else prof.default_displacement_mult
             l1_buf = float(auto_st.buffer_atr_mult) if auto_st else prof.default_buffer_atr_mult
             l1_sw = int(auto_st.swing_left) if auto_st else prof.default_swing_left
-            l1_rr = float(getattr(prof, "default_primary_rr", PRIMARY_RR) or PRIMARY_RR)
+            l1_rr = (
+                float(auto_st.primary_rr)
+                if (auto_st is not None and getattr(auto_st, "primary_rr", None) is not None)
+                else float(getattr(prof, "default_primary_rr", PRIMARY_RR) or PRIMARY_RR)
+            )
+            l1_max_chase = (
+                float(auto_st.max_chase_atr)
+                if (auto_st is not None and getattr(auto_st, "max_chase_atr", None) is not None)
+                else float(getattr(prof, "l1_default_max_chase_atr", None) or L1_MAX_CHASE_ATR)
+            )
+            l1_max_mss_body = (
+                float(auto_st.max_mss_body_atr)
+                if (auto_st is not None and getattr(auto_st, "max_mss_body_atr", None) is not None)
+                else float(L1_MAX_MSS_BODY_ATR)
+            )
             for _tf in (l1_trig, l1_setup, l1_macro, "15min"):
                 _ensure_tf_frame(frames, _tf)
+
+            def _pick_ov(db_attr: str, prof_attr: str) -> Any:
+                v_db = getattr(auto_st, db_attr, None) if auto_st is not None else None
+                return v_db if v_db is not None else getattr(prof, prof_attr, None)
+
             l1_sl_tp_ov = {
                 "buffer_cap_atr": getattr(prof, "l1_buffer_cap_atr", None),
-                "sl_min_dist": getattr(prof, "l1_sl_min_dist", None),
-                "sl_max_dist": getattr(prof, "l1_sl_max_dist", None),
-                "max_sl_atr": getattr(prof, "l1_max_sl_atr", None),
-                "max_sl_chase_atr": getattr(prof, "l1_max_sl_chase_atr", None),
-                "tp_floor_override": getattr(prof, "l1_tp_floor", None),
-                "tp_ceiling_override": getattr(prof, "l1_tp_ceiling", None),
+                "sl_min_dist": _pick_ov("l1_sl_min_dist", "l1_sl_min_dist"),
+                "sl_max_dist": _pick_ov("l1_sl_max_dist", "l1_sl_max_dist"),
+                "max_sl_atr": _pick_ov("l1_max_sl_atr", "l1_max_sl_atr"),
+                "max_sl_chase_atr": _pick_ov("l1_max_sl_chase_atr", "l1_max_sl_chase_atr"),
+                "tp_floor_override": _pick_ov("l1_tp_floor", "l1_tp_floor"),
+                "tp_ceiling_override": _pick_ov("l1_tp_ceiling", "l1_tp_ceiling"),
+            }
+            l1_is_live = (
+                bool(auto_st.l1_live_mode)
+                if (auto_st is not None and getattr(auto_st, "l1_live_mode", None) is not None)
+                else bool(getattr(prof, "l1_live_mode", False))
+            )
+            config_snapshot["symbols"].setdefault(sym, {})[slot1_id] = {
+                "trigger_tf": l1_trig, "setup_tf": l1_setup, "macro_tf": l1_macro,
+                "displacement_mult": l1_disp, "buffer_atr_mult": l1_buf,
+                "swing_left": l1_sw, "primary_rr": l1_rr,
+                "max_chase_atr": l1_max_chase, "max_mss_body_atr": l1_max_mss_body,
+                "ob_only": l1_ob_only, "composite_poi": l1_comp, "align_setup": l1_align, "london_ny_only": l1_lon_ny,
+                "sl_tp_overrides": l1_sl_tp_ov, "live_cent_mode": l1_is_live,
             }
             t1 = backtest_l1_v2_flow(
                 sym, l1_trig, l1_setup, l1_macro, frames, stream, news_wins, start_utc,
-                ob_only=prof.l1_ob_only, swing_left=l1_sw, disp_mult=l1_disp,
-                buf_mult=l1_buf, primary_rr=l1_rr, align_setup=bool(getattr(prof, "l1_align_setup", False)),
-                live_cent_mode=True, sl_tp_overrides=l1_sl_tp_ov,
+                ob_only=l1_ob_only, composite_poi=l1_comp, swing_left=l1_sw, disp_mult=l1_disp,
+                buf_mult=l1_buf, primary_rr=l1_rr, align_setup=l1_align,
+                london_ny_only=l1_lon_ny, max_chase=l1_max_chase, max_mss_body=l1_max_mss_body,
+                live_cent_mode=l1_is_live, sl_tp_overrides=l1_sl_tp_ov,
             )
             for _x in t1:
                 _x.flow_id = slot1_id
@@ -2196,17 +3456,51 @@ def main() -> int:
             l2_eqh = float(auto_st.eqh_tolerance_atr) if auto_st else prof.default_eqh_tolerance_atr
             l2_buf = float(auto_st.l2_buffer_atr_mult) if auto_st else (prof.l2_default_buffer_atr_mult or prof.default_buffer_atr_mult)
             l2_rr = float(auto_st.l2_primary_rr) if auto_st else (getattr(prof, "l2_default_primary_rr", None) or PRIMARY_RR)
+            l2_min_opp = (
+                float(auto_st.l2_min_opposing_rr)
+                if (auto_st is not None and getattr(auto_st, "l2_min_opposing_rr", None) is not None)
+                else float(getattr(prof, "l2_default_min_opposing_rr", None) or MIN_OPPOSING_RR)
+            )
+            l2_max_opp = (
+                float(auto_st.l2_max_opposing_rr)
+                if (auto_st is not None and getattr(auto_st, "l2_max_opposing_rr", None) is not None)
+                else float(getattr(prof, "l2_default_max_opposing_rr", None) or MAX_OPPOSING_RR)
+            )
             l2_min_sc = float(auto_st.l2_min_pool_score or 0.0) if (auto_st and auto_st.l2_min_pool_score is not None) else float(prof.l2_default_min_pool_score or 0.0)
             l2_cnt = bool(auto_st.l2_allow_counter_setup) if (auto_st and auto_st.l2_allow_counter_setup is not None) else prof.allow_l2_counter_setup
-            l2_is_live = bool(getattr(prof, "l2_live_mode", False))
+            l2_excl_htf = (
+                bool(auto_st.l2_exclude_htf_swing)
+                if (auto_st is not None and getattr(auto_st, "l2_exclude_htf_swing", None) is not None)
+                else bool(getattr(prof, "l2_exclude_htf_swing", False))
+            )
+            l2_is_live = (
+                bool(auto_st.l2_live_mode)
+                if (auto_st is not None and getattr(auto_st, "l2_live_mode", None) is not None)
+                else bool(getattr(prof, "l2_live_mode", False))
+            )
+
+            def _pick_l2_ov(db_attr: str, prof_attr: str) -> Any:
+                v_db = getattr(auto_st, db_attr, None) if auto_st is not None else None
+                return v_db if v_db is not None else getattr(prof, prof_attr, None)
+
             l2_sl_tp_ov = {
+                "min_opp_rr": l2_min_opp,
+                "max_opp_rr": l2_max_opp,
                 "buffer_cap_atr": getattr(prof, "l2_buffer_cap_atr", None),
-                "sl_min_dist": getattr(prof, "l2_sl_min_dist", None),
-                "sl_max_dist": getattr(prof, "l2_sl_max_dist", None),
-                "max_sl_atr": getattr(prof, "l2_max_sl_atr", None),
-                "max_sl_chase_atr": getattr(prof, "l2_max_sl_chase_atr", None),
-                "tp_floor_override": getattr(prof, "l2_tp_floor", None),
-                "tp_ceiling_override": getattr(prof, "l2_tp_ceiling", None),
+                "sl_min_dist": _pick_l2_ov("l2_sl_min_dist", "l2_sl_min_dist"),
+                "sl_max_dist": _pick_l2_ov("l2_sl_max_dist", "l2_sl_max_dist"),
+                "max_sl_atr": _pick_l2_ov("l2_max_sl_atr", "l2_max_sl_atr"),
+                "max_sl_chase_atr": _pick_l2_ov("l2_max_sl_chase_atr", "l2_max_sl_chase_atr"),
+                "tp_floor_override": _pick_l2_ov("l2_tp_floor", "l2_tp_floor"),
+                "tp_ceiling_override": _pick_l2_ov("l2_tp_ceiling", "l2_tp_ceiling"),
+            }
+            config_snapshot["symbols"].setdefault(sym, {})[slot2_id] = {
+                "trigger_tf": l2_trig, "setup_tf": l2_setup, "macro_tf": l2_macro,
+                "swing_left": l2_sw, "min_pen": l2_min_pen, "max_pen": l2_max_pen,
+                "min_wick": l2_wick, "eqh_tol": l2_eqh, "buffer_atr_mult": l2_buf,
+                "primary_rr": l2_rr, "min_pool_score": l2_min_sc,
+                "exclude_htf_swing": l2_excl_htf, "sl_tp_overrides": l2_sl_tp_ov,
+                "live_cent_mode": l2_is_live,
             }
             for _tf in (l2_trig, l2_setup, l2_macro, "15min"):
                 _ensure_tf_frame(frames, _tf)
@@ -2215,7 +3509,7 @@ def main() -> int:
                 swing_left=l2_sw, min_pen=l2_min_pen, max_pen=l2_max_pen,
                 min_wick=l2_wick, eqh_tol=l2_eqh, buf_mult=l2_buf, primary_rr=l2_rr,
                 allow_counter_setup=l2_cnt, min_pool_score=l2_min_sc,
-                exclude_htf_swing=bool(getattr(prof, "l2_exclude_htf_swing", False)),
+                exclude_htf_swing=l2_excl_htf,
                 apply_antitrap_shield=l2_is_live, use_select_target=True, live_cent_mode=l2_is_live,
                 sl_tp_overrides=l2_sl_tp_ov,
             )
@@ -2245,6 +3539,9 @@ def main() -> int:
                     allow_counter_setup=cfg.allow_counter_setup,
                     min_pool_score=cfg.min_pool_score,
                     exclude_htf_swing=cfg.exclude_htf_swing,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
                     apply_antitrap_shield=False, use_select_target=False, live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
                 )
@@ -2254,8 +3551,11 @@ def main() -> int:
                     frames, stream, news_wins, start_utc, swing_left=cfg.swing_left,
                     disp_mult=cfg.displacement_mult, max_body_mult=cfg.max_mss_body_atr,
                     buf_mult=cfg.buffer_atr_mult, primary_rr=cfg.primary_rr,
-                    london_ny_only=cfg.london_ny_only, live_cent_mode=bool(cfg.live_mode),
-                    sl_tp_overrides=cfg_sl_tp_ov,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
+                    align_setup=cfg.align_setup_bias,
+                    live_cent_mode=bool(cfg.live_mode), sl_tp_overrides=cfg_sl_tp_ov,
                 )
             elif cfg.poi_kind == "range_breakout":
                 tx = backtest_breakout_flow(
@@ -2263,8 +3563,92 @@ def main() -> int:
                     frames, stream, news_wins, start_utc, swing_left=cfg.swing_left,
                     lookback=cfg.breakout_lookback, disp_mult=cfg.displacement_mult,
                     max_chase=cfg.max_chase_atr, buf_mult=cfg.buffer_atr_mult,
-                    primary_rr=cfg.primary_rr, london_ny_only=cfg.london_ny_only,
+                    primary_rr=cfg.primary_rr,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
                     align_setup=cfg.align_setup_bias, live_cent_mode=bool(cfg.live_mode),
+                    sl_tp_overrides=cfg_sl_tp_ov,
+                )
+            elif cfg.poi_kind == "v_reversal_breakout":
+                tx = backtest_v_reversal_breakout_flow(
+                    sym, cfg.flow_id, cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf,
+                    frames, stream, news_wins, start_utc,
+                    swing_left=cfg.swing_left, macro_swing_left=cfg.macro_swing_left,
+                    lookback=cfg.breakout_lookback, disp_mult=cfg.displacement_mult,
+                    max_chase=cfg.max_chase_atr, buf_mult=cfg.buffer_atr_mult,
+                    primary_rr=cfg.primary_rr, min_stretch_atr=cfg.min_stretch_atr,
+                    max_macro_e21_overshoot_atr=cfg.max_macro_e21_overshoot_atr,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
+                    live_cent_mode=bool(cfg.live_mode),
+                    sl_tp_overrides=cfg_sl_tp_ov,
+                )
+            elif cfg.poi_kind == "swing_sweep_div":
+                tx = backtest_swing_sweep_div_flow(
+                    sym, cfg.flow_id, cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf,
+                    frames, stream, news_wins, start_utc,
+                    swing_left=cfg.swing_left,
+                    div_lookback_bars=cfg.div_lookback_bars,
+                    rsi_period=cfg.rsi_period,
+                    min_rsi_diff=cfg.min_rsi_diff,
+                    rsi_extreme_low=cfg.rsi_extreme_low,
+                    rsi_extreme_high=cfg.rsi_extreme_high,
+                    min_rsi_mid_cool=cfg.min_rsi_mid_cool,
+                    min_pen=cfg.min_penetration_atr,
+                    max_pen=cfg.max_penetration_atr,
+                    min_wick=cfg.min_wick_body_ratio,
+                    buf_mult=cfg.buffer_atr_mult,
+                    primary_rr=cfg.primary_rr,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
+                    live_cent_mode=bool(cfg.live_mode),
+                    sl_tp_overrides=cfg_sl_tp_ov,
+                )
+            elif cfg.poi_kind == "liq_breakout":
+                tx = backtest_liq_breakout_flow(
+                    sym, cfg.flow_id, cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf,
+                    frames, stream, news_wins, start_utc,
+                    swing_left=cfg.swing_left,
+                    disp_mult=cfg.displacement_mult,
+                    min_body_ratio=cfg.min_body_ratio,
+                    min_pen=cfg.min_penetration_atr,
+                    max_chase=cfg.max_chase_atr,
+                    eqh_tol=cfg.eqh_tolerance_atr,
+                    min_pool_score=cfg.min_pool_score,
+                    exclude_htf_swing=cfg.exclude_htf_swing,
+                    buf_mult=cfg.buffer_atr_mult,
+                    primary_rr=cfg.primary_rr,
+                    align_setup=cfg.align_setup_bias,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
+                    live_cent_mode=bool(cfg.live_mode),
+                    sl_tp_overrides=cfg_sl_tp_ov,
+                )
+            elif cfg.poi_kind == "liq_flip_retest":
+                tx = backtest_liq_flip_retest_flow(
+                    sym, cfg.flow_id, cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf,
+                    frames, stream, news_wins, start_utc,
+                    swing_left=cfg.swing_left,
+                    disp_mult=cfg.displacement_mult,
+                    retest_win=cfg.retest_window_bars,
+                    min_pen=cfg.min_penetration_atr,
+                    retest_tol=cfg.retest_tol_atr,
+                    max_pen=cfg.max_penetration_atr,
+                    max_chase=cfg.max_chase_atr,
+                    eqh_tol=cfg.eqh_tolerance_atr,
+                    min_pool_score=cfg.min_pool_score,
+                    exclude_htf_swing=cfg.exclude_htf_swing,
+                    buf_mult=cfg.buffer_atr_mult,
+                    primary_rr=cfg.primary_rr,
+                    align_setup=cfg.align_setup_bias,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
+                    live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
                 )
             else:
@@ -2274,18 +3658,55 @@ def main() -> int:
                     disp_mult=cfg.displacement_mult, buf_mult=cfg.buffer_atr_mult,
                     primary_rr=cfg.primary_rr, max_chase=cfg.max_chase_atr,
                     max_mss_body=cfg.max_mss_body_atr, zone_ttl_bars=cfg.zone_ttl_bars,
-                    retest_win=cfg.retest_window_bars, london_ny_only=cfg.london_ny_only,
+                    retest_win=cfg.retest_window_bars,
+                    london_ny_only=cfg.london_ny_only,
+                    session_start_utc=cfg.session_start_utc,
+                    session_end_utc=cfg.session_end_utc,
                     align_setup=cfg.align_setup_bias, live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
                 )
+            config_snapshot["experimental_flows"][cfg.flow_id] = asdict(cfg)
             _report_flow(cfg.flow_id, f"{cfg.poi_kind} ({cfg.trigger_tf}/{cfg.setup_tf}/{cfg.macro_tf})", tx)
 
     print(
         f"\n=== TỔNG CỘNG (cộng từng flow độc lập, KHÔNG qua cổng danh mục; xem PORTFOLIO REPLAY bên dưới để có kết quả danh mục): {grand_trades} lệnh "
         f"({grand_tp} TP | {grand_trail} TRAIL | {grand_be} BE | {grand_sl} SL | {grand_open} OPEN) | Net = {grand_r:+.2f}R ==="
     )
+    replay_summary: dict[str, Any] = {}
     if all_sim_trades:
-        print(format_replay_report(replay_portfolio(all_sim_trades)))
+        replay_res = replay_portfolio(all_sim_trades)
+        print(format_replay_report(replay_res))
+        replay_summary = {
+            "accepted": len(replay_res.accepted),
+            "rejected": len(replay_res.rejected),
+            "net_r_accepted": round(replay_res.net_r_accepted, 2),
+            "final_equity": round(replay_res.final_equity, 2),
+            "return_pct": round(replay_res.return_pct, 2),
+            "max_drawdown_pct": round(replay_res.max_drawdown_pct, 2),
+            "peak_open": replay_res.peak_open,
+            "peak_open_risk_pct": round(replay_res.peak_open_risk_pct, 2),
+        }
+    split = summarize_execution_source_split(all_sim_trades)
+    print(
+        f"=== TÁCH NGUỒN GIÁ: TICK-EXACT n={split['tick_exact']['n']} (WR={split['tick_exact']['wr_pct']}%, PF={split['tick_exact']['pf']}, Net={split['tick_exact']['net_r']:+.2f}R) "
+        f"| OHLC-FALLBACK n={split['ohlc_fallback']['n']} (WR={split['ohlc_fallback']['wr_pct']}%, PF={split['ohlc_fallback']['pf']}, Net={split['ohlc_fallback']['net_r']:+.2f}R) ==="
+    )
+    print("=== MÔ HÌNH CHI PHÍ: Exness Cent Zero-Commission ($0/lot), Swap-Free; Tick dùng trực tiếp Bid/Ask, OHLC fallback cộng spread_cost + slippage_cost ===")
+    if not args.no_save_manifest:
+        cli_txt = " ".join(sys.argv)
+        manifest = build_backtest_run_manifest(
+            cli_args=cli_txt,
+            start_utc=start_utc,
+            config_snapshot=config_snapshot,
+            cost_model=cost_model,
+            data_quality_by_symbol=data_quality_by_symbol,
+            trades=all_sim_trades,
+            portfolio_summary=replay_summary,
+            db_comparison_notes=db_comparison_notes,
+        )
+        m_dir = Path(args.manifest_dir) if args.manifest_dir else None
+        saved_path = save_backtest_run_manifest(manifest, manifest_dir=m_dir)
+        print(f"=== ĐÃ LƯU RUN MANIFEST BẤT BIẾN: {saved_path} (sha256={manifest['config_sha256'][:12]}) ===")
     return 0
 
 

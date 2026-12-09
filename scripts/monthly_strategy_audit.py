@@ -13,11 +13,9 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 import json
 import math
 from pathlib import Path
-import sqlite3
 import sys
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -35,10 +33,18 @@ from app.configs import (  # noqa: E402
     L1_MAX_CHASE_ATR,
     get_plan_profile,
     get_risk_profile,
+    resolve_dynamic_sl_tp_bounds,
 )
 from app.indicators import atr  # noqa: E402
 from app.ohlcv_store import ParquetOHLCVStore  # noqa: E402
-from app.smc_risk import classify_close_outcome  # noqa: E402
+from app.routine_state import (  # noqa: E402
+    compute_group_stats,
+    discover_peer_flows_readonly,
+    evaluate_promotion_gate,
+    load_closed_trades_readonly,
+    load_live_params_readonly,
+    update_routine_context_state,
+)
 from tuning_common import (  # noqa: E402
     JOURNAL_PATH,
     LIVE_SYMBOLS,
@@ -49,7 +55,6 @@ from tuning_common import (  # noqa: E402
     TUNING_DIR,
     dataset_path,
     is_forex_l2_only_symbol,
-    load_live_params,
     meta_path,
     read_json,
     read_jsonl,
@@ -60,15 +65,6 @@ from tuning_common import (  # noqa: E402
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 MONTHLY_SUMMARY_JSON = TUNING_DIR / "monthly_audit_summary.json"
-
-
-def _session_vn(dt_utc: datetime) -> str:
-    vn_hour = dt_utc.astimezone(HCM).hour
-    if 7 <= vn_hour < 14:
-        return "Phiên Á (07-14h)"
-    if 14 <= vn_hour < 19:
-        return "Phiên Âu (14-19h)"
-    return "Phiên Mỹ (19-07h)"
 
 
 def _md_table(headers: list[str], rows: list[list[Any]]) -> str:
@@ -85,8 +81,23 @@ def _fmt(val: float | None, nd: int = 2) -> str:
     return f"{val:.{nd}f}"
 
 
-def _role_label(trig_tf: str, setup_tf: str, macro_tf: str) -> str:
+def _role_label(symbol: str, trig_tf: str, setup_tf: str, macro_tf: str) -> str:
+    s_up = symbol.strip().upper()
     combo = f"{trig_tf}/{setup_tf}/{macro_tf}"
+    if "BTC" in s_up:
+        return f"8 Luồng Multi-TF ({combo} + 5m/9m/15m)"
+    if "XAU" in s_up:
+        return f"7 Luồng Multi-TF (X1 {combo} + 3m/5m/15m)"
+    if "EURUSD" in s_up:
+        return f"L2 Sniper ({combo})"
+    if "USDJPY" in s_up:
+        return f"J1 OB Sniper ({combo})"
+    if "GBPUSD" in s_up:
+        return f"Dual L1+L2 ({combo})"
+    if "USTEC" in s_up or "NAS100" in s_up:
+        return "T1 Swing-Sweep RSI Div (5min/15min/1h)"
+    if "USOIL" in s_up or "WTI" in s_up:
+        return "U1 V-Reversal Breakout (5min/15min/1h)"
     if trig_tf == "5min":
         return f"Smart Scalp ({combo})"
     if trig_tf == "9min":
@@ -94,146 +105,23 @@ def _role_label(trig_tf: str, setup_tf: str, macro_tf: str) -> str:
     return f"Swing Trend ({combo})"
 
 
-def load_closed_trades_readonly(db_path: Path, cutoff_msc: int) -> list[dict[str, Any]]:
-    if not db_path.exists():
-        return []
-    uri = f"file:{db_path.as_posix()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
-    try:
-        tables = {
-            r["name"]
-            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-        }
-        if "closed_trades" not in tables:
-            return []
-        origins: dict[str, str] = {}
-        for owner_tbl in ("paper_position_owners", "position_origins"):
-            if owner_tbl in tables:
-                for r in conn.execute(f"SELECT position_id, origin FROM {owner_tbl}").fetchall():
-                    origins[str(r["position_id"])] = str(r["origin"])
-                break
-        rows = conn.execute(
-            """
-            SELECT position_id, symbol, side, volume, entry_price, stop_loss, take_profit,
-                   opened_at_msc, exit_price, closed_at_msc, reason, realized_pnl
-            FROM closed_trades
-            WHERE closed_at_msc >= ?
-            ORDER BY closed_at_msc ASC
-            """,
-            (cutoff_msc,),
-        ).fetchall()
-        out: list[dict[str, Any]] = []
-        for r in rows:
-            pid = str(r["position_id"])
-            pnl_dec = Decimal(str(r["realized_pnl"]))
-            entry_dec = Decimal(str(r["entry_price"]))
-            sl_dec = Decimal(str(r["stop_loss"]))
-            side = str(r["side"])
-            reason = str(r["reason"])
-            outcome = classify_close_outcome(
-                reason,
-                pnl_dec,
-                side=side,
-                entry_price=entry_dec,
-                stop_loss=sl_dec,
-            )
-            opened_msc = int(r["opened_at_msc"])
-            closed_msc = int(r["closed_at_msc"])
-            open_dt = datetime.fromtimestamp(opened_msc / 1000.0, tz=timezone.utc)
-            close_dt = datetime.fromtimestamp(closed_msc / 1000.0, tz=timezone.utc)
-            out.append({
-                "position_id": pid,
-                "symbol": str(r["symbol"]).strip(),
-                "side": side,
-                "volume": float(r["volume"]),
-                "entry_price": float(entry_dec),
-                "stop_loss": float(sl_dec),
-                "take_profit": float(r["take_profit"]),
-                "exit_price": float(r["exit_price"]),
-                "opened_at": open_dt,
-                "closed_at": close_dt,
-                "hold_min": max(0.0, (closed_msc - opened_msc) / 60000.0),
-                "reason": reason,
-                "outcome": outcome,
-                "origin": origins.get(pid, "auto_smc"),
-                "pnl_usd": float(pnl_dec),
-                "pnl_usc": float(pnl_dec) * 100.0,
-                "session": _session_vn(open_dt),
-                "weekday": open_dt.astimezone(HCM).strftime("%a"),
-            })
-        return out
-    finally:
-        conn.close()
-
-
-def compute_group_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
-    n = len(trades)
-    if n == 0:
-        return {
-            "n": 0, "wins": 0, "losses": 0, "be": 0, "wr": None, "pf": None,
-            "payoff": None, "net_usd": 0.0, "net_usc": 0.0, "max_dd_usd": 0.0,
-            "hold_med_min": None, "tp_cnt": 0, "trail_cnt": 0, "be_cnt": 0,
-            "sl_cnt": 0, "trail_saved_usd": 0.0,
-        }
-    pnls = [t["pnl_usd"] for t in trades]
-    pos = [x for x in pnls if x > 0.05]
-    neg = [-x for x in pnls if x < -0.05]
-    be_cnt = sum(1 for t in trades if t["outcome"] == "break_even" or abs(t["pnl_usd"]) <= 0.05)
-    wins, losses = len(pos), len(neg)
-    wr = (wins / (wins + losses) * 100.0) if (wins + losses) > 0 else None
-    gain_sum, loss_sum = sum(pos), sum(neg)
-    pf = (gain_sum / loss_sum) if loss_sum > 0 else (99.0 if gain_sum > 0 else 0.0)
-    avg_win = (gain_sum / wins) if wins > 0 else None
-    avg_loss = (loss_sum / losses) if losses > 0 else None
-    payoff = (avg_win / avg_loss) if (avg_win and avg_loss and avg_loss > 0) else None
-
-    cum = 0.0
-    peak = 0.0
-    max_dd = 0.0
-    for x in pnls:
-        cum += x
-        if cum > peak:
-            peak = cum
-        if peak - cum > max_dd:
-            max_dd = peak - cum
-
-    holds = sorted(t["hold_min"] for t in trades)
-    hold_med = holds[len(holds) // 2]
-    trail_trades = [t for t in trades if t["outcome"] == "trailing_profit"]
-    return {
-        "n": n,
-        "wins": wins,
-        "losses": losses,
-        "be": be_cnt,
-        "wr": round(wr, 1) if wr is not None else None,
-        "pf": round(pf, 2),
-        "payoff": round(payoff, 2) if payoff is not None else None,
-        "net_usd": round(sum(pnls), 2),
-        "net_usc": round(sum(pnls) * 100.0, 1),
-        "max_dd_usd": round(max_dd, 2),
-        "hold_med_min": round(hold_med, 1),
-        "tp_cnt": sum(1 for t in trades if t["outcome"] == "take_profit"),
-        "trail_cnt": len(trail_trades),
-        "be_cnt": sum(1 for t in trades if t["outcome"] == "break_even"),
-        "sl_cnt": sum(1 for t in trades if t["outcome"] == "stop_loss"),
-        "trail_saved_usd": round(sum(t["pnl_usd"] for t in trail_trades), 2),
-    }
-
-
-def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
+def generate_audit_report(
+    days: int = 30,
+    *,
+    root_dir: Path | None = None,
+    live_db_path: Path | None = None,
+) -> tuple[str, dict[str, Any]]:
     now_utc = datetime.now(timezone.utc)
     now_vn = now_utc.astimezone(HCM)
     cutoff_dt = now_utc - timedelta(days=days)
     cutoff_msc = int(cutoff_dt.timestamp() * 1000)
 
     settings = get_settings()
-    db_path = Path(settings.paper_db_path)
-    all_trades = load_closed_trades_readonly(db_path, cutoff_msc)
-    auto_trades = [t for t in all_trades if t["origin"] != "manual"]
-    manual_trades = [t for t in all_trades if t["origin"] == "manual"]
+    root_resolved = Path(root_dir).resolve() if root_dir is not None else ROOT
+    db_path = Path(live_db_path) if live_db_path is not None else Path(settings.paper_db_path)
+    all_trades = load_closed_trades_readonly(db_path, cutoff_msc, default_origin="legacy")
 
-    # Đọc journal 30 ngày & ghép flow/pattern theo position_id
+    # Đọc journal 30 ngày & ghép flow/pattern theo position_id trước khi phân loại legacy/auto
     journal_events = [
         e for e in read_jsonl(JOURNAL_PATH)
         if str(e.get("logged_at", "")) >= cutoff_dt.isoformat()
@@ -250,23 +138,56 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         elif kind == "blocked":
             blocked_rows.append(ev)
 
+    manual_trades = [t for t in all_trades if t["origin"] == "manual"]
+    legacy_trades = [
+        t for t in all_trades
+        if t["origin"] in ("legacy", "unknown") and t["position_id"] not in fill_flow_map
+    ]
+    auto_trades = [
+        t for t in all_trades
+        if t["origin"] != "manual"
+        and not (t["origin"] in ("legacy", "unknown") and t["position_id"] not in fill_flow_map)
+    ]
+
     for t in auto_trades:
         orig_raw = str(t.get("origin") or "").strip().lower()
         sym_up = str(t.get("symbol") or "").strip().upper()
         is_btc_sym = "BTC" in sym_up
+        is_jpy_sym = "USDJPY" in sym_up
+        is_xau_sym = "XAU" in sym_up or "GOLD" in sym_up
         if orig_raw.startswith("auto_b") and orig_raw[6:].isdigit():
             t["flow"] = f"B{orig_raw[6:]}"
+        elif orig_raw.startswith("auto_j") and orig_raw[6:].isdigit():
+            t["flow"] = f"J{orig_raw[6:]}"
+        elif orig_raw.startswith("auto_x") and orig_raw[6:].isdigit():
+            t["flow"] = f"X{orig_raw[6:]}"
+        elif orig_raw.startswith("auto_t") and orig_raw[6:].isdigit():
+            t["flow"] = f"T{orig_raw[6:]}"
+        elif orig_raw.startswith("auto_u") and orig_raw[6:].isdigit():
+            t["flow"] = f"U{orig_raw[6:]}"
         elif orig_raw.startswith("auto_l") and orig_raw[6:].isdigit():
-            t["flow"] = "B2" if (is_btc_sym and orig_raw == "auto_l2") else f"L{orig_raw[6:]}"
+            if is_btc_sym and orig_raw in ("auto_l1", "auto_l2"):
+                t["flow"] = f"B{orig_raw[6:]}"
+            elif is_jpy_sym and orig_raw == "auto_l1":
+                t["flow"] = "J1"
+            elif is_xau_sym and orig_raw == "auto_l1":
+                t["flow"] = "X1"
+            else:
+                t["flow"] = f"L{orig_raw[6:]}"
         else:
             raw_fl = fill_flow_map.get(t["position_id"], "L1" if orig_raw == "auto_smc" else "UNKNOWN")
             if is_btc_sym and raw_fl in ("L1", "L2"):
                 t["flow"] = f"B{raw_fl[1]}"
+            elif is_jpy_sym and raw_fl == "L1":
+                t["flow"] = "J1"
+            elif is_xau_sym and raw_fl in ("L1", "X1"):
+                t["flow"] = "X1"
             else:
                 t["flow"] = raw_fl
 
     overall_auto = compute_group_stats(auto_trades)
     overall_manual = compute_group_stats(manual_trades)
+    overall_legacy = compute_group_stats(legacy_trades)
 
     # 1. Bảng theo từng mã Hybrid
     sym_rows: list[list[Any]] = []
@@ -275,8 +196,8 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
 
     for sym in LIVE_SYMBOLS:
         try:
-            lp = load_live_params(sym)
-            role_txt = _role_label(lp["trigger_tf"], lp["setup_tf"], lp["macro_tf"])
+            lp = load_live_params_readonly(db_path, sym)
+            role_txt = _role_label(sym, lp["trigger_tf"], lp["setup_tf"], lp["macro_tf"])
             param_txt = f"disp={lp['displacement_mult']}, pen={lp['max_penetration_atr']}, wick={lp['min_wick_body_ratio']}, sl={lp['swing_left']}"
         except Exception:
             role_txt = "-"
@@ -306,27 +227,41 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
                 f"trước khi kịp lên BE/Trailing — cần kiểm tra độ rộng SL hoặc nhiễu khung Trigger."
             )
 
-    # 2. Bảng theo Luồng (XAU/FX L1, L2, XAU L4..L10 & nhóm BTC B1..B5) từ origin + journal khớp thực tế
+    # 2. Bảng theo Luồng (XAU X1/L2/L8..L10, GBP L1/L2, EUR L2, JPY J1, BTC B1..B4,B6,B7, USTEC T1, USOIL U1) từ origin + journal khớp thực tế
     flow_rows: list[list[Any]] = []
     flow_catalog = (
-        ("L1", "Luồng L1 (POI Retest — XAU/GBP)"),
-        ("L2", "Luồng L2 (SFP Sweep — XAU/FX)"),
-        ("L4", "XAU L4 (OB Breaker — XAUUSDc)"),
-        ("L5", "XAU L5 (FVG IFVG — XAUUSDc)"),
-        ("L7", "XAU L7 (FVG Displacement — XAUUSDc)"),
+        ("X1", "XAU X1 (Composite POI 9m — XAUUSDc)"),
+        ("L1", "Luồng L1 (Strong OB Retest — GBPUSDc)"),
+        ("L2", "Luồng L2 (Key Liquidity SFP — XAU/GBP/EUR)"),
+        ("J1", "JPY J1 (Strong OB Aligned 5m — USDJPYc)"),
         ("L8", "XAU L8 (SFP Scalp 3m — XAUUSDc)"),
         ("L9", "XAU L9 (EMA21 Pullback — XAUUSDc)"),
         ("L10", "XAU L10 (Range Breakout-20 — XAUUSDc)"),
+        ("X2", "XAU X2 (Liquidity Breakout 5m — XAUUSDc)"),
+        ("X3", "XAU X3 (Broken Liquidity S/R Flip 15m — XAUUSDc)"),
         ("B1", "BTC B1 (POI Retest — BTCUSDc)"),
         ("B2", "BTC B2 (SFP Sweep — BTCUSDc)"),
         ("B3", "BTC B3 (EMA21 Pullback — BTCUSDc)"),
         ("B4", "BTC B4 (OB Breaker — BTCUSDc)"),
-        ("B5", "BTC B5 (FVG Displacement — BTCUSDc)"),
+        ("B6", "BTC B6 (V-Reversal Breakout — BTCUSDc)"),
+        ("B7", "BTC B7 (Swing-Sweep RSI Div — BTCUSDc)"),
+        ("B8", "BTC B8 (Liquidity Breakout 15m — BTCUSDc)"),
+        ("B9", "BTC B9 (Broken Liquidity S/R Flip 5m — BTCUSDc)"),
+        ("T1", "USTEC T1 (Swing-Sweep RSI Div 06-13 UTC — USTECc)"),
+        ("U1", "USOIL U1 (V-Reversal Breakout 13-20 UTC — USOILc)"),
+        ("U2", "USOIL U2 (Liquidity Breakout 5m — USOILc)"),
+        ("E2", "EUR E2 (Liquidity Breakout 15m — EURUSDc)"),
+        ("E3", "EUR E3 (Broken Liquidity S/R Flip 15m — EURUSDc)"),
+        ("G2", "GBP G2 (Liquidity Breakout 15m — GBPUSDc)"),
+        ("L4", "XAU L4 (Legacy — Đã gộp vào X1)"),
+        ("L5", "XAU L5 (Legacy — Đã gộp vào X1)"),
+        ("L7", "XAU L7 (Legacy — Đã gộp vào X1)"),
+        ("B5", "BTC B5 (Legacy — Đã xóa)"),
         ("UNKNOWN", "Lệnh trước khi gắn nhãn luồng"),
     )
     for fl_key, fl_label in flow_catalog:
         sub_f = [t for t in auto_trades if t.get("flow") == fl_key]
-        if not sub_f and fl_key not in ("L1", "L2"):
+        if not sub_f and fl_key not in ("X1", "L1", "L2"):
             continue
         st_f = compute_group_stats(sub_f)
         flow_rows.append([
@@ -334,6 +269,78 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
             f"{st_f['tp_cnt']}/{st_f['trail_cnt']}/{st_f['be_cnt']}/{st_f['sl_cnt']}",
             f"{st_f['net_usc']:+.0f} USC (${st_f['net_usd']:+.2f})",
         ])
+
+    # 2B. Kiểm định Tách Biệt Paper Cô Lập & Cổng Chuyển Đổi Paper <-> Live (25 cá thể luồng ngang hàng)
+    peer_flows = discover_peer_flows_readonly(root_dir=root_resolved, live_db_path=db_path)
+    all_paper_isolated_trades: list[dict[str, Any]] = []
+    scorecard_rows: list[list[Any]] = []
+    flow_promotion_scorecard: list[dict[str, Any]] = []
+    promotion_candidates: list[dict[str, Any]] = []
+    demotion_alerts: list[dict[str, Any]] = []
+
+    for pf in peer_flows:
+        sym = pf["symbol"]
+        fid = pf["flow_id"]
+        sub_live = [
+            t for t in auto_trades
+            if t["symbol"].upper() == sym.upper() and t.get("flow") == fid
+        ]
+        st_live = compute_group_stats(sub_live)
+        sub_paper = [
+            t for t in load_closed_trades_readonly(pf["paper_db_path"], cutoff_msc)
+            if t["origin"] != "manual" and t["symbol"].upper() == sym.upper()
+        ]
+        all_paper_isolated_trades.extend(sub_paper)
+        st_paper = compute_group_stats(sub_paper)
+        gate_res = evaluate_promotion_gate(
+            pf["configured_mode"],
+            st_live,
+            st_paper,
+            initial_balance_usc=float(pf["initial_balance_usc"]),
+        )
+        live_cell = (
+            f"{st_live['n']} • {_fmt(st_live['wr'], 1)}% • {_fmt(st_live['pf'])} • {st_live['net_usc']:+.0f} USC"
+            if st_live["n"] > 0
+            else "0 lệnh"
+        )
+        paper_cell = (
+            f"{st_paper['n']} • {_fmt(st_paper['wr'], 1)}% • {_fmt(st_paper['pf'])} • "
+            f"-{st_paper['max_dd_usd']*100:.0f} • {st_paper['net_usc']:+.0f} USC"
+            if st_paper["n"] > 0
+            else "0 lệnh"
+        )
+        scorecard_rows.append([
+            f"{sym} {fid}",
+            pf["configured_mode"],
+            live_cell,
+            paper_cell,
+            gate_res["badge"],
+        ])
+        card = {
+            "flow_key": pf["flow_key"],
+            "symbol": sym,
+            "flow_id": fid,
+            "role": pf["role"],
+            "configured_mode": pf["configured_mode"],
+            "live_stats": st_live,
+            "paper_stats": st_paper,
+            "verdict": gate_res["verdict"],
+            "badge": gate_res["badge"],
+            "note": gate_res["note"],
+        }
+        flow_promotion_scorecard.append(card)
+        if gate_res["verdict"] == "PROMOTE_TO_LIVE":
+            promotion_candidates.append(card)
+            flags.append(
+                f"🟢 **[PROMOTE_TO_LIVE_CANDIDATE — {sym} {fid}]**: {gate_res['note']}"
+            )
+        elif gate_res["verdict"] == "DEMOTE_TO_PAPER":
+            demotion_alerts.append(card)
+            flags.append(
+                f"🔴 **[DEMOTE_TO_PAPER_ALERT — {sym} {fid}]**: {gate_res['note']}"
+            )
+
+    overall_paper_isolated = compute_group_stats(all_paper_isolated_trades)
 
     # 3. Bảng theo Phiên giao dịch VN
     ses_rows: list[list[Any]] = []
@@ -351,11 +358,17 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
             )
 
     # 4. Thống kê Gate vận hành, Bảng Chấm Điểm Khiên Chống Bẫy (Trap Shield Scorecard) & Lịch sử đổi tham số 30 ngày
-    gate_counts: dict[tuple[str, str], int] = {}
+    active_roster_upper = {s.upper() for s in LIVE_SYMBOLS}
+    gate_counts: dict[tuple[str, str, str], int] = {}
     for b in blocked_rows:
-        gk = (str(b.get("symbol", "?")), str(b.get("gate", "?")))
+        sym_raw = str(b.get("symbol", "?")).strip() or "?"
+        sym_lbl = sym_raw if sym_raw.upper() in active_roster_upper else f"{sym_raw} (legacy)"
+        gk = (sym_lbl, str(b.get("flow") or "-"), str(b.get("gate", "?")))
         gate_counts[gk] = gate_counts.get(gk, 0) + 1
-    gate_table_rows = [[sym, gate, cnt] for (sym, gate), cnt in sorted(gate_counts.items(), key=lambda x: (-x[1], x[0]))]
+    gate_table_rows = [
+        [sym, fl, gate, cnt]
+        for (sym, fl, gate), cnt in sorted(gate_counts.items(), key=lambda x: (-x[1], x[0]))
+    ]
 
     # Đối chứng kết quả thực tế của các tín hiệu bị Khiên Chống Bẫy (`antitrap_shield`) chặn trong 30 ngày
     antitrap_events = [b for b in blocked_rows if b.get("gate") == "antitrap_shield"]
@@ -379,7 +392,7 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
 
             try:
                 if matched_sym not in cached_trig_df:
-                    lp = load_live_params(matched_sym)
+                    lp = load_live_params_readonly(db_path, matched_sym)
                     ttf = lp["trigger_tf"]
                     parts = []
                     for st_o in (tune_ohlcv, live_ohlcv):
@@ -454,7 +467,12 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         if str(c.get("logged_at", "")) >= cutoff_dt.isoformat()
     ]
     change_rows = [
-        [str(c.get("logged_at", ""))[:16], c.get("symbol"), c.get("param"), f"{c.get('old')} → {c.get('new')}"]
+        [
+            str(c.get("logged_at", ""))[:16],
+            f"{c.get('symbol')} [{c.get('flow')}]" if c.get("flow") else c.get("symbol"),
+            c.get("param"),
+            f"{c.get('old')} → {c.get('new')}",
+        ]
         for c in param_changes[-20:]
     ]
 
@@ -504,10 +522,19 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
 
         med_atr15 = float(atr_s.median()) if not atr_s.empty else None
         p85_atr15 = float(atr_s.quantile(0.85)) if not atr_s.empty else None
+        last_close_15 = float(df_15["close"].iloc[-1]) if not df_15.empty else None
         from app.configs import get_symbol_profile as _get_sprof
         sprof = _get_sprof(sym)
-        eff_min_d = float(getattr(sprof, "l1_sl_min_dist", None) or rprof.min_dist)
-        eff_max_d = float(getattr(sprof, "l1_sl_max_dist", None) or rprof.max_dist)
+        dyn_chk = resolve_dynamic_sl_tp_bounds(
+            sym,
+            sl_min_override=getattr(sprof, "l1_sl_min_dist", None),
+            sl_max_override=getattr(sprof, "l1_sl_max_dist", None),
+            regime_atr_15m=med_atr15,
+            current_price=last_close_15,
+        )
+        reg_scale_now = float(dyn_chk["regime_scale"])
+        eff_min_d = float(dyn_chk["sl_min_override"]) if dyn_chk["sl_min_override"] is not None else float(dyn_chk["min_dist"])
+        eff_max_d = float(dyn_chk["sl_max_dist"])
         min_ratio = (eff_min_d / med_atr15) if (med_atr15 and med_atr15 > 0) else None
         max_ratio = (eff_max_d / p85_atr15) if (p85_atr15 and p85_atr15 > 0) else None
 
@@ -524,7 +551,8 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
             bound_txt = f"F:{floor_pct:.0f}% / S:{struct_pct:.0f}% / C:{cap_pct:.0f}%"
 
         has_tf_override = getattr(sprof, "l1_sl_min_dist", None) is not None
-        atr_status = "✅ Khớp chế độ (Wide Anti-Hunt)" if has_tf_override else "✅ Khớp chế độ"
+        scale_tag = f"Scale={reg_scale_now:.2f}x"
+        atr_status = f"✅ Động ({scale_tag}, Wide Anti-Hunt)" if has_tf_override else f"✅ Động ({scale_tag})"
         rec_bounds: dict[str, float] | None = None
         if (not has_tf_override) and min_ratio is not None and max_ratio is not None and med_atr15 and p85_atr15:
             above_abs_floor = eff_min_d > (rprof.abs_min_dist * 1.05)
@@ -562,12 +590,16 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         ])
 
         # 6b. Đối chiếu bậc `base_min_pool_score` (2.50 / 2.75 / 3.00 / 3.25) & trạng thái PlanProfile
-        cur_sc = pprof.base_min_pool_score
+        l2_active_for_sym = sprof is None or bool(sprof.enable_luong_2)
+        cur_sc = max(
+            float(pprof.base_min_pool_score),
+            float(getattr(sprof, "l2_default_min_pool_score", None) or 0.0),
+        )
         tier_summary = "-"
         rec_score: float | None = None
-        if not df_ds.empty and "pool_score" in df_ds.columns and f"r_{tag_rr}" in df_ds.columns:
+        if l2_active_for_sym and not df_ds.empty and "pool_score" in df_ds.columns and f"r_{tag_rr}" in df_ds.columns:
             try:
-                lp = load_live_params(sym)
+                lp = load_live_params_readonly(db_path, sym)
                 sub_l2 = df_ds[
                     (df_ds["flow"] == "L2")
                     & (df_ds["swing_left"] == int(lp["swing_left"]))
@@ -608,10 +640,18 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
                 pass
 
         da_lbl = f"Bật ({pprof.daily_anchor_zone_tf})" if pprof.enable_daily_anchor else "Tắt (FX)"
-        l1_lbl = "Tắt (L2 Sniper)" if is_forex_l2_only_symbol(sym) else f"Chase<={L1_MAX_CHASE_ATR}x / Disc<={int(L1_DISCOUNT_PULLBACK_CAP*100)}%"
+        l1_lbl = (
+            "Tắt (L2 Sniper)"
+            if is_forex_l2_only_symbol(sym)
+            else (
+                "Chuyên biệt L1 (L2 tắt)"
+                if (sprof is not None and not bool(sprof.enable_luong_2))
+                else f"Chase<={L1_MAX_CHASE_ATR}x / Disc<={int(L1_DISCOUNT_PULLBACK_CAP*100)}%"
+            )
+        )
         regime_plan_rows.append([
             sym,
-            f"{cur_sc:.2f}đ",
+            f"{cur_sc:.2f}đ" if l2_active_for_sym else "Tắt L2",
             da_lbl,
             l1_lbl,
             tier_summary,
@@ -620,6 +660,7 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         regime_calibration_map[sym] = {
             "median_atr_15m": round(med_atr15, nd) if med_atr15 else None,
             "p85_atr_15m": round(p85_atr15, nd) if p85_atr15 else None,
+            "regime_scale": round(reg_scale_now, 4),
             "sl_min_to_med_atr": round(min_ratio, 2) if min_ratio else None,
             "sl_max_to_p85_atr": round(max_ratio, 2) if max_ratio else None,
             "sl_bound_dist": bound_txt,
@@ -647,6 +688,14 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         f"**`{overall_auto['trail_cnt']}` Khóa lãi Trailing/Partial (`{overall_auto['trail_saved_usd']*100:+.0f} USC`)** | "
         f"`{overall_auto['be_cnt']}` Hòa vốn BE | `{overall_auto['sl_cnt']}` SL gốc.",
         f"- **Lệnh Thủ công tách biệt (`{overall_manual['n']}` lệnh):** Net PnL=`{overall_manual['net_usc']:+.1f} USC` (`${overall_manual['net_usd']:+.2f}`).",
+        *(
+            [
+                f"- **Lệnh Legacy/Thiếu owner (`{overall_legacy['n']}` lệnh — tách riêng khỏi Auto/L1):** "
+                f"Net PnL=`{overall_legacy['net_usc']:+.1f} USC` (`${overall_legacy['net_usd']:+.2f}`)."
+            ]
+            if overall_legacy["n"] > 0
+            else []
+        ),
         "",
         "## 1. Sức khỏe Thực chiến theo Từng Mã & Phân vai Hybrid",
         _md_table(
@@ -654,15 +703,24 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
             sym_rows,
         ),
         "",
-        "## 2. Hiệu suất Thực chiến theo Luồng (Luồng 1 vs Luồng 2)",
+        "## 2. Hiệu suất Thực chiến theo Luồng (Live MT5)",
         _md_table(["Luồng chiến lược", "Số lệnh", "WR%", "PF", "TP/Trail/BE/SL", "Net PnL"], flow_rows),
+        "",
+        f"## 2B. Kiểm Định Tách Biệt Paper Cô Lập & Cổng Chuyển Đổi Paper ⇄ Live ({len(peer_flows)} Luồng Ngang Hàng)",
+        f"- **Tổng kết các DB Paper Cô Lập (`{overall_paper_isolated['n']}` lệnh):** "
+        f"WR=`{_fmt(overall_paper_isolated['wr'], 1)}%`, PF=`{_fmt(overall_paper_isolated['pf'])}`, "
+        f"Net PnL=`{overall_paper_isolated['net_usc']:+.1f} USC` (`${overall_paper_isolated['net_usd']:+.2f}`).",
+        _md_table(
+            ["Mã & Luồng", "Chế Độ", "Live 30d (n • WR% • PF • Net)", "Paper Cô Lập 30d (n • WR% • PF • MaxDD • Net)", "Phán Quyết Cổng"],
+            scorecard_rows,
+        ),
         "",
         "## 3. Phân bổ Hiệu suất theo Phiên Giao dịch (GMT+7)",
         _md_table(["Phiên", "Số lệnh", "WR%", "PF", "Net PnL"], ses_rows),
         "",
         "## 4. Hoạt động của Cổng Rủi ro / Khiên Bảo vệ & Tinh chỉnh Tham số",
         f"- Tổng tín hiệu ghi nhận trong `live_journal.jsonl`: `{len(signal_meta_by_sym)}` | Bị cổng chặn: `{len(blocked_rows)}`.",
-        _md_table(["Symbol", "Gate chặn", "Số lần"], gate_table_rows),
+        _md_table(["Symbol", "Flow", "Gate chặn", "Số lần"], gate_table_rows),
         "",
         "### 🛡️ Bảng Chấm Điểm Hiệu Quả Khiên Chống Bẫy Thông Minh (`Trap Shield Scorecard`):",
         _md_table(
@@ -698,8 +756,13 @@ def generate_audit_report(days: int = 30) -> tuple[str, dict[str, Any]]:
         "generated_at": now_utc.isoformat(),
         "window_days": days,
         "overall_auto": overall_auto,
+        "overall_paper_isolated": overall_paper_isolated,
         "overall_manual": overall_manual,
+        "overall_legacy": overall_legacy,
         "by_symbol": sym_stats_map,
+        "flow_promotion_scorecard": flow_promotion_scorecard,
+        "promotion_candidates": [c["flow_key"] for c in promotion_candidates],
+        "demotion_alerts": [c["flow_key"] for c in demotion_alerts],
         "journal_signals": len(signal_meta_by_sym),
         "journal_blocked": len(blocked_rows),
         "antitrap_shield_by_symbol": shield_by_sym,
@@ -725,6 +788,21 @@ def main() -> int:
     dated_path.write_text(md_text, encoding="utf-8")
     latest_path.write_text(md_text, encoding="utf-8")
     MONTHLY_SUMMARY_JSON.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    state_res = update_routine_context_state(
+        updated_by="monthly_strategy_audit",
+        extra_audit={
+            "window_days": args.days,
+            "active_regime_flags": summary.get("flags", [])[:12],
+            "promotion_candidates": summary.get("promotion_candidates", []),
+            "demotion_alerts": summary.get("demotion_alerts", []),
+        },
+    )
+    if not state_res.get("ok", False):
+        print(
+            f"[WARNING] Không cập nhật được routine_context_state.json: {state_res.get('error', 'unknown_error')}",
+            file=sys.stderr,
+        )
 
     print(f"[✓] Đã xuất báo cáo kiểm toán {args.days} ngày:")
     print(f"  • Markdown : {dated_path}")

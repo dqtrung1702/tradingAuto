@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 # Phiên bản cấu trúc Dataset ứng viên (tăng số này khi thay đổi logic tạo ứng viên hoặc SL/TP)
-BUILDER_VERSION: int = 18
+BUILDER_VERSION: int = 25
 
 # ============================================================================
 # 1. THAM SỐ LÕI LUỒNG 1 V2 (3-ZONE INSTITUTIONAL POI STACK + MSS/SFP)
@@ -31,9 +31,11 @@ L1_MAX_MSS_BODY_ATR: float = 1.65        # Chống khớp Market đuổi ở ch�
 # 2. THAM SỐ LÕI LUỒNG 2 V3 (BEHAVIORAL LIQUIDITY SWEEP & CANDIDATE QUEUE)
 # ============================================================================
 ENABLE_LUONG_2: bool = True              # Công tắc tổng Luồng 2 (True = bật Luồng 2)
-L2_PAPER_MODE: bool = True               # True = Tách Luồng 2 chạy hoàn toàn Paper Trade độc lập; Luồng 1 tiếp tục Live Trade
-L2_PAPER_DB_PATH: str = "data/l2_paper_trading.sqlite3"  # SQLite riêng cho tài khoản Paper Luồng 2 (tách biệt 100% khỏi MT5 Live)
-L2_PAPER_INITIAL_BALANCE: float = 4000.0 # Vốn ảo khởi tạo (USC) cho Luồng 2 Paper để đối chiếu 1:1 với tài khoản Live
+FLOW_PAPER_INITIAL_BALANCE: float = 4000.0  # Vốn ảo khởi tạo (USC) chung cho các tài khoản Paper cô lập theo từng luồng/mã
+L1_PAPER_DB_PATH: str = "data/l1_paper_trading.sqlite3"  # Mẫu đường dẫn SQLite Paper cô lập cho L1/B1
+L2_PAPER_MODE: bool = True               # Giữ tương thích ngược; chế độ Paper/Live do từng luồng tự quyết định độc lập
+L2_PAPER_DB_PATH: str = "data/l2_paper_trading.sqlite3"  # Mẫu đường dẫn SQLite Paper cô lập cho L2/B2
+L2_PAPER_INITIAL_BALANCE: float = FLOW_PAPER_INITIAL_BALANCE
 MIN_SWEEP_PENETRATION_ATR: float = 0.025 # Độ xuyên quét tối thiểu (>= 0.025x ATR), loại bỏ chạm hờ nhiễu vi mô (0.0003-0.008x)
 MAX_COUNTER_EXT_POOL_SCORE: float = 3.15 # Trần điểm gốc mỏ ngoại lai khi ngược cấu trúc Setup (không cho đè phạt -1.0đ 1h_counter)
 DEFAULT_MIN_POOL_SCORE: float = 2.5      # Ngưỡng điểm hợp lưu mỏ thanh khoản cơ sở mặc định
@@ -50,6 +52,9 @@ RR_LEVELS: tuple[float, ...] = (1.5, 1.6, 2.0)
 DEAD_ROLLOVER_START_HOUR_UTC: int = 21
 DEAD_ROLLOVER_END_HOUR_UTC: int = 0
 DEAD_ROLLOVER_END_MINUTE_UTC: int = 30
+# Cửa sổ phiên Âu–Mỹ mở sớm 1 tiếng tiền-London: 06:00 - 20:00 UTC (13:00 - 03:00 GMT+7)
+LONDON_NY_SESSION_START_HOUR_UTC: int = 6
+LONDON_NY_SESSION_END_HOUR_UTC: int = 20
 
 # ============================================================================
 # 4. BỘ PRESET ĐA KHUNG THỜI GIAN CHUẨN (HYBRID MULTI-TIMEFRAME PRESETS)
@@ -121,6 +126,7 @@ TIMEFRAME_PRESETS: dict[str, dict[str, str]] = {
 # 5. QUY TẮC QUẢN TRỊ TỰ TINH CHỈNH HÀNG NGÀY (7 HARD GATES — ANTI-OVERFIT)
 # ============================================================================
 DEFAULT_TUNING_WINDOW_DAYS: int = 14
+SPECIALIZED_15M_TUNING_WINDOW_DAYS: int = 28
 MAX_HOLD_BARS_15M: int = 144
 
 TUNING_RULES: dict[str, Any] = {

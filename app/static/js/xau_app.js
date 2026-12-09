@@ -1,5 +1,5 @@
 (() => {
-  const SUPPORTED_SYMBOLS = ['XAUUSDc', 'BTCUSDc', 'GBPUSDc', 'EURUSDc', 'USDJPYc'];
+  const SUPPORTED_SYMBOLS = ['XAUUSDc', 'BTCUSDc', 'GBPUSDc', 'EURUSDc', 'USDJPYc', 'USTECc', 'USOILc'];
   let activeSymbol = localStorage.getItem('radar_active_symbol') || 'XAUUSDc';
   if (!SUPPORTED_SYMBOLS.includes(activeSymbol)) activeSymbol = 'XAUUSDc';
   const PRESET_MAP = {
@@ -17,7 +17,7 @@
   const ALL_TFS = ['1min', '2min', '3min', '5min', '6min', '9min', '15min', '20min', '30min', '45min', '1h', '2h', '3h', '4h', '1d'];
 
   let activeFlow = localStorage.getItem('xau_active_flow') || 'L1';
-  if (!['L1', 'L2', 'L4', 'L5', 'L7', 'L8', 'L9', 'L10', 'B3', 'B4', 'B5'].includes(activeFlow)) activeFlow = 'L1';
+  if (!['L1', 'L2', 'L8', 'L9', 'L10', 'X2', 'X3', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9', 'T1', 'U1', 'U2', 'E2', 'E3', 'G2'].includes(activeFlow)) activeFlow = 'L1';
 
   function shortSymPrefix(sym) {
     const u = String(sym || '').toUpperCase();
@@ -26,35 +26,59 @@
     if (u.startsWith('GBP')) return 'GBP';
     if (u.startsWith('EUR')) return 'EUR';
     if (u.startsWith('USDJPY')) return 'JPY';
+    if (u.startsWith('USTEC') || u.startsWith('NAS100')) return 'USTEC';
+    if (u.startsWith('USOIL') || u.startsWith('WTI')) return 'USOIL';
     return u.replace(/USDC$/i, '') || 'SYM';
+  }
+
+  // effective_mode do server tính tập trung (OFF / PAPER / LIVE / BLOCKED); UI chỉ hiển thị, không tự suy luận.
+  function modeWord(em) {
+    return ({ LIVE: 'LIVE MT5', PAPER: 'Paper', BLOCKED: 'BLOCKED', OFF: 'Tạm tắt' })[String(em || 'PAPER').toUpperCase()] || 'Paper';
+  }
+
+  function modeTag(em, reason) {
+    const m = String(em || '').toUpperCase();
+    if (m === 'LIVE') return '<span class="tag-live">LIVE</span>';
+    if (m === 'PAPER') return '<span style="margin-left:6px;font-size:10px;font-weight:700;color:#94a3b8;">PAPER</span>';
+    if (m === 'BLOCKED') return `<span title="${esc(reason || '')}" style="margin-left:6px;font-size:10px;font-weight:700;color:#f87171;">BLOCKED</span>`;
+    return '';
+  }
+
+  function fmtBalanceEquity(balance, equity, currency, isPaper) {
+    // Hiển thị Balance/Equity theo đúng currency tài khoản; không trình bày Paper/0 như vốn MT5.
+    if (!isPaper && (balance == null || equity == null)) return 'Không đọc được tài khoản MT5';
+    const ccy = isPaper ? 'USC (Paper)' : (currency || 'USC');
+    return `${fmtNum(balance, 2)} / ${fmtNum(equity, 2)} ${ccy}`;
   }
 
   function flowSlotCode(sym, slotNum) {
     const u = String(sym || '').toUpperCase();
-    return u.startsWith('BTC') ? `B${slotNum}` : `L${slotNum}`;
+    if (u.startsWith('BTC')) return `B${slotNum}`;
+    if (u.startsWith('USDJPY') && slotNum === 1) return 'J1';
+    if (u.startsWith('XAU') && slotNum === 1) return 'X1';
+    return `L${slotNum}`;
   }
 
   function flowFullTag(sym, slotNum) {
     return `${shortSymPrefix(sym)} ${flowSlotCode(sym, slotNum)}`;
   }
 
-  function isPrimarySlot1Origin(origin) {
-    const low = String(origin || '').toLowerCase();
-    return !low || low === 'auto_smc' || low === 'auto_b1';
-  }
-
   function flowsForSymbol(sym) {
     const u = String(sym).toUpperCase();
-    if (u === 'XAUUSDC') return ['L1', 'L2', 'L4', 'L5', 'L7', 'L8', 'L9', 'L10'];
-    if (u === 'BTCUSDC') return ['L1', 'L2', 'B3', 'B4', 'B5'];
+    if (u === 'XAUUSDC') return ['L1', 'L2', 'L8', 'L9', 'L10', 'X2', 'X3'];
+    if (u === 'BTCUSDC') return ['L1', 'L2', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9'];
+    if (u === 'USDJPYC') return ['L1'];
+    if (u === 'EURUSDC') return ['L2', 'E2', 'E3'];
+    if (u === 'GBPUSDC') return ['L1', 'L2', 'G2'];
+    if (u === 'USTECC') return ['T1'];
+    if (u === 'USOILC') return ['U1', 'U2'];
     return ['L1', 'L2'];
   }
 
   const state = {
     paperStatus: null,
     symbols: [],
-    l1Positions: [],
-    l1History: [],
+    l1Status: null,
     autoStatus: null,
     l2Status: null,
     expFlows: [],
@@ -99,6 +123,27 @@
 
   function isActiveSym(sym) {
     return String(sym || '').trim().toUpperCase() === activeSymbol.toUpperCase();
+  }
+
+  function optNumField(elId) {
+    const el = document.getElementById(elId);
+    const raw = el ? String(el.value || '').trim() : '';
+    if (raw === '') return { val: null, clear: true };
+    return { val: Number(raw), clear: false };
+  }
+
+  function optTriBoolField(elId) {
+    const el = document.getElementById(elId);
+    const raw = el ? String(el.value || 'default') : 'default';
+    if (raw === 'default') return { val: null, clear: true };
+    return { val: raw === 'true', clear: false };
+  }
+
+  function triBoolOptionsHtml(rawVal, defaultLbl, trueLbl, falseLbl) {
+    const cur = rawVal === true ? 'true' : (rawVal === false ? 'false' : 'default');
+    return `<option value="default" ${cur === 'default' ? 'selected' : ''}>${esc(defaultLbl)}</option>` +
+      `<option value="true" ${cur === 'true' ? 'selected' : ''}>${esc(trueLbl)}</option>` +
+      `<option value="false" ${cur === 'false' ? 'selected' : ''}>${esc(falseLbl)}</option>`;
   }
 
   function setFeedback(text, isErr = false) {
@@ -179,9 +224,37 @@
     }
     const liveEl = document.getElementById('hdrLiveAcct');
     if (liveEl) {
+      const mt5LiveOk = Boolean(ps.live_ready || String(ps.trading_mode || '').toLowerCase() === 'live') && ps.account_equity != null;
       const login = ps.account_login ? `#${ps.account_login} ` : '';
-      const eq = ps.account_equity != null ? `${fmtNum(ps.account_equity, 2)} USC` : '-';
-      liveEl.textContent = `Live MT5 ${login}: ${eq}`;
+      const eq = ps.account_equity != null ? `${fmtNum(ps.account_equity, 2)} ${ps.account_currency || 'USC'}` : '-';
+      liveEl.textContent = mt5LiveOk
+        ? `Live MT5 ${login}: ${eq}`
+        : '⚠️ MT5 Live chưa sẵn sàng — các luồng Paper vẫn chạy độc lập';
+      liveEl.style.color = mt5LiveOk ? '' : '#fbbf24';
+    }
+    const orEl = document.getElementById('hdrOpenRisk');
+    if (orEl) {
+      const orisk = ps.open_risk || null;
+      if (orisk) {
+        const atRiskCnt = Number(orisk.at_risk_positions_count || 0);
+        const beCnt = Number(orisk.protected_be_or_profit_count || 0);
+        const noSlCnt = Number(orisk.unprotected_no_sl_count || 0);
+        const pctVal = orisk.at_risk_pct_equity != null ? `${fmtNum(orisk.at_risk_pct_equity, 2)}% eq` : `${fmtNum(orisk.at_risk_account ?? orisk.at_risk_usd ?? 0, 2)} ${orisk.account_currency || 'USD'}`;
+        const extras = [];
+        if (beCnt > 0) extras.push(`${beCnt} BE`);
+        if (noSlCnt > 0) extras.push(`⚠️ ${noSlCnt} NO-SL`);
+        const suffix = extras.length ? `, ${extras.join(', ')}` : '';
+        orEl.textContent = `Open Risk: ${pctVal} (${atRiskCnt} lệnh${suffix})`;
+        const isHighRisk = noSlCnt > 0 || Number(orisk.at_risk_pct_equity || 0) >= 8.0;
+        orEl.style.color = isHighRisk ? '#fda4af' : '';
+        orEl.style.borderColor = isHighRisk ? 'rgba(224,79,101,0.65)' : '';
+        orEl.style.background = isHighRisk ? 'rgba(139,26,50,0.34)' : '';
+      } else {
+        orEl.textContent = 'Open Risk: -';
+        orEl.style.color = '';
+        orEl.style.borderColor = '';
+        orEl.style.background = '';
+      }
     }
     const activeFlowsEl = document.getElementById('hdrActiveFlows');
     if (activeFlowsEl) {
@@ -193,16 +266,16 @@
       let liveCnt = 0;
       if (allowed.includes('L1') && l1Active) {
         onCnt += 1;
-        liveCnt += 1;
+        if (a.l1_effective_mode === 'LIVE') liveCnt += 1;
       }
       if (allowed.includes('L2') && a.l2_enabled) {
         onCnt += 1;
-        if (a.l2_live_mode) liveCnt += 1;
+        if (a.l2_effective_mode === 'LIVE') liveCnt += 1;
       }
       for (const f of state.expFlows || []) {
         if (allowed.includes(f.flow_id) && f.enabled) {
           onCnt += 1;
-          if (f.live_mode) liveCnt += 1;
+          if (f.effective_mode === 'LIVE') liveCnt += 1;
         }
       }
       activeFlowsEl.textContent = `${activeSymbol}: ${onCnt}/${allowed.length} luồng đang chạy (${liveCnt} LIVE)`;
@@ -239,7 +312,7 @@
   function renderTabBadges() {
     const allowedFlows = flowsForSymbol(activeSymbol);
     if (!allowedFlows.includes(activeFlow)) {
-      activeFlow = 'L1';
+      activeFlow = allowedFlows[0] || 'L1';
       localStorage.setItem('xau_active_flow', activeFlow);
     }
     const lblL1 = document.getElementById('lbl-L1');
@@ -247,29 +320,32 @@
     if (lblL1) lblL1.textContent = `🎯 ${flowFullTag(activeSymbol, 1)}`;
     if (lblL2) lblL2.textContent = `🌊 ${flowFullTag(activeSymbol, 2)}`;
     const a = state.autoStatus || {};
-    const l1Open = (state.l1Positions || []).filter(p => isActiveSym(p.symbol) && isPrimarySlot1Origin(p.origin)).length;
+    const l1Open = (state.l1Status?.open_positions || []).filter(p => isActiveSym(p.symbol)).length;
     const l1Enabled = a.enabled !== undefined ? Boolean(a.enabled) : (a.mode !== 'off');
     const l1Active = l1Enabled && !a.paused && a.mode !== 'paused';
+    const l1IsLive = a.l1_effective_mode === 'LIVE';
     const subL1 = document.getElementById('sub-L1');
     const dotL1 = document.getElementById('dot-L1');
-    if (subL1) subL1.innerHTML = `${esc(a.trigger_tf || '-')}/${esc(a.setup_tf || '-')}/${esc(a.macro_tf || '-')} • ${l1Open > 0 ? l1Open + ' mở' : esc(a.setup_stage || 'idle')}${l1Enabled ? '<span class="tag-live">LIVE</span>' : ''}`;
-    if (dotL1) dotL1.className = `flow-dot ${l1Active ? 'live' : ''}`;
+    if (subL1) subL1.innerHTML = `${esc(a.trigger_tf || '-')}/${esc(a.setup_tf || '-')}/${esc(a.macro_tf || '-')} • ${l1Open > 0 ? l1Open + ' mở' : esc(a.setup_stage || 'idle')}${modeTag(a.l1_effective_mode, a.l1_mode_reason)}`;
+    if (dotL1) dotL1.className = `flow-dot ${l1IsLive ? 'live' : (l1Active ? 'on' : '')}`;
 
     const l2Open = (state.l2Status?.open_positions || []).filter(p => isActiveSym(p.symbol)).length;
-    const l2IsLive = Boolean(a.l2_enabled && a.l2_live_mode);
+    const l2Eff = a.l2_effective_mode || 'PAPER';
+    const l2IsLive = l2Eff === 'LIVE';
     const subL2 = document.getElementById('sub-L2');
     const dotL2 = document.getElementById('dot-L2');
-    if (subL2) subL2.innerHTML = `${esc(a.l2_trigger_tf || '-')}/${esc(a.l2_setup_tf || '-')}/${esc(a.l2_macro_tf || '-')} • ${l2Open > 0 ? l2Open + ' mở' : 'SFP'}${l2IsLive ? '<span class="tag-live">LIVE</span>' : (a.l2_enabled ? '<span style="margin-left:6px;font-size:10px;font-weight:700;color:#94a3b8;">PAPER · không gửi lệnh thật</span>' : '')}`;
+    if (subL2) subL2.innerHTML = `${esc(a.l2_trigger_tf || '-')}/${esc(a.l2_setup_tf || '-')}/${esc(a.l2_macro_tf || '-')} • ${l2Open > 0 ? l2Open + ' mở' : 'SFP'}${modeTag(l2Eff, a.l2_mode_reason)}`;
     if (dotL2) dotL2.className = `flow-dot ${l2IsLive ? 'live' : (a.l2_enabled ? 'on' : '')}`;
 
     const expMap = new Map((state.expFlows || []).map(f => [f.flow_id, f]));
-    for (const fid of ['L4', 'L5', 'L7', 'L8', 'L9', 'L10', 'B3', 'B4', 'B5']) {
+    const allExpIds = new Set(['L8', 'L9', 'L10', 'X2', 'X3', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9', 'T1', 'U1', 'U2', 'E2', 'E3', 'G2', ...expMap.keys()]);
+    for (const fid of allExpIds) {
       const f = expMap.get(fid);
       const sub = document.getElementById(`sub-${fid}`);
       const dot = document.getElementById(`dot-${fid}`);
       if (f) {
-        const isLiveOn = Boolean(f.enabled && f.live_mode);
-        if (sub) sub.innerHTML = `${esc(f.trigger_tf)}/${esc(f.setup_tf)}/${esc(f.macro_tf)} • ${f.open_count > 0 ? f.open_count + ' mở' : esc(f.poi_kind)}${isLiveOn ? '<span class="tag-live">LIVE</span>' : (f.enabled ? '<span style="margin-left:6px;font-size:10px;font-weight:700;color:#94a3b8;">PAPER</span>' : '')}`;
+        const isLiveOn = f.effective_mode === 'LIVE';
+        if (sub) sub.innerHTML = `${esc(f.trigger_tf)}/${esc(f.setup_tf)}/${esc(f.macro_tf)} • ${f.open_count > 0 ? f.open_count + ' mở' : esc(f.poi_kind)}${modeTag(f.effective_mode, f.effective_reason)}`;
         if (dot) dot.className = `flow-dot ${isLiveOn ? 'live' : (f.enabled ? 'on' : '')}`;
       } else {
         if (sub) sub.textContent = 'Chưa nạp RAM • Cần reload server';
@@ -336,65 +412,68 @@
 
   function renderL1(forceConfig = false) {
     const a = state.autoStatus || {};
+    const l1 = state.l1Status || {};
     const ps = state.paperStatus || {};
     const tp = a.trading_params || {};
 
-    const l1IsOn = a.enabled !== undefined ? Boolean(a.enabled) : (a.mode !== 'off');
+    const l1Eff = a.l1_effective_mode || 'PAPER';
+    const l1RequestedLive = Boolean(a.l1_live_mode);
+    const l1IsLive = l1Eff === 'LIVE';
+    const l1Enabled = a.enabled !== undefined ? Boolean(a.enabled) : (a.mode !== 'off');
     const l1Paused = Boolean(a.paused || a.mode === 'paused');
+    const l1Active = l1Enabled && !l1Paused;
     const f1Code = flowSlotCode(activeSymbol, 1);
     const f1Full = flowFullTag(activeSymbol, 1);
-    document.getElementById('stageTitle').textContent = `🎯 ${f1Full}: 3-Zone OB/FVG Retest (${l1IsOn ? 'LIVE MT5' : 'Tạm tắt'}) · ${activeSymbol}`;
+    document.getElementById('stageTitle').textContent = `🎯 ${f1Full}: 3-Zone OB/FVG Retest (${modeWord(l1Eff)}) · ${activeSymbol}`;
     document.getElementById('stageActions').innerHTML = `
-      ${renderLiveSwitchHtml('l1LiveSwitch', l1IsOn, 'LIVE MT5: ON', 'LIVE MT5: OFF')}
-      <button type="button" class="btn" id="l1PauseBtn">${l1Paused ? `▶ Tiếp tục ${f1Code}` : `⏸ Tạm dừng ${f1Code}`}</button>
+      ${renderLiveSwitchHtml('l1LiveSwitch', l1RequestedLive)}
+      <button type="button" class="btn" id="l1PauseBtn">${l1Active ? `⏸ Tạm dừng ${f1Code}` : `▶ Tiếp tục ${f1Code}`}</button>
     `;
     document.getElementById('l1LiveSwitch').addEventListener('change', async (e) => {
       try {
-        await apiJson('/api/paper/auto/control', {
+        await apiJson('/api/paper/auto/l1-config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: activeSymbol, action: e.target.checked ? 'enable' : 'disable' }),
+          body: JSON.stringify({ symbol: activeSymbol, l1_live_mode: e.target.checked }),
         });
-        setFeedback(`${f1Full} Live MT5 đã chuyển sang ${e.target.checked ? 'ON' : 'OFF'}.`);
+        setFeedback(`${f1Full} đã chuyển sang ${e.target.checked ? 'LIVE MT5 (ON)' : 'Paper Độc Lập (OFF Live)'}.`);
         await fetchAll(true);
       } catch (err) { setFeedback(err.message, true); await fetchAll(true); }
     });
     document.getElementById('l1PauseBtn').addEventListener('click', async () => {
       try {
-        await apiJson('/api/paper/auto/control', {
+        await apiJson('/api/paper/auto/l1-config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: activeSymbol, action: l1Paused ? 'enable' : 'pause' }),
+          body: JSON.stringify({ symbol: activeSymbol, enabled: !l1Active }),
         });
-        setFeedback(`Đã cập nhật tạm dừng/chạy tiếp ${f1Full}.`);
+        setFeedback(`${f1Full} đã ${l1Active ? 'tạm dừng' : 'tiếp tục chạy'}.`);
         await fetchAll(true);
       } catch (e) { setFeedback(e.message, true); }
     });
 
     const gateTxt = a.latest_gate?.measurements?.luong_1 || a.poi_status || 'Đang theo dõi';
-    document.getElementById('stageStatusText').textContent = `Trạng thái (${a.mode || '-'}): ${gateTxt}${a.entry_block_reason ? ' | Chặn: ' + a.entry_block_reason : ''}`;
+    document.getElementById('stageStatusText').textContent = (l1Eff === 'BLOCKED' ? '⛔ BLOCKED: ' + (a.l1_mode_reason || '') + ' | ' : '') + `Trạng thái (${a.mode || '-'}): ${gateTxt}${a.entry_block_reason ? ' | Chặn: ' + a.entry_block_reason : ''}`;
     setStageBiasPill(
       a.trigger_tf, tp.trigger_bias,
       a.setup_tf, tp.setup_bias ?? a.local_bias,
       a.macro_tf, tp.macro_bias ?? a.bias
     );
 
-    const l1Open = (state.l1Positions || []).filter(p => isActiveSym(p.symbol) && isPrimarySlot1Origin(p.origin));
-    const l1Hist = (state.l1History || []).filter(t => isActiveSym(t.symbol) && isPrimarySlot1Origin(t.origin));
-    const l1Wins = l1Hist.filter(t => Number(t.realized_pnl || 0) > 0).length;
-    const l1Losses = l1Hist.filter(t => Number(t.realized_pnl || 0) < 0).length;
-    const l1Pnl = l1Hist.reduce((acc, t) => acc + Number(t.realized_pnl || 0), 0);
+    const l1Open = (l1.open_positions || []).filter(p => isActiveSym(p.symbol));
+    const l1Hist = (l1.recent_trades || []).filter(t => isActiveSym(t.symbol));
+    const l1Pnl = Number(l1.realized_pnl || 0);
     document.getElementById('stageKpis').innerHTML = `
-      <div class="kpi"><div class="kpi-label">Balance / Equity</div><div class="kpi-value">${fmtNum(ps.account_balance ?? ps.account_equity, 2)} / ${fmtNum(ps.account_equity, 2)} USC</div></div>
+      <div class="kpi"><div class="kpi-label">Balance / Equity</div><div class="kpi-value">${fmtBalanceEquity(l1.balance, l1.equity, l1.account_currency || ps.account_currency, l1Eff !== 'LIVE')}</div></div>
       <div class="kpi"><div class="kpi-label">Loại POI</div><div class="kpi-value">${tp.l1_ob_only ? 'strong_ob' : 'ob_and_fvg'}</div></div>
       <div class="kpi"><div class="kpi-label">Khung TF</div><div class="kpi-value">${esc(a.trigger_tf || '-')}/${esc(a.setup_tf || '-')}/${esc(a.macro_tf || '-')}</div></div>
-      <div class="kpi"><div class="kpi-label">Thắng / Thua</div><div class="kpi-value">${l1Wins}W / ${l1Losses}L</div></div>
+      <div class="kpi"><div class="kpi-label">Thắng / Thua</div><div class="kpi-value">${l1.wins || 0}W / ${l1.losses || 0}L</div></div>
       <div class="kpi"><div class="kpi-label">Realized P&amp;L</div><div class="kpi-value ${pnlClass(l1Pnl)}">${fmtNum(l1Pnl, 2)} USC</div></div>
     `;
 
     if (forceConfig || state.lastConfigRenderedFlow !== 'L1') {
       document.getElementById('stageConfigArea').innerHTML = `
-        <div class="cfg-section-title">Cấu hình ${esc(f1Full)} (Live MT5 · ${esc(activeSymbol)})</div>
+        <div class="cfg-section-title">Cấu hình ${esc(f1Full)} (${esc(modeWord(l1Eff))} · ${esc(activeSymbol)})</div>
         <div class="form-grid">
           <label class="field">Preset Khung ${esc(f1Code)}<select id="cfgL1Preset">${presetOptionsHtml(a.timeframe_preset || '9m_45m_3h')}</select></label>
           <label class="field">Trigger TF<select id="cfgL1Trig">${tfOptionsHtml(a.trigger_tf || '9min')}</select></label>
@@ -403,9 +482,18 @@
           <label class="field">Displacement (x ATR)<input type="number" id="cfgL1Disp" step="0.05" min="0.1" max="3" value="${a.displacement_mult ?? 0.7}"></label>
           <label class="field">SL Buffer (x ATR)<input type="number" id="cfgL1Buf" step="0.05" min="0.1" max="3" value="${a.buffer_atr_mult ?? 0.45}"></label>
           <label class="field">Swing Left<input type="number" id="cfgL1Swing" step="1" min="1" max="10" value="${a.swing_left ?? 2}"></label>
-          <label class="field">Primary RR<input type="number" id="cfgL1Rr" step="0.1" min="0.5" max="5" value="${a.primary_rr ?? 1.6}"></label>
-          <label class="field">Max Chase (ATR)<input type="number" id="cfgL1Chase" step="0.1" min="0.5" max="10" value="${a.max_chase_atr ?? 3.5}"></label>
-          <label class="field">Max MSS Body (ATR)<input type="number" id="cfgL1MssBody" step="0.05" min="0.3" max="5" value="${a.max_mss_body_atr ?? 1.65}"></label>
+          <label class="field">Primary RR<input type="number" id="cfgL1Rr" step="any" placeholder="${esc(a.primary_rr ?? 1.6)}" value="${a.primary_rr ?? 1.6}"></label>
+          <label class="field">Max Chase (ATR)<input type="number" id="cfgL1Chase" step="any" placeholder="${esc(a.max_chase_atr ?? 3.5)}" value="${a.max_chase_atr ?? 3.5}"></label>
+          <label class="field">Max MSS Body (ATR)<input type="number" id="cfgL1MssBody" step="any" placeholder="${esc(a.max_mss_body_atr ?? 1.65)}" value="${a.max_mss_body_atr ?? 1.65}"></label>
+          <label class="field">SL Min Dist (Trống = Auto)<input type="number" id="cfgL1SlMin" step="any" placeholder="Auto (${esc(tp.sl_min_dist ?? '-')})" value="${a.l1_sl_min_dist ?? ''}"></label>
+          <label class="field">SL Max Dist (Trống = Auto)<input type="number" id="cfgL1SlMax" step="any" placeholder="Auto (${esc(tp.sl_max_dist ?? '-')})" value="${a.l1_sl_max_dist ?? ''}"></label>
+          <label class="field">TP Floor (Trống = Auto)<input type="number" id="cfgL1TpFloor" step="any" placeholder="Auto (${esc(tp.tp_floor ?? '-')})" value="${a.l1_tp_floor ?? ''}"></label>
+          <label class="field">TP Ceiling (Trống = Auto)<input type="number" id="cfgL1TpCeil" step="any" placeholder="Auto (${esc(tp.tp_ceiling ?? '-')})" value="${a.l1_tp_ceiling ?? ''}"></label>
+          <label class="field">Max SL ATR (Trống = Auto)<input type="number" id="cfgL1MaxSlAtr" step="any" placeholder="Auto (${esc(tp.l1_max_sl_atr ?? '-')})" value="${a.l1_max_sl_atr ?? ''}"></label>
+          <label class="field">Max SL Chase ATR (Trống = Auto)<input type="number" id="cfgL1MaxSlChaseAtr" step="any" placeholder="Auto (${esc(tp.l1_max_sl_chase_atr ?? '-')})" value="${a.l1_max_sl_chase_atr ?? ''}"></label>
+          <label class="field">Loại POI ${esc(f1Code)}<select id="cfgL1ObOnly">${triBoolOptionsHtml(a.l1_ob_only, 'Mặc định hồ sơ', 'Chỉ Strong OB', 'OB + FVG')}</select></label>
+          <label class="field">Đồng pha Setup == Macro<select id="cfgL1AlignSetup">${triBoolOptionsHtml(a.l1_align_setup, 'Mặc định hồ sơ', 'Bắt buộc đồng pha', 'Không bắt buộc')}</select></label>
+          <label class="field">Phiên Âu–Mỹ (13–03h VN)<select id="cfgL1LondonNy">${triBoolOptionsHtml(a.l1_london_ny_only, 'Mặc định hồ sơ', 'Chỉ Âu–Mỹ', 'Chạy 24/24')}</select></label>
         </div>
         <button type="button" class="btn primary" id="saveL1Btn">Lưu cấu hình ${esc(f1Full)} (${esc(activeSymbol)})</button>
       `;
@@ -419,6 +507,18 @@
       });
       document.getElementById('saveL1Btn').addEventListener('click', async () => {
         try {
+          const rrF = optNumField('cfgL1Rr');
+          const chaseF = optNumField('cfgL1Chase');
+          const mssF = optNumField('cfgL1MssBody');
+          const slMinF = optNumField('cfgL1SlMin');
+          const slMaxF = optNumField('cfgL1SlMax');
+          const tpFloorF = optNumField('cfgL1TpFloor');
+          const tpCeilF = optNumField('cfgL1TpCeil');
+          const maxSlAtrF = optNumField('cfgL1MaxSlAtr');
+          const maxSlChaseF = optNumField('cfgL1MaxSlChaseAtr');
+          const obF = optTriBoolField('cfgL1ObOnly');
+          const alignF = optTriBoolField('cfgL1AlignSetup');
+          const lonF = optTriBoolField('cfgL1LondonNy');
           await apiJson('/api/paper/auto/timeframes', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -431,9 +531,30 @@
               displacement_mult: Number(document.getElementById('cfgL1Disp').value),
               buffer_atr_mult: Number(document.getElementById('cfgL1Buf').value),
               swing_left: Number(document.getElementById('cfgL1Swing').value),
-              primary_rr: Number(document.getElementById('cfgL1Rr').value),
-              max_chase_atr: Number(document.getElementById('cfgL1Chase').value),
-              max_mss_body_atr: Number(document.getElementById('cfgL1MssBody').value),
+              primary_rr: rrF.val,
+              clear_primary_rr: rrF.clear,
+              max_chase_atr: chaseF.val,
+              clear_max_chase_atr: chaseF.clear,
+              max_mss_body_atr: mssF.val,
+              clear_max_mss_body_atr: mssF.clear,
+              l1_sl_min_dist: slMinF.val,
+              clear_l1_sl_min_dist: slMinF.clear,
+              l1_sl_max_dist: slMaxF.val,
+              clear_l1_sl_max_dist: slMaxF.clear,
+              l1_tp_floor: tpFloorF.val,
+              clear_l1_tp_floor: tpFloorF.clear,
+              l1_tp_ceiling: tpCeilF.val,
+              clear_l1_tp_ceiling: tpCeilF.clear,
+              l1_max_sl_atr: maxSlAtrF.val,
+              clear_l1_max_sl_atr: maxSlAtrF.clear,
+              l1_max_sl_chase_atr: maxSlChaseF.val,
+              clear_l1_max_sl_chase_atr: maxSlChaseF.clear,
+              l1_ob_only: obF.val,
+              clear_l1_ob_only: obF.clear,
+              l1_align_setup: alignF.val,
+              clear_l1_align_setup: alignF.clear,
+              l1_london_ny_only: lonF.val,
+              clear_l1_london_ny_only: lonF.clear,
             }),
           });
           setFeedback(`Đã lưu cấu hình ${f1Full} cho ${activeSymbol}.`);
@@ -461,6 +582,8 @@
         title: `2. Bộ lọc Tín hiệu & Cấu trúc ${f1Code}`,
         rows: [
           [`Loại POI ${f1Code}`, tp.l1_ob_only ? 'Chỉ Strong OB' : 'OB + FVG'],
+          ['Đồng pha Setup == Macro', b1(tp.l1_align_setup)],
+          ['Chỉ phiên Âu–Mỹ (13:00–03:00 VN)', b1(tp.l1_london_ny_only)],
           ['POI Stack / Max Touch', `${tp.l1_poi_stack_size ?? '-'} tầng / ${tp.l1_max_prior_touches ?? '-'} lần`],
           ['Discount Pullback Cap', `${tp.l1_discount_pullback_cap ?? '-'} DR`],
           ['Max Chase / MSS Body', `${tp.l1_max_chase_atr ?? '-'}x / ${tp.l1_max_mss_body_atr ?? '-'}x ATR`],
@@ -477,28 +600,30 @@
           ['Target R:R (Chính/Min/Max)', `${tp.primary_rr ?? 1.6}R / ${tp.min_opposing_rr ?? 1.3}R / ${tp.max_opposing_rr ?? 2.0}R`],
           ['Break-Even Trigger', `${tp.break_even_trigger_r ?? 1.2}R`],
           ['Buffer Cap thực tế', `${tp.effective_buffer_cap_atr ?? 0.6}x ATR`],
+          ['Max SL / Chase (ATR)', `${tp.l1_max_sl_atr ?? '-'}x / ${tp.l1_max_sl_chase_atr ?? '-'}x ATR`],
           ['SL Dist (AbsMin/Min/Max)', `${tp.sl_abs_min_dist ?? '-'} / ${tp.sl_min_dist ?? '-'} / ${tp.sl_max_dist ?? '-'}`],
           ['US Session SL Mult', `${tp.us_session_max_sl_mult ?? 1.25}x`],
           ['TP Range (Floor/Ceiling)', `${tp.tp_floor ?? '-'} / ${tp.tp_ceiling ?? '-'}`],
         ],
       },
       {
-        title: '4. Khiên Bảo vệ Live MT5',
+        title: '4. Khiên & Tài khoản Thực thi',
         rows: [
-          ['Chế độ thực thi', `Live MT5 (#${ps.account_login || '-'})`],
-          ['Anti-Trap Shield (Live)', b1(tp.live_antitrap_shield)],
-          ['News Blackout (Live)', b1(tp.live_news_blackout)],
+          ['Chế độ thực thi', l1IsLive ? `LIVE MT5 (#${ps.account_login || '-'})` : 'Paper Độc Lập'],
+          ['Anti-Trap Shield', b1(tp.live_antitrap_shield)],
+          ['News Blackout', b1(tp.live_news_blackout)],
           ['Khiên FVG Mồi', b1(tp.enable_fvg_inducement_shield)],
           ['Cuối tuần đòi MSS', b1(tp.weekend_require_mss)],
           ['Dead Rollover', tp.dead_rollover_utc || '21:00-00:29 UTC'],
+          ['Paper DB', l1.db_path || `data/l1_${String(activeSymbol || 'xauusdc').toLowerCase()}_paper_trading.sqlite3`],
         ],
       },
     ]);
 
     renderTables(l1Open, l1Hist, async (pid) => {
       try {
-        await apiJson(`/api/paper/positions/${encodeURIComponent(pid)}/close`, { method: 'POST' });
-        setFeedback(`Đã đóng lệnh Live ${pid}.`);
+        await apiJson(`/api/l1-paper/positions/${encodeURIComponent(pid)}/close?symbol=${encodeURIComponent(activeSymbol)}`, { method: 'POST' });
+        setFeedback(`Đã đóng lệnh ${f1Full} ${pid}.`);
         await fetchAll(true);
       } catch (e) { setFeedback(e.message, true); }
     });
@@ -509,13 +634,15 @@
     const l2 = state.l2Status || {};
     const tp = a.trading_params || {};
 
-    const l2IsLive = Boolean(a.l2_live_mode);
+    const l2Eff = a.l2_effective_mode || 'PAPER';
+    const l2RequestedLive = Boolean(a.l2_live_mode);
+    const l2IsLive = l2Eff === 'LIVE';
     const l2Enabled = Boolean(a.l2_enabled);
     const f2Code = flowSlotCode(activeSymbol, 2);
     const f2Full = flowFullTag(activeSymbol, 2);
-    document.getElementById('stageTitle').textContent = `🌊 ${f2Full}: Key Liquidity SFP (${l2IsLive ? 'LIVE MT5' : 'Paper'}) · ${activeSymbol}`;
+    document.getElementById('stageTitle').textContent = `🌊 ${f2Full}: Key Liquidity SFP (${modeWord(l2Eff)}) · ${activeSymbol}`;
     document.getElementById('stageActions').innerHTML = `
-      ${renderLiveSwitchHtml('l2LiveSwitch', l2IsLive)}
+      ${renderLiveSwitchHtml('l2LiveSwitch', l2RequestedLive)}
       <button type="button" class="btn" id="l2PauseBtn">${l2Enabled ? `⏸ Tạm dừng ${f2Code}` : `▶ Tiếp tục ${f2Code}`}</button>
     `;
     document.getElementById('l2LiveSwitch').addEventListener('change', async (e) => {
@@ -542,7 +669,7 @@
     });
 
     const gateTxt = a.latest_gate?.measurements?.luong_2 || a.sfp_status || 'Đang rình quét thanh khoản...';
-    document.getElementById('stageStatusText').textContent = gateTxt;
+    document.getElementById('stageStatusText').textContent = (l2Eff === 'BLOCKED' ? '⛔ BLOCKED: ' + (a.l2_mode_reason || '') + ' | ' : '') + gateTxt;
     setStageBiasPill(
       a.l2_trigger_tf, tp.l2_trigger_bias,
       a.l2_setup_tf, tp.l2_setup_bias,
@@ -553,7 +680,7 @@
     const l2Hist = (l2.recent_trades || []).filter(t => isActiveSym(t.symbol));
     const pnl = Number(l2.realized_pnl || 0);
     document.getElementById('stageKpis').innerHTML = `
-      <div class="kpi"><div class="kpi-label">Balance / Equity</div><div class="kpi-value">${fmtNum(l2.balance, 2)} / ${fmtNum(l2.equity, 2)} USC</div></div>
+      <div class="kpi"><div class="kpi-label">Balance / Equity</div><div class="kpi-value">${fmtBalanceEquity(l2.balance, l2.equity, l2.account_currency || (state.paperStatus || {}).account_currency, l2Eff !== 'LIVE')}</div></div>
       <div class="kpi"><div class="kpi-label">Lệnh đang mở</div><div class="kpi-value">${l2Open.length}</div></div>
       <div class="kpi"><div class="kpi-label">Thắng / Thua (Toàn ${esc(f2Code)})</div><div class="kpi-value">${l2.wins || 0}W / ${l2.losses || 0}L</div></div>
       <div class="kpi"><div class="kpi-label">Realized P&amp;L</div><div class="kpi-value ${pnlClass(pnl)}">${fmtNum(pnl, 2)} USC</div></div>
@@ -578,6 +705,13 @@
           <label class="field">Primary RR<input type="number" id="cfgL2Rr" step="0.1" value="${a.l2_primary_rr ?? 1.6}"></label>
           <label class="field">Min Pool Score (Trống = Auto)<input type="number" id="cfgL2Score" step="0.05" placeholder="Auto" value="${a.l2_min_pool_score ?? ''}"></label>
           <label class="field">Ngược Setup<select id="cfgL2Counter"><option value="default" ${allowVal==='default'?'selected':''}>Mặc định</option><option value="true" ${allowVal==='true'?'selected':''}>Cho phép</option><option value="false" ${allowVal==='false'?'selected':''}>Cấm ngược</option></select></label>
+          <label class="field">Bỏ HTF Swing<select id="cfgL2ExclHtf">${triBoolOptionsHtml(a.l2_exclude_htf_swing, 'Mặc định hồ sơ', 'Bỏ HTF Swing', 'Giữ HTF Swing')}</select></label>
+          <label class="field">SL Min Dist (Trống = Auto)<input type="number" id="cfgL2SlMin" step="any" placeholder="Auto (${esc(tp.l2_sl_min_dist ?? tp.sl_min_dist ?? '-')})" value="${a.l2_sl_min_dist ?? ''}"></label>
+          <label class="field">SL Max Dist (Trống = Auto)<input type="number" id="cfgL2SlMax" step="any" placeholder="Auto (${esc(tp.l2_sl_max_dist ?? tp.sl_max_dist ?? '-')})" value="${a.l2_sl_max_dist ?? ''}"></label>
+          <label class="field">TP Floor (Trống = Auto)<input type="number" id="cfgL2TpFloor" step="any" placeholder="Auto (${esc(tp.l2_tp_floor ?? tp.tp_floor ?? '-')})" value="${a.l2_tp_floor ?? ''}"></label>
+          <label class="field">TP Ceiling (Trống = Auto)<input type="number" id="cfgL2TpCeil" step="any" placeholder="Auto (${esc(tp.l2_tp_ceiling ?? tp.tp_ceiling ?? '-')})" value="${a.l2_tp_ceiling ?? ''}"></label>
+          <label class="field">Max SL ATR (Trống = Auto)<input type="number" id="cfgL2MaxSlAtr" step="any" placeholder="Auto (${esc(tp.l2_max_sl_atr ?? '-')})" value="${a.l2_max_sl_atr ?? ''}"></label>
+          <label class="field">Max SL Chase ATR (Trống = Auto)<input type="number" id="cfgL2MaxSlChaseAtr" step="any" placeholder="Auto (${esc(tp.l2_max_sl_chase_atr ?? '-')})" value="${a.l2_max_sl_chase_atr ?? ''}"></label>
         </div>
         <button type="button" class="btn primary" id="saveL2Btn">Lưu cấu hình ${esc(f2Full)} (${esc(activeSymbol)})</button>
       `;
@@ -593,6 +727,13 @@
         try {
           const scoreRaw = document.getElementById('cfgL2Score').value.trim();
           const counterVal = document.getElementById('cfgL2Counter').value;
+          const exclF = optTriBoolField('cfgL2ExclHtf');
+          const slMinF = optNumField('cfgL2SlMin');
+          const slMaxF = optNumField('cfgL2SlMax');
+          const tpFloorF = optNumField('cfgL2TpFloor');
+          const tpCeilF = optNumField('cfgL2TpCeil');
+          const maxSlAtrF = optNumField('cfgL2MaxSlAtr');
+          const maxSlChaseF = optNumField('cfgL2MaxSlChaseAtr');
           const payload = {
             symbol: activeSymbol,
             l2_timeframe_preset: document.getElementById('cfgL2Preset').value,
@@ -610,6 +751,20 @@
             l2_min_pool_score: scoreRaw === '' ? null : Number(scoreRaw),
             clear_l2_allow_counter_setup: counterVal === 'default',
             l2_allow_counter_setup: counterVal === 'default' ? null : (counterVal === 'true'),
+            l2_exclude_htf_swing: exclF.val,
+            clear_l2_exclude_htf_swing: exclF.clear,
+            l2_sl_min_dist: slMinF.val,
+            clear_l2_sl_min_dist: slMinF.clear,
+            l2_sl_max_dist: slMaxF.val,
+            clear_l2_sl_max_dist: slMaxF.clear,
+            l2_tp_floor: tpFloorF.val,
+            clear_l2_tp_floor: tpFloorF.clear,
+            l2_tp_ceiling: tpCeilF.val,
+            clear_l2_tp_ceiling: tpCeilF.clear,
+            l2_max_sl_atr: maxSlAtrF.val,
+            clear_l2_max_sl_atr: maxSlAtrF.clear,
+            l2_max_sl_chase_atr: maxSlChaseF.val,
+            clear_l2_max_sl_chase_atr: maxSlChaseF.clear,
           };
           await apiJson('/api/paper/auto/l2-config', {
             method: 'POST',
@@ -644,7 +799,7 @@
           ['EQH/EQL Tolerance', `${a.eqh_tolerance_atr ?? 0.12}x ATR`],
           ['Min Pool Score (Base/Avoid)', `${tp.l2_base_min_pool_score ?? 2.5}đ / ${tp.l2_avoid_zone_min_score ?? 3.05}đ`],
           ['Override Pool Score', a.l2_min_pool_score ?? 'Auto'],
-          ['Counter Setup', b2(tp.l2_allow_counter_setup)],
+          ['Counter Setup / Bỏ HTF Swing', `${b2(tp.l2_allow_counter_setup)} / ${b2(tp.l2_exclude_htf_swing)}`],
         ],
       },
       {
@@ -656,6 +811,7 @@
           ['R:R (Primary/Min/Max)', `${a.l2_primary_rr ?? 1.6}R / ${a.l2_min_opposing_rr ?? 1.3}R / ${a.l2_max_opposing_rr ?? 2.0}R`],
           ['Break-Even Trigger', `${tp.break_even_trigger_r ?? 1.2}R`],
           ['Buffer Cap thực tế', `${tp.l2_effective_buffer_cap_atr ?? tp.effective_buffer_cap_atr ?? 0.6}x ATR`],
+          ['Max SL / Chase (ATR)', `${tp.l2_max_sl_atr ?? '-'}x / ${tp.l2_max_sl_chase_atr ?? '-'}x ATR`],
           ['SL Dist (AbsMin/Min/Max)', `${tp.l2_sl_abs_min_dist ?? tp.sl_abs_min_dist ?? '-'} / ${tp.l2_sl_min_dist ?? tp.sl_min_dist ?? '-'} / ${tp.l2_sl_max_dist ?? tp.sl_max_dist ?? '-'}`],
           ['TP Range (Floor/Ceiling)', `${tp.l2_tp_floor ?? tp.tp_floor ?? '-'} / ${tp.l2_tp_ceiling ?? tp.tp_ceiling ?? '-'}`],
         ],
@@ -688,7 +844,7 @@
       return;
     }
     const expEnabled = Boolean(flow.enabled);
-    document.getElementById('stageTitle').textContent = `⚡ ${flow.name} (${flow.live_mode ? 'LIVE MT5' : 'Paper'}) · ${flow.symbol}`;
+    document.getElementById('stageTitle').textContent = `⚡ ${flow.name} (${modeWord(flow.effective_mode)}) · ${flow.symbol}`;
     document.getElementById('stageActions').innerHTML = `
       ${renderLiveSwitchHtml(`expLiveSwitch-${flowId}`, Boolean(flow.live_mode))}
       <button type="button" class="btn" id="expPauseBtn-${flowId}">${expEnabled ? `⏸ Tạm dừng ${flowId}` : `▶ Tiếp tục ${flowId}`}</button>
@@ -724,7 +880,7 @@
 
     const pnl = Number(flow.realized_pnl || 0);
     document.getElementById('stageKpis').innerHTML = `
-      <div class="kpi"><div class="kpi-label">Balance / Equity</div><div class="kpi-value">${fmtNum(flow.balance, 2)} / ${fmtNum(flow.equity, 2)} USC</div></div>
+      <div class="kpi"><div class="kpi-label">Balance / Equity</div><div class="kpi-value">${fmtBalanceEquity(flow.balance, flow.equity, flow.account_currency, flow.account_source !== 'mt5_live')}</div></div>
       <div class="kpi"><div class="kpi-label">Loại POI</div><div class="kpi-value">${esc(flow.poi_kind)}</div></div>
       <div class="kpi"><div class="kpi-label">Khung TF</div><div class="kpi-value">${esc(flow.trigger_tf)}/${esc(flow.setup_tf)}/${esc(flow.macro_tf)}</div></div>
       <div class="kpi"><div class="kpi-label">Thắng / Thua</div><div class="kpi-value">${flow.wins}W / ${flow.losses}L</div></div>
@@ -736,6 +892,12 @@
       const isSfp = flow.poi_kind === 'sfp_sweep';
       const isEma = flow.poi_kind === 'ema_pullback';
       const isBo = flow.poi_kind === 'range_breakout';
+      const isVRev = flow.poi_kind === 'v_reversal_breakout';
+      const isSwDiv = flow.poi_kind === 'swing_sweep_div';
+      const isLiqBo = flow.poi_kind === 'liq_breakout';
+      const isLiqFlip = flow.poi_kind === 'liq_flip_retest';
+      const cExp = flow.constants || {};
+      const showAlignField = !isSfp && !isEma && !isVRev && !isSwDiv;
       document.getElementById('stageConfigArea').innerHTML = `
         <div class="cfg-section-title">Cấu hình ${esc(flowId)} (${esc(flow.poi_kind)} · ${esc(flow.symbol)})</div>
         <div class="form-grid">
@@ -746,12 +908,24 @@
           <label class="field">SL Buffer (ATR)<input type="number" id="cfgExpBuf" step="0.05" value="${flow.buffer_atr_mult}"></label>
           <label class="field">Swing Left<input type="number" id="cfgExpSwing" step="1" value="${flow.swing_left}"></label>
           <label class="field">Primary RR<input type="number" id="cfgExpRr" step="0.1" value="${flow.primary_rr}"></label>
+          <label class="field">SL Min Dist (Trống = Auto)<input type="number" id="cfgExpSlMin" step="any" placeholder="Auto (${esc(cExp.sl_min_dist ?? '-')})" value="${flow.sl_min_dist ?? ''}"></label>
+          <label class="field">SL Max Dist (Trống = Auto)<input type="number" id="cfgExpSlMax" step="any" placeholder="Auto (${esc(cExp.sl_max_dist ?? '-')})" value="${flow.sl_max_dist ?? ''}"></label>
+          <label class="field">TP Floor (Trống = Auto)<input type="number" id="cfgExpTpFloor" step="any" placeholder="Auto (${esc(cExp.tp_floor ?? '-')})" value="${flow.tp_floor ?? ''}"></label>
+          <label class="field">TP Ceiling (Trống = Auto)<input type="number" id="cfgExpTpCeil" step="any" placeholder="Auto (${esc(cExp.tp_ceiling ?? '-')})" value="${flow.tp_ceiling ?? ''}"></label>
+          <label class="field">Max SL ATR (Trống = Auto)<input type="number" id="cfgExpMaxSlAtr" step="any" placeholder="Auto (${esc(cExp.max_sl_atr ?? '-')})" value="${flow.max_sl_atr ?? ''}"></label>
+          <label class="field">Max SL Chase ATR (Trống = Auto)<input type="number" id="cfgExpMaxSlChaseAtr" step="any" placeholder="Auto (${esc(cExp.max_sl_chase_atr ?? '-')})" value="${flow.max_sl_chase_atr ?? ''}"></label>
+          <label class="field">Phiên Âu–Mỹ (13–03h VN)<select id="cfgExpLondonNy"><option value="true" ${flow.london_ny_only ? 'selected' : ''}>Chỉ theo phiên</option><option value="false" ${!flow.london_ny_only ? 'selected' : ''}>Chạy 24/24</option></select></label>
+          <label class="field">Giờ Bắt Đầu Phiên UTC (Trống = Mặc định)<input type="number" id="cfgExpSessStart" min="0" max="23" step="1" placeholder="Mặc định (06)" value="${flow.session_start_utc ?? ''}"></label>
+          <label class="field">Giờ Kết Thúc Phiên UTC (Trống = Mặc định)<input type="number" id="cfgExpSessEnd" min="0" max="23" step="1" placeholder="Mặc định (20)" value="${flow.session_end_utc ?? ''}"></label>
+          ${showAlignField ? `<label class="field">Đồng pha Setup == Macro<select id="cfgExpAlign"><option value="true" ${flow.align_setup_bias ? 'selected' : ''}>Bắt buộc đồng pha</option><option value="false" ${!flow.align_setup_bias ? 'selected' : ''}>Không bắt buộc</option></select></label>` : ''}
           ${isSfp ? `
             <label class="field">Min Pool Score<input type="number" id="cfgExpMinScore" step="0.1" value="${flow.min_pool_score ?? 3.0}"></label>
             <label class="field">Min Penetration (ATR)<input type="number" id="cfgExpMinPen" step="0.005" value="${flow.min_penetration_atr ?? 0.04}"></label>
             <label class="field">Max Penetration (ATR)<input type="number" id="cfgExpMaxPen" step="0.05" value="${flow.max_penetration_atr ?? 0.85}"></label>
             <label class="field">Min Wick/Body Ratio<input type="number" id="cfgExpWick" step="0.05" value="${flow.min_wick_body_ratio ?? 1.25}"></label>
             <label class="field">EQH Tolerance (ATR)<input type="number" id="cfgExpEqh" step="0.01" value="${flow.eqh_tolerance_atr ?? 0.12}"></label>
+            <label class="field">Ngược Setup<select id="cfgExpCounter"><option value="true" ${flow.allow_counter_setup ? 'selected' : ''}>Cho phép</option><option value="false" ${!flow.allow_counter_setup ? 'selected' : ''}>Cấm ngược</option></select></label>
+            <label class="field">Bỏ HTF Swing<select id="cfgExpExclHtf"><option value="true" ${flow.exclude_htf_swing ? 'selected' : ''}>Bỏ HTF Swing</option><option value="false" ${!flow.exclude_htf_swing ? 'selected' : ''}>Giữ HTF Swing</option></select></label>
           ` : isEma ? `
             <label class="field">Min Body (x ATR)<input type="number" id="cfgExpDisp" step="0.05" value="${flow.displacement_mult}"></label>
             <label class="field">Max Body (x ATR)<input type="number" id="cfgExpMssBody" step="0.05" value="${flow.max_mss_body_atr}"></label>
@@ -759,6 +933,41 @@
             <label class="field">Breakout Lookback (nến)<input type="number" id="cfgExpLookback" step="1" value="${flow.breakout_lookback ?? 20}"></label>
             <label class="field">Min Body (x ATR)<input type="number" id="cfgExpDisp" step="0.05" value="${flow.displacement_mult}"></label>
             <label class="field">Max Chase (x ATR)<input type="number" id="cfgExpChase" step="0.1" value="${flow.max_chase_atr}"></label>
+          ` : isVRev ? `
+            <label class="field">Breakout Lookback (nến)<input type="number" id="cfgExpLookback" step="1" value="${flow.breakout_lookback ?? 18}"></label>
+            <label class="field">Min Body (x ATR)<input type="number" id="cfgExpDisp" step="0.05" value="${flow.displacement_mult}"></label>
+            <label class="field">Max Chase (x ATR)<input type="number" id="cfgExpChase" step="0.1" value="${flow.max_chase_atr}"></label>
+            <label class="field">Min Stretch 4H (x ATR)<input type="number" id="cfgExpMinStretch" step="0.1" value="${flow.min_stretch_atr ?? 1.0}"></label>
+            <label class="field">Max Vượt EMA21 Macro (ATR, Trống = Tắt)<input type="number" id="cfgExpMaxOvE21" step="0.05" placeholder="Tắt" value="${flow.max_macro_e21_overshoot_atr ?? ''}"></label>
+            <label class="field">Macro Swing Left<input type="number" id="cfgExpMacroSwing" step="1" value="${flow.macro_swing_left ?? 3}"></label>
+          ` : isSwDiv ? `
+            <label class="field">Div Lookback (nến)<input type="number" id="cfgExpDivLb" step="5" value="${flow.div_lookback_bars ?? 60}"></label>
+            <label class="field">Wilder RSI Period<input type="number" id="cfgExpRsiP" step="1" value="${flow.rsi_period ?? 14}"></label>
+            <label class="field">Min ΔRSI<input type="number" id="cfgExpMinRsiDiff" step="0.5" value="${flow.min_rsi_diff ?? 2.0}"></label>
+            <label class="field">RSI Extreme Low (&lt;=)<input type="number" id="cfgExpRsiLow" step="1" value="${flow.rsi_extreme_low ?? 38.0}"></label>
+            <label class="field">RSI Extreme High (&gt;=)<input type="number" id="cfgExpRsiHigh" step="1" value="${flow.rsi_extreme_high ?? 62.0}"></label>
+            <label class="field">Min Mid-RSI Cool<input type="number" id="cfgExpMinRsiCool" step="0.5" value="${flow.min_rsi_mid_cool ?? 6.0}"></label>
+            <label class="field">Min Penetration (ATR)<input type="number" id="cfgExpMinPen" step="0.005" value="${flow.min_penetration_atr ?? 0.05}"></label>
+            <label class="field">Max Penetration (ATR)<input type="number" id="cfgExpMaxPen" step="0.05" value="${flow.max_penetration_atr ?? 0.90}"></label>
+            <label class="field">Min Wick/Body Ratio<input type="number" id="cfgExpWick" step="0.05" value="${flow.min_wick_body_ratio ?? 1.20}"></label>
+          ` : isLiqBo ? `
+            <label class="field">Min Pool Score<input type="number" id="cfgExpMinScore" step="0.05" value="${flow.min_pool_score ?? 2.75}"></label>
+            <label class="field">Min Body (x ATR)<input type="number" id="cfgExpDisp" step="0.05" value="${flow.displacement_mult ?? 0.60}"></label>
+            <label class="field">Min Body/Range Ratio<input type="number" id="cfgExpMinBodyRatio" step="0.05" min="0.1" max="1" value="${flow.min_body_ratio ?? 0.55}"></label>
+            <label class="field">Min Penetration (ATR)<input type="number" id="cfgExpMinPen" step="0.01" value="${flow.min_penetration_atr ?? 0.08}"></label>
+            <label class="field">Max Chase (x ATR)<input type="number" id="cfgExpChase" step="0.05" value="${flow.max_chase_atr ?? 0.85}"></label>
+            <label class="field">EQH Tolerance (ATR)<input type="number" id="cfgExpEqh" step="0.01" value="${flow.eqh_tolerance_atr ?? 0.12}"></label>
+            <label class="field">Bỏ HTF Swing<select id="cfgExpExclHtf"><option value="true" ${flow.exclude_htf_swing ? 'selected' : ''}>Bỏ HTF Swing</option><option value="false" ${!flow.exclude_htf_swing ? 'selected' : ''}>Giữ HTF Swing</option></select></label>
+          ` : isLiqFlip ? `
+            <label class="field">Min Pool Score<input type="number" id="cfgExpMinScore" step="0.05" value="${flow.min_pool_score ?? 2.90}"></label>
+            <label class="field">Break Body (x ATR)<input type="number" id="cfgExpDisp" step="0.05" value="${flow.displacement_mult ?? 0.50}"></label>
+            <label class="field">Retest Window (nến Trig)<input type="number" id="cfgExpRetestWin" step="1" value="${flow.retest_window_bars ?? 16}"></label>
+            <label class="field">Min Break Pen (ATR)<input type="number" id="cfgExpMinPen" step="0.01" value="${flow.min_penetration_atr ?? 0.08}"></label>
+            <label class="field">Retest Tol (ATR)<input type="number" id="cfgExpRetestTol" step="0.05" value="${flow.retest_tol_atr ?? 0.25}"></label>
+            <label class="field">Max Retest Deep (ATR)<input type="number" id="cfgExpMaxPen" step="0.05" value="${flow.max_penetration_atr ?? 0.60}"></label>
+            <label class="field">Max Bounce Chase (ATR)<input type="number" id="cfgExpChase" step="0.05" value="${flow.max_chase_atr ?? 0.85}"></label>
+            <label class="field">EQH Tolerance (ATR)<input type="number" id="cfgExpEqh" step="0.01" value="${flow.eqh_tolerance_atr ?? 0.12}"></label>
+            <label class="field">Bỏ HTF Swing<select id="cfgExpExclHtf"><option value="true" ${flow.exclude_htf_swing ? 'selected' : ''}>Bỏ HTF Swing</option><option value="false" ${!flow.exclude_htf_swing ? 'selected' : ''}>Giữ HTF Swing</option></select></label>
           ` : `
             <label class="field">Displacement (ATR)<input type="number" id="cfgExpDisp" step="0.05" value="${flow.displacement_mult}"></label>
             <label class="field">Max Chase (ATR)<input type="number" id="cfgExpChase" step="0.1" value="${flow.max_chase_atr}"></label>
@@ -779,6 +988,14 @@
       });
       document.getElementById('saveExpBtn').addEventListener('click', async () => {
         try {
+          const slMinF = optNumField('cfgExpSlMin');
+          const slMaxF = optNumField('cfgExpSlMax');
+          const tpFloorF = optNumField('cfgExpTpFloor');
+          const tpCeilF = optNumField('cfgExpTpCeil');
+          const maxSlAtrF = optNumField('cfgExpMaxSlAtr');
+          const maxSlChaseF = optNumField('cfgExpMaxSlChaseAtr');
+          const sessStartF = optNumField('cfgExpSessStart');
+          const sessEndF = optNumField('cfgExpSessEnd');
           const payload = {
             trigger_tf: document.getElementById('cfgExpTrig').value,
             setup_tf: document.getElementById('cfgExpSetup').value,
@@ -786,13 +1003,35 @@
             buffer_atr_mult: Number(document.getElementById('cfgExpBuf').value),
             swing_left: Number(document.getElementById('cfgExpSwing').value),
             primary_rr: Number(document.getElementById('cfgExpRr').value),
+            london_ny_only: document.getElementById('cfgExpLondonNy').value === 'true',
+            session_start_utc: sessStartF.val,
+            clear_session_start_utc: sessStartF.clear,
+            session_end_utc: sessEndF.val,
+            clear_session_end_utc: sessEndF.clear,
+            sl_min_dist: slMinF.val,
+            clear_sl_min_dist: slMinF.clear,
+            sl_max_dist: slMaxF.val,
+            clear_sl_max_dist: slMaxF.clear,
+            tp_floor: tpFloorF.val,
+            clear_tp_floor: tpFloorF.clear,
+            tp_ceiling: tpCeilF.val,
+            clear_tp_ceiling: tpCeilF.clear,
+            max_sl_atr: maxSlAtrF.val,
+            clear_max_sl_atr: maxSlAtrF.clear,
+            max_sl_chase_atr: maxSlChaseF.val,
+            clear_max_sl_chase_atr: maxSlChaseF.clear,
           };
+          if (showAlignField) {
+            payload.align_setup_bias = document.getElementById('cfgExpAlign').value === 'true';
+          }
           if (isSfp) {
             payload.min_pool_score = Number(document.getElementById('cfgExpMinScore').value);
             payload.min_penetration_atr = Number(document.getElementById('cfgExpMinPen').value);
             payload.max_penetration_atr = Number(document.getElementById('cfgExpMaxPen').value);
             payload.min_wick_body_ratio = Number(document.getElementById('cfgExpWick').value);
             payload.eqh_tolerance_atr = Number(document.getElementById('cfgExpEqh').value);
+            payload.allow_counter_setup = document.getElementById('cfgExpCounter').value === 'true';
+            payload.exclude_htf_swing = document.getElementById('cfgExpExclHtf').value === 'true';
           } else if (isEma) {
             payload.displacement_mult = Number(document.getElementById('cfgExpDisp').value);
             payload.max_mss_body_atr = Number(document.getElementById('cfgExpMssBody').value);
@@ -800,6 +1039,43 @@
             payload.breakout_lookback = Number(document.getElementById('cfgExpLookback').value);
             payload.displacement_mult = Number(document.getElementById('cfgExpDisp').value);
             payload.max_chase_atr = Number(document.getElementById('cfgExpChase').value);
+          } else if (isVRev) {
+            const maxOvF = optNumField('cfgExpMaxOvE21');
+            payload.breakout_lookback = Number(document.getElementById('cfgExpLookback').value);
+            payload.displacement_mult = Number(document.getElementById('cfgExpDisp').value);
+            payload.max_chase_atr = Number(document.getElementById('cfgExpChase').value);
+            payload.min_stretch_atr = Number(document.getElementById('cfgExpMinStretch').value);
+            payload.max_macro_e21_overshoot_atr = maxOvF.val;
+            payload.clear_max_macro_e21_overshoot_atr = maxOvF.clear;
+            payload.macro_swing_left = Number(document.getElementById('cfgExpMacroSwing').value);
+          } else if (isSwDiv) {
+            payload.div_lookback_bars = Number(document.getElementById('cfgExpDivLb').value);
+            payload.rsi_period = Number(document.getElementById('cfgExpRsiP').value);
+            payload.min_rsi_diff = Number(document.getElementById('cfgExpMinRsiDiff').value);
+            payload.rsi_extreme_low = Number(document.getElementById('cfgExpRsiLow').value);
+            payload.rsi_extreme_high = Number(document.getElementById('cfgExpRsiHigh').value);
+            payload.min_rsi_mid_cool = Number(document.getElementById('cfgExpMinRsiCool').value);
+            payload.min_penetration_atr = Number(document.getElementById('cfgExpMinPen').value);
+            payload.max_penetration_atr = Number(document.getElementById('cfgExpMaxPen').value);
+            payload.min_wick_body_ratio = Number(document.getElementById('cfgExpWick').value);
+          } else if (isLiqBo) {
+            payload.min_pool_score = Number(document.getElementById('cfgExpMinScore').value);
+            payload.displacement_mult = Number(document.getElementById('cfgExpDisp').value);
+            payload.min_body_ratio = Number(document.getElementById('cfgExpMinBodyRatio').value);
+            payload.min_penetration_atr = Number(document.getElementById('cfgExpMinPen').value);
+            payload.max_chase_atr = Number(document.getElementById('cfgExpChase').value);
+            payload.eqh_tolerance_atr = Number(document.getElementById('cfgExpEqh').value);
+            payload.exclude_htf_swing = document.getElementById('cfgExpExclHtf').value === 'true';
+          } else if (isLiqFlip) {
+            payload.min_pool_score = Number(document.getElementById('cfgExpMinScore').value);
+            payload.displacement_mult = Number(document.getElementById('cfgExpDisp').value);
+            payload.retest_window_bars = Number(document.getElementById('cfgExpRetestWin').value);
+            payload.min_penetration_atr = Number(document.getElementById('cfgExpMinPen').value);
+            payload.retest_tol_atr = Number(document.getElementById('cfgExpRetestTol').value);
+            payload.max_penetration_atr = Number(document.getElementById('cfgExpMaxPen').value);
+            payload.max_chase_atr = Number(document.getElementById('cfgExpChase').value);
+            payload.eqh_tolerance_atr = Number(document.getElementById('cfgExpEqh').value);
+            payload.exclude_htf_swing = document.getElementById('cfgExpExclHtf').value === 'true';
           } else {
             payload.displacement_mult = Number(document.getElementById('cfgExpDisp').value);
             payload.max_chase_atr = Number(document.getElementById('cfgExpChase').value);
@@ -826,7 +1102,7 @@
         title: `1. Trạng thái & POI ${flowId}`,
         rows: [
           ['Trạng thái chạy', flow.enabled ? 'Đang chạy' : 'Tạm dừng'],
-          ['Chế độ thực thi', flow.live_mode ? 'LIVE MT5 (Tiền thật)' : 'Paper Độc Lập'],
+          ['Chế độ thực thi', `${flow.effective_mode || '-'} (yêu cầu: ${flow.execution_mode || '-'})${flow.effective_reason ? ' — ' + flow.effective_reason : ''}`],
           ['Loại POI', flow.poi_kind],
           ['Bias 3 Khung', fmtBiasText(flow.trigger_tf, flow.trigger_bias, flow.setup_tf, flow.setup_bias, flow.macro_tf, flow.macro_bias ?? flow.bias)],
           ['Tín hiệu hiện tại', flow.status || '-'],
@@ -849,18 +1125,56 @@
           ['Điều kiện xu hướng', 'Setup & Macro đồng thuận + EMA21/50'],
           ['Thân nến tiếp diễn', `${flow.displacement_mult}x – ${flow.max_mss_body_atr}x ATR`],
           ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],
-          ['Chỉ đánh phiên Âu–Mỹ', bExp(flow.london_ny_only ?? true)],
+          ['Chỉ đánh phiên Âu–Mỹ (13:00–03:00 VN)', bExp(flow.london_ny_only ?? true)],
         ] : flow.poi_kind === 'range_breakout' ? [
           ['Khung TF (Trig/Setup/Macro)', `${flow.trigger_tf} / ${flow.setup_tf} / ${flow.macro_tf}`],
           ['Biên độ hộp (Lookback)', `${flow.breakout_lookback ?? 20} nến ${flow.trigger_tf}`],
           ['Đồng thuận Setup == Macro', bExp(flow.align_setup_bias ?? true)],
           ['Min Body / Max Chase', `${flow.displacement_mult}x / ${flow.max_chase_atr}x ATR`],
           ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],
-          ['Chỉ đánh phiên Âu–Mỹ', bExp(flow.london_ny_only ?? true)],
+          ['Chỉ đánh phiên Âu–Mỹ (13:00–03:00 VN)', bExp(flow.london_ny_only ?? true)],
+        ] : flow.poi_kind === 'v_reversal_breakout' ? [
+          ['Khung TF (Trig/Setup/Macro)', `${flow.trigger_tf} / ${flow.setup_tf} / ${flow.macro_tf}`],
+          ['Điều kiện Sóng V', `${flow.setup_tf} != ${flow.macro_tf} (left=${flow.macro_swing_left ?? 3}) + Close > EMA21(${flow.setup_tf})`],
+          ['Lọc Rũ Mạnh (Stretch)', `>= ${flow.min_stretch_atr ?? 1.0}x ATR(${flow.macro_tf}) trong 24h`],
+          ['Trần Vượt EMA21 Macro', flow.max_macro_e21_overshoot_atr != null ? `<= ${flow.max_macro_e21_overshoot_atr}x ATR(${flow.macro_tf})` : 'Tắt (Không giới hạn)'],
+          ['Biên độ hộp (Lookback)', `${flow.breakout_lookback ?? 18} nến ${flow.trigger_tf}`],
+          ['Min Body / Max Chase', `${flow.displacement_mult}x / ${flow.max_chase_atr}x ATR`],
+          ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],
+          ['Cửa sổ phiên giao dịch', flow.session_window_label || bExp(flow.london_ny_only ?? false)],
+        ] : flow.poi_kind === 'swing_sweep_div' ? [
+          ['Khung TF (Trig/Setup/Macro)', `${flow.trigger_tf} / ${flow.setup_tf} / ${flow.macro_tf}`],
+          ['Intact Swing Left / Lookback', `${flow.swing_left} nến / ${flow.div_lookback_bars ?? 60} nến`],
+          ['Wilder RSI Period / Min ΔRSI', `${flow.rsi_period ?? 14} / >= ${flow.min_rsi_diff ?? 2.0}`],
+          ['Vùng Cực Trị Pivot 1', `Buy <= ${flow.rsi_extreme_low ?? 38.0} | Sell >= ${flow.rsi_extreme_high ?? 62.0}`],
+          ['Hạ nhiệt RSI giữa 2 đỉnh/đáy', `>= ${flow.min_rsi_mid_cool ?? 6.0}đ`],
+          ['Penetration (Min/Max)', `${flow.min_penetration_atr ?? 0.05}x / ${flow.max_penetration_atr ?? 0.90}x ATR`],
+          ['Min Wick/Body Ratio', `${flow.min_wick_body_ratio ?? 1.20}x`],
+          ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],
+          ['Cửa sổ phiên giao dịch', flow.session_window_label || bExp(flow.london_ny_only ?? false)],
+        ] : flow.poi_kind === 'liq_breakout' ? [
+          ['Khung TF (Trig/Setup/Macro)', `${flow.trigger_tf} / ${flow.setup_tf} / ${flow.macro_tf}`],
+          ['Min Pool Score / Bỏ HTF Swing', `>= ${flow.min_pool_score ?? 2.75}đ / ${bExp(flow.exclude_htf_swing ?? true)}`],
+          ['Đồng thuận Setup == Macro', bExp(flow.align_setup_bias ?? false)],
+          ['Xung lực nến phá (Body / Body-Range)', `>= ${flow.displacement_mult}x ATR / >= ${Math.round((flow.min_body_ratio ?? 0.55) * 100)}%`],
+          ['Độ xuyên phá (Min Pen / Max Chase)', `${flow.min_penetration_atr ?? 0.08}x – ${flow.max_chase_atr ?? 0.85}x ATR`],
+          ['EQH/EQL Tolerance', `${flow.eqh_tolerance_atr ?? 0.12}x ATR`],
+          ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],
+          ['Cửa sổ phiên giao dịch', flow.session_window_label || bExp(flow.london_ny_only ?? false)],
+        ] : flow.poi_kind === 'liq_flip_retest' ? [
+          ['Khung TF (Trig/Setup/Macro)', `${flow.trigger_tf} / ${flow.setup_tf} / ${flow.macro_tf}`],
+          ['Min Pool Score / Bỏ HTF Swing', `>= ${flow.min_pool_score ?? 2.90}đ / ${bExp(flow.exclude_htf_swing ?? false)}`],
+          ['Đồng thuận Setup == Macro', bExp(flow.align_setup_bias ?? false)],
+          ['Nến phá gốc (Disp / Min Pen)', `>= ${flow.displacement_mult}x ATR / >= ${flow.min_penetration_atr ?? 0.08}x ATR`],
+          ['Cửa sổ hồi Retest S/R Flip', `${flow.retest_window_bars ?? 16} nến ${flow.trigger_tf}`],
+          ['Biên độ chạm Retest (Tol / Max Deep)', `+${flow.retest_tol_atr ?? 0.25}x / -${flow.max_penetration_atr ?? 0.60}x ATR`],
+          ['Max Bounce Chase / EQH Tol', `${flow.max_chase_atr ?? 0.85}x / ${flow.eqh_tolerance_atr ?? 0.12}x ATR`],
+          ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],
+          ['Cửa sổ phiên giao dịch', flow.session_window_label || bExp(flow.london_ny_only ?? false)],
         ] : [
           ['Khung TF (Trig/Setup/Macro)', `${flow.trigger_tf} / ${flow.setup_tf} / ${flow.macro_tf}`],
           ['Đồng thuận Setup == Macro', bExp(flow.align_setup_bias ?? false)],
-          ['Chỉ đánh phiên Âu–Mỹ', bExp(flow.london_ny_only ?? false)],
+          ['Chỉ đánh phiên Âu–Mỹ (13:00–03:00 VN)', bExp(flow.london_ny_only ?? false)],
           ['Displacement Mult', `${flow.displacement_mult}x ATR`],
           ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],
           ['Swing Left', `${flow.swing_left} nến`],
@@ -877,6 +1191,7 @@
           ['Primary RR', `${flow.primary_rr}R`],
           ['Break-Even Trigger', `${c.break_even_trigger_r ?? 1.2}R`],
           ['Buffer Cap thực tế', `${c.effective_buffer_cap_atr ?? 0.6}x ATR`],
+          ['Max SL / Chase (ATR)', `${c.max_sl_atr ?? '-'}x / ${c.max_sl_chase_atr ?? '-'}x ATR`],
           ['SL Dist (AbsMin/Min/Max)', `${c.sl_abs_min_dist ?? '-'} / ${c.sl_min_dist ?? '-'} / ${c.sl_max_dist ?? '-'}`],
           ['TP Range (Floor/Ceiling)', `${c.tp_floor ?? '-'} / ${c.tp_ceiling ?? '-'}`],
         ],
@@ -907,7 +1222,7 @@
     const card = document.getElementById('stageMapPlanCard');
     if (!card) return;
     const expFlow = (state.expFlows || []).find(f => f.flow_id === activeFlow);
-    const isSweepFlow = activeFlow === 'L2' || (expFlow && expFlow.poi_kind === 'sfp_sweep');
+    const isSweepFlow = activeFlow === 'L2' || (expFlow && ['sfp_sweep', 'liq_breakout', 'liq_flip_retest'].includes(expFlow.poi_kind));
     if (!isSweepFlow) {
       card.style.display = 'none';
       return;
@@ -924,7 +1239,7 @@
     const curSym = (state.symbols || []).find(s => isActiveSym(s.symbol));
     const bidVal = isActiveSym(ps.selected_symbol) ? ps.bid : curSym?.bid;
     const livePx = bidVal != null && Number.isFinite(Number(bidVal)) ? Number(bidVal) : (sp.last_price != null ? Number(sp.last_price) : null);
-    const pxDec = (activeSymbol.includes('BTC') || activeSymbol.includes('XAU')) ? 2 : (activeSymbol.includes('JPY') ? 3 : 5);
+    const pxDec = (activeSymbol.includes('BTC') || activeSymbol.includes('XAU') || activeSymbol.includes('USTEC') || activeSymbol.includes('NAS100')) ? 2 : ((activeSymbol.includes('JPY') || activeSymbol.includes('USOIL') || activeSymbol.includes('WTI')) ? 3 : 5);
 
     const dr = sp.dealing_range_4h || {};
     const drHtml = (dr.low != null && dr.high != null)
@@ -939,7 +1254,7 @@
     for (const kl of kls) {
       const px = Number(kl.price || 0);
       if (!insertedMarker && livePx != null && px <= livePx) {
-        rowsHtml += `<tr style="background:rgba(212,168,83,0.13);"><td colspan="5" style="text-align:center;color:#e8c77b;font-weight:700;">📍 Giá hiện tại: ${fmtNum(livePx, pxDec)} (BSL phía trên · SSL phía dưới)</td></tr>`;
+        rowsHtml += `<tr style="background:rgba(139,26,50,0.28);"><td colspan="5" style="text-align:center;color:#f5cbd6;font-weight:700;">📍 Giá hiện tại: ${fmtNum(livePx, pxDec)} (BSL phía trên · SSL phía dưới)</td></tr>`;
         insertedMarker = true;
       }
       const isSell = String(kl.side || '').toLowerCase() === 'sell';
@@ -956,7 +1271,7 @@
       `;
     }
     if (!insertedMarker && livePx != null && kls.length > 0) {
-      rowsHtml += `<tr style="background:rgba(212,168,83,0.13);"><td colspan="5" style="text-align:center;color:#e8c77b;font-weight:700;">📍 Giá hiện tại: ${fmtNum(livePx, pxDec)}</td></tr>`;
+      rowsHtml += `<tr style="background:rgba(139,26,50,0.28);"><td colspan="5" style="text-align:center;color:#f5cbd6;font-weight:700;">📍 Giá hiện tại: ${fmtNum(livePx, pxDec)}</td></tr>`;
     }
 
     const azs = (sp.avoid_zones || []).filter(az => az && az.enabled !== false);
@@ -990,6 +1305,11 @@
   }
 
   function renderActiveStage(forceConfig = false) {
+    const allowedFlows = flowsForSymbol(activeSymbol);
+    if (!allowedFlows.includes(activeFlow)) {
+      activeFlow = allowedFlows[0] || 'L1';
+      localStorage.setItem('xau_active_flow', activeFlow);
+    }
     renderHeader();
     renderTabBadges();
     if (activeFlow === 'L1') renderL1(forceConfig);
@@ -1009,11 +1329,10 @@
     const needHeavy = forceConfig || pollTick % 4 === 1;
     const needMap = needHeavy || !state.mapPlan || String(state.mapPlan.symbol || '').toUpperCase() !== String(activeSymbol).toUpperCase();
     try {
-      const [ps, syms, pos, hist, autoSt, l2St, exp, planRes] = await Promise.allSettled([
+      const [ps, syms, l1St, autoSt, l2St, exp, planRes] = await Promise.allSettled([
         apiJson('/api/paper/status'),
         needHeavy ? apiJson('/api/paper/symbols') : Promise.resolve(null),
-        apiJson('/api/paper/positions'),
-        needHeavy ? apiJson('/api/paper/history') : Promise.resolve(null),
+        apiJson(`/api/l1-paper/status?symbol=${encodeURIComponent(activeSymbol)}`),
         apiJson(`/api/paper/auto/status?symbol=${encodeURIComponent(activeSymbol)}`),
         apiJson(`/api/l2-paper/status?symbol=${encodeURIComponent(activeSymbol)}`),
         apiJson('/api/paper/experimental-flows'),
@@ -1021,8 +1340,7 @@
       ]);
       if (ps.status === 'fulfilled' && ps.value) state.paperStatus = ps.value;
       if (syms.status === 'fulfilled' && syms.value) state.symbols = syms.value;
-      if (pos.status === 'fulfilled' && pos.value) state.l1Positions = pos.value;
-      if (hist.status === 'fulfilled' && hist.value) state.l1History = hist.value;
+      if (l1St.status === 'fulfilled' && l1St.value) state.l1Status = l1St.value;
       if (autoSt.status === 'fulfilled' && autoSt.value) state.autoStatus = autoSt.value;
       if (l2St.status === 'fulfilled' && l2St.value) state.l2Status = l2St.value;
       if (exp.status === 'fulfilled' && exp.value) state.expFlows = exp.value.flows || [];
@@ -1039,6 +1357,11 @@
       if (!nextSym || nextSym === activeSymbol) return;
       activeSymbol = nextSym;
       localStorage.setItem('radar_active_symbol', activeSymbol);
+      const allowedFlows = flowsForSymbol(activeSymbol);
+      if (!allowedFlows.includes(activeFlow)) {
+        activeFlow = allowedFlows[0] || 'L1';
+        localStorage.setItem('xau_active_flow', activeFlow);
+      }
       state.lastConfigRenderedFlow = null;
       setFeedback('');
       fetchAll(true);

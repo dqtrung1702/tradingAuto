@@ -1,16 +1,26 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timedelta, timezone
-from decimal import Decimal, DecimalException
-from typing import Any, Sequence
+from decimal import Decimal, DecimalException, InvalidOperation
+from typing import Any, Callable, Sequence
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from . import paper_trading
-from .configs import DAILY_LOSS_FRACTION, SESSION_CHECKPOINT_HOURS_VN as SESSION_CHECKPOINT_HOURS
+from .configs import (
+    BE_TRIGGER_RR,
+    DAILY_LOSS_FRACTION,
+    FLOW_DAILY_STOP_R,
+    MAX_OPEN_PER_FLOW,
+    PRE_NEWS_SHIELD_MIN_PROFIT_R,
+    SESSION_CHECKPOINT_HOURS_VN as SESSION_CHECKPOINT_HOURS,
+    TRADE_RISK_FRACTION,
+    risk_profiles,
+)
 from .indicators import atr, ema, rsi
 from .paper_trading import PaperTradingError, Side, SymbolSpec
+from .symbol_specs import CENT_SYMBOL_SPECS
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -84,22 +94,23 @@ def size_volume_for_risk(
 def daily_loss_reached(
     start_equity: Decimal,
     current_equity: Decimal,
-    limit_fraction: Decimal = Decimal("0.08"),
+    limit_fraction: Decimal | None = None,
 ) -> bool:
+    eff_limit = risk_profiles.DAILY_LOSS_FRACTION if limit_fraction is None else limit_fraction
     paper_trading._validate_positive_finite(start_equity, "Starting equity")
     paper_trading._validate_positive_finite(
         current_equity, "Current equity", allow_zero=True,
     )
     paper_trading._validate_positive_finite(
-        limit_fraction, "Daily loss limit", allow_zero=True,
+        eff_limit, "Daily loss limit", allow_zero=True,
     )
     try:
-        return start_equity - current_equity >= start_equity * limit_fraction
+        return start_equity - current_equity >= start_equity * eff_limit
     except DecimalException as exc:
         raise PaperTradingError("Daily loss calculation is invalid.") from exc
 
 
-BREAK_EVEN_TRIGGER_RR = Decimal("1.2")
+BREAK_EVEN_TRIGGER_RR: Decimal = risk_profiles.get_be_trigger_rr_decimal()
 
 
 def check_break_even_trigger(
@@ -108,19 +119,21 @@ def check_break_even_trigger(
     stop_loss: Decimal,
     current_price: Decimal,
     offset: Decimal = Decimal("0"),
-    trigger_rr: Decimal = BREAK_EVEN_TRIGGER_RR,
+    trigger_rr: Decimal | None = None,
 ) -> tuple[bool, Decimal | None]:
     """
-    Kiểm tra điều kiện dời SL về hòa vốn (Break-Even) khi giá chạy đạt `trigger_rr` (mặc định 1.2R cho Swing Intraday).
+    Kiểm tra điều kiện dời SL về hòa vốn (Break-Even) khi giá chạy đạt `trigger_rr`
+    (mặc định đọc động từ SSOT `app.configs.risk_profiles.BE_TRIGGER_RR`).
     - Buy: Đạt trigger_rr khi current_price >= entry + (entry - stop_loss) * trigger_rr. SL mới = entry + offset.
     - Sell: Đạt trigger_rr khi current_price <= entry - (stop_loss - entry) * trigger_rr. SL mới = entry - offset.
     Nếu SL hiện tại đã ở điểm hòa vốn hoặc tốt hơn (buy: sl >= entry; sell: sl <= entry), trả về (False, None).
     """
+    eff_trigger_rr = risk_profiles.get_be_trigger_rr_decimal() if trigger_rr is None else trigger_rr
     paper_trading._validate_side(side)
     paper_trading._validate_positive_finite(entry, "Entry price")
     paper_trading._validate_positive_finite(stop_loss, "Stop Loss")
     paper_trading._validate_positive_finite(current_price, "Current price")
-    paper_trading._validate_positive_finite(trigger_rr, "Break-even trigger RR")
+    paper_trading._validate_positive_finite(eff_trigger_rr, "Break-even trigger RR")
 
     if side == "buy":
         if stop_loss >= entry:
@@ -129,7 +142,7 @@ def check_break_even_trigger(
         if risk_distance <= 0:
             return False, None
         favorable_move = current_price - entry
-        if favorable_move >= risk_distance * trigger_rr:
+        if favorable_move >= risk_distance * eff_trigger_rr:
             new_sl = entry + offset
             return True, new_sl
     elif side == "sell":
@@ -139,7 +152,7 @@ def check_break_even_trigger(
         if risk_distance <= 0:
             return False, None
         favorable_move = entry - current_price
-        if favorable_move >= risk_distance * trigger_rr:
+        if favorable_move >= risk_distance * eff_trigger_rr:
             new_sl = entry - offset
             return True, new_sl
 
@@ -186,13 +199,14 @@ def check_consecutive_losses(
 
 MAX_TP_EXTENSIONS = 3
 NEAR_TP_TRIGGER_FRACTION = Decimal("0.85")
+PARTIAL_CLOSE_FRACTION = Decimal("0.5")
 
 
 def compute_partial_close_volume(
     current_volume: Decimal,
     volume_min: Decimal,
     volume_step: Decimal,
-    close_fraction: Decimal = Decimal("0.5"),
+    close_fraction: Decimal = PARTIAL_CLOSE_FRACTION,
 ) -> tuple[Decimal, Decimal]:
     """Tính khối lượng chốt lời một phần (mặc định 50%) sao cho cả phần đóng lẫn phần giữ lại đều >= `volume_min`
     và tròn bội số `volume_step`. Trả về `(partial_volume, remaining_volume)`.
@@ -494,5 +508,150 @@ def classify_close_outcome(
         return "trailing_profit"
 
     return raw_reason
+
+
+def get_risk_controls_manifest() -> dict[str, Any]:
+    """Bản kê trung thực trạng thái từng lớp quản trị rủi ro (đang bật vs đang bypass có chủ đích)."""
+    return {
+        "trade_risk_pct": float(risk_profiles.TRADE_RISK_FRACTION * Decimal("100")),
+        "max_open_per_flow": int(risk_profiles.MAX_OPEN_PER_FLOW),
+        "flow_independence": True,
+        "portfolio_total_cap": {
+            "status": "disabled_by_design",
+            "limit_pct": None,
+            "note": "Các luồng độc lập; tổng rủi ro danh mục không bị chặn cứng nhưng được đo công khai tại open_risk.",
+        },
+        "flow_daily_stop": {
+            "status": "active",
+            "limit_r": float(risk_profiles.FLOW_DAILY_STOP_R),
+            "symbols": ["XAUUSDc", "BTCUSDc", "USTECc", "USOILc"],
+        },
+        "news_blackout_shield": {"status": "active"},
+        "pre_news_be_shield": {"status": "active", "min_profit_r": float(PRE_NEWS_SHIELD_MIN_PROFIT_R)},
+        "auto_break_even": {"status": "active", "trigger_r": float(risk_profiles.BE_TRIGGER_RR)},
+        "partial_tp_and_runner": {
+            "status": "active",
+            "trigger_tp_fraction": float(NEAR_TP_TRIGGER_FRACTION),
+            "partial_close_fraction": float(PARTIAL_CLOSE_FRACTION),
+        },
+        "circuit_breaker_consecutive_sl": {
+            "status": "bypassed_by_design",
+            "note": "Đang tạm bypass theo cấu hình vận hành (docs/BA.md Mục 3.2).",
+        },
+        "session_loss_limit_8pct": {
+            "status": "bypassed_by_design",
+            "note": "Đang tạm bypass theo cấu hình vận hành (docs/BA.md Mục 3.2).",
+        },
+    }
+
+
+def compute_open_portfolio_risk(
+    positions: Sequence[Any],
+    *,
+    equity_usd: Decimal | float | None = None,
+    account_currency: str = "USD",
+    spec_resolver: Callable[[str], Any] | None = None,
+    profit_to_usd_resolver: Callable[[str, Any], Decimal] | None = None,
+) -> dict[str, Any]:
+    """Tính tổng rủi ro thực tế đang mở của toàn bộ danh mục tính đến mức SL hiện tại."""
+    total_at_risk_usd = Decimal("0")
+    at_risk_positions_count = 0
+    protected_be_or_profit_count = 0
+    unprotected_no_sl_count = 0
+
+    for pos in positions:
+        if isinstance(pos, dict):
+            sym = str(pos.get("symbol") or "").strip()
+            side = str(pos.get("side") or "").strip().lower()
+            vol_raw = pos.get("volume", 0)
+            entry_raw = pos.get("entry_price", 0)
+            sl_raw = pos.get("stop_loss", 0)
+            ref_msc = pos.get("opened_at_msc")
+        else:
+            sym = str(getattr(pos, "symbol", "") or "").strip()
+            side = str(getattr(pos, "side", "") or "").strip().lower()
+            vol_raw = getattr(pos, "volume", 0)
+            entry_raw = getattr(pos, "entry_price", 0)
+            sl_raw = getattr(pos, "stop_loss", 0)
+            ref_msc = getattr(pos, "opened_at_msc", None)
+
+        try:
+            vol = Decimal(str(vol_raw))
+            entry = Decimal(str(entry_raw))
+            sl = Decimal(str(sl_raw))
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+
+        if vol <= 0 or entry <= 0:
+            continue
+        if sl <= Decimal("0"):
+            unprotected_no_sl_count += 1
+            continue
+        if (side == "buy" and sl >= entry) or (side == "sell" and sl <= entry):
+            protected_be_or_profit_count += 1
+            continue
+
+        sl_dist = abs(entry - sl)
+        contract_size = Decimal("1")
+        profit_ccy = "USD"
+        resolved_spec = None
+        if spec_resolver is not None:
+            try:
+                resolved_spec = spec_resolver(sym)
+            except Exception:
+                resolved_spec = None
+        if resolved_spec is not None:
+            contract_size = Decimal(
+                str(
+                    getattr(resolved_spec, "contract_size", None)
+                    or getattr(resolved_spec, "trade_contract_size", None)
+                    or "1"
+                )
+            )
+            profit_ccy = str(getattr(resolved_spec, "currency_profit", "USD") or "USD").strip().upper()
+        else:
+            spec_dict = next(
+                (v for k, v in CENT_SYMBOL_SPECS.items() if k.casefold() == sym.casefold()),
+                None,
+            )
+            if spec_dict is not None:
+                contract_size = Decimal(str(spec_dict.get("trade_contract_size", "1")))
+                profit_ccy = str(spec_dict.get("currency_profit", "USD") or "USD").strip().upper()
+
+        profit_to_usd = Decimal("1")
+        if profit_ccy not in ("USD", "USC", "CENT", "CENTS"):
+            if profit_to_usd_resolver is not None:
+                try:
+                    profit_to_usd = Decimal(str(profit_to_usd_resolver(profit_ccy, ref_msc)))
+                except Exception:
+                    profit_to_usd = Decimal("1")
+            elif profit_ccy in ("JPY", "JPC") and "JPY" in sym.upper() and entry > 0:
+                profit_to_usd = Decimal("1") / entry
+
+        total_at_risk_usd += vol * sl_dist * contract_size * profit_to_usd
+        at_risk_positions_count += 1
+
+    ccy_up = str(account_currency or "USD").strip().upper()
+    is_cent = ccy_up in ("USC", "CENT", "CENTS", "EUC")
+    at_risk_account = (total_at_risk_usd * Decimal("100")) if is_cent else total_at_risk_usd
+    at_risk_pct_equity: float | None = None
+    if equity_usd is not None:
+        try:
+            eq_dec = Decimal(str(equity_usd))
+            if eq_dec > 0:
+                at_risk_pct_equity = round(float((total_at_risk_usd / eq_dec) * Decimal("100")), 2)
+        except Exception:
+            at_risk_pct_equity = None
+
+    return {
+        "open_positions_count": len(positions),
+        "at_risk_positions_count": at_risk_positions_count,
+        "protected_be_or_profit_count": protected_be_or_profit_count,
+        "unprotected_no_sl_count": unprotected_no_sl_count,
+        "account_currency": ccy_up,
+        "at_risk_usd": round(float(total_at_risk_usd), 2),
+        "at_risk_account": round(float(at_risk_account), 2),
+        "at_risk_pct_equity": at_risk_pct_equity,
+    }
 
 

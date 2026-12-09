@@ -80,11 +80,24 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(r_upd.json()["new"]["max_penetration_atr"], 0.75)
 
     def test_plan_api_crud_and_index_template_injection(self) -> None:
-        from app.main import load_index_html
+        from app.main import load_index_html, load_support_html, load_xau_dashboard_html
 
-        html = load_index_html()
+        html = load_support_html()
+        self.assertEqual(html, load_index_html())
         self.assertIn('id="tab-plan"', html)
         self.assertIn('id="screen-plan"', html)
+        self.assertIn('id="tab-analysis"', html)
+        self.assertIn('id="screen-analysis"', html)
+        self.assertIn('id="toggleFibBtn"', html)
+        self.assertIn('id="toggleZonesBtn"', html)
+        self.assertIn('id="toggleTrendlineBtn"', html)
+        self.assertIn('id="analysisTrendLegend"', html)
+        for removed_id in ('id="tab-trading"', 'id="tab-luong2"', 'id="tab-experimental"', 'id="tab-pools"'):
+            self.assertNotIn(removed_id, html)
+
+        dash_html = load_xau_dashboard_html()
+        self.assertIn('href="/support"', dash_html)
+        self.assertNotIn('href="/classic"', dash_html)
 
         with tempfile.TemporaryDirectory() as tmp:
             old_map_path = lc.DEFAULT_MAP_PATH
@@ -184,6 +197,299 @@ class BridgeAndCalendarTests(unittest.TestCase):
         # Không cấu hình API_KEY -> IP ngoài bị chặn hoàn toàn với API thay đổi trạng thái
         with patch("app.main.get_settings", return_value=SimpleNamespace(api_key=None)):
             self.assertEqual(remote.post(url, json=body, headers={"X-Radar-Key": "k-secret"}).status_code, 403)
+
+    def test_bridge_status_separates_live_ready_from_per_flow_paper_mode(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.sqlite3"
+            store = PaperStore(db_path)
+            store.initialize()
+
+            eng = MagicMock()
+            eng._is_forex_l2_only_symbol.return_value = False
+            eng._l1_mode_info.return_value = {"effective_mode": "PAPER"}
+            eng._l2_mode_info.return_value = {"effective_mode": "PAPER"}
+            auto_mgr = SimpleNamespace(
+                active_symbols=["XAUUSDc"],
+                engines={"XAUUSDc": eng},
+            )
+            exp_mgr = MagicMock()
+            exp_mgr.status_all.return_value = {
+                "flows": [{"symbol": "XAUUSDc", "flow_id": "L4", "effective_mode": "PAPER"}]
+            }
+
+            test_app = FastAPI()
+            test_app.state.paper_store = store
+            test_app.state.smc_auto_engine = auto_mgr
+            test_app.state.experimental_flows = exp_mgr
+            test_app.state.live_ready = True  # MT5 sẵn sàng nhưng mọi luồng đang Paper!
+            test_app.include_router(bridge_router)
+            client = TestClient(test_app)
+
+            res = client.get("/api/bridge/status")
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertTrue(body["live_ready"])
+            self.assertEqual(body["trading_mode"], "per_flow")
+            self.assertEqual(body["effective_trading_mode"], "paper")
+            self.assertEqual(body["flow_mode_counts"]["LIVE"], 0)
+            self.assertEqual(body["flow_mode_counts"]["PAPER"], 3)
+
+    def test_support_route_classic_redirect_and_snapshot_symbol(self) -> None:
+        from unittest.mock import patch
+        import app.main as main_mod
+
+        client = TestClient(main_mod.app)
+        r_support = client.get("/support")
+        self.assertEqual(r_support.status_code, 200)
+        self.assertIn('id="toggleTrendlineBtn"', r_support.text)
+
+        r_classic = client.get("/classic", follow_redirects=False)
+        self.assertEqual(r_classic.status_code, 307)
+        self.assertEqual(r_classic.headers.get("location"), "/support")
+
+        with patch.object(main_mod, "_snapshot_dict_from_store", return_value={"symbol": "BTCUSDc"}) as mock_snap:
+            r_snap = client.get("/api/snapshot?symbol=BTCUSDc")
+            self.assertEqual(r_snap.status_code, 200)
+            self.assertEqual(r_snap.json()["symbol"], "BTCUSDc")
+            mock_snap.assert_called_once()
+            self.assertEqual(mock_snap.call_args.args[1], "BTCUSDc")
+
+    def test_flow_config_merge_precedence_parity_between_readonly_audit_bridge_and_runtime(self) -> None:
+        from dataclasses import asdict
+        import sqlite3
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from app.experimental_flows import (
+            DEFAULT_EXPERIMENTAL_FLOWS,
+            ExperimentalFlowManager,
+            _merge_flow_config,
+        )
+        from app.routine_state import discover_peer_flows_readonly
+
+        def _make_runtime_views(root_path: Path, main_db_path: Path) -> tuple[dict[str, dict], dict[str, str]]:
+            cfg_dir = root_path / "configs"
+            store = PaperStore(main_db_path)
+            store.initialize()
+            md = MagicMock()
+            md.connected = False
+            md.get_latest_quote.return_value = None
+            settings = SimpleNamespace(
+                parquet_dir=str(root_path / "data" / "parquet"),
+                ohlcv_dir=str(root_path / "data" / "ohlcv"),
+                paper_db_path=str(main_db_path),
+                trading_mode="paper",
+            )
+            mgr = ExperimentalFlowManager(
+                md,
+                settings,
+                config_path=cfg_dir / "experimental_flows_config.json",
+                btc_config_path=cfg_dir / "btc_flows_config.json",
+                extra_config_path=cfg_dir / "extra_flows_config.json",
+                config_store=store,
+                live_executor=MagicMock(),
+                journal_path=root_path / "data" / "journal.jsonl",
+            )
+            rt_specs: dict[str, dict] = {}
+            rt_modes: dict[str, str] = {}
+            for fid, runner in mgr.runners.items():
+                c = runner.config
+                db_raw = Path(str(c.db_path))
+                paper_db = db_raw if db_raw.is_absolute() else (root_path / db_raw)
+                mode = "OFF" if not c.enabled else ("LIVE" if c.live_mode else "PAPER")
+                rt_specs[fid] = {
+                    "symbol": c.symbol,
+                    "role": f"{c.poi_kind} ({c.trigger_tf}/{c.setup_tf}/{c.macro_tf})",
+                    "configured_mode": mode,
+                    "paper_db_path": paper_db.resolve(),
+                }
+                rt_modes[f"{c.symbol}:{fid}"] = mode
+            return rt_specs, rt_modes
+
+        def _count_db_flow_rows(db_file: Path) -> int:
+            conn = sqlite3.connect(str(db_file))
+            try:
+                cur = conn.execute("SELECT COUNT(*) FROM experimental_flow_configs")
+                return int(cur.fetchone()[0])
+            finally:
+                conn.close()
+
+        expected_exp_ids = {b.flow_id for b in DEFAULT_EXPERIMENTAL_FLOWS}
+
+        # 1) Case A: Full DB (DB đã có đủ 9 flow; JSON legacy có giá trị xung đột nhưng DB phải thắng tuyệt đối)
+        with tempfile.TemporaryDirectory() as tmp_full:
+            root_a = Path(tmp_full)
+            (root_a / "configs").mkdir(parents=True, exist_ok=True)
+            (root_a / "data").mkdir(parents=True, exist_ok=True)
+            db_a = root_a / "data" / "paper_trading.sqlite3"
+            store_a = PaperStore(db_a)
+            store_a.initialize()
+
+            full_payload = {}
+            for b in DEFAULT_EXPERIMENTAL_FLOWS:
+                ov = {"db_path": str(root_a / "data" / f"exp_{b.flow_id.lower()}.sqlite3")}
+                if b.flow_id == "L8":
+                    ov.update({"live_mode": False, "trigger_tf": "5min"})
+                full_payload[b.flow_id] = asdict(_merge_flow_config(b, ov))
+            store_a.save_all_experimental_flow_configs(full_payload)
+
+            # JSON xung đột với DB cho L8 -> cả Read-Only Audit/Bridge lẫn Runtime đều phải ưu tiên DB
+            (root_a / "configs" / "experimental_flows_config.json").write_text(
+                json.dumps({"L8": {"live_mode": True, "trigger_tf": "15min"}}),
+                encoding="utf-8",
+            )
+
+            ro_flows_a = {
+                pf["flow_id"]: {
+                    "symbol": pf["symbol"],
+                    "role": pf["role"],
+                    "configured_mode": pf["configured_mode"],
+                    "paper_db_path": Path(pf["paper_db_path"]).resolve(),
+                }
+                for pf in discover_peer_flows_readonly(root_dir=root_a, live_db_path=db_a)
+                if pf["flow_id"] in expected_exp_ids
+            }
+            self.assertEqual(_count_db_flow_rows(db_a), len(expected_exp_ids))
+
+            app_a = FastAPI()
+            app_a.state.paper_store = store_a
+            app_a.state.root_dir = root_a
+            app_a.state.live_ready = True
+            app_a.include_router(bridge_router)
+            bridge_modes_a = TestClient(app_a).get("/api/bridge/status").json()["flows_effective_mode"]
+
+            rt_specs_a, rt_modes_a = _make_runtime_views(root_a, db_a)
+            self.assertEqual(ro_flows_a, rt_specs_a)
+            for fk, m in rt_modes_a.items():
+                self.assertEqual(bridge_modes_a[fk], m)
+            self.assertEqual(ro_flows_a["L8"]["configured_mode"], "PAPER")
+            self.assertIn("5min/", ro_flows_a["L8"]["role"])
+
+        # 2) Case B: Partial DB (chỉ lưu B3) + Legacy JSON override cho flow thiếu (L8, B7, T1)
+        with tempfile.TemporaryDirectory() as tmp_partial_json:
+            root_b = Path(tmp_partial_json)
+            (root_b / "configs").mkdir(parents=True, exist_ok=True)
+            (root_b / "data").mkdir(parents=True, exist_ok=True)
+            db_b = root_b / "data" / "paper_trading.sqlite3"
+            store_b = PaperStore(db_b)
+            store_b.initialize()
+
+            b3_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B3")
+            store_b.save_experimental_flow_config(
+                "B3",
+                asdict(
+                    _merge_flow_config(
+                        b3_base,
+                        {
+                            "live_mode": False,
+                            "trigger_tf": "5min",
+                            "db_path": str(root_b / "data" / "custom_b3.sqlite3"),
+                        },
+                    )
+                ),
+            )
+            self.assertEqual(_count_db_flow_rows(db_b), 1)
+
+            (root_b / "configs" / "experimental_flows_config.json").write_text(
+                json.dumps(
+                    {
+                        "L8": {
+                            "live_mode": False,
+                            "trigger_tf": "5min",
+                            "setup_tf": "30min",
+                            "macro_tf": "4h",
+                            "db_path": "data/json_l8.sqlite3",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root_b / "configs" / "btc_flows_config.json").write_text(
+                json.dumps(
+                    {
+                        "B3": {"live_mode": True, "trigger_tf": "15min"},  # Phải bị B3 trong DB ghi đè
+                        "B7": {"enabled": False, "db_path": "data/json_b7.sqlite3"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root_b / "configs" / "extra_flows_config.json").write_text(
+                json.dumps({"T1": {"live_mode": True, "trigger_tf": "5min", "db_path": "data/json_t1.sqlite3"}}),
+                encoding="utf-8",
+            )
+
+            ro_flows_b = {
+                pf["flow_id"]: {
+                    "symbol": pf["symbol"],
+                    "role": pf["role"],
+                    "configured_mode": pf["configured_mode"],
+                    "paper_db_path": Path(pf["paper_db_path"]).resolve(),
+                }
+                for pf in discover_peer_flows_readonly(root_dir=root_b, live_db_path=db_b)
+                if pf["flow_id"] in expected_exp_ids
+            }
+            # Read-Only Audit tuyệt đối KHÔNG được seed hay ghi thêm dòng nào vào DB!
+            self.assertEqual(_count_db_flow_rows(db_b), 1)
+
+            app_b = FastAPI()
+            app_b.state.paper_store = store_b
+            app_b.state.root_dir = root_b
+            app_b.state.live_ready = True
+            app_b.include_router(bridge_router)
+            bridge_modes_b = TestClient(app_b).get("/api/bridge/status").json()["flows_effective_mode"]
+            self.assertEqual(_count_db_flow_rows(db_b), 1)
+
+            rt_specs_b, rt_modes_b = _make_runtime_views(root_b, db_b)
+            self.assertEqual(ro_flows_b, rt_specs_b)
+            for fk, m in rt_modes_b.items():
+                self.assertEqual(bridge_modes_b[fk], m)
+            self.assertEqual(ro_flows_b["B3"]["configured_mode"], "PAPER")
+            self.assertEqual(ro_flows_b["L8"]["role"], "sfp_sweep (5min/30min/4h)")
+            self.assertEqual(ro_flows_b["B7"]["configured_mode"], "OFF")
+            self.assertEqual(ro_flows_b["T1"]["configured_mode"], "LIVE")
+
+        # 3) Case C: Partial DB (chỉ lưu B3) + Không có file JSON legacy -> bù từ DEFAULT_EXPERIMENTAL_FLOWS
+        with tempfile.TemporaryDirectory() as tmp_partial_no_json:
+            root_c = Path(tmp_partial_no_json)
+            (root_c / "data").mkdir(parents=True, exist_ok=True)
+            db_c = root_c / "data" / "paper_trading.sqlite3"
+            store_c = PaperStore(db_c)
+            store_c.initialize()
+
+            b3_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B3")
+            store_c.save_experimental_flow_config(
+                "B3",
+                asdict(_merge_flow_config(b3_base, {"enabled": False})),
+            )
+
+            ro_flows_c = {
+                pf["flow_id"]: {
+                    "symbol": pf["symbol"],
+                    "role": pf["role"],
+                    "configured_mode": pf["configured_mode"],
+                    "paper_db_path": Path(pf["paper_db_path"]).resolve(),
+                }
+                for pf in discover_peer_flows_readonly(root_dir=root_c, live_db_path=db_c)
+                if pf["flow_id"] in expected_exp_ids
+            }
+            self.assertEqual(_count_db_flow_rows(db_c), 1)
+
+            app_c = FastAPI()
+            app_c.state.paper_store = store_c
+            app_c.state.root_dir = root_c
+            app_c.state.live_ready = True
+            app_c.include_router(bridge_router)
+            bridge_modes_c = TestClient(app_c).get("/api/bridge/status").json()["flows_effective_mode"]
+            self.assertEqual(_count_db_flow_rows(db_c), 1)
+
+            rt_specs_c, rt_modes_c = _make_runtime_views(root_c, db_c)
+            self.assertEqual(ro_flows_c, rt_specs_c)
+            for fk, m in rt_modes_c.items():
+                self.assertEqual(bridge_modes_c[fk], m)
+            self.assertEqual(ro_flows_c["B3"]["configured_mode"], "OFF")
 
 
 if __name__ == "__main__":

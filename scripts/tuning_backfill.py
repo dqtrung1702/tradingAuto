@@ -14,7 +14,15 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tuning_common import (  # noqa: E402
-    DEFAULT_WINDOW_DAYS, LIVE_SYMBOLS, OHLCV_DIR, clean_symbol, load_live_params, timeframe_minutes, to_utc,
+    DEFAULT_WINDOW_DAYS,
+    LIVE_SYMBOLS,
+    OHLCV_DIR,
+    clean_symbol,
+    load_live_params,
+    load_specialized_flow_configs,
+    specialized_flow_window_days,
+    timeframe_minutes,
+    to_utc,
 )
 
 WARMUP_BARS = 400  # đệm tối thiểu (với khung nhỏ 5m/9m tự động mở rộng đủ >= 7 ngày lịch sử cho PWH/PWL & PDH/PDL)
@@ -49,53 +57,69 @@ def coverage_row(df: pd.DataFrame, days: int, tf_min: int) -> dict:
 
 
 def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dict[str, dict]:
-    params = load_live_params(symbol)
-    result: dict[str, dict] = {}
-    roles = ("trigger_tf", "setup_tf", "macro_tf", "l2_trigger_tf", "l2_setup_tf", "l2_macro_tf")
-    tf_list: list[str] = []
-    for role in roles:
-        tf_val = params.get(role)
-        if tf_val and tf_val not in tf_list:
-            tf_list.append(tf_val)
-    try:
-        from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS, load_all_flow_overrides
+    from app.configs import get_symbol_profile
 
-        exp_ov = load_all_flow_overrides()
-        for b_cfg in DEFAULT_EXPERIMENTAL_FLOWS:
-            c_dict = exp_ov.get(b_cfg.flow_id, {}) if isinstance(exp_ov, dict) else {}
-            c_sym = str(c_dict.get("symbol", b_cfg.symbol)).strip()
-            c_en = bool(c_dict.get("enabled", b_cfg.enabled))
-            if c_en and c_sym.casefold() == symbol.strip().casefold():
-                for tf_k, tf_def in (("trigger_tf", b_cfg.trigger_tf), ("setup_tf", b_cfg.setup_tf), ("macro_tf", b_cfg.macro_tf)):
-                    tf_e = str(c_dict.get(tf_k, tf_def)).strip()
-                    if tf_e and tf_e not in tf_list:
-                        tf_list.append(tf_e)
-    except Exception:
-        pass
+    params = load_live_params(symbol)
+    sprof = get_symbol_profile(symbol)
+    result: dict[str, dict] = {}
+    roles_active: list[str] = []
+    if sprof is None or bool(sprof.enable_luong_1):
+        roles_active.extend(["trigger_tf", "setup_tf", "macro_tf"])
+    if sprof is None or bool(sprof.enable_luong_2):
+        roles_active.extend(["l2_trigger_tf", "l2_setup_tf", "l2_macro_tf"])
+    tf_list: list[str] = []
+    tf_days_map: dict[str, int] = {}
+    for role in roles_active:
+        tf_val = params.get(role)
+        if tf_val:
+            if tf_val not in tf_list:
+                tf_list.append(tf_val)
+            tf_days_map[tf_val] = max(tf_days_map.get(tf_val, 0), int(days))
+    try:
+        for cfg in load_specialized_flow_configs(symbol):
+            if cfg.enabled:
+                fl_days = specialized_flow_window_days(cfg.trigger_tf, days)
+                for tf_e in (cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf):
+                    tf_e = str(tf_e).strip()
+                    if tf_e:
+                        if tf_e not in tf_list:
+                            tf_list.append(tf_e)
+                        tf_days_map[tf_e] = max(tf_days_map.get(tf_e, 0), int(fl_days))
+    except Exception as exc:
+        print(
+            f"[ERROR] [{symbol}] Không nạp được cấu hình luồng chuyên biệt khi backfill timeframe: {exc}",
+            file=sys.stderr,
+        )
+        raise
+    # Bảo đảm luôn có >= 26 ngày nến 15min (>= 2,400 nến) cho Rolling Median ATR_15m 25d trên cả 7 mã
+    if "15min" not in tf_list:
+        tf_list.append("15min")
+    tf_days_map["15min"] = max(tf_days_map.get("15min", 0), max(int(days), 26))
     for tf in tf_list:
         tf_min = timeframe_minutes(tf)
+        eff_days = tf_days_map.get(tf, days)
         key = clean_symbol(symbol)
         old = store.load_frame(tf, key)
         live_df = live_store.load_frame(tf, key) if live_store is not None else None
         fresh = None
         if feed is not None:
             try:
-                fresh = feed.fetch_rates(symbol, tf, count=bars_needed(tf, days))
+                fresh = feed.fetch_rates(symbol, tf, count=bars_needed(tf, eff_days))
             except Exception as exc:  # noqa: BLE001
                 if (old is None or old.empty) and (live_df is None or live_df.empty):
                     raise
                 print(f"  [i] {symbol} {tf}: bỏ qua MT5 IPC ({exc}), dùng nến từ data/ohlcv + tuning cache.")
         parts = [to_utc(x) for x in (old, live_df, fresh) if x is not None and not x.empty]
         if not parts:
-            result[tf] = coverage_row(pd.DataFrame(), days, tf_min)
+            result[tf] = coverage_row(pd.DataFrame(), eff_days, tf_min)
             continue
         merged = to_utc(pd.concat(parts, ignore_index=True))
-        keep_from = merged["datetime"].iloc[-1] - pd.Timedelta(days=days + 2) - pd.Timedelta(
+        keep_from = merged["datetime"].iloc[-1] - pd.Timedelta(days=eff_days + 2) - pd.Timedelta(
             minutes=tf_min * warmup_bars_for(tf)
         )
         merged = merged[merged["datetime"] >= keep_from].reset_index(drop=True)
         store.save_frame(tf, key, merged)
-        result[tf] = coverage_row(merged, days, tf_min)
+        result[tf] = coverage_row(merged, eff_days, tf_min)
     return result
 
 

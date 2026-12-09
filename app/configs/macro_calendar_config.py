@@ -14,7 +14,7 @@ CALENDAR_FEED_URLS: tuple[str, ...] = (
     "https://nfs.faireconomy.media/ff_calendar_nextweek.json",
 )
 
-# Danh sách tiền tệ vĩ mô theo dõi trực tiếp cho đội hình 5 mã (BTCUSDc, XAUUSDc, GBPUSDc, EURUSDc, USDJPYc)
+# Danh sách tiền tệ vĩ mô theo dõi trực tiếp cho đội hình 7 mã (BTCUSDc, XAUUSDc, GBPUSDc, EURUSDc, USDJPYc, USTECc, USOILc)
 WATCHED_CURRENCIES: frozenset[str] = frozenset({"USD", "GBP", "EUR", "JPY", "XAU", "BTC", "ALL"})
 
 # Thời lượng đệm khóa mở lệnh mới quanh thời điểm công bố tin đỏ Tier-1
@@ -27,7 +27,7 @@ PRE_NEWS_SHIELD_MIN_PROFIT_R: Decimal = Decimal("0.35")
 
 # Danh sách từ khóa sự kiện vĩ mô Tier-1 đầy đủ cho Mỹ (Fed), Anh (BoE), Châu Âu (ECB), Nhật Bản (BoJ)
 TIER1_KEYWORDS: tuple[str, ...] = (
-    # Mỹ (USD — ảnh hưởng cả 5 mã)
+    # Mỹ (USD — ảnh hưởng cả 7 mã)
     "cpi",
     "core pce",
     "pce price",
@@ -44,6 +44,7 @@ TIER1_KEYWORDS: tuple[str, ...] = (
     "ism services",
     "retail sales",
     "jolts",
+    "crude oil inventories",
     # Vương quốc Anh (GBP — ảnh hưởng trực tiếp GBPUSDc / Cable)
     "boe",
     "bank of england",

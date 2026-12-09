@@ -19,7 +19,7 @@ from .parquet_store import ParquetTickStore, downsample_per_second_extremes
 logger = logging.getLogger(__name__)
 
 REPLAY_BATCH_LIMIT = 2_000
-REPLAY_WINDOW_MSC = 60_000
+REPLAY_WINDOW_MSC = 15 * 60_000
 
 
 class MarketDataError(RuntimeError):
@@ -257,14 +257,26 @@ class MT5MarketDataService:
                 continue
             try:
                 canonical_symbol = self.feed.resolve_symbol(symbol)
+                last_msc = self._last_seen_msc.get(canonical_symbol)
+                eff_lookback = max(lookback, 15) if last_msc is None else lookback
                 ticks = self.feed.fetch_since(
                     canonical_symbol,
-                    self._last_seen_msc.get(canonical_symbol),
-                    lookback_seconds=lookback,
+                    last_msc,
+                    lookback_seconds=eff_lookback,
                 )
+                if (
+                    not ticks
+                    and last_msc is None
+                    and canonical_symbol.casefold() not in self._latest_quotes
+                    and hasattr(self.feed, "latest_tick")
+                ):
+                    latest_tk = self.feed.latest_tick(canonical_symbol)
+                    if isinstance(latest_tk, dict) and latest_tk.get("time_msc") is not None:
+                        tk_age = time.time() - (int(latest_tk["time_msc"]) / 1000.0)
+                        if tk_age <= 15.0:
+                            ticks = [latest_tk]
                 batches.append((canonical_symbol, ticks))
                 if use_idle_backoff:
-                    last_msc = self._last_seen_msc.get(canonical_symbol)
                     has_fresh = bool(ticks) and (
                         last_msc is None or max(int(t["time_msc"]) for t in ticks) > last_msc
                     )
@@ -275,7 +287,7 @@ class MT5MarketDataService:
                         streak = self._empty_poll_streaks.get(symbol, 0) + 1
                         self._empty_poll_streaks[symbol] = streak
                         if streak >= 10:
-                            self._next_symbol_poll_mono[symbol] = now_mono + 10.0
+                            self._next_symbol_poll_mono[symbol] = now_mono + 2.0
             except Exception as sym_exc:
                 sym_errors.append((symbol, sym_exc))
                 logger.warning("Lỗi lấy tick cho %s (cô lập không chặn mã khác): %s", symbol, sym_exc)
@@ -385,7 +397,9 @@ class MT5MarketDataService:
                 end_msc,
             )
             try:
-                ticks = self.feed.fetch_range(normalized_symbol, window_start, window_end)
+                ticks = await asyncio.to_thread(
+                    self.feed.fetch_range, normalized_symbol, window_start, window_end
+                )
             except Exception as exc:
                 self._set_connection_error(exc)
                 raise HistoryUnavailableError(

@@ -13,6 +13,8 @@
         </div>
         <div style="display:flex; align-items:center; gap:6px; margin-left:auto; flex-wrap:wrap;">
           <button id="toggleFibBtn" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid rgba(77,163,255,0.4); background:rgba(77,163,255,0.18); color:#4da3ff; font-weight:600; cursor:pointer;" title="Bật/Tắt hiển thị các đường Fibonacci trên biểu đồ">📐 Ẩn đường Fib</button>
+          <button id="toggleZonesBtn" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid rgba(156,111,247,0.45); background:rgba(156,111,247,0.18); color:#c4b5fd; font-weight:600; cursor:pointer;" title="Bật/Tắt hiển thị các đường vùng giá trên biểu đồ">🧱 Ẩn vùng giá</button>
+          <button id="toggleTrendlineBtn" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid rgba(34,197,94,0.45); background:rgba(34,197,94,0.18); color:#4ade80; font-weight:600; cursor:pointer;" title="Bật/Tắt hiển thị các đường Trendline trên biểu đồ">📈 Ẩn Trendline</button>
           <label for="candleLimit" style="color: var(--muted); font-size:12px;">Số nến hiển thị:</label>
           <input id="candleLimit" type="number" min="10" max="1000000" value="100" placeholder="Tất cả" style="width:90px; padding:4px 6px; border-radius:8px; border:1px solid var(--border); background:rgba(255,255,255,0.04); color:var(--text);" />
           <button id="applyLimit" type="button" style="padding:5px 10px; border-radius:8px; border:1px solid var(--border); background:rgba(124,231,172,0.18); color:var(--text); font-weight:600; cursor:pointer;">Áp dụng</button>
@@ -20,6 +22,7 @@
         </div>
       </div>
       <div id="chart"></div>
+      <div id="analysisTrendLegend" class="muted" style="margin-top:8px; font-size:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:center;"></div>
       <div id="errorBox" style="margin-top:10px; color:#ff7e67; font-weight:600; display:none;"></div>
     </div>
     <div class="card zones">

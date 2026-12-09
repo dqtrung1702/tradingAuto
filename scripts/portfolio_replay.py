@@ -5,7 +5,7 @@ theo thời gian trên MỘT trạng thái chung, áp đúng các cổng vận h
 `_enforce_live_portfolio_guard`) đang thực thi:
 
   1. Mỗi luồng (flow) chỉ giữ tối đa 1 lệnh mở trên cùng mã (luồng khác KHÔNG ảnh hưởng).
-  2. XAU/BTC: ngắt mạch ngày UTC RIÊNG từng luồng khi lỗ đã chốt của chính luồng đó chạm `-3.0R`.
+  2. XAU/BTC/USTEC/USOIL: ngắt mạch ngày UTC RIÊNG từng luồng khi lỗ đã chốt của chính luồng đó chạm `-3.0R`.
 
 Đồng thời mô phỏng vốn dùng chung (rủi ro 2% equity mỗi lệnh, lãi kép theo equity lúc vào lệnh) để đo: equity cuối,
 max drawdown theo equity, số lệnh mở đồng thời tối đa và rủi ro danh nghĩa đồng thời tối đa. Hàm thuần (không I/O),
@@ -15,16 +15,27 @@ nhận đối tượng có thuộc tính của `SimTrade`.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
+import sys
 from typing import Any, Iterable
 
-FLOW_DAILY_STOP_R = -3.0
-RISK_FRACTION = 0.02
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from app.configs import (
+    FLOW_DAILY_STOP_R as _CFG_FLOW_DAILY_STOP_R,
+    TRADE_RISK_FRACTION as _CFG_TRADE_RISK_FRACTION,
+)
+
+FLOW_DAILY_STOP_R = float(_CFG_FLOW_DAILY_STOP_R)
+RISK_FRACTION = float(_CFG_TRADE_RISK_FRACTION)
 DEFAULT_START_EQUITY = 4000.0
 
 
 def _is_daily_stop_symbol(symbol: str) -> bool:
     up = str(symbol).upper()
-    return ("XAU" in up) or ("GOLD" in up) or ("BTC" in up)
+    return any(k in up for k in ("XAU", "GOLD", "BTC", "USTEC", "NAS100", "USOIL", "WTI"))
 
 
 @dataclass
@@ -149,7 +160,7 @@ def format_replay_report(res: ReplayResult) -> str:
         f"  Ứng viên {n_cand} lệnh -> chấp nhận {len(res.accepted)} | bị cổng danh mục loại {len(res.rejected)} ({reason_txt})",
         f"  Net chấp nhận = {res.net_r_accepted:+.2f}R | Net của các lệnh bị loại = {res.net_r_rejected:+.2f}R",
         f"  Equity {res.start_equity:,.2f} -> {res.final_equity:,.2f} ({res.return_pct:+.2f}%, lãi kép {RISK_FRACTION*100:.0f}%/lệnh) | "
-        f"MaxDD theo equity = {res.max_drawdown_pct:.2f}%",
+        f"MaxDD theo realized equity (vốn đã chốt) = {res.max_drawdown_pct:.2f}%",
         f"  Đồng thời tối đa: {res.peak_open} lệnh mở (rủi ro danh nghĩa tối đa ≈ {res.peak_open_risk_pct:.0f}% equity)",
         f"  Nguồn giá: {res.tick_exact} lệnh tick thật ({tick_pct:.0f}%) | {res.ohlc_fallback} lệnh suy từ nến OHLC (không phải tick 1:1)",
     ]

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RadarTrading • Thư Phòng Định Lượng</title>
+  <title>RadarTrading • Support — Bản Đồ Kế Hoạch &amp; Biểu Đồ Phân Tích</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -12,80 +12,68 @@
 </head>
 <body>
   <header>
-    <div style="display:flex; align-items:center; gap:12px;">
-      <span class="oriental-seal" title="Đông Phương Kim Mộc Ấn">印</span>
-      <div class="title">RadarTrading · Thư Phòng Giao Dịch &amp; Thanh Khoản</div>
+    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+      <span class="oriental-seal" title="Sơn Son Thiếp Vàng • Phúc Lộc Khai Xuân">福</span>
+      <div class="title">RadarTrading · Support — Kế Hoạch &amp; Biểu Đồ Phân Tích</div>
+      <div class="tu-quy-strip" title="Tứ Quý Cổ Truyền: Tùng · Cúc · Trúc · Mai">
+        <span>🌲 Tùng</span>·<span>🌼 Cúc</span>·<span>🎋 Trúc</span>·<span>🌸 Mai</span>
+      </div>
     </div>
     <div class="badge-row">
-      <a href="/" class="pill" style="text-decoration:none; color:#e8c77b; border-color:rgba(212,168,83,0.45);">← Bảng điều khiển gọn</a>
-      <span class="pill" id="activeSymbolBadge" style="font-weight:700; background:rgba(212,168,83,0.12); border-color:rgba(212,168,83,0.42); color:#e8c77b;">🟡 Symbol: BTCUSDc</span>
+      <a href="/" class="pill" style="text-decoration:none; color:#fef08a; border-color:rgba(245,197,66,0.68); background:rgba(185,28,28,0.45);">← Bảng điều khiển chính</a>
+      <span class="pill" id="activeSymbolBadge" style="font-weight:700; background:rgba(185,28,28,0.48); border-color:rgba(245,197,66,0.68); color:#fef08a;">🪙 Symbol: XAUUSDc</span>
       <span class="pill" id="regimeBadge" style="font-weight:600;">Trạng thái: -</span>
       <span class="pill" id="rsiBadge" style="font-weight:600;">RSI(14): -</span>
       <span class="pill" id="biasBadge">Xu hướng ưu tiên: -</span>
-      <span class="pill" id="trendBadge">H4/H1: -</span>
+      <span class="pill" id="trendBadge">Setup/Macro: -</span>
       <span class="pill" id="priceBadge">Giá hiện tại: -</span>
     </div>
   </header>
 
   <div class="symbol-subnav" id="symbolSubNav" style="margin: 8px 0 12px 0; display:flex; flex-wrap:wrap; gap:8px;" aria-label="Nhóm theo mã giao dịch">
-    <button type="button" class="paper-subtab active" id="subtab-btcusdc" data-symbol="BTCUSDc">
-      <span class="subtab-dot" style="background:#f59e0b;"></span>
-      <strong>🟡 BTCUSDc</strong> <span class="subtab-note">(Nhóm 5 luồng độc lập: B1, B2, B3, B4, B5)</span>
-    </button>
-    <button type="button" class="paper-subtab" id="subtab-xauusdc" data-symbol="XAUUSDc">
+    <button type="button" class="paper-subtab active" id="subtab-xauusdc" data-symbol="XAUUSDc">
       <span class="subtab-dot" style="background:#eab308;"></span>
-      <strong>🪙 XAUUSDc</strong> <span class="subtab-note">(Nhóm 8 luồng độc lập: L1, L2, L4..L10)</span>
+      <strong>🪙 XAUUSDc</strong>
+    </button>
+    <button type="button" class="paper-subtab" id="subtab-btcusdc" data-symbol="BTCUSDc">
+      <span class="subtab-dot" style="background:#f59e0b;"></span>
+      <strong>🟡 BTCUSDc</strong>
     </button>
     <button type="button" class="paper-subtab" id="subtab-gbpusdc" data-symbol="GBPUSDc">
       <span class="subtab-dot" style="background:#8b5cf6;"></span>
-      <strong>💷 GBPUSDc</strong> <span class="subtab-note">(Nhóm 2 luồng độc lập: L1, L2)</span>
+      <strong>💷 GBPUSDc</strong>
     </button>
     <button type="button" class="paper-subtab" id="subtab-eurusdc" data-symbol="EURUSDc">
       <span class="subtab-dot" style="background:#3b82f6;"></span>
-      <strong>💶 EURUSDc</strong> <span class="subtab-note">(Nhóm 2 luồng độc lập: L1, L2)</span>
+      <strong>💶 EURUSDc</strong>
     </button>
     <button type="button" class="paper-subtab" id="subtab-usdjpyc" data-symbol="USDJPYc">
       <span class="subtab-dot" style="background:#10b981;"></span>
-      <strong>💵 USDJPYc</strong> <span class="subtab-note">(Nhóm 2 luồng độc lập: L1, L2)</span>
+      <strong>💵 USDJPYc</strong>
+    </button>
+    <button type="button" class="paper-subtab" id="subtab-ustecc" data-symbol="USTECc">
+      <span class="subtab-dot" style="background:#06b6d4;"></span>
+      <strong>📈 USTECc</strong>
+    </button>
+    <button type="button" class="paper-subtab" id="subtab-usoilc" data-symbol="USOILc">
+      <span class="subtab-dot" style="background:#f97316;"></span>
+      <strong>🛢️ USOILc</strong>
     </button>
   </div>
 
-  <nav class="screen-nav" id="screenNav" aria-label="Chuyển màn hình chức năng theo mã">
-    <button type="button" class="screen-tab active" id="tab-trading" data-screen="trading">
-      <span id="navLblL1">🎯 Luồng L1</span>
-      <span class="screen-tab-badge">OB/FVG Retest • Độc lập</span>
-    </button>
-    <button type="button" class="screen-tab" id="tab-luong2" data-screen="luong2">
-      <span id="navLblL2">🌊 Luồng L2</span>
-      <span class="screen-tab-badge">Key Liquidity SFP • Độc lập</span>
-    </button>
-    <button type="button" class="screen-tab" id="tab-experimental" data-screen="experimental">
-      <span id="navLblPeerFlows">⚡ Luồng B3–B5</span>
-      <span class="screen-tab-badge" id="navBadgePeerFlows">EMA21 • OB Breaker • FVG</span>
+  <nav class="screen-nav" id="screenNav" aria-label="Chuyển màn hình Support theo mã">
+    <button type="button" class="screen-tab active" id="tab-plan" data-screen="plan">
+      <span>🗺️ 1. Bản đồ Kế hoạch &amp; Khiên Tin Đỏ</span>
+      <span class="screen-tab-badge">Chỉnh sửa &amp; Ghim 📌</span>
     </button>
     <button type="button" class="screen-tab" id="tab-analysis" data-screen="analysis">
-      <span>📈 Biểu đồ &amp; Phân tích (SMC / Fibo)</span>
-    </button>
-    <button type="button" class="screen-tab" id="tab-pools" data-screen="pools">
-      <span>🌊 Pool Thanh khoản &amp; Dòng tiền</span>
-    </button>
-    <button type="button" class="screen-tab" id="tab-plan" data-screen="plan">
-      <span>🗺️ Bản đồ Plan &amp; Khiên Tin Đỏ</span>
-      <span class="screen-tab-badge">Chỉnh sửa &amp; Ghim 📌</span>
+      <span>📈 2. Biểu đồ Phân tích (SMC / Fibo / Trendline)</span>
     </button>
   </nav>
 
-  <!-- {{TRADING_PANEL}} -->
-
-  <!-- {{LUONG2_PANEL}} -->
-
-  <!-- {{EXPERIMENTAL_PANEL}} -->
+  <!-- {{PLAN_PANEL}} -->
 
   <!-- {{ANALYSIS_PANEL}} -->
-
-  <!-- {{POOLS_PANEL}} -->
-
-  <!-- {{PLAN_PANEL}} -->
 
   <!-- {{SCRIPTS}} -->
 </body>

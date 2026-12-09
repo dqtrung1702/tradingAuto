@@ -18,6 +18,12 @@ class SymbolIsolationTests(unittest.TestCase):
         self.db_path = Path(self.temp_dir.name) / "test_isolation.sqlite3"
         self.store = PaperStore(self.db_path)
         self.store.initialize()
+        self._journal_patcher = patch(
+            "app.tuning_journal.DEFAULT_JOURNAL_PATH",
+            Path(self.temp_dir.name) / "test_live_journal.jsonl",
+        )
+        self._journal_patcher.start()
+        self.addCleanup(self._journal_patcher.stop)
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -119,31 +125,28 @@ class SymbolIsolationTests(unittest.TestCase):
 
     def test_notifier_anti_spam_does_not_fire_continuously(self) -> None:
         notifier.reset_smc_plan_alert_cache()
-        settings = Settings(_env_file=None)
-
-        xau_setup = {
-            "symbol": "XAUUSDc",
-            "stage": "retest",
-            "zone": {"side": "buy", "lower": 4005.0, "upper": 4015.0, "kind": "ob"},
-            "retest_at": "2026-11-16T12:00:00Z",
-            "trigger_tf": "3min",
-            "setup_tf": "9min",
-            "macro_tf": "45min",
-            "displacement_mult": 0.8,
+        settings = Settings(_env_file=None, telegram_bot_token="TOK", telegram_chat_id=12345)
+        map_payload = {
+            "macro_summary": "Plan đầu phiên",
+            "symbols": {
+                "XAUUSDc": {
+                    "last_price": 4010.0,
+                    "key_levels": [{"price": 4025.0, "side": "sell", "kind": "pdh", "label": "PDH 4025"}],
+                    "avoid_zones": [],
+                }
+            },
         }
+        with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+            # First Map Plan update -> message generated and dispatched
+            sent1 = notifier.notify_liquidity_map_updated(settings, map_payload, source="Automation")
+            self.assertEqual(len(sent1), 1)
+            self.assertEqual(mock_dispatch.call_count, 1)
 
-        with patch.object(notifier, "_find_matching_plan_items", return_value=[{"type": "key", "key_type": "support", "level": 4010.0, "note": "Test"}]):
-            with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
-                # First check -> message generated and dispatched
-                msg1 = notifier.check_and_dispatch_l4_plan_alert(settings, setup=xau_setup, last_price=4010.0)
-                self.assertIsNotNone(msg1)
-                self.assertEqual(mock_dispatch.call_count, 1)
-
-                # Next 10 continuous ticks on XAU -> completely suppressed (0 additional dispatches)
-                for _ in range(10):
-                    msg = notifier.check_and_dispatch_l4_plan_alert(settings, setup=xau_setup, last_price=4010.0)
-                    self.assertIsNone(msg)
-                self.assertEqual(mock_dispatch.call_count, 1)
+            # Next 10 identical calls -> completely suppressed (0 additional dispatches)
+            for _ in range(10):
+                sent_dup = notifier.notify_liquidity_map_updated(settings, map_payload, source="Automation")
+                self.assertEqual(len(sent_dup), 0)
+            self.assertEqual(mock_dispatch.call_count, 1)
 
     def test_open_position_on_xau_does_not_block_btc_timeframe_change(self) -> None:
         market_data = MagicMock()
@@ -278,15 +281,31 @@ class SymbolIsolationTests(unittest.TestCase):
     def test_forex_l2_specialization_and_blocked_l1_falls_back_to_same_bar_l2(self) -> None:
         import pandas as pd
         from app.paper_trading import Quote
+        from app.configs import get_symbol_profile
         from app.smc_auto import _PendingSetup, is_forex_l2_only_symbol
         from app.smc_strategy import LiquidityPool, SFPSweepResult, SMCSwing, SMCZone
 
         self.assertTrue(is_forex_l2_only_symbol("EURUSDc"))
-        self.assertTrue(is_forex_l2_only_symbol("USDJPYc"))
+        self.assertFalse(is_forex_l2_only_symbol("USDJPYc"))
         self.assertTrue(is_forex_l2_only_symbol("EURJPYc"))
         self.assertFalse(is_forex_l2_only_symbol("BTCUSDc"))
         self.assertFalse(is_forex_l2_only_symbol("XAUUSDc"))
         self.assertFalse(is_forex_l2_only_symbol("GBPUSDc"))
+
+        jpy_prof = get_symbol_profile("USDJPYc")
+        self.assertIsNotNone(jpy_prof)
+        self.assertTrue(jpy_prof.enable_luong_1)
+        self.assertFalse(jpy_prof.enable_luong_2)
+        self.assertTrue(jpy_prof.l1_ob_only)
+        self.assertTrue(jpy_prof.l1_align_setup)
+        self.assertAlmostEqual(float(jpy_prof.default_primary_rr), 1.5)
+        self.assertTrue(jpy_prof.l1_live_mode)
+        self.assertAlmostEqual(float(jpy_prof.l1_sl_min_dist or 0.0), 0.14)
+        self.assertAlmostEqual(float(jpy_prof.l1_sl_max_dist or 0.0), 0.28)
+        self.assertAlmostEqual(float(jpy_prof.l1_tp_floor or 0.0), 0.20)
+        self.assertAlmostEqual(float(jpy_prof.l1_tp_ceiling or 0.0), 0.45)
+        self.assertAlmostEqual(float(jpy_prof.l1_max_sl_atr or 0.0), 3.8)
+        self.assertAlmostEqual(float(jpy_prof.l1_max_sl_chase_atr or 0.0), 5.3)
 
         market_data = MagicMock()
         service = MagicMock()
@@ -295,8 +314,15 @@ class SymbolIsolationTests(unittest.TestCase):
         settings = Settings(_env_file=None)
 
         xau_eng = SMCAutoEngine(self.store, market_data, settings, service, symbol="XAUUSDc")
-        fx_eng = SMCAutoEngine(self.store, market_data, settings, service, symbol="USDJPYc")
+        fx_eng = SMCAutoEngine(self.store, market_data, settings, service, symbol="EURUSDc")
+        jpy_eng = SMCAutoEngine(self.store, market_data, settings, service, symbol="USDJPYc")
         self.assertIn("Chuyên biệt Luồng 2", fx_eng.status().poi_status or "")
+        self.assertFalse(jpy_eng._is_l2_enabled())
+        self.assertEqual(jpy_eng._public_flow_label(False), "J1")
+        self.assertEqual(jpy_eng._primary_origin_for_flow(False), "auto_j1")
+        self.assertEqual(jpy_eng._matching_origins_for_flow(False), ("auto_j1", "auto_smc"))
+        with self.assertRaisesRegex(ValueError, "Luồng L2 đã bị loại bỏ"):
+            jpy_eng.set_l2_config(l2_enabled=True)
 
         times = [pd.Timestamp("2026-11-25 13:00:00+00:00") + pd.Timedelta(minutes=9 * i) for i in range(20)]
         frame3 = pd.DataFrame({
@@ -568,7 +594,7 @@ class SymbolIsolationTests(unittest.TestCase):
              patch("app.smc_auto.tuning_journal.append_event"):
             xau_eng._try_mss_entry(q_clean, frame_clean, frame_clean, frame_clean)
         self.assertIsNotNone(xau_eng._ready_to_open)
-        self.assertEqual((xau_eng._ready_ctx or {}).get("flow"), "L1")
+        self.assertEqual((xau_eng._ready_ctx or {}).get("flow"), "X1")
         self.assertEqual((xau_eng._ready_ctx or {}).get("zone_kind"), "order_block")
 
     def test_pause_luong_2_blocks_l2_entries_and_keeps_l1_active(self) -> None:
@@ -631,7 +657,7 @@ class SymbolIsolationTests(unittest.TestCase):
             xau_eng._try_mss_entry(q_xau, xau_frame, xau_frame, xau_frame)
         mock_l2_xau.assert_not_called()
         self.assertIsNotNone(xau_eng._ready_to_open)
-        self.assertEqual((xau_eng._ready_ctx or {}).get("flow"), "L1")
+        self.assertEqual((xau_eng._ready_ctx or {}).get("flow"), "X1")
 
     def test_isolated_l2_paper_mode_routes_l2_to_paper_and_l1_to_live(self) -> None:
         import pandas as pd
@@ -713,7 +739,7 @@ class SymbolIsolationTests(unittest.TestCase):
         q_xau = Quote("XAUUSDc", 1700000400000, Decimal("3643.80"), Decimal("3644.00"), "c")
         xau_eng._last_quote = q_xau
 
-        times = [pd.Timestamp("2026-12-02 01:00:00+00:00") + pd.Timedelta(minutes=9 * i) for i in range(20)]
+        times = [pd.Timestamp("2026-12-02 08:00:00+00:00") + pd.Timedelta(minutes=9 * i) for i in range(20)]
         frame = pd.DataFrame({
             "datetime": times,
             "open": [3650.0] * 20,
@@ -1006,47 +1032,48 @@ class SymbolIsolationTests(unittest.TestCase):
             mgr = ExperimentalFlowManager(
                 market_data, settings, config_path=xau_cfg_path, btc_config_path=btc_cfg_path
             )
-            # Đảm bảo 6 luồng XAU (L4..L10) và 3 luồng BTC (B3..B5) tách bạch định danh & file cấu hình
+            # Đảm bảo 5 luồng XAU chuyên biệt (L8..L10, X2, X3), 6 luồng BTC (B3, B4, B6..B9) + T1 (USTEC) & U1 (USOIL) tách bạch định danh
             self.assertEqual(
                 list(mgr.runners.keys()),
-                ["L4", "L5", "L7", "L8", "L9", "L10", "B3", "B4", "B5"],
+                ["L8", "L9", "L10", "X2", "X3", "B3", "B4", "B6", "B7", "B8", "B9", "T1", "U1", "U2", "E2", "E3", "G2"],
             )
             for fid, runner in mgr.runners.items():
                 runner.config.db_path = str(tmp_path / f"{fid.lower()}.sqlite3")
 
-            # Cập nhật cấu hình L5 (XAU) & B3 (BTC) lưu vào đúng 2 file cấu hình riêng biệt, không trộn lẫn
-            snap_l5 = mgr.update_flow_config("L5", enabled=False, primary_rr=2.1, buffer_atr_mult=0.65)
+            # Cập nhật cấu hình L9 (XAU) & B3 (BTC) lưu vào đúng 2 file cấu hình riêng biệt, không trộn lẫn
+            snap_l9 = mgr.update_flow_config("L9", enabled=False, primary_rr=2.1, buffer_atr_mult=0.65)
             snap_b3 = mgr.update_flow_config("B3", primary_rr=1.75)
-            self.assertFalse(snap_l5["enabled"])
-            self.assertEqual(snap_l5["primary_rr"], 2.1)
-            self.assertEqual(snap_l5["buffer_atr_mult"], 0.65)
+            self.assertFalse(snap_l9["enabled"])
+            self.assertEqual(snap_l9["primary_rr"], 2.1)
+            self.assertEqual(snap_l9["buffer_atr_mult"], 0.65)
             self.assertEqual(snap_b3["primary_rr"], 1.75)
-            self.assertTrue(mgr.runners["L4"].config.enabled)
-            self.assertEqual(mgr.runners["L4"].config.primary_rr, 1.6)
+            self.assertTrue(mgr.runners["L8"].config.enabled)
+            self.assertEqual(mgr.runners["L8"].config.primary_rr, 1.3)
             import json as _json
             xau_saved = _json.loads(xau_cfg_path.read_text(encoding="utf-8"))
             btc_saved = _json.loads(btc_cfg_path.read_text(encoding="utf-8"))
-            self.assertEqual(set(xau_saved.keys()), {"L4", "L5", "L7", "L8", "L9", "L10"})
-            self.assertEqual(set(btc_saved.keys()), {"B3", "B4", "B5"})
+            self.assertEqual(set(xau_saved.keys()), {"L8", "L9", "L10", "X2", "X3"})
+            self.assertEqual(set(btc_saved.keys()), {"B3", "B4", "B6", "B7", "B8", "B9"})
 
             # required_timeframes("XAUUSDc") và ("BTCUSDc") cô lập đúng theo từng mã
             tfs = mgr.required_timeframes("XAUUSDc")
+            self.assertIn("3min", tfs)
+            self.assertIn("5min", tfs)
             self.assertIn("9min", tfs)
             self.assertIn("45min", tfs)
-            self.assertIn("3h", tfs)
             self.assertIn("15min", tfs)
             self.assertIn("1h", tfs)
             self.assertIn("4h", tfs)
             self.assertNotIn("20min", tfs)
 
             btc_tfs = mgr.required_timeframes("BTCUSDc")
-            self.assertIn("20min", btc_tfs)
-            self.assertIn("9min", btc_tfs)
-            self.assertIn("5min", btc_tfs)
+            self.assertEqual(btc_tfs, {"5min", "9min", "15min", "20min", "1h", "4h"})
+            self.assertIn("5min", mgr.required_timeframes("USTECc"))
+            self.assertIn("5min", mgr.required_timeframes("USOILc"))
 
-            # Kiểm tra cô lập hoàn toàn giữa các luồng: chỉnh L4 không làm thay đổi L7, L8, L9
+            # Kiểm tra cô lập hoàn toàn giữa các luồng: chỉnh L10 không làm thay đổi L8, L9, B4
             mgr.update_flow_config(
-                "L4",
+                "L10",
                 symbol="BTCUSDc",
                 trigger_tf="5min",
                 setup_tf="15min",
@@ -1058,16 +1085,14 @@ class SymbolIsolationTests(unittest.TestCase):
                 zone_ttl_bars=24,
                 retest_window_bars=6,
             )
-            self.assertEqual(mgr.runners["L4"].config.symbol, "BTCUSDc")
-            self.assertEqual(mgr.runners["L4"].config.trigger_tf, "5min")
-            self.assertEqual(mgr.runners["L4"].config.swing_left, 4)
-            self.assertEqual(mgr.runners["L4"].config.max_chase_atr, 2.4)
-            self.assertEqual(mgr.runners["L4"].config.zone_ttl_bars, 24)
-            self.assertEqual(mgr.runners["L7"].config.symbol, "XAUUSDc")
-            self.assertEqual(mgr.runners["L7"].config.trigger_tf, "9min")
-            self.assertEqual(mgr.runners["L7"].config.swing_left, 2)
-            self.assertEqual(mgr.runners["L7"].config.max_chase_atr, 3.5)
-            self.assertEqual(mgr.runners["L7"].config.zone_ttl_bars, 48)
+            self.assertEqual(mgr.runners["L10"].config.symbol, "BTCUSDc")
+            self.assertEqual(mgr.runners["L10"].config.trigger_tf, "5min")
+            self.assertEqual(mgr.runners["L10"].config.swing_left, 4)
+            self.assertEqual(mgr.runners["L10"].config.max_chase_atr, 2.4)
+            self.assertEqual(mgr.runners["L10"].config.zone_ttl_bars, 24)
+            self.assertEqual(mgr.runners["B4"].config.symbol, "BTCUSDc")
+            self.assertEqual(mgr.runners["B4"].config.trigger_tf, "9min")
+            self.assertEqual(mgr.runners["L8"].config.symbol, "XAUUSDc")
             self.assertEqual(mgr.runners["L8"].config.trigger_tf, "3min")
             self.assertEqual(mgr.runners["L9"].config.trigger_tf, "15min")
 
@@ -1173,6 +1198,1470 @@ class SymbolIsolationTests(unittest.TestCase):
         executor.open_position_with_risk.assert_called_once_with(
             "BTCUSDc", "buy", Decimal("59500"), Decimal("60800"), origin="auto_b1"
         )
+
+    def _make_exp_manager(self, tmp_path, live_executor, live_requested=True):
+        from app.experimental_flows import ExperimentalFlowManager
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+
+        mgr = ExperimentalFlowManager(
+            MagicMock(), Settings(_env_file=None),
+            config_path=tmp_path / "xau_flows.json", btc_config_path=tmp_path / "btc_flows.json",
+            live_executor=live_executor,
+        )
+        for fid, runner in mgr.runners.items():
+            iso_db = tmp_path / f"{fid.lower()}.sqlite3"
+            runner.config.db_path = str(iso_db)
+            runner.config.live_mode = bool(live_requested)
+            runner.store = PaperStore(iso_db)
+            runner.store.initialize(initial_balance=Decimal(str(runner.config.initial_balance)), leverage=500)
+            runner.service = PaperTradingService(runner.store, runner.market_data, isolated_paper_label=fid)
+        return mgr
+
+    @staticmethod
+    def _make_live_executor(snapshot):
+        executor = MagicMock()
+        executor.live_account_snapshot.return_value = snapshot
+        executor.open_positions.return_value = []
+        executor.store = MagicMock()
+        executor.store.get_history.return_value = []
+        executor.store.get_position_origins_bulk.return_value = {}
+        return executor
+
+    def test_experimental_flows_default_to_paper_when_config_missing(self) -> None:
+        from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS
+
+        self.assertTrue(DEFAULT_EXPERIMENTAL_FLOWS)
+        for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
+            if cfg.flow_id in ("T1", "U1"):
+                self.assertTrue(cfg.live_mode, cfg.flow_id)
+            else:
+                self.assertFalse(cfg.live_mode, cfg.flow_id)
+
+    def test_experimental_flows_live_balance_and_equity_come_from_mt5_and_are_shared(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            executor = self._make_live_executor(
+                {"ok": True, "error": None, "balance": 1000.0, "equity": 1250.5, "currency": "USD"}
+            )
+            mgr = self._make_exp_manager(Path(tmp_dir), executor)
+            flows = mgr.status_all()["flows"]
+            self.assertTrue(flows)
+            for f in flows:
+                self.assertEqual(f["balance"], 1000.0)   # balance KHÔNG phải equity
+                self.assertEqual(f["equity"], 1250.5)
+                self.assertEqual(f["account_currency"], "USD")
+                self.assertEqual(f["account_source"], "mt5_live")
+                self.assertEqual(f["execution_mode"], "live")
+                self.assertEqual(f["effective_mode"], "LIVE")
+                self.assertTrue(f["account_ok"])
+            # Một lần trả trạng thái = một snapshot tài khoản dùng chung cho mọi flow
+            self.assertEqual(executor.live_account_snapshot.call_count, 1)
+
+    def test_experimental_flows_live_requested_without_executor_is_blocked_not_paper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            mgr = self._make_exp_manager(Path(tmp_dir), None)
+            for f in mgr.status_all()["flows"]:
+                self.assertTrue(f["live_mode"])
+                self.assertFalse(f["live_available"])
+                self.assertEqual(f["execution_mode"], "live")
+                self.assertEqual(f["effective_mode"], "BLOCKED")
+                self.assertIn("Live MT5", f["effective_reason"])
+                self.assertIn("BLOCKED", f["status"])
+
+    def test_experimental_flow_blocked_does_not_open_any_position(self) -> None:
+        import pandas as pd
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            mgr = self._make_exp_manager(Path(tmp_dir), None)
+            runner = mgr.runners["B3"]
+            # Store của runner là DB paper thật của luồng (độc lập với test) -> so sánh trước/sau
+            open_before = len(runner.store.get_open_positions())
+            hist_before = len(runner.store.get_history())
+            empty = pd.DataFrame()
+            runner._evaluate_closed_bar(None, empty, empty, empty, pd.Timestamp("2026-12-01", tz="UTC"))
+            self.assertIn("BLOCKED", runner._latest_status)
+            self.assertEqual(len(runner.store.get_open_positions()), open_before)
+            self.assertEqual(len(runner.store.get_history()), hist_before)
+
+    def test_experimental_flows_effective_mode_matrix_and_independence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            executor = self._make_live_executor(
+                {"ok": True, "error": None, "balance": 1000.0, "equity": 1000.0, "currency": "USD"}
+            )
+            mgr = self._make_exp_manager(Path(tmp_dir), executor, live_requested=False)
+            # Mặc định tất cả Paper
+            self.assertEqual({f["effective_mode"] for f in mgr.status_all()["flows"]}, {"PAPER"})
+            # Bật Live cho đúng B3 -> chỉ B3 LIVE, các luồng khác vẫn PAPER; bật/tắt không đổi execution_mode
+            mgr.update_flow_config("B3", execution_mode="live")
+            by_id = {f["flow_id"]: f for f in mgr.status_all()["flows"]}
+            self.assertEqual(by_id["B3"]["effective_mode"], "LIVE")
+            self.assertEqual(by_id["B4"]["effective_mode"], "PAPER")
+            self.assertEqual(by_id["L8"]["effective_mode"], "PAPER")
+            mgr.update_flow_config("B3", enabled=False)
+            by_id = {f["flow_id"]: f for f in mgr.status_all()["flows"]}
+            self.assertEqual(by_id["B3"]["effective_mode"], "OFF")
+            self.assertEqual(by_id["B3"]["execution_mode"], "live")  # tắt luồng không đổi mode đã chọn
+            mgr.update_flow_config("B3", enabled=True)
+            # MT5 không đọc được tài khoản -> BLOCKED kèm lý do, không phải số 0/Paper
+            executor.live_account_snapshot.return_value = {
+                "ok": False, "error": "mt5.account_info() trả None", "balance": None, "equity": None, "currency": None,
+            }
+            b3 = {f["flow_id"]: f for f in mgr.status_all()["flows"]}["B3"]
+            self.assertEqual(b3["effective_mode"], "BLOCKED")
+            self.assertIn("account_info", b3["effective_reason"])
+            self.assertIsNone(b3["balance"])
+            # Chuyển về Paper luôn được phép
+            self.assertEqual(mgr.update_flow_config("B3", execution_mode="paper")["effective_mode"], "PAPER")
+
+    def test_experimental_flow_cannot_request_live_without_executor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            mgr = self._make_exp_manager(Path(tmp_dir), None, live_requested=False)
+            with self.assertRaises(ValueError):
+                mgr.update_flow_config("B3", execution_mode="live")
+            self.assertFalse(mgr.runners["B3"].config.live_mode)
+
+    def test_engine_l1_l2_effective_mode_and_fail_closed_gate(self) -> None:
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+        from app.paper_trading import Quote
+
+        market_data = MagicMock()
+        market_data.connected = True
+        market_data.get_quote_age_seconds.return_value = 1.0
+        quote = Quote("BTCUSDc", 1700000050000, Decimal("59995"), Decimal("60000"), "c")
+        settings = Settings(_env_file=None)
+
+        with tempfile.TemporaryDirectory() as iso_dir:
+            l1_store = PaperStore(Path(iso_dir) / "l1_btcusdc.sqlite3")
+            l1_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            l1_paper = PaperTradingService(l1_store, market_data, isolated_paper_label="B1_BTCUSDC")
+            l1_paper.recovery_complete = True
+
+            l2_store = PaperStore(Path(iso_dir) / "l2_btcusdc.sqlite3")
+            l2_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            l2_paper = PaperTradingService(l2_store, market_data, isolated_paper_label="B2_BTCUSDC")
+            l2_paper.recovery_complete = True
+
+            # 1) Live executor chưa sẵn sàng (MT5 lỗi): luồng chọn Live = BLOCKED, luồng chọn Paper = PAPER độc lập!
+            live_down = MagicMock()
+            live_down.live_account_snapshot.return_value = {"ok": False, "error": "MT5 mất kết nối"}
+            live_down.ensure_ready.return_value = (False, "MT5 mất kết nối")
+            live_down.selected_symbol = "BTCUSDc"
+            eng = SMCAutoEngine(
+                self.store, market_data, settings, live_down, symbol="BTCUSDc",
+                l1_executor=l1_paper, l1_store=l1_store,
+                l2_executor=l2_paper, l2_store=l2_store,
+            )
+            eng._initialized = True
+            eng._history_ready = True
+            eng._enabled = True
+            eng._l1_live_mode = False  # B1 chạy Paper cô lập
+            eng._l2_enabled = True
+            eng._l2_live_mode = True   # B2 yêu cầu Live khi MT5 mất kết nối
+            self.assertEqual(eng._l1_mode_info()["effective_mode"], "PAPER")
+            self.assertEqual(eng._l2_mode_info()["effective_mode"], "BLOCKED")
+            eng._last_quote = quote
+            eng._ready_ctx = {"flow": "B2", "side": "buy"}
+            self.assertIn("Execution blocked", eng._entry_gate_reason(quote) or "")
+            # Bật B1 sang Live khi MT5 lỗi -> phải từ chối ValueError
+            with self.assertRaises(ValueError):
+                eng.set_l1_config(l1_live_mode=True)
+            self.assertFalse(eng._l1_live_mode)
+
+            # B1 Paper gửi lệnh qua _try_l1_paper_entry CHỈ ghi vào l1_store, KHÔNG bao giờ chạm self.store (DB Live)!
+            eng._l1_ready_to_open = ("buy", Decimal("59500"), Decimal("60800"))
+            eng._l1_ready_ctx = {"flow": "B1", "side": "buy"}
+            with patch("app.smc_auto.tuning_journal.append_event"), \
+                 patch.object(l1_paper, "open_position_with_risk", return_value=PaperPosition(
+                     position_id="p-b1-iso", symbol="BTCUSDc", side="buy", volume=Decimal("0.05"),
+                     entry_price=Decimal("60000"), stop_loss=Decimal("59500"), take_profit=Decimal("60800"),
+                     opened_at_msc=1700000050000, margin_used=Decimal("10"),
+                 )) as mock_l1_open:
+                eng._try_l1_paper_entry(quote)
+            mock_l1_open.assert_called_once()
+            live_down.open_position_with_risk.assert_not_called()
+            self.assertEqual(len(self.store.get_open_positions()), 0)
+
+            # 2) MT5 kết nối lại -> B1 và B2 đều bật được LIVE độc lập với nhau!
+            live_down.live_account_snapshot.return_value = {"ok": True, "balance": 1000.0, "equity": 1000.0, "currency": "USC"}
+            live_down.ensure_ready.return_value = (True, None)
+            eng.set_l1_config(l1_live_mode=True)
+            self.assertEqual(eng._l1_mode_info()["effective_mode"], "LIVE")
+            self.assertEqual(eng._l2_mode_info()["effective_mode"], "LIVE")
+            # Tắt B1 sang Paper trong khi giữ B2 Live
+            eng.set_l1_config(l1_live_mode=False)
+            self.assertEqual(eng._l1_mode_info()["effective_mode"], "PAPER")
+            self.assertEqual(eng._l2_mode_info()["effective_mode"], "LIVE")
+
+        # 3) Executor Live có nhưng thiếu L1 isolated paper -> Paper request phải BLOCKED fail-closed
+        from app.live_trading import LiveMT5TradingService
+
+        live_exec = MagicMock(spec=LiveMT5TradingService)
+        live_exec.live_account_snapshot.return_value = {"ok": True}
+        live_exec.selected_symbol = "BTCUSDc"
+        eng_missing_iso = SMCAutoEngine(self.store, market_data, settings, live_exec, symbol="BTCUSDc")
+        eng_missing_iso._enabled = True
+        eng_missing_iso._l1_live_mode = False
+        self.assertEqual(eng_missing_iso._l1_mode_info()["effective_mode"], "BLOCKED")
+
+    def test_experimental_flow_runner_journals_signal_blocked_filled_and_skips_warmup(self) -> None:
+        from datetime import datetime, timezone
+        import pandas as pd
+        from app import tuning_journal
+        from app.experimental_flows import ExperimentalFlowConfig, ExperimentalFlowRunner
+        from app.paper_trading import PaperTradingError, Quote
+        from app.smc_strategy import SMCZone
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            j_path = tmp_path / "exp_journal.jsonl"
+            cfg = ExperimentalFlowConfig(
+                flow_id="L4",
+                name="Test L4",
+                poi_kind="breaker_ob",
+                symbol="XAUUSDc",
+                trigger_tf="9min",
+                setup_tf="45min",
+                macro_tf="3h",
+                db_path=str(tmp_path / "l4.sqlite3"),
+                live_mode=False,
+            )
+            market_data = MagicMock()
+            runner = ExperimentalFlowRunner(
+                cfg, market_data, Settings(_env_file=None), live_executor=None, journal_path=j_path
+            )
+            times = pd.date_range("2026-12-06 08:00", periods=30, freq="9min", tz="UTC")
+            trig_df = pd.DataFrame(
+                {
+                    "datetime": times,
+                    "open": [2650.0] * 30,
+                    "high": [2654.0] * 30,
+                    "low": [2648.0] * 30,
+                    "close": [2652.0] * 30,
+                }
+            )
+            setup_df = trig_df.copy()
+
+            # 1) warm_up (allow_open=False) tuyệt đối KHÔNG ghi vào journal
+            runner.warm_up("XAUUSDc", {"9min": trig_df, "45min": setup_df, "3h": setup_df})
+            self.assertEqual(tuning_journal.read_events(j_path), [])
+
+            zone = SMCZone(
+                lower=2648.0,
+                upper=2651.0,
+                side="buy",
+                kind="breaker_ob",
+                formed_at=times[-2],
+            )
+            # 2) Dead rollover (22:00 UTC) -> blocked gate='dead_rollover'
+            q_roll = Quote(
+                "XAUUSDc",
+                int(datetime(2026, 12, 6, 22, 0, tzinfo=timezone.utc).timestamp() * 1000),
+                Decimal("2651.8"),
+                Decimal("2652.0"),
+                "r1",
+            )
+            runner._execute_entry(
+                side="buy", zone=zone, quote=q_roll, trig_df=trig_df, setup_df=setup_df,
+                use_live=False, origin_tag="auto_l4", adjust_tp_barriers=False,
+            )
+
+            # 3) Phiên thường (10:00 UTC) + mở lệnh Paper thành công -> ghi 'signal' + 'filled'
+            q_ok = Quote(
+                "XAUUSDc",
+                int(datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc).timestamp() * 1000),
+                Decimal("2651.8"),
+                Decimal("2652.0"),
+                "r2",
+            )
+            fake_pos = PaperPosition(
+                position_id="p-l4-ok",
+                symbol="XAUUSDc",
+                side="buy",
+                volume=Decimal("0.01"),
+                entry_price=Decimal("2652.0"),
+                stop_loss=Decimal("2644.0"),
+                take_profit=Decimal("2665.0"),
+                opened_at_msc=q_ok.time_msc,
+                margin_used=Decimal("5"),
+            )
+            with patch.object(runner.service, "open_position_with_risk", return_value=fake_pos):
+                runner._execute_entry(
+                    side="buy", zone=zone, quote=q_ok, trig_df=trig_df, setup_df=setup_df,
+                    use_live=False, origin_tag="auto_l4", adjust_tp_barriers=False,
+                )
+
+            # 4) Lỗi daily_loss từ executor -> ghi 'signal' + 'blocked' gate='daily_loss'
+            with patch.object(
+                runner.service,
+                "open_position_with_risk",
+                side_effect=PaperTradingError("Daily loss limit reached"),
+            ):
+                runner._execute_entry(
+                    side="buy", zone=zone, quote=q_ok, trig_df=trig_df, setup_df=setup_df,
+                    use_live=False, origin_tag="auto_l4", adjust_tp_barriers=False,
+                )
+
+            events = tuning_journal.read_events(j_path)
+            self.assertEqual(
+                [e["event"] for e in events],
+                ["blocked", "signal", "filled", "signal", "blocked"],
+            )
+            self.assertEqual(events[0]["gate"], "dead_rollover")
+            self.assertEqual(events[0]["flow"], "L4")
+            self.assertEqual(events[1]["flow"], "L4")
+            self.assertEqual(events[2]["position_id"], "p-l4-ok")
+            self.assertEqual(events[4]["gate"], "daily_loss")
+
+    def test_update_flow_config_rejects_mode_switch_when_position_open_and_commits_atomically(self) -> None:
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+        from app.paper_trading import Quote
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            executor = self._make_live_executor(
+                {"ok": True, "error": None, "balance": 1000.0, "equity": 1000.0, "currency": "USD"}
+            )
+            executor.ensure_ready.return_value = (True, None)
+            mgr = self._make_exp_manager(tmp_path, executor, live_requested=False)
+            runner = mgr.runners["L9"]
+
+            # 1) Atomic rollback khi request gộp `enabled=True, execution_mode='live'` thất bại (MT5 chưa sẵn sàng)
+            runner.config.enabled = False
+            runner.config.live_mode = False
+            executor.ensure_ready.return_value = (False, "MT5 down")
+            with self.assertRaises(ValueError):
+                mgr.update_flow_config("L9", enabled=True, execution_mode="live", displacement_mult=0.77)
+            self.assertFalse(runner.config.enabled)
+            self.assertFalse(runner.config.live_mode)
+            self.assertEqual(runner.config.displacement_mult, 0.45)
+
+            # 2) Atomic rollback khi timeframe không hợp lệ kèm các trường khác
+            with self.assertRaises(ValueError):
+                mgr.update_flow_config("L9", enabled=True, trigger_tf="1h", setup_tf="15min", primary_rr=2.2)
+            self.assertFalse(runner.config.enabled)
+            self.assertEqual(runner.config.trigger_tf, "15min")
+            self.assertEqual(runner.config.primary_rr, 1.4)
+
+            # 3) Chặn đổi Paper -> Live khi đang có vị thế Paper mở; cho đổi sau khi đóng
+            executor.ensure_ready.return_value = (True, None)
+            mgr.update_flow_config("L9", enabled=True)
+            p_open = PaperPosition(
+                position_id="p-l9-open", symbol="XAUUSDc", side="buy", volume=Decimal("0.01"),
+                entry_price=Decimal("2650"), stop_loss=Decimal("2640"), take_profit=Decimal("2666"),
+                opened_at_msc=1700000000000, margin_used=Decimal("5"),
+            )
+            runner.store.open_position(p_open, origin="auto_smc")
+            with self.assertRaisesRegex(ValueError, "Đang có vị thế Paper"):
+                mgr.update_flow_config("L9", execution_mode="live")
+            self.assertFalse(runner.config.live_mode)
+
+            # Đóng vị thế Paper -> cho phép sang Live
+            runner.store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            from app.paper_trading import PaperTrade
+            runner.store.close_position(
+                "p-l9-open",
+                PaperTrade(p_open, Decimal("2666"), 1700000060000, "take_profit", Decimal("1.6")),
+            )
+            mgr.update_flow_config("L9", execution_mode="live")
+            self.assertTrue(runner.config.live_mode)
+
+            # 4) Chặn đổi Live -> Paper khi đang có vị thế Live mở; cho đổi sau khi đóng
+            live_pos = PaperPosition(
+                position_id="9001", symbol="XAUUSDc", side="buy", volume=Decimal("0.01"),
+                entry_price=Decimal("2650"), stop_loss=Decimal("2640"), take_profit=Decimal("2666"),
+                opened_at_msc=1700000100000, margin_used=Decimal("0"),
+            )
+            executor.store.get_open_positions.return_value = [live_pos]
+            executor.store.get_position_origin.return_value = "auto_l9"
+            with self.assertRaisesRegex(ValueError, "Đang có vị thế LIVE MT5"):
+                mgr.update_flow_config("L9", execution_mode="paper")
+            self.assertTrue(runner.config.live_mode)
+            executor.store.get_open_positions.return_value = []
+            executor.open_positions.return_value = []
+            mgr.update_flow_config("L9", execution_mode="paper")
+            self.assertFalse(runner.config.live_mode)
+
+            # 5) Kiểm tra tương tự cho L1 & L2 trong SMCAutoEngine (atomic + open-position mode guard)
+            l1_store = PaperStore(tmp_path / "l1_xau.sqlite3")
+            l1_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            l1_paper = PaperTradingService(l1_store, MagicMock(), isolated_paper_label="L1_XAUUSDC")
+            l2_store = PaperStore(tmp_path / "l2_xau.sqlite3")
+            l2_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            l2_paper = PaperTradingService(l2_store, MagicMock(), isolated_paper_label="L2_XAUUSDC")
+
+            live_exec = self._make_live_executor(
+                {"ok": False, "error": "MT5 down", "balance": None, "equity": None, "currency": None}
+            )
+            live_exec.ensure_ready.return_value = (False, "MT5 down")
+            live_exec.selected_symbol = "XAUUSDc"
+            eng = SMCAutoEngine(
+                self.store, MagicMock(), Settings(_env_file=None), live_exec, symbol="XAUUSDc",
+                l1_executor=l1_paper, l1_store=l1_store,
+                l2_executor=l2_paper, l2_store=l2_store,
+            )
+            eng._enabled = False
+            eng._l1_live_mode = False
+            eng._l2_enabled = False
+            eng._l2_live_mode = False
+            with self.assertRaises(ValueError):
+                eng.set_l1_config(enabled=True, execution_mode="live")
+            self.assertFalse(eng._enabled)
+            self.assertFalse(eng._l1_live_mode)
+
+            with self.assertRaises(ValueError):
+                eng.set_l2_config(l2_enabled=True, l2_buffer_atr_mult=1.25, execution_mode="live")
+            self.assertFalse(eng._l2_enabled)
+            self.assertEqual(eng._l2_buffer_atr_mult, 0.8)
+
+            live_exec.ensure_ready.return_value = (True, None)
+            live_exec.live_account_snapshot.return_value = {"ok": True, "balance": 1000.0, "equity": 1000.0, "currency": "USD"}
+            l1_store.open_position(p_open, origin="auto_smc")
+            with self.assertRaisesRegex(ValueError, "Đang có vị thế Paper"):
+                eng.set_l1_config(execution_mode="live")
+            self.assertFalse(eng._l1_live_mode)
+
+    def test_live_close_enforces_ticket_ownership_and_rejects_foreign_tickets(self) -> None:
+        from fastapi import HTTPException
+        import app.main as main_mod
+        from app.paper_api import PaperTradingService
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            executor = self._make_live_executor(
+                {"ok": True, "error": None, "balance": 1000.0, "equity": 1000.0, "currency": "USD"}
+            )
+            executor.ensure_ready.return_value = (True, None)
+            executor.open_positions.return_value = [
+                {"position_id": "101", "symbol": "XAUUSDc", "origin": "manual"},
+                {"position_id": "102", "symbol": "XAUUSDc", "origin": "auto_l8"},
+                {"position_id": "103", "symbol": "BTCUSDc", "origin": "auto_smc"},
+                {"position_id": "104", "symbol": "XAUUSDc", "origin": "auto_l9"},
+            ]
+            mgr = self._make_exp_manager(tmp_path, executor, live_requested=True)
+            mgr.runners["L8"].config.live_mode = True
+
+            # L8 cannot close manual, wrong symbol, or L9 ticket
+            for bad_pid in ("101", "103", "104"):
+                with self.assertRaises(PermissionError):
+                    mgr.close_position("L8", bad_pid)
+            with self.assertRaises(LookupError):
+                mgr.close_position("L8", "9999")
+            executor.close_position.assert_not_called()
+
+            # L8 CAN close its own matching ticket
+            mgr.close_position("L8", "102")
+            executor.close_position.assert_called_once_with("102")
+
+            # Slot 1/2 Live close ownership check via _slot_flow_close
+            executor.close_position.reset_mock()
+            mock_eng = MagicMock()
+            mock_eng._l1_live_mode = True
+            mock_auto_mgr = MagicMock()
+            mock_auto_mgr.get_engine.return_value = mock_eng
+            old_state = (
+                getattr(main_mod.app.state, "smc_auto_engine", None),
+                getattr(main_mod.app.state, "live_service", None),
+                getattr(main_mod.app.state, "live_ready", False),
+            )
+            try:
+                main_mod.app.state.smc_auto_engine = mock_auto_mgr
+                main_mod.app.state.live_service = executor
+                main_mod.app.state.live_ready = True
+
+                # 101 is manual, 103 is BTCUSDc -> must raise HTTP 409; 9999 missing -> HTTP 404
+                with self.assertRaises(HTTPException) as cm_man:
+                    main_mod._slot_flow_close(1, "101", "XAUUSDc")
+                self.assertEqual(cm_man.exception.status_code, 409)
+
+                with self.assertRaises(HTTPException) as cm_sym:
+                    main_mod._slot_flow_close(1, "103", "XAUUSDc")
+                self.assertEqual(cm_sym.exception.status_code, 409)
+
+                with self.assertRaises(HTTPException) as cm_miss:
+                    main_mod._slot_flow_close(1, "9999", "XAUUSDc")
+                self.assertEqual(cm_miss.exception.status_code, 404)
+
+                executor.close_position.assert_not_called()
+            finally:
+                main_mod.app.state.smc_auto_engine, main_mod.app.state.live_service, main_mod.app.state.live_ready = old_state
+
+    def test_hot_reload_blocks_mode_switch_with_open_positions_and_preserves_mtime_on_bad_json(self) -> None:
+        import json as _json
+        import os
+        from app.paper_api import PaperTradingService
+        from app.paper_trading import Quote
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            executor = self._make_live_executor(
+                {"ok": True, "error": None, "balance": 1000.0, "equity": 1000.0, "currency": "USD"}
+            )
+            executor.ensure_ready.return_value = (True, None)
+            mgr = self._make_exp_manager(tmp_path, executor, live_requested=False)
+            runner = mgr.runners["L9"]
+
+            # 1) Invalid JSON on disk must log warning and NOT advance _last_config_mtime
+            mgr._save_overrides()
+            prev_mtime = mgr._last_config_mtime
+            mgr.config_path.write_text("{broken-json", encoding="utf-8")
+            future_ts = (prev_mtime[0] if prev_mtime[0] > 0 else 1700000000.0) + 5.0
+            os.utime(mgr.config_path, (future_ts, future_ts))
+            with self.assertLogs("app.experimental_flows", level="WARNING") as cm_bad:
+                changed = mgr.sync_from_disk_if_changed()
+            self.assertFalse(changed)
+            self.assertEqual(mgr._last_config_mtime, prev_mtime)
+            self.assertIn("HOT-RELOAD ERROR", cm_bad.output[0])
+
+            # 2) Valid JSON changing live_mode while Paper position is open must keep live_mode=False
+            p_open = PaperPosition(
+                position_id="p-l9-hold", symbol="XAUUSDc", side="buy", volume=Decimal("0.01"),
+                entry_price=Decimal("2650"), stop_loss=Decimal("2640"), take_profit=Decimal("2666"),
+                opened_at_msc=1700000000000, margin_used=Decimal("5"),
+            )
+            runner.store.open_position(p_open, origin="auto_smc")
+            mgr.config_path.write_text(
+                _json.dumps({"L9": {"live_mode": True, "displacement_mult": 0.72}}),
+                encoding="utf-8",
+            )
+            os.utime(mgr.config_path, (future_ts + 5.0, future_ts + 5.0))
+            with self.assertLogs("app.experimental_flows", level="WARNING") as cm_blk:
+                mgr.sync_from_disk_if_changed()
+            self.assertFalse(runner.config.live_mode)
+            self.assertAlmostEqual(runner.config.displacement_mult, 0.72, places=2)
+            self.assertIn("HOT-RELOAD BLOCKED", cm_blk.output[0])
+
+            # 3) ema_pullback must enforce align_setup_bias=True & reject False update
+            self.assertTrue(mgr.runners["B3"].config.align_setup_bias)
+            self.assertTrue(mgr.runners["L9"].config.align_setup_bias)
+            with self.assertRaisesRegex(ValueError, "ema_pullback"):
+                mgr.update_flow_config("B3", align_setup_bias=False)
+
+            # 4) Runner tick error is isolated & updates _latest_status + logs WARNING
+            mgr.runners["L8"].process_tick = MagicMock(side_effect=RuntimeError("boom-tick"))
+            mgr.runners["L9"].process_tick = MagicMock()
+            q_tick = Quote(symbol="XAUUSDc", bid=Decimal("2650"), ask=Decimal("2650.2"), time_msc=1700000010000, cursor="")
+            with self.assertLogs("app.experimental_flows", level="WARNING") as cm_tk:
+                mgr.process_tick(q_tick)
+            self.assertIn("boom-tick", mgr.runners["L8"]._latest_status)
+            self.assertIn("FLOW TICK ERROR", cm_tk.output[0])
+            mgr.runners["L9"].process_tick.assert_called_once_with(q_tick)
+
+            # 5) DB sync in SMCAutoEngine blocks L1/L2 live_mode change when open position exists
+            l1_store = PaperStore(tmp_path / "l1_x.sqlite3")
+            l1_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            l1_svc = PaperTradingService(l1_store, MagicMock(), isolated_paper_label="L1_XAUUSDC")
+            l2_store = PaperStore(tmp_path / "l2_x.sqlite3")
+            l2_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            l2_svc = PaperTradingService(l2_store, MagicMock(), isolated_paper_label="L2_XAUUSDC")
+            from dataclasses import replace as _dc_replace
+
+            eng = SMCAutoEngine(
+                self.store, MagicMock(), Settings(_env_file=None), executor, symbol="XAUUSDc",
+                l1_executor=l1_svc, l1_store=l1_store, l2_executor=l2_svc, l2_store=l2_store,
+            )
+            eng._l1_live_mode = False
+            eng._l2_live_mode = False
+            l1_store.open_position(p_open, origin="auto_smc")
+            st_db = _dc_replace(self.store.get_auto_state("XAUUSDc"), l1_live_mode=True)
+            self.store.save_auto_state(st_db, symbol="XAUUSDc")
+            with self.assertLogs("app.smc_auto", level="WARNING") as cm_db:
+                eng.sync_from_db_if_changed()
+            self.assertFalse(eng._l1_live_mode)
+            self.assertIn("Từ chối hot-reload đổi L1 live_mode", cm_db.output[0])
+
+    def test_b6_v_reversal_breakout_signal_and_filters(self) -> None:
+        from datetime import datetime, timezone
+        import pandas as pd
+        from app.experimental_flows import ExperimentalFlowManager
+        from app.paper_api import PaperTradingService
+        from app.paper_trading import Quote
+
+        def _make_trend_frame(
+            prices: list[float],
+            freq: str,
+            end_utc: str,
+            spread: float = 300.0,
+        ) -> pd.DataFrame:
+            idx = pd.date_range(end=end_utc, periods=len(prices), freq=freq, tz="UTC")
+            rows = []
+            for i, p in enumerate(prices):
+                prev_p = prices[i - 1] if i > 0 else p
+                hi = p + spread * 0.5
+                lo = p - spread * 0.5
+                rows.append({"datetime": idx[i], "open": prev_p, "high": hi, "low": lo, "close": p, "volume": 100.0})
+            return pd.DataFrame(rows)
+
+        # 4H frame (left=3) downtrend: LH + LL so determine_structure_bias(..., left=3) == "sell"
+        p4_sell = [
+            52000, 52200, 52400, 53500, 52400, 52000, 51500,  # peak 1 @ idx 3
+            51000, 50500, 49000, 50200, 50600, 50800, 51000,  # trough 1 @ idx 9
+            51800, 51500, 51200, 50400, 49500, 48500, 47000,  # peak 2 @ idx 14 (LH)
+            46000, 44500, 45200, 45600, 45800, 45400, 44800,  # trough 2 @ idx 22 (LL), stay < 51800
+            44500, 44200, 44000,
+        ]
+        # 4H frame (left=3) uptrend: HH + HL so determine_structure_bias(..., left=3) == "buy"
+        p4_buy = [
+            42000, 41800, 41600, 40500, 41600, 42000, 42500,  # trough 1 @ idx 3
+            43000, 43500, 45000, 43800, 43400, 43200, 43000,  # peak 1 @ idx 9
+            42200, 42500, 42800, 43600, 44500, 45500, 46500,  # trough 2 @ idx 14 (HL)
+            47200, 47800, 47100, 46700, 46500, 46900, 47200,  # peak 2 @ idx 22 (HH)
+            47400, 47600, 47800,
+        ]
+        # 1H frame (left=2) flips BUY (LH+LL then close breaks > LH 45000) with deep stretch <= 41000
+        p1_buy_stretch = [
+            45000, 45200, 45500, 45200, 44900, 44600,  # peak 1 @ idx 2 = 45500
+            44300, 44000, 44300, 44600, 44800,         # trough 1 @ idx 7 = 44000
+            45000, 44700, 44100, 43000, 42000,         # peak 2 @ idx 11 = 45000 (LH)
+            41000, 41500, 42200, 42800, 43400,         # trough 2 @ idx 16 = 41000 (LL)
+            44000, 44500, 44800, 45100, 45200, 45250, 45280, 45300, 45350,  # breaks > 45000 + above EMA21
+        ]
+        # 1H frame (left=2) flips BUY without capitulation stretch (lows stay near ~47200 >= 4H EMA21)
+        p1_buy_shallow = [x + 6200 for x in p1_buy_stretch]
+
+        # 15m frame: 28 tight box bars around [44800..45100], last bar breaks out above 45100 cleanly
+        t_idx = pd.date_range("2026-12-06 03:00", periods=30, freq="15min", tz="UTC")
+        t_rows = []
+        for i in range(29):
+            base = 44900.0 + (40.0 if i % 2 == 0 else -40.0)
+            t_rows.append({
+                "datetime": t_idx[i],
+                "open": base,
+                "high": 45080.0,
+                "low": 44820.0,
+                "close": base + 20.0,
+                "volume": 50.0,
+            })
+        t_rows.append({
+            "datetime": t_idx[29],
+            "open": 44980.0,
+            "high": 45300.0,
+            "low": 44950.0,
+            "close": 45260.0,  # breaks > 45080, body=280, chase=180
+            "volume": 120.0,
+        })
+        df_15m = pd.DataFrame(t_rows)
+        df_4h_sell = _make_trend_frame(p4_sell, "4h", "2026-12-06 08:00", spread=600.0)
+        df_4h_buy = _make_trend_frame(p4_buy, "4h", "2026-12-06 08:00", spread=600.0)
+        df_1h_stretch = _make_trend_frame(p1_buy_stretch, "1h", "2026-12-06 09:00", spread=250.0)
+        df_1h_shallow = _make_trend_frame(p1_buy_shallow, "1h", "2026-12-06 09:00", spread=250.0)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            q_ms = int(datetime(2026, 12, 6, 10, 30, tzinfo=timezone.utc).timestamp() * 1000)
+            q_live = Quote(
+                symbol="BTCUSDc",
+                time_msc=q_ms,
+                bid=Decimal("45255.0"),
+                ask=Decimal("45260.0"),
+                cursor="c",
+            )
+            mgr = ExperimentalFlowManager(
+                MagicMock(),
+                Settings(_env_file=None),
+                config_path=tmp_path / "xau.json",
+                btc_config_path=tmp_path / "btc.json",
+                journal_path=tmp_path / "journal.jsonl",
+            )
+            b6 = mgr.runners["B6"]
+            b6.config.db_path = str(tmp_path / "b6.sqlite3")
+            b6.store = PaperStore(Path(b6.config.db_path))
+            b6.store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            b6.service = PaperTradingService(b6.store, MagicMock(), isolated_paper_label="B6")
+            self.assertFalse(b6.config.live_mode)
+            self.assertEqual(b6.config.poi_kind, "v_reversal_breakout")
+            self.assertEqual(b6.config.breakout_lookback, 18)
+            self.assertEqual(b6.config.min_stretch_atr, 1.0)
+            self.assertEqual(b6.config.swing_left, 2)
+            self.assertEqual(b6.config.macro_swing_left, 3)
+
+            opened_calls: list[tuple[str, str, Decimal, Decimal]] = []
+
+            def _fake_open_with_risk(sym: str, side: str, stop: Decimal, target: Decimal) -> PaperPosition:
+                opened_calls.append((sym, side, stop, target))
+                pos = PaperPosition(
+                    position_id="p-b6-vrev",
+                    symbol=sym,
+                    side=side,
+                    volume=Decimal("0.10"),
+                    entry_price=Decimal("45260.0"),
+                    stop_loss=stop,
+                    take_profit=target,
+                    opened_at_msc=q_ms,
+                    margin_used=Decimal("9.0"),
+                )
+                b6.store.open_position(pos, origin="auto_b6")
+                return pos
+
+            with patch.object(b6.service, "open_position_with_risk", side_effect=_fake_open_with_risk):
+                # 1) When 4H == BUY (same side as 1H) -> B6 yields to B1..B4
+                b6._evaluate_closed_bar(
+                    q_live, df_15m, df_1h_stretch, df_4h_buy, pd.Timestamp(t_idx[-1]), allow_open=True
+                )
+                self.assertEqual(opened_calls, [])
+                self.assertIn("nhường B1..B4", b6._latest_status)
+
+                # 2) When 4H == SELL, 1H == BUY, but stretch < 1.0 ATR -> B6 blocks shallow bounce
+                b6._evaluate_closed_bar(
+                    q_live, df_15m, df_1h_shallow, df_4h_sell, pd.Timestamp(t_idx[-1]), allow_open=True
+                )
+                self.assertEqual(opened_calls, [])
+                self.assertIn("chưa đủ sóng V", b6._latest_status)
+
+                # 3) Full V-Reversal signal: 4H == SELL, 1H == BUY (> EMA21, stretch >= 1.0 ATR), 15m breakout -> opens BUY
+                b6._evaluate_closed_bar(
+                    q_live, df_15m, df_1h_stretch, df_4h_sell, pd.Timestamp(t_idx[-1]), allow_open=True
+                )
+                self.assertEqual(len(opened_calls), 1, msg=f"status={b6._latest_status} err={b6._last_error}")
+                sym_c, side_c, sl_c, tp_c = opened_calls[0]
+                self.assertEqual(sym_c, "BTCUSDc")
+                self.assertEqual(side_c, "buy")
+                self.assertGreaterEqual(float(Decimal("45260.0") - sl_c), 420.0)
+                self.assertLessEqual(float(Decimal("45260.0") - sl_c), 1150.0)
+                self.assertGreaterEqual(float(tp_c - Decimal("45260.0")), 700.0)
+                self.assertLessEqual(float(tp_c - Decimal("45260.0")), 1900.0)
+                opens = b6.store.get_open_positions()
+                self.assertEqual(len(opens), 1)
+                self.assertEqual(b6.store.get_position_origin(opens[0].position_id), "auto_b6")
+
+            # 4) update_flow_config supports min_stretch_atr & macro_swing_left
+            snap_b6 = mgr.update_flow_config("B6", min_stretch_atr=1.5, macro_swing_left=3)
+            self.assertEqual(snap_b6["min_stretch_atr"], 1.5)
+            self.assertEqual(snap_b6["macro_swing_left"], 3)
+
+    def test_b7_swing_sweep_div_signal_and_filters(self) -> None:
+        from datetime import datetime, timezone
+        import pandas as pd
+        from app.experimental_flows import ExperimentalFlowManager
+        from app.indicators import wilder_rsi
+        from app.paper_api import PaperTradingService
+        from app.paper_trading import Quote
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            t_idx = pd.date_range("2026-12-05T00:00:00Z", periods=90, freq="15min")
+            s_idx = pd.date_range("2026-12-03T00:00:00Z", periods=40, freq="1h")
+            m_idx = pd.date_range("2026-11-28T00:00:00Z", periods=30, freq="4h")
+
+            # Tạo khung Setup 1h & Macro 4h đi ngang (neutral macro_bias=None để kiểm tra B7 vẫn hoạt động)
+            df_1h = pd.DataFrame(
+                {
+                    "datetime": s_idx,
+                    "open": [44500.0] * 40,
+                    "high": [44800.0 + (20.0 if i % 2 == 0 else 0.0) for i in range(40)],
+                    "low": [44200.0 - (20.0 if i % 2 == 0 else 0.0) for i in range(40)],
+                    "close": [44500.0] * 40,
+                }
+            )
+            df_4h = pd.DataFrame(
+                {
+                    "datetime": m_idx,
+                    "open": [44500.0] * 30,
+                    "high": [45000.0] * 30,
+                    "low": [44000.0] * 30,
+                    "close": [44500.0] * 30,
+                }
+            )
+
+            # Xây bộ nến 15m chuẩn: p1=72 là đáy swing left=2 sau nhịp bán mạnh -> Wilder RSI[72] <= 38
+            closes = [45800.0] * 55 + [45800.0 - 95.0 * (i - 54) for i in range(55, 73)]
+            # Từ bar 73..88 phục hồi cao dần (close > 44090) và giữ low >= 44150 để đáy 72 nguyên vẹn
+            closes += [44150.0 + 75.0 * (i - 72) for i in range(73, 86)] + [44950.0, 44750.0, 44550.0, 44160.0]
+            self.assertEqual(len(closes), 90)
+            highs = [c + 120.0 for c in closes]
+            lows = [c - 120.0 for c in closes]
+            opens = [closes[0]] + closes[:-1]
+            # Đặt đáy p1=72 chuẩn pivot 5 nến (44000), bar 89 rút râu quét qua 44000 về 43880 và đóng ở 44160
+            lows[70], lows[71], lows[72], lows[73], lows[74] = 44220.0, 44180.0, 44000.0, 44170.0, 44240.0
+            opens[89], highs[89], lows[89], closes[89] = 44130.0, 44210.0, 43880.0, 44160.0
+            rsi_check = wilder_rsi(pd.Series(closes, dtype=float), period=14)
+            self.assertLessEqual(float(rsi_check.iloc[72]), 38.0)
+            self.assertGreater(float(rsi_check.iloc[89]), float(rsi_check.iloc[72]) + 2.0)
+
+            df_valid = pd.DataFrame({"datetime": t_idx, "open": opens, "high": highs, "low": lows, "close": closes})
+            # Biến thể 1: Đáy p1=72 đã bị phá tại bar 80 (xuống dưới 43880 để không tự tạo đáy intact mới bị bar 89 quét)
+            df_broken = df_valid.copy()
+            df_broken.loc[80, "low"] = 43800.0
+            # Biến thể 2: Giữ nguyên cấu trúc đáy p1=72..89 như df_valid (không tạo nến phẳng), chỉ cho đoạn 0..72 đi lên -> RSI[72] cao (> 50)
+            up_closes = [42000.0 + 32.0 * i for i in range(73)] + closes[73:]
+            up_highs = [c + 120.0 for c in up_closes[:70]] + highs[70:]
+            up_lows = [c - 120.0 for c in up_closes[:70]] + lows[70:]
+            up_opens = [up_closes[0]] + up_closes[:-1]
+            up_opens[89] = opens[89]
+            df_no_ext = pd.DataFrame(
+                {"datetime": t_idx, "open": up_opens, "high": up_highs, "low": up_lows, "close": up_closes}
+            )
+            # Biến thể 3 (SELL dính chùm bull-flag như sáng 07/12): có sweep đỉnh p1=85 & RSI>=62 & ΔRSI>=2, nhưng giữa chỉ hạ nhiệt < 6đ -> chặn phân kỳ giả
+            nc_closes = [45000.0 + (30.0 if k % 2 == 0 else -25.0) for k in range(60)]
+            for k in range(60, 86):
+                nc_closes.append(nc_closes[-1] + (140.0 if k % 3 != 0 else -45.0))
+            nc_closes += [nc_closes[-1] - 25.0, nc_closes[-1] - 35.0, nc_closes[-1] - 30.0, nc_closes[-1] - 260.0]
+            nc_highs = [c + 110.0 for c in nc_closes]
+            nc_lows = [c - 110.0 for c in nc_closes]
+            nc_opens = [nc_closes[0]] + nc_closes[:-1]
+            p1_h = max(nc_highs[83:88]) + 60.0
+            nc_highs[85] = p1_h
+            nc_highs[86], nc_highs[87], nc_highs[88] = p1_h - 40.0, p1_h - 50.0, p1_h - 45.0
+            nc_opens[89], nc_highs[89], nc_lows[89], nc_closes[89] = (
+                nc_closes[88],
+                p1_h + 150.0,
+                nc_closes[88] - 270.0,
+                p1_h - 240.0,
+            )
+            df_no_cool = pd.DataFrame(
+                {"datetime": t_idx, "open": nc_opens, "high": nc_highs, "low": nc_lows, "close": nc_closes}
+            )
+
+            q_ms = int(datetime(2026, 12, 6, 10, 30, tzinfo=timezone.utc).timestamp() * 1000)
+            q_live = Quote(
+                symbol="BTCUSDc",
+                time_msc=q_ms,
+                bid=Decimal("44155.0"),
+                ask=Decimal("44160.0"),
+                cursor="c",
+            )
+            mgr = ExperimentalFlowManager(
+                MagicMock(),
+                Settings(_env_file=None),
+                config_path=tmp_path / "xau.json",
+                btc_config_path=tmp_path / "btc.json",
+                journal_path=tmp_path / "journal.jsonl",
+            )
+            b7 = mgr.runners["B7"]
+            b7.config.db_path = str(tmp_path / "b7.sqlite3")
+            b7.store = PaperStore(Path(b7.config.db_path))
+            b7.store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            b7.service = PaperTradingService(b7.store, MagicMock(), isolated_paper_label="B7")
+            self.assertFalse(b7.config.live_mode)
+            self.assertEqual(b7.config.poi_kind, "swing_sweep_div")
+            self.assertEqual(b7.config.swing_left, 2)
+            self.assertEqual(b7.config.rsi_period, 14)
+            self.assertEqual(b7.config.rsi_extreme_low, 38.0)
+            self.assertEqual(b7.config.rsi_extreme_high, 62.0)
+            self.assertEqual(b7.config.min_rsi_mid_cool, 6.0)
+
+            opened_calls: list[tuple[str, str, Decimal, Decimal]] = []
+
+            def _fake_open_with_risk(sym: str, side: str, stop: Decimal, target: Decimal) -> PaperPosition:
+                opened_calls.append((sym, side, stop, target))
+                pos = PaperPosition(
+                    position_id="p-b7-swdiv",
+                    symbol=sym,
+                    side=side,
+                    volume=Decimal("0.10"),
+                    entry_price=Decimal("44160.0"),
+                    stop_loss=stop,
+                    take_profit=target,
+                    opened_at_msc=q_ms,
+                    margin_used=Decimal("9.0"),
+                )
+                b7.store.open_position(pos, origin="auto_b7")
+                return pos
+
+            with patch.object(b7.service, "open_position_with_risk", side_effect=_fake_open_with_risk):
+                # 1) Swing đã bị phá trước đó -> chặn
+                b7._evaluate_closed_bar(q_live, df_broken, df_1h, df_4h, pd.Timestamp(t_idx[-1]), allow_open=True)
+                self.assertEqual(opened_calls, [])
+                self.assertIn("Rình quét Intact Swing", b7._latest_status)
+
+                # 2) Intact sweep nhưng thiếu phân kỳ RSI cực trị -> chặn
+                b7._evaluate_closed_bar(q_live, df_no_ext, df_1h, df_4h, pd.Timestamp(t_idx[-1]), allow_open=True)
+                self.assertEqual(opened_calls, [])
+                self.assertIn("thiếu phân kỳ RSI cực trị", b7._latest_status)
+
+                # 2b) Đủ cực trị & ΔRSI nhưng giữa 2 đỉnh dính chùm không hạ nhiệt >= 6đ -> chặn phân kỳ giả
+                b7._evaluate_closed_bar(q_live, df_no_cool, df_1h, df_4h, pd.Timestamp(t_idx[-1]), allow_open=True)
+                self.assertEqual(opened_calls, [])
+                self.assertIn("Chặn phân kỳ giả dính chùm", b7._latest_status)
+
+                # 3) Intact sweep + Wilder RSI cực trị (kể cả macro_bias is None) -> khớp BUY
+                b7._evaluate_closed_bar(q_live, df_valid, df_1h, df_4h, pd.Timestamp(t_idx[-1]), allow_open=True)
+                self.assertEqual(len(opened_calls), 1, msg=f"status={b7._latest_status} err={b7._last_error}")
+                sym_c, side_c, sl_c, tp_c = opened_calls[0]
+                self.assertEqual(sym_c, "BTCUSDc")
+                self.assertEqual(side_c, "buy")
+                self.assertGreaterEqual(float(Decimal("44160.0") - sl_c), 420.0)
+                self.assertLessEqual(float(Decimal("44160.0") - sl_c), 1150.0)
+                self.assertGreaterEqual(float(tp_c - Decimal("44160.0")), 700.0)
+                self.assertLessEqual(float(tp_c - Decimal("44160.0")), 1900.0)
+                opens = b7.store.get_open_positions()
+                self.assertEqual(len(opens), 1)
+                self.assertEqual(b7.store.get_position_origin(opens[0].position_id), "auto_b7")
+
+            # 4) update_flow_config hỗ trợ tham số divergence & chặn ngưỡng cực trị sai thứ tự
+            snap_b7 = mgr.update_flow_config(
+                "B7", min_rsi_diff=3.0, rsi_extreme_low=35.0, rsi_extreme_high=65.0, min_rsi_mid_cool=7.5
+            )
+            self.assertEqual(snap_b7["min_rsi_diff"], 3.0)
+            self.assertEqual(snap_b7["rsi_extreme_low"], 35.0)
+            self.assertEqual(snap_b7["rsi_extreme_high"], 65.0)
+            self.assertEqual(snap_b7["min_rsi_mid_cool"], 7.5)
+            with self.assertRaises(ValueError):
+                mgr.update_flow_config("B7", rsi_extreme_low=70.0, rsi_extreme_high=60.0)
+
+    def test_pre_london_13vn_unlock_and_xau_l1_session_filter(self) -> None:
+        from datetime import datetime, timezone
+        import pandas as pd
+        from app.configs import (
+            LONDON_NY_SESSION_END_HOUR_UTC,
+            LONDON_NY_SESSION_START_HOUR_UTC,
+            get_symbol_profile,
+        )
+        from app.experimental_flows import ExperimentalFlowManager
+        from app.paper_api import PaperTradingService
+        from app.paper_trading import Quote
+
+        self.assertEqual(LONDON_NY_SESSION_START_HOUR_UTC, 6)
+        self.assertEqual(LONDON_NY_SESSION_END_HOUR_UTC, 20)
+        self.assertTrue(get_symbol_profile("XAUUSDc").l1_london_ny_only)
+        self.assertFalse(get_symbol_profile("BTCUSDc").l1_london_ny_only)
+        self.assertFalse(get_symbol_profile("GBPUSDc").l1_london_ny_only)
+
+        def _make_bull_df(freq: str, end_iso: str, periods: int = 80, step: float = 2.0) -> pd.DataFrame:
+            idx = pd.date_range(end=end_iso, periods=periods, freq=freq, tz="UTC")
+            wave = [0.0, 2.5, 5.0, 2.0, -0.5, 1.5]
+            closes = [3700.0 + step * i + step * 1.5 * wave[i % 6] for i in range(periods)]
+            return pd.DataFrame(
+                {
+                    "datetime": idx,
+                    "open": [c - 0.5 for c in closes],
+                    "high": [c + 2.5 for c in closes],
+                    "low": [c - 2.5 for c in closes],
+                    "close": closes,
+                }
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mgr = ExperimentalFlowManager(
+                MagicMock(),
+                Settings(_env_file=None),
+                config_path=tmp_path / "xau.json",
+                btc_config_path=tmp_path / "btc.json",
+                journal_path=tmp_path / "journal.jsonl",
+            )
+            l9 = mgr.runners["L9"]
+            l9.config.db_path = str(tmp_path / "l9.sqlite3")
+            l9.store = PaperStore(Path(l9.config.db_path))
+            l9.store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            l9.service = PaperTradingService(l9.store, MagicMock(), isolated_paper_label="L9")
+
+            # 05:30 UTC open -> 05:45 UTC close (12:45 VN) -> vẫn khóa sáng Á
+            ts_0530 = pd.Timestamp("2026-12-07T05:30:00Z")
+            df_15m_locked = _make_bull_df("15min", "2026-12-07T05:30:00Z")
+            df_1h = _make_bull_df("1h", "2026-12-07T05:00:00Z", step=4.0)
+            df_4h = _make_bull_df("4h", "2026-12-07T04:00:00Z", step=8.0)
+            q_lock = Quote(
+                symbol="XAUUSDc",
+                time_msc=int(datetime(2026, 12, 7, 5, 45, tzinfo=timezone.utc).timestamp() * 1000),
+                bid=Decimal("3820.0"),
+                ask=Decimal("3820.3"),
+                cursor="c1",
+            )
+            l9._evaluate_closed_bar(q_lock, df_15m_locked, df_1h, df_4h, ts_0530, allow_open=False)
+            self.assertIn("Chờ phiên Âu–Mỹ (06:00–20:00 UTC)", l9._latest_status)
+
+            # 05:45 UTC open -> 06:00 UTC close (13:00 VN) -> mở khóa tiền-London!
+            ts_0545 = pd.Timestamp("2026-12-07T05:45:00Z")
+            df_15m_open = _make_bull_df("15min", "2026-12-07T05:45:00Z")
+            q_open = Quote(
+                symbol="XAUUSDc",
+                time_msc=int(datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc).timestamp() * 1000),
+                bid=Decimal("3822.0"),
+                ask=Decimal("3822.3"),
+                cursor="c2",
+            )
+            l9._evaluate_closed_bar(q_open, df_15m_open, df_1h, df_4h, ts_0545, allow_open=False)
+            self.assertNotIn("Chờ phiên Âu–Mỹ", l9._latest_status)
+
+    def test_l1_l2_db_hot_reload_and_experimental_sqlite_ssot(self) -> None:
+        from dataclasses import asdict
+        from app.experimental_flows import ExperimentalFlowManager, load_all_flow_overrides
+
+        settings = Settings(_env_file=None)
+        market_data = MagicMock()
+        service = MagicMock()
+        service.selected_symbol = "USDJPYc"
+        eng = SMCAutoEngine(self.store, market_data, settings, service, symbol="USDJPYc")
+        eng.initialize()
+
+        # 1. Lưu & nạp override L1/L2 + clear-to-default + hot-reload từ SQLite khác phiên
+        st = eng.set_custom_timeframes(
+            trigger_tf="5min",
+            setup_tf="15min",
+            macro_tf="1h",
+            primary_rr=1.45,
+            max_chase_atr=3.1,
+            max_mss_body_atr=1.4,
+            l1_sl_min_dist=0.14,
+            l1_sl_max_dist=0.28,
+            l1_tp_floor=0.20,
+            l1_tp_ceiling=0.45,
+            l1_max_sl_atr=3.8,
+            l1_max_sl_chase_atr=5.3,
+            l1_ob_only=True,
+            l1_align_setup=True,
+            l1_london_ny_only=True,
+        )
+        self.assertEqual(st.primary_rr, 1.45)
+        self.assertEqual(st.l1_sl_min_dist, 0.14)
+        self.assertIs(st.l1_london_ny_only, True)
+        self.assertTrue(eng._requires_l1_london_ny_only())
+        self.assertEqual(eng._flow_sl_tp_overrides(False)["tp_ceiling"], 0.45)
+
+        # Kiểm tra validation từ chối sl_min > sl_max
+        with self.assertRaises(ValueError):
+            eng.set_custom_timeframes("5min", "15min", "1h", l1_sl_min_dist=0.50, l1_sl_max_dist=0.20)
+
+        # Hot-reload từ 1 engine thứ 2 trên cùng SQLite (không restart)
+        eng2 = SMCAutoEngine(self.store, market_data, settings, service, symbol="USDJPYc")
+        self.assertTrue(eng2.sync_from_db_if_changed())
+        self.assertEqual(eng2._primary_rr, 1.45)
+        self.assertEqual(eng2._flow_sl_tp_overrides(False)["sl_max_dist"], 0.28)
+        self.assertTrue(eng2._requires_l1_london_ny_only())
+
+        # Clear về mặc định hồ sơ
+        st_clr = eng.set_custom_timeframes("5min", "15min", "1h", clear_l1_london_ny_only=True, clear_l1_sl_min_dist=True)
+        self.assertIsNone(st_clr.l1_london_ny_only)
+        self.assertIsNone(st_clr.l1_sl_min_dist)
+        self.assertFalse(eng._requires_l1_london_ny_only())
+        self.assertTrue(eng2.sync_from_db_if_changed())
+        self.assertFalse(eng2._requires_l1_london_ny_only())
+
+        # 2. ExperimentalFlowManager SQLite SSOT mode: auto-seed, bảo toàn B7 min_rsi_mid_cool & hot-reload không restart
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg_db = tmp_path / "ssot_cfg.sqlite3"
+            cfg_store = PaperStore(cfg_db)
+            cfg_store.initialize()
+            mgr = ExperimentalFlowManager(
+                market_data,
+                settings,
+                config_store=cfg_store,
+                journal_path=tmp_path / "j.jsonl",
+            )
+            self.assertEqual(len(cfg_store.get_experimental_flow_configs()), 17)
+            self.assertEqual(mgr.runners["B7"].config.min_rsi_mid_cool, 6.0)
+            self.assertIn("T1", mgr.runners)
+            self.assertIn("U1", mgr.runners)
+            self.assertEqual(mgr.runners["T1"].config.symbol, "USTECc")
+            self.assertEqual(mgr.runners["T1"].config.session_start_utc, 6)
+            self.assertEqual(mgr.runners["T1"].config.session_end_utc, 13)
+            self.assertTrue(mgr.runners["T1"].config.live_mode)
+            self.assertEqual(mgr.runners["U1"].config.symbol, "USOILc")
+            self.assertEqual(mgr.runners["U1"].config.session_start_utc, 13)
+            self.assertEqual(mgr.runners["U1"].config.session_end_utc, 20)
+            self.assertTrue(mgr.runners["U1"].config.live_mode)
+
+            mgr.update_flow_config("L8", sl_min_dist=13.5, sl_max_dist=26.0, exclude_htf_swing=False)
+            self.assertEqual(load_all_flow_overrides(cfg_db)["L8"]["sl_min_dist"], 13.5)
+
+            # Ghi trực tiếp vào SQLite (như automation tuning) -> sync_from_disk_if_changed tự nạp ngay
+            cur_b7 = asdict(mgr.runners["B7"].config)
+            cur_b7["min_rsi_mid_cool"] = 7.5
+            cfg_store.save_experimental_flow_config("B7", cur_b7)
+            self.assertTrue(mgr.sync_from_disk_if_changed())
+            self.assertEqual(mgr.runners["B7"].config.min_rsi_mid_cool, 7.5)
+
+            # Clear optional SL/TP override về None
+            snap_clr = mgr.update_flow_config("L8", clear_sl_min_dist=True)
+            self.assertIsNone(snap_clr["sl_min_dist"])
+            with self.assertRaises(ValueError):
+                mgr.update_flow_config("L8", sl_min_dist=30.0, sl_max_dist=20.0)
+
+            # Kiểm tra in_session_window & update_flow_config session_start_utc/session_end_utc cho T1 & U1
+            from app.experimental_flows import in_session_window
+
+            self.assertTrue(in_session_window(6, london_ny_only=True, session_start_utc=6, session_end_utc=13))
+            self.assertTrue(in_session_window(12, london_ny_only=True, session_start_utc=6, session_end_utc=13))
+            self.assertFalse(in_session_window(5, london_ny_only=True, session_start_utc=6, session_end_utc=13))
+            self.assertFalse(in_session_window(13, london_ny_only=True, session_start_utc=6, session_end_utc=13))
+            self.assertTrue(in_session_window(13, london_ny_only=True, session_start_utc=13, session_end_utc=20))
+            self.assertTrue(in_session_window(19, london_ny_only=True, session_start_utc=13, session_end_utc=20))
+            self.assertFalse(in_session_window(12, london_ny_only=True, session_start_utc=13, session_end_utc=20))
+            self.assertFalse(in_session_window(20, london_ny_only=True, session_start_utc=13, session_end_utc=20))
+            self.assertTrue(in_session_window(23, london_ny_only=True, session_start_utc=22, session_end_utc=2))
+            self.assertTrue(in_session_window(1, london_ny_only=True, session_start_utc=22, session_end_utc=2))
+            self.assertFalse(in_session_window(3, london_ny_only=True, session_start_utc=22, session_end_utc=2))
+
+            snap_t1 = mgr.update_flow_config("T1", session_start_utc=7, session_end_utc=14)
+            self.assertEqual(snap_t1["session_start_utc"], 7)
+            self.assertEqual(snap_t1["session_end_utc"], 14)
+            with self.assertRaises(ValueError):
+                mgr.update_flow_config("T1", session_start_utc=24)
+            with self.assertRaises(ValueError):
+                mgr.update_flow_config("T1", session_end_utc=-1)
+            snap_t1_clr = mgr.update_flow_config("T1", clear_session_start_utc=True, clear_session_end_utc=True)
+            self.assertIsNone(snap_t1_clr["session_start_utc"])
+            self.assertIsNone(snap_t1_clr["session_end_utc"])
+
+    def test_specialized_only_symbols_lock_l1_l2_and_live_news_blackout(self) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        import pandas as pd
+        from app.execution_mode import collect_runtime_flow_modes
+        from app.experimental_flows import ExperimentalFlowManager
+        from app.market_data import Quote
+        from app.paper_store import PaperAutoState, PaperStore
+        from app.smc_auto import SMCAutoEngine, SMCAutoManager
+        from app.smc_strategy import SMCZone
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            db_path = tmp_path / "live.sqlite3"
+            store = PaperStore(db_path)
+            store.initialize(initial_balance=Decimal("4000"), leverage=100)
+            # Giả lập dòng DB cũ bị nhiễm enabled=True, l1_live_mode=True trên USTECc
+            store.save_auto_state(
+                PaperAutoState(
+                    enabled=True,
+                    setup_json=None,
+                    baseline_date="2026-12-08",
+                    baseline_equity=Decimal("4000"),
+                    l1_live_mode=True,
+                    l2_enabled=True,
+                    l2_live_mode=True,
+                ),
+                symbol="USTECc",
+            )
+            settings = Settings(_env_file=None, paper_db_path=str(db_path))
+            market_data = MagicMock()
+            executor = MagicMock()
+            executor.live_account_snapshot.return_value = {"ok": True, "balance": 4000.0, "equity": 4000.0}
+            eng = SMCAutoEngine(store, market_data, settings, executor, symbol="USTECc")
+            eng.initialize()
+            st = eng.status()
+            self.assertFalse(st.enabled)
+            self.assertFalse(st.l2_enabled)
+            self.assertEqual(st.mode, "off")
+            self.assertEqual(st.l1_effective_mode, "OFF")
+            self.assertEqual(st.l2_effective_mode, "OFF")
+            with self.assertRaises(ValueError):
+                eng.set_l1_config(enabled=True)
+
+            # Kiểm tra tổng số luồng runtime = đúng 21 luồng (8 lõi + 13 chuyên biệt, không còn L4/L5/L7/B5)
+            exp_mgr = ExperimentalFlowManager(market_data, settings, live_executor=executor, config_store=store)
+            for r in exp_mgr.runners.values():
+                r.config.db_path = str(tmp_path / f"{r.config.flow_id.lower()}.sqlite3")
+            auto_mgr = SMCAutoManager(store, market_data, settings, executor, experimental_flows=exp_mgr)
+            modes = collect_runtime_flow_modes(auto_mgr, exp_mgr)
+            self.assertEqual(len(modes), 25)
+            mode_keys = set(modes.keys())
+            self.assertIn("xauusdc:X1", mode_keys)
+            self.assertIn("XAUUSDc:X2", mode_keys)
+            self.assertIn("XAUUSDc:X3", mode_keys)
+            self.assertIn("BTCUSDc:B8", mode_keys)
+            self.assertIn("BTCUSDc:B9", mode_keys)
+            self.assertNotIn("XAUUSDc:L4", mode_keys)
+            self.assertNotIn("XAUUSDc:L5", mode_keys)
+            self.assertNotIn("XAUUSDc:L7", mode_keys)
+            self.assertNotIn("BTCUSDc:B5", mode_keys)
+            self.assertNotIn("ustecc:L1", mode_keys)
+            self.assertNotIn("usoilc:L1", mode_keys)
+            self.assertIn("USTECc:T1", mode_keys)
+            self.assertIn("USOILc:U1", mode_keys)
+
+            # Kiểm tra ExperimentalFlowRunner chặn vào lệnh LIVE khi dính check_news_blackout
+            t1_runner = exp_mgr.runners["T1"]
+            t1_runner.config.live_mode = True
+            market_data.get_quote_age_seconds.return_value = 1.0
+            q_ustec = Quote(
+                symbol="USTECc",
+                bid=Decimal("21500.00"),
+                ask=Decimal("21501.50"),
+                time_msc=int(datetime(2026, 12, 8, 13, 30, tzinfo=timezone.utc).timestamp() * 1000),
+                cursor="c1",
+            )
+            z_ustec = SMCZone(
+                lower=21480.0,
+                upper=21495.0,
+                side="buy",
+                kind="sfp_sweep",
+                formed_at=pd.Timestamp("2026-12-08 13:25:00+00:00"),
+            )
+            f5 = pd.DataFrame(
+                {
+                    "datetime": pd.date_range("2026-12-08 11:00:00+00:00", periods=30, freq="5min"),
+                    "open": [21480.0 + i for i in range(30)],
+                    "high": [21495.0 + i for i in range(30)],
+                    "low": [21465.0 + i for i in range(30)],
+                    "close": [21488.0 + i for i in range(30)],
+                }
+            )
+            with patch("app.liquidity_context.check_news_blackout", return_value="News blackout active for USTECc (US CPI)"):
+                t1_runner._execute_entry(
+                    side="buy",
+                    zone=z_ustec,
+                    quote=q_ustec,
+                    trig_df=f5,
+                    setup_df=f5,
+                    use_live=True,
+                    origin_tag="auto_t1",
+                    adjust_tp_barriers=True,
+                )
+            executor.open_position_with_risk.assert_not_called()
+            self.assertIn("News blackout", t1_runner._latest_status)
+
+    def test_xau_x1_composite_poi_and_dynamic_rolling_atr_sl_tp_scaling(self) -> None:
+        import json as _json
+        import pandas as pd
+        from app.configs import (
+            compute_regime_scale_factor,
+            resolve_dynamic_sl_tp_bounds,
+        )
+        from app.smc_auto import SMCAutoEngine
+        from app.smc_strategy import allowed_l1_zone_kinds
+
+        # 1. XAU X1 identity, origin & Composite POI zone filtering (keeps 4 institutional kinds, drops plain fvg)
+        settings = Settings(_env_file=None)
+        market_data = MagicMock()
+        eng_xau = SMCAutoEngine(self.store, market_data, settings, MagicMock(), symbol="XAUUSDc")
+        self.assertEqual(eng_xau._public_flow_label(False), "X1")
+        self.assertEqual(eng_xau._primary_origin_for_flow(False), "auto_x1")
+        self.assertEqual(eng_xau._matching_origins_for_flow(False), ("auto_x1", "auto_l1", "auto_smc"))
+        self.assertEqual(
+            allowed_l1_zone_kinds(ob_only=True, composite_poi=True),
+            frozenset({"order_block", "breaker_ob", "ifvg", "displacement_fvg"}),
+        )
+        t_iso = pd.Timestamp("2026-12-08 08:00:00+00:00").isoformat()
+        for good_kind in ("order_block", "breaker_ob", "ifvg", "displacement_fvg"):
+            item_good = {"zone": {"lower": 3740.0, "upper": 3745.0, "side": "buy", "kind": good_kind, "formed_at": t_iso}, "stage": "candidate"}
+            item_plain_fvg = {"zone": {"lower": 3710.0, "upper": 3715.0, "side": "buy", "kind": "fvg", "formed_at": t_iso}, "stage": "candidate"}
+            eng_xau._restore_setup(_json.dumps({"symbol": "XAUUSDc", **item_good, "stack": [item_good, item_plain_fvg]}))
+            self.assertEqual([it.zone.kind for it in eng_xau._setup_stack], [good_kind])
+
+        # 2. Dynamic Rolling ATR_15m scaling: ±10% deadband -> 1.0, +40% / -35% scaling, and % price floor guard
+        self.assertEqual(compute_regime_scale_factor("XAUUSDc", regime_atr_15m=8.90, current_price=3770.0), 1.0)
+        self.assertEqual(compute_regime_scale_factor("XAUUSDc", regime_atr_15m=9.60, current_price=3850.0), 1.0)  # +7.8% inside deadband
+        scale_up = compute_regime_scale_factor("XAUUSDc", regime_atr_15m=8.90 * 1.40, current_price=5200.0)
+        self.assertAlmostEqual(scale_up, 1.40, places=3)
+        scale_down = compute_regime_scale_factor("XAUUSDc", regime_atr_15m=8.90 * 0.65, current_price=2450.0)
+        self.assertAlmostEqual(scale_down, 0.65, places=3)
+        # If BTC price doubles to $95k (2.0x ref_price) even in a quiet volatility lull, price floor prevents shrinking below 1.5x
+        scale_btc_bull = compute_regime_scale_factor("BTCUSDc", regime_atr_15m=220.0, current_price=95000.0)
+        self.assertGreaterEqual(scale_btc_bull, 1.50)
+
+        # XAU L8 [12..25] / [20..40] scales to [16.8..35.0] / [28.0..56.0] when ATR_15m increases +40%
+        b_l8 = resolve_dynamic_sl_tp_bounds(
+            "XAUUSDc",
+            sl_min_override=12.0,
+            sl_max_override=25.0,
+            tp_floor_override=20.0,
+            tp_ceiling_override=40.0,
+            regime_atr_15m=8.90 * 1.40,
+            current_price=5200.0,
+        )
+        self.assertAlmostEqual(b_l8["sl_min_override"], 16.8, places=2)  # type: ignore[arg-type]
+        self.assertAlmostEqual(b_l8["sl_max_dist"], 35.0, places=2)
+        self.assertAlmostEqual(b_l8["tp_floor"], 28.0, places=2)
+        self.assertAlmostEqual(b_l8["tp_ceiling"], 56.0, places=2)
+
+    def test_live_auto_engine_baseline_uses_boundary_equity_and_fails_closed_without_current_equity_fallback(
+        self,
+    ) -> None:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from app.live_trading import LiveMT5TradingService
+        from app.paper_api import TradingUnavailableError
+        from app.paper_trading import Quote
+
+        hcm = ZoneInfo("Asia/Ho_Chi_Minh")
+        boundary_dt = datetime(2026, 12, 8, 7, 0, tzinfo=hcm)
+        boundary_msc = int(boundary_dt.timestamp() * 1000)
+        restart_msc = boundary_msc + 2 * 3600 * 1000  # 09:00 VN sau khi đã lỗ -450 USC lúc 08:00
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            store = PaperStore(tmp_path / "live_main.sqlite3")
+            store.initialize()
+            settings = Settings(
+                _env_file=None,
+                parquet_dir=str(tmp_path / "parquet"),
+                ohlcv_dir=str(tmp_path / "ohlcv"),
+                paper_db_path=str(tmp_path / "live_main.sqlite3"),
+                trading_mode="live",
+            )
+            market_data = MagicMock()
+            market_data.connected = True
+            market_data.get_quote_age_seconds.return_value = 0.5
+            q_now = Quote("BTCUSDc", restart_msc, Decimal("48000.0"), Decimal("48002.0"), "q-restart")
+            market_data.get_latest_quote.return_value = q_now
+
+            live_exec = MagicMock(spec=LiveMT5TradingService)
+            live_exec.live_account_snapshot.return_value = {
+                "ok": True,
+                "error": None,
+                "balance": 4550.0,
+                "equity": 4550.0,
+                "currency": "USC",
+            }
+            live_exec.ensure_ready.return_value = (True, None)
+            live_exec.recovery_complete = True
+            live_exec.current_equity.return_value = Decimal("4550.00")
+
+            # 1) Fail-closed: khi equity_at(07:00) không dựng được baseline đáng tin cậy -> KHÔNG được lấy 4,550 làm baseline
+            live_exec.equity_at.side_effect = TradingUnavailableError("MT5 deal history unavailable")
+            eng = SMCAutoEngine(store, market_data, settings, live_exec, symbol="BTCUSDc")
+            eng._initialized = True
+            eng._history_ready = True
+            eng._l1_live_mode = True
+            eng._l2_live_mode = True
+            eng._last_quote = q_now
+
+            st_blocked = eng.set_l1_config(enabled=True)
+            self.assertFalse(eng._enabled)
+            self.assertIsNone(eng._baseline_equity)
+            self.assertIn("Daily baseline unavailable", st_blocked.entry_block_reason or "")
+            self.assertIsNone(st_blocked.day_pnl)
+            persisted_blocked = store.get_auto_state("BTCUSDc")
+            self.assertFalse(persisted_blocked.enabled)
+            self.assertIsNone(persisted_blocked.baseline_equity)
+
+            # 2) Khi equity_at(07:00) tái dựng được 5,000.00 USC -> baseline lưu đúng 5,000.00 và day_pnl ghi nhận đủ -450.00 USC
+            live_exec.equity_at.side_effect = None
+            live_exec.equity_at.return_value = Decimal("5000.00")
+            st_ok = eng.set_l1_config(enabled=True)
+            live_exec.equity_at.assert_called_with(boundary_msc)
+            self.assertTrue(eng._enabled)
+            self.assertEqual(eng._baseline_date, "2026-12-08T07:00")
+            self.assertEqual(eng._baseline_equity, Decimal("5000.00"))
+            self.assertEqual(st_ok.day_pnl, Decimal("-450.00"))
+
+    def test_x1_profile_bounds_and_live_paper_conversion_quote_race(self) -> None:
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+        from app.paper_trading import Quote
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            store = PaperStore(tmp_path / "x1_conv.sqlite3")
+            store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            market_data = MagicMock()
+            market_data.connected = True
+            market_data.get_quote_age_seconds.return_value = 0.2
+            market_data.get_symbols.return_value = []
+
+            # 1) XAUUSDc X1 kế thừa mặc định l1_tp_ceiling=32.0 và l1_default_max_chase_atr=2.5 từ SymbolStrategyProfile
+            eng_xau = SMCAutoEngine(store, market_data, Settings(_env_file=None), MagicMock(), symbol="XAUUSDc")
+            self.assertEqual(eng_xau._max_chase_atr, 2.5)
+            self.assertEqual(eng_xau._flow_sl_tp_overrides(is_l2=False)["tp_ceiling"], 32.0)
+
+            # 2) _conversion_quote(live=True) không đánh rớt báo giá mới vừa nhảy thêm 15ms sau as_of_msc,
+            #    nhưng _conversion_quote(live=False) vẫn chặn chặt quote.time_msc > as_of_msc khi dựng lịch sử.
+            svc = PaperTradingService(store, market_data, isolated_paper_label="B6")
+            t0_msc = 1796745000000
+            newer_tick = Quote("BTCUSDc", t0_msc + 15, Decimal("48114.0"), Decimal("48116.0"), "c-new")
+            market_data.get_latest_quote.return_value = newer_tick
+            self.assertEqual(svc._conversion_quote("BTCUSDc", t0_msc, live=True), newer_tick)
+            self.assertIsNone(svc._conversion_quote("BTCUSDc", t0_msc, live=False))
+
+    def test_liq_breakout_and_liq_flip_retest_runners_fire_on_broken_map_pool(self) -> None:
+        from dataclasses import replace
+        from unittest.mock import patch
+        import pandas as pd
+        from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS, ExperimentalFlowRunner
+        from app.paper_trading import Quote
+        from app.smc_strategy import LiquidityPool
+
+        def _make_uptrend_df(start_str: str, freq: str, n: int, base: float = 3600.0) -> pd.DataFrame:
+            idx = pd.date_range(start_str, periods=n, freq=freq, tz="UTC")
+            rows = []
+            for k, ts in enumerate(idx):
+                # Tạo sóng zigzag tăng dần để determine_structure_bias trả về "buy"
+                cyc = k % 8
+                offset = [0.0, 4.0, 8.0, 5.0, 2.0, 6.0, 11.0, 14.0][cyc]
+                c_px = base + (k // 8) * 10.0 + offset
+                o_px = c_px - 1.5
+                rows.append({
+                    "datetime": ts,
+                    "open": o_px,
+                    "high": c_px + 2.0,
+                    "low": o_px - 2.0,
+                    "close": c_px,
+                    "volume": 100.0,
+                })
+            return pd.DataFrame(rows)
+
+        cfg_map = {c.flow_id: c for c in DEFAULT_EXPERIMENTAL_FLOWS}
+        self.assertEqual(cfg_map["X2"].poi_kind, "liq_breakout")
+        self.assertEqual(cfg_map["X3"].poi_kind, "liq_flip_retest")
+        self.assertEqual(cfg_map["B8"].poi_kind, "liq_breakout")
+        self.assertEqual(cfg_map["B9"].poi_kind, "liq_flip_retest")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            market_data = MagicMock()
+            market_data.connected = True
+            settings = Settings(_env_file=None)
+
+            # 1) Kiểm tra X2 (liq_breakout): nến xung lực đóng xuyên mốc BSL PDH (3690.0, score=3.2) -> mở BUY
+            x2_cfg = replace(cfg_map["X2"], db_path=str(tmp_path / "x2.sqlite3"), london_ny_only=False)
+            r_x2 = ExperimentalFlowRunner(x2_cfg, market_data, settings)
+            r_x2.service.open_position_with_risk = MagicMock(
+                return_value=PaperPosition(
+                    position_id="p-x2-1", symbol="XAUUSDc", side="buy", volume=Decimal("0.04"),
+                    entry_price=Decimal("3691.5"), stop_loss=Decimal("3678.0"), take_profit=Decimal("3709.7"),
+                    opened_at_msc=1796800000000, margin_used=Decimal("20"),
+                )
+            )
+            trig_5m = _make_uptrend_df("2026-12-08 06:00:00", "5min", 60, base=3610.0)
+            setup_15m = _make_uptrend_df("2026-12-07 06:00:00", "15min", 60, base=3590.0)
+            macro_1h = _make_uptrend_df("2026-12-05 00:00:00", "1h", 60, base=3550.0)
+            # Đặt 10 nến sát cuối tích lũy quanh 3686..3688.8 dưới mốc BSL 3690.0, riêng nến cuối bứt phá đóng @ 3692.4
+            trig_5m.loc[trig_5m.index[:-1], "high"] = trig_5m.loc[trig_5m.index[:-1], "high"].clip(upper=3689.2)
+            trig_5m.loc[trig_5m.index[:-1], "close"] = trig_5m.loc[trig_5m.index[:-1], "close"].clip(upper=3688.5)
+            for idx_c in trig_5m.index[-10:-1]:
+                trig_5m.loc[idx_c, ["open", "low", "high", "close"]] = [3687.4, 3686.6, 3688.9, 3688.0]
+            trig_5m.loc[trig_5m.index[-1], ["open", "low", "high", "close"]] = [3688.0, 3687.8, 3692.6, 3692.4]
+
+            ext_pdh = [
+                LiquidityPool(
+                    price=3690.0, side="sell", kind="pdh", tier="major", priority=2,
+                    score=3.2, name="PDH Map", source_tf="1d",
+                )
+            ]
+            last_ts = pd.Timestamp(trig_5m.iloc[-1]["datetime"])
+            q_bo = Quote("XAUUSDc", int((last_ts + pd.Timedelta(minutes=5)).timestamp() * 1000), Decimal("3692.2"), Decimal("3692.4"), "q-x2")
+            with patch("app.liquidity_context.get_external_liquidity_pools", return_value=ext_pdh), patch(
+                "app.liquidity_context.check_htf_wall_room_gate", return_value=None
+            ):
+                r_x2._evaluate_closed_bar(q_bo, trig_5m, setup_15m, macro_1h, last_ts, allow_open=True)
+            r_x2.service.open_position_with_risk.assert_called_once()
+            self.assertEqual(r_x2.service.open_position_with_risk.call_args.args[1], "buy")
+
+            # 2) Kiểm tra X3 (liq_flip_retest): nến b = i-3 phá mốc 3690.0, sau đó hồi chạm 3689.8 rồi đóng bật xanh @ 3692.2 -> mở BUY
+            x3_cfg = replace(cfg_map["X3"], db_path=str(tmp_path / "x3.sqlite3"), london_ny_only=False)
+            r_x3 = ExperimentalFlowRunner(x3_cfg, market_data, settings)
+            r_x3.service.open_position_with_risk = MagicMock(
+                return_value=PaperPosition(
+                    position_id="p-x3-1", symbol="XAUUSDc", side="buy", volume=Decimal("0.04"),
+                    entry_price=Decimal("3691.5"), stop_loss=Decimal("3679.0"), take_profit=Decimal("3709.0"),
+                    opened_at_msc=1796810000000, margin_used=Decimal("20"),
+                )
+            )
+            trig_15m = _make_uptrend_df("2026-12-07 12:00:00", "15min", 60, base=3610.0)
+            setup_1h = _make_uptrend_df("2026-12-05 00:00:00", "1h", 60, base=3560.0)
+            macro_4h = _make_uptrend_df("2026-11-28 00:00:00", "4h", 60, base=3500.0)
+            trig_15m.loc[trig_15m.index[:-4], "high"] = trig_15m.loc[trig_15m.index[:-4], "high"].clip(upper=3689.0)
+            trig_15m.loc[trig_15m.index[:-4], "close"] = trig_15m.loc[trig_15m.index[:-4], "close"].clip(upper=3688.2)
+            for idx_c in trig_15m.index[-12:-4]:
+                trig_15m.loc[idx_c, ["open", "low", "high", "close"]] = [3687.2, 3686.5, 3688.8, 3688.0]
+            # b = -4: nến xung lực phá 3690.0 lên 3693.5
+            trig_15m.loc[trig_15m.index[-4], ["open", "low", "high", "close"]] = [3688.0, 3687.8, 3694.0, 3693.5]
+            # -3 & -2: nhịp hồi nhẹ giữ trên mốc 3690.0
+            trig_15m.loc[trig_15m.index[-3], ["open", "low", "high", "close"]] = [3693.5, 3691.2, 3693.8, 3691.6]
+            trig_15m.loc[trig_15m.index[-2], ["open", "low", "high", "close"]] = [3691.6, 3689.7, 3691.8, 3690.4]
+            # -1 (i): retest S/R Flip rút chân đóng xanh @ 3692.2
+            trig_15m.loc[trig_15m.index[-1], ["open", "low", "high", "close"]] = [3690.4, 3689.8, 3692.5, 3692.2]
+            last_ts_15 = pd.Timestamp(trig_15m.iloc[-1]["datetime"])
+            q_fl = Quote("XAUUSDc", int((last_ts_15 + pd.Timedelta(minutes=15)).timestamp() * 1000), Decimal("3692.0"), Decimal("3692.2"), "q-x3")
+            with patch("app.liquidity_context.get_external_liquidity_pools", return_value=ext_pdh), patch(
+                "app.liquidity_context.check_htf_wall_room_gate", return_value=None
+            ):
+                r_x3._evaluate_closed_bar(q_fl, trig_15m, setup_1h, macro_4h, last_ts_15, allow_open=True)
+            r_x3.service.open_position_with_risk.assert_called_once()
+            self.assertEqual(r_x3.service.open_position_with_risk.call_args.args[1], "buy")
 
 
 if __name__ == "__main__":

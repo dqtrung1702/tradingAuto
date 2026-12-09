@@ -1,4 +1,4 @@
-"""Script xây dựng & kiểm định Bản đồ Key Liquidity Chuyên Biệt Từng Mã (`data/daily_liquidity_map.json`) cho 5 mã.
+"""Script xây dựng & kiểm định Bản đồ Key Liquidity Chuyên Biệt Từng Mã (`data/daily_liquidity_map.json`) cho 7 mã.
 
 Nguyên tắc "KHÔNG ĐOÁN — KHÔNG CẢM TÍNH — CHUYÊN BIỆT HỒ SƠ TỪNG MÃ (`SymbolPlanProfile`)":
   1. Mọi quy tắc khung thời gian, phiên thanh khoản tổ chức, Điểm Tựa Ngày/Tuần và ngưỡng lọc của từng mã được đọc
@@ -28,7 +28,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.config import get_settings  # noqa: E402
-from app.configs import LIVE_SYMBOLS, get_plan_profile, is_crypto_24_7  # noqa: E402
+from app.configs import (  # noqa: E402
+    LIVE_SYMBOLS,
+    REGIME_ATR_WINDOW_BARS_15M,
+    compute_regime_scale_factor,
+    get_plan_profile,
+    get_risk_profile,
+    is_crypto_24_7,
+)
 from app.indicators import atr  # noqa: E402
 from app.ohlcv_store import ParquetOHLCVStore  # noqa: E402
 from app.smc_strategy import (  # noqa: E402
@@ -55,9 +62,9 @@ def _to_utc(df: pd.DataFrame) -> pd.DataFrame:
 
 def _round_price(symbol: str, value: float) -> float:
     s = symbol.upper()
-    if "BTC" in s or "XAU" in s or "GOLD" in s:
+    if any(k in s for k in ("BTC", "XAU", "GOLD", "USTEC", "NAS100")):
         return round(float(value), 2)
-    if "JPY" in s:
+    if any(k in s for k in ("JPY", "USOIL", "WTI")):
         return round(float(value), 3)
     return round(float(value), 5)
 
@@ -753,14 +760,116 @@ def extract_symbol_map(
             })
 
     dedup_levels.sort(key=lambda kl: float(kl.get("price") or 0.0), reverse=True)
+
+    # 5. Rolling ATR_15m Regime Volatility (25 ngày ~ 2,400 nến 15m đã đóng) cho Dynamic SL/TP Bounds
+    df_15m = tf_lookup.get("15min", pd.DataFrame())
+    regime_vol: dict[str, Any] = {}
+    rprof = get_risk_profile(symbol)
+    if len(df_15m) >= 20:
+        a15 = atr(df_15m.iloc[:-1].tail(REGIME_ATR_WINDOW_BARS_15M + 20).reset_index(drop=True), 14).dropna()
+        a15_win = a15.tail(REGIME_ATR_WINDOW_BARS_15M)
+        if not a15_win.empty:
+            med_a15 = float(a15_win.median())
+            p85_a15 = float(a15_win.quantile(0.85))
+            reg_scale = compute_regime_scale_factor(symbol, regime_atr_15m=med_a15, current_price=last_price)
+            regime_vol = {
+                "atr_15m_med": round(med_a15, 6),
+                "atr_15m_p85": round(p85_a15, 6),
+                "ref_atr_15m": rprof.ref_atr_15m,
+                "ref_price": rprof.ref_price,
+                "regime_scale": reg_scale,
+                "last_price": _round_price(symbol, last_price),
+                "window_bars": int(len(a15_win)),
+            }
+    elif len(df_1h) >= 20:
+        # Fallback ước lượng tương đương 15m từ 1h (ATR_1h / sqrt(4) = ATR_1h * 0.5) nếu chưa có nến 15m
+        a1h = atr(df_1h.iloc[:-1].tail(620).reset_index(drop=True), 14).dropna().tail(600)
+        if not a1h.empty:
+            med_a15_est = float(a1h.median()) * 0.5
+            p85_a15_est = float(a1h.quantile(0.85)) * 0.5
+            reg_scale = compute_regime_scale_factor(symbol, regime_atr_15m=med_a15_est, current_price=last_price)
+            regime_vol = {
+                "atr_15m_med": round(med_a15_est, 6),
+                "atr_15m_p85": round(p85_a15_est, 6),
+                "ref_atr_15m": rprof.ref_atr_15m,
+                "ref_price": rprof.ref_price,
+                "regime_scale": reg_scale,
+                "last_price": _round_price(symbol, last_price),
+                "window_bars": int(len(a1h)),
+            }
+
     return {
         "symbol": symbol,
         "last_price": _round_price(symbol, last_price),
         "base_min_pool_score": prof.base_min_pool_score,
+        "regime_volatility": regime_vol,
         "dealing_range_4h": dealing_range,
         "key_levels": dedup_levels,
         "avoid_zones": avoid_zones,
     }
+
+
+def refresh_regime_volatility_in_map(
+    symbols: tuple[str, ...] | list[str] = LIVE_SYMBOLS,
+    map_path: Path = MAP_PATH,
+) -> dict[str, float]:
+    """Làm mới nhanh nhánh `regime_volatility` trong `daily_liquidity_map.json` từ kho OHLCV cục bộ (dùng ở ca 04:00)."""
+    settings = get_settings()
+    live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
+    existing: dict[str, Any] = {}
+    if map_path.exists():
+        try:
+            existing = json.loads(map_path.read_text(encoding="utf-8"))
+        except Exception:
+            existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+    sym_map_all = existing.setdefault("symbols", {})
+    scales: dict[str, float] = {}
+    for sym in symbols:
+        key = sym.strip().upper()
+        parts: list[pd.DataFrame] = []
+        for st in (tuning_store, live_store):
+            df_p = st.load_frame("15min", key)
+            if df_p is not None and not df_p.empty:
+                parts.append(_to_utc(df_p))
+        if not parts:
+            continue
+        df_15 = _to_utc(pd.concat(parts, ignore_index=True))
+        if len(df_15) < 20:
+            continue
+        last_px = float(df_15["close"].iloc[-1])
+        a15 = atr(df_15.iloc[:-1].tail(REGIME_ATR_WINDOW_BARS_15M + 20).reset_index(drop=True), 14).dropna()
+        a15_win = a15.tail(REGIME_ATR_WINDOW_BARS_15M)
+        if a15_win.empty:
+            continue
+        med_a15 = float(a15_win.median())
+        p85_a15 = float(a15_win.quantile(0.85))
+        rprof = get_risk_profile(sym)
+        sc = compute_regime_scale_factor(sym, regime_atr_15m=med_a15, current_price=last_px)
+        scales[sym] = sc
+        target_k = sym
+        for k in sym_map_all:
+            if k.strip().upper() == key:
+                target_k = k
+                break
+        ent = sym_map_all.setdefault(target_k, {"symbol": target_k, "key_levels": [], "avoid_zones": []})
+        ent["regime_volatility"] = {
+            "atr_15m_med": round(med_a15, 6),
+            "atr_15m_p85": round(p85_a15, 6),
+            "ref_atr_15m": rprof.ref_atr_15m,
+            "ref_price": rprof.ref_price,
+            "regime_scale": sc,
+            "last_price": _round_price(sym, last_px),
+            "window_bars": int(len(a15_win)),
+        }
+    if scales:
+        map_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_p = map_path.with_suffix(".tmp")
+        tmp_p.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp_p.replace(map_path)
+    return scales
 
 
 def main() -> int:
@@ -769,6 +878,7 @@ def main() -> int:
     parser.add_argument("--output", default=str(MAP_PATH))
     parser.add_argument("--events-json", default=None, help="File JSON chứa news_blackout_windows & thin_liquidity_windows.")
     parser.add_argument("--offline", action="store_true", help="Chỉ đọc từ ParquetOHLCVStore cục bộ (không gọi MT5).")
+    parser.add_argument("--no-notify", action="store_true", help="Tắt gửi thông báo Telegram sau khi lưu Map Plan.")
     args = parser.parse_args()
 
     out_path = Path(args.output)
@@ -819,9 +929,11 @@ def main() -> int:
         dr = sym_map.get("dealing_range_4h", {})
         m_lbl = str(dr.get("macro_tf", "4h")).upper()
         s_lbl = str(dr.get("setup_tf", "1h"))
+        rv = sym_map.get("regime_volatility") or {}
+        sc_lbl = f"regime={rv.get('regime_scale', 1.0):.2f}x" if rv else "regime=1.00x"
         print(
             f"[✓] {sym:8s} | price={sym_map.get('last_price')} | {m_lbl}={dr.get('bias_4h')}/{s_lbl}={dr.get('bias_1h')} "
-            f"| min_score={sym_map.get('base_min_pool_score')} | key_levels={len(sym_map.get('key_levels', []))} "
+            f"| min_score={sym_map.get('base_min_pool_score')} | {sc_lbl} | key_levels={len(sym_map.get('key_levels', []))} "
             f"| avoid_zones={len(sym_map.get('avoid_zones', []))}"
         )
 
@@ -851,6 +963,63 @@ def main() -> int:
     tmp_path = out_path.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp_path.replace(out_path)
+    if out_path.resolve() == MAP_PATH.resolve():
+        try:
+            from app.routine_state import update_routine_context_state
+
+            sym_overview = {}
+            for sym_k, sym_v in symbols_data.items():
+                dr = sym_v.get("dealing_range_4h") or {}
+                sym_overview[sym_k] = {
+                    "price": sym_v.get("last_price"),
+                    "macro_bias": dr.get("bias_4h"),
+                    "setup_bias": dr.get("bias_1h"),
+                    "key_levels": len(sym_v.get("key_levels") or []),
+                    "avoid_zones": len(sym_v.get("avoid_zones") or []),
+                }
+            state_res = update_routine_context_state(
+                updated_by="daily_liquidity_map",
+                extra_liquidity={
+                    "macro_summary": macro_note,
+                    "previous_blackouts": raw_news if args.events_json else existing.get("news_blackout_windows", []),
+                    "upcoming_blackouts": news_clean,
+                    "upcoming_thin_liquidity": thin_clean,
+                    "symbols_overview": sym_overview,
+                },
+            )
+            if not state_res.get("ok", False):
+                print(
+                    f"[WARNING] Không cập nhật được routine_context_state.json: {state_res.get('error', 'unknown_error')}",
+                    file=sys.stderr,
+                )
+        except Exception as exc:
+            print(f"[WARNING] Lỗi cập nhật routine_context_state.json: {exc}", file=sys.stderr)
+        try:
+            from app.map_plan_archive import append_map_plan_snapshot
+
+            arch_res = append_map_plan_snapshot(payload, source="build_daily_liquidity_map")
+            if arch_res.get("appended"):
+                print(
+                    f"[Archive] Đã lưu lịch sử Map Plan Parquet (snap={arch_res['snapshot_id']}, "
+                    f"kl={arch_res['key_levels_added']}, az={arch_res['avoid_zones_added']}, news={arch_res['news_windows_added']})."
+                )
+        except Exception as exc:
+            print(f"[WARNING] Không lưu được lịch sử Map Plan Parquet: {exc}", file=sys.stderr)
+        if not args.no_notify:
+            try:
+                from app.notifier import notify_liquidity_map_updated
+
+                sent_chunks = notify_liquidity_map_updated(
+                    settings,
+                    payload,
+                    source="Cập nhật đầu phiên (Automation / CLI)",
+                    sync=True,
+                    digest_state_path=MAP_PATH.parent / ".last_notified_map_plan.json",
+                )
+                if sent_chunks:
+                    print(f"[Telegram] Đã gửi thông báo cập nhật Map Plan ({len(sent_chunks)} tin nhắn).")
+            except Exception as exc:
+                print(f"[WARNING] Không gửi được thông báo Telegram Map Plan: {exc}", file=sys.stderr)
     print(
         f"\nĐã lưu {out_path} (news_blackout={len(news_clean)}, thin_liquidity={len(thin_clean)}, symbols={len(symbols_data)})."
     )

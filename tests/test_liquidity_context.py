@@ -486,6 +486,73 @@ class LiquidityContextAndMapTests(unittest.TestCase):
         self.assertTrue(sell_item.get("persistent_sr"))
         self.assertIn("Hợp lưu: Điểm Tựa Tuần (4511.2)", sell_item["label"])
 
+    def test_map_plan_parquet_archive_append_dedup_and_causal_pit_lookup(self) -> None:
+        from app.map_plan_archive import (
+            MapPlanArchiveIndex,
+            append_map_plan_snapshot,
+            load_archived_news_windows_msc,
+        )
+
+        arch_dir = Path(self.tmp.name) / "map_plan_history"
+        snap1 = {
+            "generated_at": "2026-12-09T00:00:00+00:00",
+            "news_blackout_windows": [
+                {
+                    "title": "USD CPI",
+                    "currencies": ["USD"],
+                    "start_utc": "2026-12-09T13:10:00+00:00",
+                    "end_utc": "2026-12-09T13:55:00+00:00",
+                }
+            ],
+            "symbols": {
+                "XAUUSDc": {
+                    "last_price": 3750.0,
+                    "key_levels": [
+                        {"kind": "pdh", "side": "sell", "price": 3780.0, "base_score": 3.0, "label": "PDH 3780"},
+                    ],
+                    "avoid_zones": [{"lower": 3740.0, "upper": 3755.0, "min_pool_score": 3.5, "reason": "Chop"}],
+                }
+            },
+        }
+        snap2 = {
+            "generated_at": "2026-12-09T06:30:00+00:00",
+            "news_blackout_windows": [],
+            "symbols": {
+                "XAUUSDc": {
+                    "last_price": 3790.0,
+                    "key_levels": [
+                        {"kind": "asia_high", "side": "sell", "price": 3805.0, "base_score": 3.1, "label": "Asia High 3805"},
+                    ],
+                    "avoid_zones": [],
+                }
+            },
+        }
+
+        r1 = append_map_plan_snapshot(snap1, archive_dir=arch_dir, source="test1")
+        self.assertTrue(r1["appended"])
+        # Ghi trùng snap1 -> không ghi lặp
+        r1_dup = append_map_plan_snapshot(snap1, archive_dir=arch_dir, source="test1_dup")
+        self.assertFalse(r1_dup["appended"])
+        # Ghi snap2 tại 06:30 UTC
+        r2 = append_map_plan_snapshot(snap2, archive_dir=arch_dir, source="test2")
+        self.assertTrue(r2["appended"])
+
+        idx = MapPlanArchiveIndex("XAUUSDc", archive_dir=arch_dir)
+        self.assertEqual(idx.snapshot_count, 2)
+        # Trước 00:00 UTC -> chưa có snapshot nào (None)
+        self.assertIsNone(idx.get_pools_at(pd.Timestamp("2026-12-08T23:00:00+00:00")))
+        # Tại 03:00 UTC -> chỉ thấy PDH 3780 của snap1, tuyệt đối không nhìn trước Asia High 3805 của snap2!
+        p_t1 = idx.get_pools_at(pd.Timestamp("2026-12-09T03:00:00+00:00"))
+        self.assertIsNotNone(p_t1)
+        self.assertEqual([p.price for p in (p_t1 or [])], [3780.0])
+        # Tại 08:00 UTC -> thấy Asia High 3805 của snap2
+        p_t2 = idx.get_pools_at(pd.Timestamp("2026-12-09T08:00:00+00:00"))
+        self.assertEqual([p.price for p in (p_t2 or [])], [3805.0])
+        # Cửa sổ tin đỏ lịch sử từ snap1 vẫn được bảo toàn dù snap2 không còn ghi
+        nw = load_archived_news_windows_msc("XAUUSDc", archive_dir=arch_dir)
+        self.assertEqual(len(nw), 1)
+        self.assertEqual(nw[0][2], "USD CPI")
+
 
 if __name__ == "__main__":
     unittest.main()

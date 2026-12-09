@@ -1,16 +1,16 @@
 """Hồ sơ Bản đồ Thanh khoản Hành vi & Ngưỡng Điểm Hợp Lưu Chuyên Biệt Từng Mã (`SymbolPlanProfile`).
 
-Mỗi mã trong đội hình 5 mã (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`, `EURUSDc`, `USDJPYc`) sở hữu một hồ sơ Plan độc lập
+Mỗi mã trong đội hình 7 mã (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`, `EURUSDc`, `USDJPYc`, `USTECc`, `USOILc`) sở hữu một hồ sơ Plan độc lập
 khớp chính xác với bộ khung thời gian gốc, phiên thanh khoản tổ chức chủ đạo và biên độ biến động riêng:
-  - `BTCUSDc` (`15m / 1h / 4h`, Crypto 24/7): Bật Điểm Tựa Ngày `1h`, bổ sung đỉnh/đáy Phiên Mỹ/Spot ETF (`13:00-21:00 UTC`),
-    tự nâng điểm tối thiểu cuối tuần (`Sat-Sun >= 3.0đ`).
-  - `XAUUSDc` (`9m / 45m / 3h`, Vàng): Bật Điểm Tựa Ngày `45min`, Swings trung hạn `3h`, Dealing Range & Avoid Zone `3h / 45min`,
-    bổ sung đỉnh/đáy Phiên COMEX/NY (`13:00-21:00 UTC`).
-  - `GBPUSDc` (`15m / 1h / 4h`, Cable): Tắt Điểm Tựa Ngày chống nhiễu biên hẹp, nâng `base_min_pool_score = 3.0` (+3.59R / 56d),
+  - `BTCUSDc` (`5m/1h/4h` B1, `5m/15m/4h` B2 & `B3..B7`, Crypto 24/7): Bật Điểm Tựa Ngày `1h`, bổ sung đỉnh/đáy Phiên Mỹ/Spot ETF (`13:00-21:00 UTC`),
+    `base_min_pool_score = 2.50`, tự nâng điểm tối thiểu cuối tuần (`Sat-Sun >= 3.00đ`).
+  - `XAUUSDc` (`9m/45m/3h` L1/L4/L5/L7, `15m/1h/4h` L2/L9/L10, `3m/9m/45m` L8): Bật Điểm Tựa Ngày `45min`, Swings trung hạn `3h`,
+    Dealing Range & Avoid Zone `3h / 45min`, bổ sung đỉnh/đáy Phiên COMEX/NY (`13:00-21:00 UTC`); riêng `XAU L2` & `L8` ép sàn `>= 3.00đ` + bỏ `HTF Swing`.
+  - `GBPUSDc` (`15m / 1h / 4h`, Cable Dual-Flow L1+L2): Tắt Điểm Tựa Ngày chống nhiễu nội biên FX, `base_min_pool_score = 2.50`,
     ưu tiên Phiên Âu London (`3.10đ`) + Phiên Mỹ hôm trước (`3.05đ`).
-  - `EURUSDc` (`15m / 1h / 4h`, Fiber): Tắt Điểm Tựa Ngày, `base_min_pool_score = 3.0`, ưu tiên Phiên Âu (`3.10đ`) + NY hôm trước.
-  - `USDJPYc` (`5m / 15m / 1h`, Yen Smart Scalp): Đồng bộ về khung gốc `1h` Swings & Dealing Range `1h / 15min`,
-    nâng trọng số Phiên Tokyo (`3.15đ`), bổ sung NY hôm trước (`3.10đ`) và lọc Sniper `base_min_pool_score = 3.0` (+1.64R / 21d).
+  - `EURUSDc` (`15m / 1h / 4h`, Fiber L2-only): Tắt Điểm Tựa Ngày, `base_min_pool_score = 2.50`, ưu tiên Phiên Âu (`3.10đ`) + NY hôm trước (`3.05đ`).
+  - `USDJPYc` (`5m / 15m / 1h`, Yen L1 Strong OB Aligned — đã tắt L2): Đồng bộ về khung gốc `1h` Swings & Dealing Range `1h / 15min`,
+    nâng trọng số Phiên Tokyo (`3.15đ`) + NY hôm trước (`3.10đ`), cấp cản HTF & tường Tháng cho `USDJPYc L1`.
 
 Hỗ trợ ghi đè nóng (tùy chọn) qua file JSON `configs/symbol_plan_overrides.json` mà không cần sửa code Python.
 """
@@ -68,7 +68,7 @@ class SymbolPlanProfile:
     climax_score: float = 3.75
 
     def required_tf_counts(self) -> dict[str, int]:
-        base = {"1M": 14, "1w": 28, "1d": 75, "4h": 150, "1h": 420}
+        base = {"1M": 14, "1w": 28, "1d": 75, "4h": 150, "1h": 420, "15min": 2450}
         for tf, cnt in self.extra_tf_counts:
             base[tf] = max(base.get(tf, 0), int(cnt))
         return base
@@ -175,6 +175,46 @@ SYMBOL_PLAN_PROFILES: dict[str, SymbolPlanProfile] = {
         prev_ny_session_score=3.10,
         prev_ny_label_prefix="NY Session",
     ),
+    "USTECc": SymbolPlanProfile(
+        symbol="USTECc",
+        extra_tf_counts=(("15min", 320),),
+        base_min_pool_score=2.50,
+        weekend_min_pool_score=0.0,
+        avoid_zone_min_score=3.05,
+        mid_swing_tf="1h",
+        mid_swing_score=3.10,
+        mid_swing_atr_cap=5.0,
+        dealing_range_macro_tf="1h",
+        dealing_range_setup_tf="15min",
+        enable_daily_anchor=False,
+        daily_anchor_zone_tf="1h",
+        asia_session_score=2.85,
+        london_session_score=3.00,
+        enable_prev_ny_session=True,
+        prev_ny_hours_utc=(13, 21),
+        prev_ny_session_score=3.20,
+        prev_ny_label_prefix="NYSE Cash Session",
+    ),
+    "USOILc": SymbolPlanProfile(
+        symbol="USOILc",
+        extra_tf_counts=(("15min", 320),),
+        base_min_pool_score=2.50,
+        weekend_min_pool_score=0.0,
+        avoid_zone_min_score=3.05,
+        mid_swing_tf="1h",
+        mid_swing_score=3.10,
+        mid_swing_atr_cap=5.0,
+        dealing_range_macro_tf="1h",
+        dealing_range_setup_tf="15min",
+        enable_daily_anchor=False,
+        daily_anchor_zone_tf="1h",
+        asia_session_score=2.85,
+        london_session_score=3.00,
+        enable_prev_ny_session=True,
+        prev_ny_hours_utc=(13, 21),
+        prev_ny_session_score=3.20,
+        prev_ny_label_prefix="NYMEX Session",
+    ),
 }
 
 DEFAULT_PLAN_PROFILE = SymbolPlanProfile(
@@ -212,9 +252,16 @@ def _load_plan_overrides() -> dict[str, dict[str, Any]]:
             _OVERRIDE_MTIME = mtime
             _OVERRIDE_CACHE = {str(k).strip().upper(): v for k, v in raw.items() if isinstance(v, dict)}
             return _OVERRIDE_CACHE
-    except Exception:
-        pass
-    return {}
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).error(
+            "Lỗi đọc/parse %s (%s) — giữ lại cache override hợp lệ gần nhất thay vì âm thầm reset về mặc định.",
+            PLAN_OVERRIDES_PATH,
+            exc,
+        )
+        return _OVERRIDE_CACHE
+    return _OVERRIDE_CACHE
 
 
 def get_plan_profile(symbol: str) -> SymbolPlanProfile:
@@ -236,6 +283,10 @@ def get_plan_profile(symbol: str) -> SymbolPlanProfile:
             prof = SYMBOL_PLAN_PROFILES["EURUSDc"]
         elif "USDJPY" in s:
             prof = SYMBOL_PLAN_PROFILES["USDJPYc"]
+        elif "USTEC" in s or "NAS100" in s:
+            prof = SYMBOL_PLAN_PROFILES["USTECc"]
+        elif "USOIL" in s or "WTI" in s:
+            prof = SYMBOL_PLAN_PROFILES["USOILc"]
         else:
             prof = DEFAULT_PLAN_PROFILE
 

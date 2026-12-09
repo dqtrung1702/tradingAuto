@@ -13,10 +13,13 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
-from . import liquidity_context
+from . import liquidity_context, tuning_journal
 from .config import get_settings
+from .execution_mode import collect_runtime_flow_modes, compute_effective_mode, summarize_flow_modes
 from .ohlcv_store import ParquetOHLCVStore
 from .paper_store import PaperStore
+from .routine_state import discover_peer_flows_readonly
+from .smc_risk import compute_open_portfolio_risk, get_risk_controls_manifest
 
 router = APIRouter(prefix="/api/bridge", tags=["bridge"])
 ROOT_DIR = (
@@ -104,7 +107,8 @@ async def bridge_status(request: Request) -> dict[str, Any]:
 
     auto_mgr = getattr(request.app.state, "smc_auto_engine", None)
     market_data = getattr(request.app.state, "market_data", None)
-    active_syms = getattr(auto_mgr, "active_symbols", ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"])
+    from .configs import LIVE_SYMBOLS
+    active_syms = getattr(auto_mgr, "active_symbols", list(LIVE_SYMBOLS))
 
     symbols_info: dict[str, Any] = {}
     for sym in active_syms:
@@ -133,6 +137,8 @@ async def bridge_status(request: Request) -> dict[str, Any]:
             "l2_max_opposing_rr": getattr(st, "l2_max_opposing_rr", 2.0),
             "l2_min_pool_score": getattr(st, "l2_min_pool_score", None),
             "l2_allow_counter_setup": getattr(st, "l2_allow_counter_setup", None),
+            "l1_live_mode": getattr(st, "l1_live_mode", None),
+            "l2_live_mode": getattr(st, "l2_live_mode", None),
         }
 
     lmap = liquidity_context.load_liquidity_map()
@@ -143,13 +149,51 @@ async def bridge_status(request: Request) -> dict[str, Any]:
     )
     open_positions = store.get_open_positions()
 
+    live_ready = bool(getattr(request.app.state, "live_ready", False))
+    live_service = getattr(request.app.state, "live_service", None)
+    open_risk: dict[str, Any] | None = None
+    if live_service is not None and hasattr(live_service, "status"):
+        try:
+            open_risk = live_service.status().get("open_risk")
+        except Exception:
+            open_risk = None
+    if open_risk is None:
+        try:
+            open_risk = compute_open_portfolio_risk(open_positions)
+        except Exception:
+            open_risk = None
+    exp_flows = getattr(request.app.state, "experimental_flows", None)
+    if auto_mgr is not None or exp_flows is not None:
+        flows_effective_mode = collect_runtime_flow_modes(auto_mgr, exp_flows)
+    else:
+        flows_effective_mode = {
+            pf["flow_key"]: str(
+                compute_effective_mode(
+                    enabled=(pf["configured_mode"] != "OFF"),
+                    requested_live=(pf["configured_mode"] == "LIVE"),
+                    live_ready=live_ready,
+                )["effective_mode"]
+            )
+            for pf in discover_peer_flows_readonly(
+                root_dir=getattr(request.app.state, "root_dir", ROOT_DIR),
+                live_db_path=store.db_path,
+            )
+        }
+    mode_summary = summarize_flow_modes(flows_effective_mode)
     return {
         "app": "RadarTrading Core",
         "version": "2.0-hybrid",
         "server_time_utc": datetime.now(timezone.utc).isoformat(),
-        "trading_mode": getattr(settings, "trading_mode", "paper"),
+        "live_ready": live_ready,
+        "trading_mode": "per_flow",
+        "effective_trading_mode": mode_summary["summary_mode"],
+        "flow_mode_counts": mode_summary["counts"],
+        "flows_effective_mode": flows_effective_mode,
         "mt5_connected": bool(getattr(market_data, "connected", False)),
         "open_positions_count": len(open_positions),
+        "open_risk": open_risk,
+        "risk_controls": get_risk_controls_manifest(),
+        "journal_health": tuning_journal.get_journal_health(),
         "active_symbols": symbols_info,
         "liquidity_map": {
             "generated_at": lmap.get("generated_at"),
