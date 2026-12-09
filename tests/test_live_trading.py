@@ -1095,5 +1095,503 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(LiveMT5TradingService._opposing_htf_levels("XAUUSDc", "buy"), [])
         self.assertEqual(lt.get_data_error_counts().get("htf_opposing_levels"), 1)
 
+    @patch("app.live_trading.mt5")
+    def test_live_account_snapshot_separates_balance_equity_and_never_fakes_on_failure(self, mock_mt5):
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=123, balance=1000.0, equity=1250.5, currency="usd", margin=1.0, margin_free=1.0, leverage=100,
+        )
+        snap = service.live_account_snapshot()
+        self.assertTrue(snap["ok"])
+        self.assertEqual((snap["balance"], snap["equity"], snap["currency"]), (1000.0, 1250.5, "USD"))
+
+        mock_mt5.account_info.return_value = None
+        snap_none = service.live_account_snapshot()
+        self.assertFalse(snap_none["ok"])
+        self.assertIsNone(snap_none["balance"])
+        self.assertIsNone(snap_none["equity"])
+
+        mock_mt5.account_info.side_effect = RuntimeError("ipc down")
+        snap_err = service.live_account_snapshot()
+        self.assertFalse(snap_err["ok"])
+        self.assertIn("ipc down", snap_err["error"])
+
+    @patch("app.live_trading.mt5")
+    def test_ensure_ready_and_recover_do_not_simulate_paper_replay(self, mock_mt5):
+        import asyncio
+
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        mock_mt5.account_info.return_value = None
+        mock_mt5.last_error.return_value = (-1, "no terminal")
+        ok_off, err_off = service.ensure_ready()
+        self.assertFalse(ok_off)
+        self.assertIn("MT5", err_off or "")
+        self.assertFalse(service._initialized)
+
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=999, company="Exness", equity=2000.0, balance=2000.0, leverage=200,
+            margin=0.0, margin_free=2000.0, margin_level=0.0, currency="USC",
+        )
+        mock_mt5.positions_get.return_value = ()
+        ok_on, err_on = service.ensure_ready()
+        self.assertTrue(ok_on)
+        self.assertIsNone(err_on)
+        self.assertTrue(service._initialized)
+
+        self.market_data.replay_ticks = MagicMock(side_effect=AssertionError("recover must not replay paper ticks"))
+        asyncio.run(service.recover())
+        self.assertTrue(service.recovery_complete)
+        self.assertIsNone(service.recovery_error)
+        self.market_data.replay_ticks.assert_not_called()
+
+    @patch("app.live_trading.notify_position_closed")
+    @patch("app.live_trading.mt5")
+    def test_missing_or_entry_only_deal_history_keeps_pending_reconcile_without_zero_pnl_close(
+        self, mock_mt5, mock_close_notify
+    ):
+        from app.paper_trading import PaperPosition
+
+        pos = PaperPosition(
+            position_id="551100",
+            symbol="XAUUSDc",
+            side="buy",
+            volume=Decimal("0.02"),
+            entry_price=Decimal("2650.00"),
+            stop_loss=Decimal("2640.00"),
+            take_profit=Decimal("2666.00"),
+            opened_at_msc=1700000000000,
+            margin_used=Decimal("0"),
+        )
+        self.store.upsert_live_position(pos, origin="auto_l1")
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        service._initialized = True
+        service._initial_sync_done = True
+        service._tracked_positions[551100] = {"position": pos, "be_done": False, "origin": "auto_l1"}
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=123, company="Exness", currency="USC", equity=1000.0, balance=1000.0, leverage=100
+        )
+        mock_mt5.positions_get.return_value = ()
+
+        # 1) None / rỗng / chỉ có entry deal -> TUYỆT ĐỐI KHÔNG đóng với PnL = 0
+        for incomplete_deals in (
+            None,
+            (),
+            (SimpleNamespace(entry=0, volume=0.02, price=2650.0, profit=0.0, time_msc=1700000000000),),
+        ):
+            mock_mt5.history_deals_get.return_value = incomplete_deals
+            service.sync_positions_with_mt5()
+            service.process_tick(Quote("XAUUSDc", 1700000050000, Decimal("2660.00"), Decimal("2660.20"), "{}"))
+            self.assertEqual(len(self.store.get_open_positions()), 1)
+            self.assertEqual(len(self.store.get_history()), 0)
+            self.assertIn(551100, service.status()["pending_reconcile_tickets"])
+            mock_close_notify.assert_not_called()
+
+        # 2) Ngay khi MT5 trả đủ cặp deal mở + thoát -> đóng 1 lần duy nhất với PnL thật & xóa khỏi pending queue
+        mock_mt5.history_deals_get.return_value = (
+            SimpleNamespace(entry=0, volume=0.02, price=2650.0, profit=0.0, time_msc=1700000000000),
+            SimpleNamespace(entry=1, volume=0.02, price=2666.0, profit=320.0, time_msc=1700000100000, reason=5),
+        )
+        service.sync_positions_with_mt5()
+        self.assertEqual(len(self.store.get_open_positions()), 0)
+        hist = self.store.get_history()
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0].realized_pnl, Decimal("3.20"))
+        self.assertEqual(hist[0].reason, "take_profit")
+        self.assertEqual(service.status()["pending_reconcile_tickets"], [])
+        mock_close_notify.assert_called_once()
+
+    @patch("app.live_trading.mt5")
+    def test_manual_open_position_roundtrip_origin_and_blocks_auto_overlap(self, mock_mt5):
+        mock_mt5.ORDER_TYPE_BUY = 0
+        mock_mt5.ORDER_TYPE_SELL = 1
+        mock_mt5.TRADE_ACTION_DEAL = 1
+        mock_mt5.TRADE_RETCODE_DONE = 10009
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=12345678, company="Exness", equity=1000.0, balance=1000.0, currency="USD"
+        )
+        mock_mt5.symbol_info.return_value = SimpleNamespace(filling_mode=2, visible=True)
+        mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, order=777101, price=2600.30, comment="SMC_manual")
+
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        service._initialized = True
+        pos = service.open_position("XAUUSDc", "buy", Decimal("0.01"))
+        req = mock_mt5.order_send.call_args[0][0]
+        self.assertEqual(req["magic"], 0)
+        self.assertEqual(req["comment"], "SMC_manual")
+        self.assertEqual(self.store.get_position_origin(pos.position_id), "manual")
+
+        # Sau khi sync từ MT5 (kể cả comment="SMC_manual" với magic=888999 cũ) -> vẫn là manual và chặn Auto
+        lp_manual = SimpleNamespace(
+            ticket=777101, symbol="XAUUSDc", type=0, volume=0.01,
+            price_open=2600.30, price_current=2601.00, sl=2590.30, tp=2616.30,
+            time_msc=1700000000000, magic=888999, comment="SMC_manual",
+        )
+        self.assertEqual(service._position_origin(lp_manual), "manual")
+        mock_mt5.positions_get.return_value = (lp_manual,)
+        with self.assertRaisesRegex(PaperTradingError, "vị thế tay"):
+            service._enforce_live_portfolio_guard(
+                symbol="XAUUSDc", side="buy", origin="auto_l4",
+                now_ref_msc=1700000050000, risk_equity=Decimal("1000"),
+            )
+
+        # Ngược lại, lệnh Auto bị broker đổi comment sau Partial TP1 nhưng còn magic=888999 & lưu DB -> vẫn giữ origin auto_l4
+        from app.paper_trading import PaperPosition
+        self.store.upsert_live_position(
+            PaperPosition("777202", "XAUUSDc", "buy", Decimal("0.01"), Decimal("2600"), Decimal("2590"), Decimal("2620"), 1700000000000, Decimal("0")),
+            origin="auto_l4",
+        )
+        lp_partial = SimpleNamespace(
+            ticket=777202, symbol="XAUUSDc", type=0, volume=0.01,
+            price_open=2600.00, price_current=2612.00, sl=2605.00, tp=2620.00,
+            time_msc=1700000000000, magic=888999, comment="from #777200",
+        )
+        self.assertEqual(service._position_origin(lp_partial), "auto_l4")
+
+    @patch("app.live_trading.mt5")
+    def test_protect_manual_positions_flag_off_blocks_all_lifecycle_actions(self, mock_mt5):
+        mock_mt5.ORDER_TYPE_BUY = 0
+        mock_mt5.ORDER_TYPE_SELL = 1
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=12345678, company="Exness", equity=1000.0, balance=1000.0, currency="USD"
+        )
+        # Lệnh tay đã có sẵn SL/TP và đang lãi +90% TP (> BE 1.2R & >= 85% TP)
+        manual_tp_near = SimpleNamespace(
+            ticket=777303, symbol="XAUUSDc", type=0, volume=0.04,
+            price_open=2600.00, price_current=2614.50, sl=2590.00, tp=2616.00,
+            time_msc=1700000000000, magic=0, comment="SMC_manual",
+        )
+        mock_mt5.positions_get.return_value = (manual_tp_near,)
+        mock_mt5.history_deals_get.return_value = ()
+
+        self.settings.protect_manual_positions = False
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        service._initialized = True
+        service._initial_sync_done = True
+
+        q = Quote("XAUUSDc", 1700000050000, Decimal("2614.50"), Decimal("2614.70"), "c")
+        service.process_tick(q)
+        mock_mt5.order_send.assert_not_called()
+
+    @patch("app.live_trading.mt5")
+    def test_daily_flow_stop_counts_losses_beyond_200_recent_trades(self, mock_mt5):
+        from app.paper_trading import PaperPosition, PaperTrade
+
+        mock_mt5.positions_get.return_value = ()
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        service._initialized = True
+        day_start = (1700000000000 // 86_400_000) * 86_400_000
+
+        # 3 lệnh lỗ -10 USD (-1R trên $1000) của auto_l4 XAUUSDc nằm ngoài top 200 gần nhất
+        for idx in range(3):
+            pid = f"loss-l4-{idx}"
+            pos = PaperPosition(pid, "XAUUSDc", "buy", Decimal("0.01"), Decimal("2600"), Decimal("2590"), Decimal("2616"), day_start + 1000 + idx, Decimal("0"))
+            self.store.upsert_live_position(pos, origin="auto_l4")
+            self.store.close_position(pid, PaperTrade(pos, Decimal("2590"), day_start + 5000 + idx, "stop_loss", Decimal("-20.0")))
+
+        # Chèn 205 lệnh đóng mới hơn của EURUSDc để đẩy 3 lệnh của auto_l4 ra khỏi LIMIT 200
+        for j in range(205):
+            pid = f"noise-eur-{j}"
+            pos = PaperPosition(pid, "EURUSDc", "buy", Decimal("0.01"), Decimal("1.1000"), Decimal("1.0900"), Decimal("1.1160"), day_start + 10_000 + j, Decimal("0"))
+            self.store.upsert_live_position(pos, origin="auto_l2")
+            self.store.close_position(pid, PaperTrade(pos, Decimal("1.1050"), day_start + 20_000 + j, "manual", Decimal("1.0")))
+
+        with self.assertRaisesRegex(PaperTradingError, "Ngắt mạch ngày"):
+            service._enforce_live_portfolio_guard(
+                symbol="XAUUSDc", side="buy", origin="auto_l4",
+                now_ref_msc=day_start + 500_000, risk_equity=Decimal("1000"),
+            )
+
+    @patch("app.live_trading.mt5")
+    def test_usdjpy_j1_origin_equivalence_and_inference(self, mock_mt5):
+        mock_mt5.positions_get.return_value = ()
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        self.assertEqual(service._equivalent_origins("auto_j1", "USDJPYc"), {"auto_j1", "auto_smc"})
+        self.assertEqual(service._equivalent_origins("auto_smc", "USDJPYc"), {"auto_j1", "auto_smc"})
+        self.assertEqual(service._equivalent_origins("auto_x1", "XAUUSDc"), {"auto_x1", "auto_l1", "auto_smc"})
+        self.assertEqual(service._equivalent_origins("auto_smc", "XAUUSDc"), {"auto_x1", "auto_l1", "auto_smc"})
+        raw_jpy = SimpleNamespace(ticket=991100, symbol="USDJPYc", comment="", magic=service.magic)
+        self.assertEqual(service._position_origin(raw_jpy), "auto_j1")
+        raw_xau = SimpleNamespace(ticket=991101, symbol="XAUUSDc", comment="", magic=service.magic)
+        self.assertEqual(service._position_origin(raw_xau), "auto_x1")
+
+    @patch("app.live_trading.mt5")
+    def test_equity_at_reconstructs_post_boundary_closed_losses_and_open_positions(self, mock_mt5):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from app.parquet_store import ParquetTickStore
+
+        hcm = ZoneInfo("Asia/Ho_Chi_Minh")
+        boundary_dt = datetime(2026, 12, 8, 7, 0, tzinfo=hcm)
+        boundary_msc = int(boundary_dt.timestamp() * 1000)
+
+        parquet_dir = Path(self.temp_dir.name) / "parquet"
+        self.settings.parquet_dir = str(parquet_dir)
+        self.market_data.settings.parquet_dir = str(parquet_dir)
+        tick_store = ParquetTickStore(str(parquet_dir))
+
+        # Ghi tick sát trước 07:00:00 VN cho BTCUSDc & XAUUSDc
+        tick_store.append_ticks_sync(
+            [
+                {
+                    "symbol": "BTCUSDc",
+                    "time_msc": boundary_msc - 1_500,
+                    "bid": 50_100.0,
+                    "ask": 50_102.0,
+                    "last": 50_100.0,
+                    "volume": 1.0,
+                    "volume_real": 1.0,
+                    "flags": 0,
+                },
+                {
+                    "symbol": "XAUUSDc",
+                    "time_msc": boundary_msc - 800,
+                    "bid": 2_596.0,
+                    "ask": 2_596.2,
+                    "last": 2_596.0,
+                    "volume": 1.0,
+                    "volume_real": 1.0,
+                    "flags": 0,
+                },
+            ]
+        )
+
+        # Trên tài khoản Cent (USC), XAUUSDc contract_size=1.0 USD/oz, BTCUSDc contract_size=0.01 USD/pt
+        self.market_data._specs["btcusdc"] = SymbolSpec(
+            symbol="BTCUSDc",
+            digits=2,
+            tick_size=Decimal("0.01"),
+            volume_min=Decimal("0.01"),
+            volume_max=Decimal("100"),
+            volume_step=Decimal("0.01"),
+            contract_size=Decimal("0.01"),
+            currency_base="BTC",
+            currency_profit="USD",
+            currency_margin="USD",
+            trade_calc_mode=0,
+        )
+        self.market_data._specs["xauusdc"] = SymbolSpec(
+            symbol="XAUUSDc",
+            digits=2,
+            tick_size=Decimal("0.01"),
+            volume_min=Decimal("0.01"),
+            volume_max=Decimal("100"),
+            volume_step=Decimal("0.01"),
+            contract_size=Decimal("1.0"),
+            currency_base="XAU",
+            currency_profit="USD",
+            currency_margin="USD",
+            trade_calc_mode=0,
+        )
+
+        mock_mt5.ORDER_TYPE_BUY = 0
+        mock_mt5.DEAL_TYPE_BUY = 0
+        mock_mt5.DEAL_TYPE_SELL = 1
+        mock_mt5.DEAL_TYPE_CREDIT = 3
+        mock_mt5.DEAL_ENTRY_IN = 0
+        mock_mt5.DEAL_ENTRY_OUT = 1
+        mock_mt5.DEAL_ENTRY_INOUT = 2
+        mock_mt5.DEAL_ENTRY_OUT_BY = 3
+
+        # Kịch bản:
+        # - Tại 07:00 VN: Balance thực tế = 5,000 USC.
+        #   + Vị thế #101 (BTCUSDc BUY 0.10 lot @ 50,000 mở lúc 06:30): tại 07:00 bid=50,100 -> lãi nổi +0.10 * 100 * 0.01 = +$0.10 = +10.00 USC.
+        #     Đến 07:45 chốt 50% (0.05 lot) lãi +15.00 USC, hiện còn mở 0.05 lot.
+        #   + Vị thế #102 (XAUUSDc BUY 1.00 lot @ 2,600 mở lúc 06:20): tại 07:00 bid=2,596 -> lỗ nổi -1.00 * 4 * 1.0 = -$4.00 = -400.00 USC.
+        #     Đến 07:30 chạm SL đóng toàn bộ lỗ -600.00 USC.
+        #   + Vị thế #103 mở lúc 08:00 và chạm SL lúc 08:20 lỗ -450.00 USC (không mở tại 07:00).
+        # -> Balance hiện tại lúc 09:00 = 5,000 + 15 - 600 - 450 = 3,965.00 USC; Equity hiện tại = 3,950.00 USC.
+        # -> Equity ĐÚNG tại checkpoint 07:00 phải là: 5,000 + 10 - 400 = 4,610.00 USC (KHÔNG PHẢI 3,950 USC!).
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=778899,
+            currency="USC",
+            balance=3965.00,
+            equity=3950.00,
+        )
+
+        # Hiện tại chỉ còn #101 mở 0.05 lot và #104 mở mới sau 07:00 (lúc 08:40)
+        mock_mt5.positions_get.return_value = (
+            SimpleNamespace(
+                ticket=101,
+                symbol="BTCUSDc",
+                type=0,
+                volume=0.05,
+                price_open=50_000.0,
+                sl=49_500.0,
+                tp=51_000.0,
+                time_msc=boundary_msc - 1_800_000,
+            ),
+            SimpleNamespace(
+                ticket=104,
+                symbol="BTCUSDc",
+                type=0,
+                volume=0.10,
+                price_open=49_800.0,
+                sl=49_200.0,
+                tp=50_800.0,
+                time_msc=boundary_msc + 5_400_000,
+            ),
+        )
+
+        deal_101_part = SimpleNamespace(
+            position_id=101,
+            symbol="BTCUSDc",
+            type=1,
+            entry=1,
+            volume=0.05,
+            price=50_300.0,
+            profit=15.00,
+            swap=0.0,
+            commission=0.0,
+            fee=0.0,
+            time_msc=boundary_msc + 2_700_000,
+        )
+        deal_102_in = SimpleNamespace(
+            position_id=102,
+            symbol="XAUUSDc",
+            type=0,
+            entry=0,
+            volume=1.00,
+            price=2_600.0,
+            profit=0.0,
+            swap=0.0,
+            commission=0.0,
+            fee=0.0,
+            time_msc=boundary_msc - 2_400_000,
+        )
+        deal_102_out = SimpleNamespace(
+            position_id=102,
+            symbol="XAUUSDc",
+            type=1,
+            entry=1,
+            volume=1.00,
+            price=2_594.0,
+            profit=-600.00,
+            swap=0.0,
+            commission=0.0,
+            fee=0.0,
+            time_msc=boundary_msc + 1_800_000,
+        )
+        deal_103_in = SimpleNamespace(
+            position_id=103,
+            symbol="XAUUSDc",
+            type=0,
+            entry=0,
+            volume=1.00,
+            price=2_590.0,
+            profit=0.0,
+            swap=0.0,
+            commission=0.0,
+            fee=0.0,
+            time_msc=boundary_msc + 3_600_000,
+        )
+        deal_103_out = SimpleNamespace(
+            position_id=103,
+            symbol="XAUUSDc",
+            type=1,
+            entry=1,
+            volume=1.00,
+            price=2_585.5,
+            profit=-450.00,
+            swap=0.0,
+            commission=0.0,
+            fee=0.0,
+            time_msc=boundary_msc + 4_800_000,
+        )
+
+        def _fake_history_deals_get(*args, **kwargs):
+            pos_filter = kwargs.get("position")
+            if pos_filter == 102:
+                return (deal_102_in, deal_102_out)
+            if pos_filter == 103:
+                return (deal_103_in, deal_103_out)
+            return (deal_101_part, deal_102_out, deal_103_in, deal_103_out)
+
+        mock_mt5.history_deals_get.side_effect = _fake_history_deals_get
+
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        reconstructed = service.equity_at(boundary_msc)
+        self.assertEqual(reconstructed, Decimal("4610.00"))
+        self.assertNotEqual(reconstructed, service.current_equity())
+
+        # Đã lưu bền vững vào live_session_checkpoints để các mã khác / lần restart sau đọc trực tiếp
+        saved_cp = self.store.get_live_session_checkpoint(boundary_msc, account_login=778899)
+        self.assertIsNotNone(saved_cp)
+        assert saved_cp is not None
+        self.assertEqual(saved_cp["equity"], Decimal("4610.00"))
+        self.assertEqual(saved_cp["balance"], Decimal("5000.00"))
+
+    @patch("app.live_trading.mt5")
+    def test_equity_at_realtime_boundary_capture_and_fail_closed_when_data_missing(self, mock_mt5):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from app.paper_api import TradingUnavailableError
+
+        hcm = ZoneInfo("Asia/Ho_Chi_Minh")
+        boundary_dt = datetime(2026, 12, 8, 14, 0, tzinfo=hcm)
+        boundary_msc = int(boundary_dt.timestamp() * 1000)
+
+        parquet_dir = Path(self.temp_dir.name) / "parquet_empty"
+        self.settings.parquet_dir = str(parquet_dir)
+        self.market_data.settings.parquet_dir = str(parquet_dir)
+
+        mock_mt5.ORDER_TYPE_BUY = 0
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=990011,
+            currency="USC",
+            balance=5200.00,
+            equity=5200.00,
+        )
+        mock_mt5.positions_get.return_value = ()
+        mock_mt5.history_deals_get.return_value = ()
+
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        service._initialized = True
+        service._initial_sync_done = True
+
+        # 1) Tick online bước qua mốc 14:00:00 VN -> tự động lưu checkpoint 5,200.00 USC
+        q_before = Quote("BTCUSDc", boundary_msc - 500, Decimal("50000"), Decimal("50001"), "c0")
+        q_after = Quote("BTCUSDc", boundary_msc + 400, Decimal("50002"), Decimal("50003"), "c1")
+        service.process_tick(q_before)
+        service.process_tick(q_after)
+
+        saved = self.store.get_live_session_checkpoint(boundary_msc, account_login=990011)
+        self.assertIsNotNone(saved)
+        assert saved is not None
+        self.assertEqual(saved["equity"], Decimal("5200.00"))
+
+        # Sau đó lúc 15:00 tài khoản bị lỗ còn 4,700 USC -> equity_at(14:00) vẫn trả đúng 5,200 USC
+        mock_mt5.account_info.return_value = SimpleNamespace(
+            login=990011,
+            currency="USC",
+            balance=4700.00,
+            equity=4700.00,
+        )
+        self.assertEqual(service.equity_at(boundary_msc), Decimal("5200.00"))
+
+        # 2) Fail-closed: ở mốc 19:00 chưa có snapshot lưu sẵn, nếu history_deals_get lỗi (None) -> ném lỗi, KHÔNG trả 4,700 USC
+        next_boundary_msc = int(datetime(2026, 12, 8, 19, 0, tzinfo=hcm).timestamp() * 1000)
+        mock_mt5.history_deals_get.return_value = None
+        with self.assertRaises(TradingUnavailableError):
+            service.equity_at(next_boundary_msc)
+
+        # 3) Fail-closed: có vị thế mở tại 19:00 nhưng không có tick lịch sử ở cả Parquet lẫn copy_ticks_range -> ném lỗi
+        mock_mt5.history_deals_get.return_value = ()
+        mock_mt5.copy_ticks_range.return_value = ()
+        mock_mt5.positions_get.return_value = (
+            SimpleNamespace(
+                ticket=505,
+                symbol="BTCUSDc",
+                type=0,
+                volume=0.10,
+                price_open=50_000.0,
+                sl=49_500.0,
+                tp=51_000.0,
+                time_msc=next_boundary_msc - 60_000,
+            ),
+        )
+        with self.assertRaises(TradingUnavailableError):
+            service.equity_at(next_boundary_msc)
+
+
 if __name__ == "__main__":
     unittest.main()

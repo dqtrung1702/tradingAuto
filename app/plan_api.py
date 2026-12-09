@@ -22,13 +22,21 @@ from pydantic import BaseModel, ConfigDict
 from . import liquidity_context
 from .config import get_settings
 from .configs import LIVE_SYMBOLS
+from .notifier import notify_liquidity_map_updated
 from .ohlcv_store import ParquetOHLCVStore
 
 router = APIRouter(prefix="/api/plan", tags=["plan"])
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+_REAL_MAP_PATH = liquidity_context.DEFAULT_MAP_PATH.resolve()
+_MAP_DIGEST_STATE_PATH = _REAL_MAP_PATH.parent / ".last_notified_map_plan.json"
 
 
-def _atomic_save_map(data: dict[str, Any]) -> dict[str, Any]:
+def _atomic_save_map(
+    data: dict[str, Any],
+    *,
+    notify_source: str | None = None,
+    changed_symbol: str | None = None,
+) -> dict[str, Any]:
     data.setdefault("schema_version", 1)
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
     if not data.get("generated_at"):
@@ -41,7 +49,24 @@ def _atomic_save_map(data: dict[str, Any]) -> dict[str, Any]:
     tmp = target.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(target)
-    return liquidity_context.load_liquidity_map(force=True)
+    loaded = liquidity_context.load_liquidity_map(force=True)
+    if target.resolve() == _REAL_MAP_PATH:
+        try:
+            from .map_plan_archive import append_map_plan_snapshot
+
+            append_map_plan_snapshot(loaded, source=notify_source or "plan_api")
+        except Exception:
+            pass
+    if notify_source and target.resolve() == _REAL_MAP_PATH:
+        notify_liquidity_map_updated(
+            get_settings(),
+            loaded,
+            source=notify_source,
+            changed_symbol=changed_symbol,
+            sync=False,
+            digest_state_path=_MAP_DIGEST_STATE_PATH,
+        )
+    return loaded
 
 
 def _ensure_symbol_bucket(data: dict[str, Any], symbol: str) -> tuple[str, dict[str, Any]]:
@@ -57,9 +82,9 @@ def _ensure_symbol_bucket(data: dict[str, Any], symbol: str) -> tuple[str, dict[
 
 def _round_for_symbol(symbol: str, price: float) -> float:
     s = symbol.upper()
-    if "BTC" in s or "XAU" in s or "GOLD" in s:
+    if any(k in s for k in ("BTC", "XAU", "GOLD", "USTEC", "NAS100")):
         return round(float(price), 2)
-    if "JPY" in s:
+    if any(k in s for k in ("JPY", "USOIL", "WTI")):
         return round(float(price), 3)
     return round(float(price), 5)
 
@@ -128,7 +153,7 @@ async def get_plan(symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
         data = {
             "schema_version": 1,
             "generated_at": None,
-            "macro_summary": "Chưa có dữ liệu Plan. Bấm 'Tự tính lại Plan 5 mã' hoặc thêm mốc thủ công.",
+            "macro_summary": "Chưa có dữ liệu Plan. Bấm 'Tự tính lại Plan 7 mã' hoặc thêm mốc thủ công.",
             "news_blackout_windows": [],
             "thin_liquidity_windows": [],
             "symbols": {},
@@ -218,7 +243,7 @@ async def upsert_key_level(req: UpsertKeyLevelRequest) -> dict[str, Any]:
     else:
         kls.insert(0, item)
 
-    _atomic_save_map(data)
+    _atomic_save_map(data, notify_source="Chỉnh sửa Key Level (Web UI)", changed_symbol=sym_key)
     return await get_plan(sym_key)
 
 
@@ -232,7 +257,7 @@ async def toggle_key_level(req: LevelIndexRequest) -> dict[str, Any]:
     cur = bool(kls[req.index].get("enabled", True))
     kls[req.index]["enabled"] = (not cur) if req.enabled is None else bool(req.enabled)
     kls[req.index]["manual"] = True  # Đánh dấu ghim để giữ trạng thái bật/tắt khi auto-rebuild
-    _atomic_save_map(data)
+    _atomic_save_map(data, notify_source="Bật/Tắt Key Level (Web UI)", changed_symbol=sym_key)
     return await get_plan(sym_key)
 
 
@@ -247,7 +272,7 @@ async def delete_key_level(req: LevelIndexRequest) -> dict[str, Any]:
     if not removed.get("manual"):
         hidden = bucket.setdefault("hidden_auto_keys", [])
         hidden.append({"kind": removed.get("kind", ""), "price": removed.get("price", 0.0)})
-    _atomic_save_map(data)
+    _atomic_save_map(data, notify_source="Xóa Key Level (Web UI)", changed_symbol=sym_key)
     return await get_plan(sym_key)
 
 
@@ -257,7 +282,11 @@ async def restore_hidden_auto_levels(request: Request, symbol: str = Query(...))
     sym_key, bucket = _ensure_symbol_bucket(data, symbol.strip())
     bucket["hidden_auto_keys"] = []
     _atomic_save_map(data)
-    return await _do_rebuild_plan(sym_key, getattr(request.app.state, "market_data", None))
+    return await _do_rebuild_plan(
+        sym_key,
+        getattr(request.app.state, "market_data", None),
+        notify_source="Khôi phục & Tính lại Plan (Web UI)",
+    )
 
 
 @router.post("/avoid-zone")
@@ -276,7 +305,7 @@ async def add_avoid_zone(req: UpsertAvoidZoneRequest) -> dict[str, Any]:
         "manual": True,
         "enabled": True,
     })
-    _atomic_save_map(data)
+    _atomic_save_map(data, notify_source="Thêm Vùng Avoid Zone (Web UI)", changed_symbol=sym_key)
     return await get_plan(sym_key)
 
 
@@ -287,7 +316,7 @@ async def delete_avoid_zone(req: DeleteAvoidZoneRequest) -> dict[str, Any]:
     az_list: list[dict[str, Any]] = bucket.setdefault("avoid_zones", [])
     if 0 <= req.index < len(az_list):
         az_list.pop(req.index)
-        _atomic_save_map(data)
+        _atomic_save_map(data, notify_source="Xóa Vùng Avoid Zone (Web UI)", changed_symbol=sym_key)
     return await get_plan(sym_key)
 
 
@@ -324,7 +353,7 @@ async def add_news_blackout(req: AddNewsBlackoutRequest, symbol: str = Query(def
         "enabled": True,
     })
     wins.sort(key=lambda x: str(x.get("start_utc", "")))
-    _atomic_save_map(data)
+    _atomic_save_map(data, notify_source="Thêm Khóa Tin Đỏ (Web UI)", changed_symbol="NEWS")
     return await get_plan(symbol)
 
 
@@ -335,18 +364,23 @@ async def delete_news_blackout(req: DeleteNewsIndexRequest, symbol: str = Query(
     wins: list[dict[str, Any]] = data.setdefault(field, [])
     if 0 <= req.index < len(wins):
         wins.pop(req.index)
-        _atomic_save_map(data)
+        _atomic_save_map(data, notify_source="Xóa Khóa Tin Đỏ (Web UI)", changed_symbol="NEWS")
     return await get_plan(symbol)
 
 
 @router.post("/rebuild")
 async def rebuild_plan(request: Request, symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
-    """Tính lại toàn bộ Plan 5 mã ngay từ App 1 (kết hợp nến MT5 live + lịch kinh tế tự động),
+    """Tính lại toàn bộ Plan 7 mã ngay từ App 1 (kết hợp nến MT5 live + lịch kinh tế tự động),
     NHƯNG bảo toàn 100% các mốc và khung giờ có gắn cờ `📌 Thủ công`!"""
     return await _do_rebuild_plan(symbol, getattr(request.app.state, "market_data", None))
 
 
-async def _do_rebuild_plan(symbol: str, market_data: Any = None) -> dict[str, Any]:
+async def _do_rebuild_plan(
+    symbol: str,
+    market_data: Any = None,
+    *,
+    notify_source: str = "Tính lại Plan 7 mã (Web UI)",
+) -> dict[str, Any]:
     from .econ_calendar import fetch_and_update_events
     from scripts.build_daily_liquidity_map import _to_utc, extract_symbol_map, required_tf_counts_for_symbol
 
@@ -391,7 +425,7 @@ async def _do_rebuild_plan(symbol: str, market_data: Any = None) -> dict[str, An
         }
         existing = liquidity_context.load_liquidity_map(force=True)
         merged = liquidity_context.merge_preserving_manual_plan(existing, fresh)
-        return _atomic_save_map(merged)
+        return _atomic_save_map(merged, notify_source=notify_source)
 
     await asyncio.to_thread(_compute_sync)
     return await get_plan(symbol)

@@ -10,26 +10,41 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.encoders import jsonable_encoder
 
 from .analyzer import snapshot_from_store, liquidity_pools
 from .bridge_api import router as bridge_router
 from .config import get_settings
-from .configs import L2_PAPER_DB_PATH, L2_PAPER_INITIAL_BALANCE, L2_PAPER_MODE
+from .configs import FLOW_PAPER_INITIAL_BALANCE, L1_PAPER_DB_PATH, L2_PAPER_DB_PATH, LIVE_SYMBOLS, get_symbol_profile
+from .execution_mode import collect_runtime_flow_modes, summarize_flow_modes
+from .live_trading import LiveMT5TradingService
 from .market_data import MT5MarketDataService
-from .paper_api import PaperTradingService, router as paper_router
+from .paper_api import PaperTradingService, _trade_data, router as paper_router
 from .paper_store import PaperStore
 from .plan_api import router as plan_router
 from .smc_auto import SMCAutoEngine, SMCAutoManager
 
 logger = logging.getLogger(__name__)
+_TICK_ERR_WARN_MONO: dict[str, float] = {}
+_TICK_ERR_WARN_INTERVAL_S = 300.0
+
+
+def _log_tick_error_throttled(key: str, label: str, exc: Exception) -> None:
+    import time as _time
+
+    now_m = _time.monotonic()
+    last_m = _TICK_ERR_WARN_MONO.get(key, -1e9)
+    if (now_m - last_m) >= _TICK_ERR_WARN_INTERVAL_S:
+        _TICK_ERR_WARN_MONO[key] = now_m
+        logger.warning("[TICK ERROR] %s: %s: %s", label, type(exc).__name__, exc)
 
 
 def _process_market_tick(
     trading_service: Any,
     auto_engine: SMCAutoEngine,
     quote: Any,
+    l1_paper_services: dict[str, Any] | None = None,
     l2_paper_service: Any = None,
     l2_paper_services: dict[str, Any] | None = None,
     experimental_flows: Any = None,
@@ -38,8 +53,15 @@ def _process_market_tick(
         trading_service.process_tick(quote)
     except Exception as exc:
         logger.exception("Trading service process_tick failed: %s", exc)
+    sym_cf = str(getattr(quote, "symbol", "")).strip().casefold()
+    target_l1_svc = l1_paper_services.get(sym_cf) if l1_paper_services else None
+    if target_l1_svc is not None:
+        try:
+            target_l1_svc.process_tick(quote)
+        except Exception as exc:
+            _log_tick_error_throttled(f"l1_paper_{sym_cf}", f"L1 Paper ({sym_cf}) process_tick", exc)
     target_l2_svc = (
-        l2_paper_services.get(str(getattr(quote, "symbol", "")).strip().casefold())
+        l2_paper_services.get(sym_cf)
         if l2_paper_services
         else l2_paper_service
     )
@@ -47,12 +69,12 @@ def _process_market_tick(
         try:
             target_l2_svc.process_tick(quote)
         except Exception as exc:
-            logger.debug("L2 Paper service process_tick failed: %s", exc)
+            _log_tick_error_throttled(f"l2_paper_{sym_cf}", f"L2 Paper ({sym_cf}) process_tick", exc)
     if experimental_flows is not None:
         try:
             experimental_flows.process_tick(quote)
         except Exception as exc:
-            logger.debug("Experimental flows process_tick failed: %s", exc)
+            _log_tick_error_throttled("exp_flows", "Experimental flows process_tick", exc)
     try:
         auto_engine.process_tick(quote)
     except Exception as exc:
@@ -100,9 +122,9 @@ def _setup_logging() -> None:
 _setup_logging()
 
 FAVICON_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
-  <rect width='64' height='64' rx='8' fill='#16100d' stroke='#d4a853' stroke-width='3'/>
-  <rect x='10' y='10' width='44' height='44' rx='4' fill='#9c3326' fill-opacity='0.28' stroke='#e05a47' stroke-width='2'/>
-  <text x='32' y='43' text-anchor='middle' font-family='Georgia, serif' font-size='30' font-weight='bold' fill='#f0e6d2'>印</text>
+  <rect width='64' height='64' rx='8' fill='#0b1021' stroke='#c93352' stroke-width='3'/>
+  <rect x='10' y='10' width='44' height='44' rx='4' fill='#8b1a32' fill-opacity='0.42' stroke='#e05270' stroke-width='2'/>
+  <text x='32' y='43' text-anchor='middle' font-family='Georgia, serif' font-size='30' font-weight='bold' fill='#f5cbd6'>印</text>
 </svg>"""
 
 @asynccontextmanager
@@ -120,71 +142,91 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     try:
         await market_data.start()
 
-        trading_mode = getattr(settings, "trading_mode", "paper").strip().lower()
-        if trading_mode == "live":
-            from .live_trading import LiveMT5TradingService
-            live_service = LiveMT5TradingService(market_data, settings, store)
-            try:
-                live_service.initialize()
-                await live_service.recover()
-                trading_service = live_service
-                logger.warning("🚨 [TRADING MODE] CHẾ ĐỘ GIAO DỊCH THẬT (LIVE TRADING) ĐANG BẬT! Lệnh sẽ được gửi trực tiếp lên MT5 Exness!")
-            except Exception as live_err:
-                logger.error("Không thể khởi tạo Live Trading (%s) -> Chuyển về chế độ Paper Trading an toàn (degraded_paper).", live_err)
-                # Thống nhất chế độ hiệu lực: mọi nơi đọc settings.trading_mode (flows, L2, API) đều thấy 'paper', không nhầm là live.
-                settings.trading_mode = "paper"
-                application.state.effective_trading_mode = "degraded_paper"
-                paper_service = PaperTradingService(store, market_data)
-                await paper_service.recover()
-                trading_service = paper_service
-            else:
-                application.state.effective_trading_mode = "live"
+        live_service = LiveMT5TradingService(market_data, settings, store)
+        live_ready, live_blocked_reason = live_service.ensure_ready()
+        await live_service.recover()
+        trading_service = live_service
+        if live_ready:
+            logger.info("🚀 [LIVE MT5] Dịch vụ Live MT5 sẵn sàng cho mọi luồng bật chế độ LIVE!")
         else:
-            application.state.effective_trading_mode = "paper"
-            paper_service = PaperTradingService(store, market_data)
-            await paper_service.recover()
-            trading_service = paper_service
-            logger.info("ℹ️ [TRADING MODE] Chế độ Paper Trading (Mô phỏng an toàn).")
+            logger.warning(
+                "ℹ️ [LIVE MT5] MT5 chưa kết nối/đăng nhập (%s): các luồng Paper cô lập vẫn chạy bình thường; "
+                "luồng yêu cầu LIVE sẽ BLOCKED cho tới khi MT5 sẵn sàng.",
+                live_blocked_reason,
+            )
+        application.state.live_ready = live_ready
+        application.state.live_blocked_reason = live_blocked_reason
+        application.state.live_service = live_service
+        application.state.effective_trading_mode = "per_flow"
 
         application.state.paper_service = trading_service
         application.state.trading_service = trading_service
         if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
             settings.symbol = trading_service.selected_symbol
 
-        l2_paper_store: PaperStore | None = None
-        l2_paper_service: PaperTradingService | None = None
-        l2_stores_by_symbol: dict[str, PaperStore] = {}
-        l2_services_by_symbol: dict[str, PaperTradingService] = {}
-        l2_db_paths_by_symbol: dict[str, str] = {}
-        active_syms = ["BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"]
-        if L2_PAPER_MODE:
-            saved_sym = settings.symbol
+        active_syms = list(LIVE_SYMBOLS)
+        saved_sym = settings.symbol
+
+        async def _init_slot_paper(
+            slot_prefix: str, btc_tag: str, other_tag: str
+        ) -> tuple[dict[str, PaperStore], dict[str, PaperTradingService], dict[str, str]]:
+            stores: dict[str, PaperStore] = {}
+            svcs: dict[str, PaperTradingService] = {}
+            paths: dict[str, str] = {}
             for sym in active_syms:
-                sym_db = f"data/l2_{sym.lower()}_paper_trading.sqlite3"
+                prof_slot = get_symbol_profile(sym)
+                if slot_prefix == "l2" and prof_slot is not None and not prof_slot.enable_luong_2:
+                    continue
+                if (
+                    slot_prefix == "l1"
+                    and prof_slot is not None
+                    and not prof_slot.enable_luong_1
+                    and not prof_slot.enable_luong_2
+                ):
+                    continue
+                sym_db = f"data/{slot_prefix}_{sym.lower()}_paper_trading.sqlite3"
                 sym_store = PaperStore(Path(sym_db))
                 sym_store.initialize(
-                    initial_balance=Decimal(str(L2_PAPER_INITIAL_BALANCE)),
+                    initial_balance=Decimal(str(FLOW_PAPER_INITIAL_BALANCE)),
                     leverage=500,
                 )
-                iso_lbl = f"B2_{sym.upper()}" if "BTC" in sym.upper() else f"L2_{sym.upper()}"
+                if "BTC" in sym.upper():
+                    iso_lbl = f"{btc_tag}_{sym.upper()}"
+                elif slot_prefix == "l1" and "USDJPY" in sym.upper():
+                    iso_lbl = f"J1_{sym.upper()}"
+                elif slot_prefix == "l1" and any(k in sym.upper() for k in ("XAU", "GOLD")):
+                    iso_lbl = f"X1_{sym.upper()}"
+                else:
+                    iso_lbl = f"{other_tag}_{sym.upper()}"
                 sym_svc = PaperTradingService(
                     sym_store, market_data, isolated_paper_label=iso_lbl
                 )
                 await sym_svc.recover()
-                l2_stores_by_symbol[sym.casefold()] = sym_store
-                l2_services_by_symbol[sym.casefold()] = sym_svc
-                l2_db_paths_by_symbol[sym.casefold()] = sym_db
-            l2_paper_store = l2_stores_by_symbol.get("xauusdc")
-            l2_paper_service = l2_services_by_symbol.get("xauusdc")
-            settings.symbol = saved_sym
-            if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
-                settings.symbol = trading_service.selected_symbol
-            if hasattr(market_data, "set_watchlist"):
-                market_data.set_watchlist(active_syms)
-            logger.info(
-                "🧪 [L2 PAPER] Đã khởi tạo 5 tài khoản Paper độc lập theo từng mã (vốn %s USC/mã).",
-                L2_PAPER_INITIAL_BALANCE,
-            )
+                stores[sym.casefold()] = sym_store
+                svcs[sym.casefold()] = sym_svc
+                paths[sym.casefold()] = sym_db
+            return stores, svcs, paths
+
+        l1_stores_by_symbol, l1_services_by_symbol, l1_db_paths_by_symbol = await _init_slot_paper("l1", "B1", "L1")
+        l2_stores_by_symbol, l2_services_by_symbol, l2_db_paths_by_symbol = await _init_slot_paper("l2", "B2", "L2")
+        l1_paper_store = l1_stores_by_symbol.get("xauusdc")
+        l1_paper_service = l1_services_by_symbol.get("xauusdc")
+        l2_paper_store = l2_stores_by_symbol.get("xauusdc")
+        l2_paper_service = l2_services_by_symbol.get("xauusdc")
+        settings.symbol = saved_sym
+        if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
+            settings.symbol = trading_service.selected_symbol
+        if hasattr(market_data, "set_watchlist"):
+            market_data.set_watchlist(active_syms)
+        logger.info(
+            "🧪 [ISOLATED PAPER] Đã khởi tạo tài khoản Paper cô lập 100%% theo từng mã cho L1/B1 & L2/B2 (vốn %s USC/luồng).",
+            FLOW_PAPER_INITIAL_BALANCE,
+        )
+        application.state.l1_paper_store = l1_paper_store
+        application.state.l1_paper_service = l1_paper_service
+        application.state.l1_stores_by_symbol = l1_stores_by_symbol
+        application.state.l1_services_by_symbol = l1_services_by_symbol
+        application.state.l1_db_paths_by_symbol = l1_db_paths_by_symbol
         application.state.l2_paper_store = l2_paper_store
         application.state.l2_paper_service = l2_paper_service
         application.state.l2_stores_by_symbol = l2_stores_by_symbol
@@ -192,30 +234,46 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.l2_db_paths_by_symbol = l2_db_paths_by_symbol
 
         from .experimental_flows import ExperimentalFlowManager
-        exp_live_exec = trading_service if getattr(settings, "trading_mode", "paper") == "live" else None
-        experimental_flows = ExperimentalFlowManager(market_data, settings, live_executor=exp_live_exec)
+        experimental_flows = ExperimentalFlowManager(
+            market_data, settings, live_executor=live_service, config_store=store
+        )
         await experimental_flows.recover_all()
         if hasattr(trading_service, "selected_symbol") and trading_service.selected_symbol:
             settings.symbol = trading_service.selected_symbol
         if hasattr(market_data, "set_watchlist"):
             market_data.set_watchlist(active_syms)
         application.state.experimental_flows = experimental_flows
+        try:
+            summary = ", ".join(
+                f"{f['flow_id']}={f['effective_mode']}" for f in experimental_flows.status_all()["flows"]
+            )
+            logger.info("[EFFECTIVE MODE] Luồng thử nghiệm: %s", summary)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Không ghi được tóm tắt effective mode: %s", exc)
 
         auto_engine = SMCAutoManager(
             store,
             market_data,
             settings,
-            trading_service,
+            live_service,
             active_symbols=active_syms,
+            l1_executor=l1_paper_service,
+            l1_store=l1_paper_store,
+            l1_executors_by_symbol=l1_services_by_symbol,
+            l1_stores_by_symbol=l1_stores_by_symbol,
             l2_executor=l2_paper_service,
             l2_store=l2_paper_store,
             l2_executors_by_symbol=l2_services_by_symbol,
             l2_stores_by_symbol=l2_stores_by_symbol,
             experimental_flows=experimental_flows,
         )
+        auto_engine.set_live_blocked_reason(live_blocked_reason)
         auto_engine.initialize()
         auto_engine.schedule_history_warmup()
         application.state.smc_auto_engine = auto_engine
+        application.state.effective_trading_mode = summarize_flow_modes(
+            collect_runtime_flow_modes(auto_engine, experimental_flows)
+        )["summary_mode"]
 
         def _process_tick_batch(quotes: list[Any]) -> None:
             for q in quotes:
@@ -223,6 +281,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     trading_service,
                     auto_engine,
                     q,
+                    l1_paper_services=l1_services_by_symbol,
                     l2_paper_service=l2_paper_service,
                     l2_paper_services=l2_services_by_symbol,
                     experimental_flows=experimental_flows,
@@ -234,6 +293,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 trading_service,
                 auto_engine,
                 quote,
+                l1_paper_services=l1_services_by_symbol,
                 l2_paper_service=l2_paper_service,
                 l2_paper_services=l2_services_by_symbol,
                 experimental_flows=experimental_flows,
@@ -247,15 +307,53 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
 
         async def sync_db_state_periodically() -> None:
+            from . import liquidity_context
+            from .notifier import notify_liquidity_map_updated
+
+            map_path = liquidity_context.DEFAULT_MAP_PATH
+            map_digest_path = map_path.parent / ".last_notified_map_plan.json"
+            last_map_mtime_ns = map_path.stat().st_mtime_ns if map_path.exists() else 0
+
             while True:
                 try:
                     await asyncio.sleep(5)
+                    if map_path.exists():
+                        cur_mtime_ns = map_path.stat().st_mtime_ns
+                        if cur_mtime_ns != last_map_mtime_ns:
+                            last_map_mtime_ns = cur_mtime_ns
+                            loaded_map = await asyncio.to_thread(liquidity_context.load_liquidity_map, force=True)
+                            if loaded_map:
+                                await asyncio.to_thread(
+                                    notify_liquidity_map_updated,
+                                    settings,
+                                    loaded_map,
+                                    source="Cập nhật Bản đồ Plan (Automation / Disk)",
+                                    sync=True,
+                                    digest_state_path=map_digest_path,
+                                )
                     if hasattr(auto_engine, "sync_from_db_if_changed"):
                         await asyncio.to_thread(auto_engine.sync_from_db_if_changed)
                     if hasattr(experimental_flows, "sync_from_disk_if_changed"):
                         await asyncio.to_thread(experimental_flows.sync_from_disk_if_changed)
-                    if hasattr(trading_service, "sync_positions_with_mt5"):
-                        await asyncio.to_thread(trading_service.sync_positions_with_mt5)
+                    if hasattr(live_service, "ensure_ready"):
+                        wants_live = any(
+                            getattr(e, "_l1_live_mode", False) or getattr(e, "_l2_live_mode", False)
+                            for e in auto_engine.engines.values()
+                        ) or any(r.config.live_mode for r in experimental_flows.runners.values())
+                        if not live_service._initialized and wants_live:
+                            ok_now, err_now = await asyncio.to_thread(live_service.ensure_ready)
+                        else:
+                            snap_now = await asyncio.to_thread(live_service.live_account_snapshot)
+                            ok_now = bool(live_service._initialized and snap_now.get("ok"))
+                            err_now = None if ok_now else str(snap_now.get("error") or "MT5 Live chưa sẵn sàng")
+                        application.state.live_ready = ok_now
+                        application.state.live_blocked_reason = err_now
+                        auto_engine.set_live_blocked_reason(err_now)
+                        application.state.effective_trading_mode = summarize_flow_modes(
+                            collect_runtime_flow_modes(auto_engine, experimental_flows)
+                        )["summary_mode"]
+                    if getattr(live_service, "_initialized", False) and hasattr(live_service, "sync_positions_with_mt5"):
+                        await asyncio.to_thread(live_service.sync_positions_with_mt5)
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:
@@ -267,7 +365,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
 
         async def sync_htf_ohlcv_periodically() -> None:
-            """Đồng bộ định kỳ nến HTF (1M, 1w, 1d, 4h, 1h) từ MT5 xuống data/ohlcv cho cả 5 mã,
+            """Đồng bộ định kỳ nến HTF (1M, 1w, 1d, 4h, 1h) từ MT5 xuống data/ohlcv cho cả 7 mã,
             giúp script build_daily_liquidity_map.py luôn có dữ liệu D1/W1/M1 mới nhất kể cả khi chạy trong sandbox."""
             from .ohlcv_store import ParquetOHLCVStore
 
@@ -400,24 +498,24 @@ def _snapshot_dict_from_store(settings: Any, symbol: str) -> dict[str, Any] | No
 
 
 @app.get("/api/snapshot")
-async def api_snapshot() -> Any:
+async def api_snapshot(symbol: str | None = None) -> Any:
     settings = get_settings()
-    symbol = _selected_symbol()
+    target_symbol = (symbol or "").strip() or _selected_symbol()
     import time
 
     t0 = time.perf_counter()
     try:
-        snap_dict = await asyncio.to_thread(_snapshot_dict_from_store, settings, symbol)
+        snap_dict = await asyncio.to_thread(_snapshot_dict_from_store, settings, target_symbol)
     except Exception as exc:  # pragma: no cover - runtime guard
         logger.exception("Snapshot error: %s", exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý snapshot, xem log server.")
     if snap_dict is None:
         raise HTTPException(
             status_code=404,
-            detail=f"Không có dữ liệu tick cho symbol {symbol}.",
+            detail=f"Không có dữ liệu tick cho symbol {target_symbol}.",
         )
     elapsed = time.perf_counter() - t0
-    logger.info("api_snapshot success | elapsed=%.3fs", elapsed)
+    logger.info("api_snapshot success | symbol=%s elapsed=%.3fs", target_symbol, elapsed)
     return snap_dict
 
 
@@ -426,20 +524,58 @@ async def favicon() -> Response:
     return Response(content=FAVICON_SVG, media_type="image/svg+xml")
 
 
-@app.get("/api/l2-paper/status")
-async def api_l2_paper_status(symbol: str | None = None) -> Any:
+def _slot_expected_origins(slot_num: int, sym_key: str) -> tuple[str, ...]:
+    is_btc = "btc" in sym_key
+    is_jpy = "usdjpy" in sym_key
+    is_xau = "xau" in sym_key or "gold" in sym_key
+    if slot_num == 1:
+        if is_btc:
+            return ("auto_b1", "auto_smc")
+        if is_jpy:
+            return ("auto_j1", "auto_smc")
+        if is_xau:
+            return ("auto_x1", "auto_l1", "auto_smc")
+        return ("auto_smc",)
+    return ("auto_b2", "auto_l2") if is_btc else ("auto_l2",)
+
+
+def _slot_flow_status(slot_num: int, symbol: str | None) -> dict[str, Any]:
     target_sym = (symbol or _selected_symbol() or "XAUUSDc").strip()
     sym_key = target_sym.casefold()
     auto_mgr = getattr(app.state, "smc_auto_engine", None) or getattr(app.state, "auto_manager", None)
     eng = auto_mgr.get_engine(target_sym) if auto_mgr is not None and hasattr(auto_mgr, "get_engine") else None
-    use_live = bool(
-        eng is not None
-        and getattr(eng, "_l2_live_mode", False)
-        and getattr(app.state, "trading_service", None) is not None
-        and getattr(get_settings(), "trading_mode", "paper").strip().lower() == "live"
-    )
-    if use_live:
-        live_svc = app.state.trading_service
+    mode_attr = "_l1_live_mode" if slot_num == 1 else "_l2_live_mode"
+    requested_live = bool(eng is not None and getattr(eng, mode_attr, False))
+
+    if requested_live:
+        live_svc = getattr(app.state, "live_service", None) or getattr(app.state, "trading_service", None)
+        snap = (
+            live_svc.live_account_snapshot()
+            if live_svc is not None and hasattr(live_svc, "live_account_snapshot")
+            else {"ok": False, "error": "Dịch vụ Live MT5 chưa sẵn sàng", "balance": None, "equity": None, "currency": None}
+        )
+        live_db_path = getattr(get_settings(), "paper_db_path", "data/paper_trading.sqlite3")
+        if not snap.get("ok"):
+            return _to_dict({
+                "enabled": True,
+                "live_mode": True,
+                "symbol": target_sym,
+                "db_path": live_db_path,
+                "account_ok": False,
+                "account_error": snap.get("error"),
+                "account_currency": snap.get("currency"),
+                "balance": None,
+                "equity": None,
+                "margin_used": 0,
+                "margin_available": 0,
+                "leverage": 0,
+                "open_positions": [],
+                "closed_count": 0,
+                "wins": 0,
+                "losses": 0,
+                "realized_pnl": 0,
+                "recent_trades": [],
+            })
         live_store = getattr(live_svc, "store", None)
         summary = live_svc.account_summary()
         all_open = live_svc.open_positions() if hasattr(live_svc, "open_positions") else []
@@ -452,16 +588,16 @@ async def api_l2_paper_status(symbol: str | None = None) -> Any:
             if live_store is not None and hasattr(live_store, "get_position_origins_bulk")
             else {}
         )
-        expected_l2_origins = ("auto_b2", "auto_l2") if "btc" in sym_key else ("auto_l2",)
+        expected_origins = _slot_expected_origins(slot_num, sym_key)
         open_pos = [
             p for p in all_open
             if str(p.get("symbol", "")).strip().casefold() == sym_key
-            and (p.get("origin") or origins_map.get(str(p.get("position_id", "")))) in expected_l2_origins
+            and (p.get("origin") or origins_map.get(str(p.get("position_id", "")))) in expected_origins
         ]
         history = [
             t for t in all_hist
             if t.position.symbol.strip().casefold() == sym_key
-            and origins_map.get(t.position.position_id) in expected_l2_origins
+            and origins_map.get(t.position.position_id) in expected_origins
         ]
         wins = sum(1 for t in history if t.realized_pnl > 0)
         losses = sum(1 for t in history if t.realized_pnl < 0)
@@ -470,9 +606,12 @@ async def api_l2_paper_status(symbol: str | None = None) -> Any:
             "enabled": True,
             "live_mode": True,
             "symbol": target_sym,
-            "db_path": getattr(get_settings(), "paper_db_path", "data/paper_trading.sqlite3"),
-            "balance": summary.balance,
-            "equity": summary.equity,
+            "db_path": live_db_path,
+            "account_ok": True,
+            "account_error": None,
+            "account_currency": snap.get("currency"),
+            "balance": snap.get("balance"),
+            "equity": snap.get("equity"),
             "margin_used": summary.margin_used,
             "margin_available": summary.margin_available,
             "leverage": summary.leverage,
@@ -481,19 +620,31 @@ async def api_l2_paper_status(symbol: str | None = None) -> Any:
             "wins": wins,
             "losses": losses,
             "realized_pnl": total_pnl,
-            "recent_trades": history[:20],
+            "recent_trades": [_trade_data(t) for t in history[:20]],
         })
 
-    svcs = getattr(app.state, "l2_services_by_symbol", {}) or {}
-    stores = getattr(app.state, "l2_stores_by_symbol", {}) or {}
-    db_paths = getattr(app.state, "l2_db_paths_by_symbol", {}) or {}
-    l2_svc = svcs.get(sym_key) or getattr(app.state, "l2_paper_service", None)
-    l2_store = stores.get(sym_key) or getattr(app.state, "l2_paper_store", None)
-    if l2_svc is None or l2_store is None:
-        return {"enabled": False, "mode": "disabled"}
-    summary = l2_svc.account_summary()
-    open_pos = l2_svc.open_positions() if hasattr(l2_svc, "open_positions") else l2_store.get_open_positions()
-    history = l2_store.get_history(limit=50)
+    svcs_attr = "l1_services_by_symbol" if slot_num == 1 else "l2_services_by_symbol"
+    stores_attr = "l1_stores_by_symbol" if slot_num == 1 else "l2_stores_by_symbol"
+    paths_attr = "l1_db_paths_by_symbol" if slot_num == 1 else "l2_db_paths_by_symbol"
+    fallback_svc_attr = "l1_paper_service" if slot_num == 1 else "l2_paper_service"
+    fallback_store_attr = "l1_paper_store" if slot_num == 1 else "l2_paper_store"
+    fallback_db = L1_PAPER_DB_PATH if slot_num == 1 else L2_PAPER_DB_PATH
+
+    svcs = getattr(app.state, svcs_attr, {}) or {}
+    stores = getattr(app.state, stores_attr, {}) or {}
+    db_paths = getattr(app.state, paths_attr, {}) or {}
+    prof_slot = get_symbol_profile(target_sym)
+    if slot_num == 1 and prof_slot is not None and not prof_slot.enable_luong_1:
+        return {"enabled": False, "mode": "disabled", "symbol": target_sym}
+    if slot_num == 2 and prof_slot is not None and not prof_slot.enable_luong_2:
+        return {"enabled": False, "mode": "disabled", "symbol": target_sym}
+    iso_svc = svcs.get(sym_key) if svcs else getattr(app.state, fallback_svc_attr, None)
+    iso_store = stores.get(sym_key) if stores else getattr(app.state, fallback_store_attr, None)
+    if iso_svc is None or iso_store is None:
+        return {"enabled": False, "mode": "disabled", "symbol": target_sym}
+    summary = iso_svc.account_summary()
+    open_pos = iso_svc.open_positions() if hasattr(iso_svc, "open_positions") else iso_store.get_open_positions()
+    history = iso_store.get_history(limit=50)
     wins = sum(1 for t in history if t.realized_pnl > 0)
     losses = sum(1 for t in history if t.realized_pnl < 0)
     total_pnl = sum((t.realized_pnl for t in history), Decimal("0"))
@@ -501,7 +652,10 @@ async def api_l2_paper_status(symbol: str | None = None) -> Any:
         "enabled": True,
         "live_mode": False,
         "symbol": target_sym,
-        "db_path": db_paths.get(sym_key, L2_PAPER_DB_PATH),
+        "db_path": db_paths.get(sym_key, fallback_db),
+        "account_ok": True,
+        "account_error": None,
+        "account_currency": None,
         "balance": summary.balance,
         "equity": summary.equity,
         "margin_used": summary.margin_used,
@@ -512,37 +666,117 @@ async def api_l2_paper_status(symbol: str | None = None) -> Any:
         "wins": wins,
         "losses": losses,
         "realized_pnl": total_pnl,
-        "recent_trades": history[:20],
+        "recent_trades": [_trade_data(t) for t in history[:20]],
     })
 
 
-@app.post("/api/l2-paper/positions/{position_id}/close")
-async def api_l2_paper_close_position(position_id: str, symbol: str | None = None) -> Any:
+def verify_live_position_ownership(
+    live_svc: Any,
+    position_id: str,
+    expected_symbol: str,
+    expected_origins: tuple[str, ...] | set[str],
+) -> None:
+    """Xác minh ticket đang mở trên Live MT5 thực sự thuộc symbol và origin của luồng yêu cầu đóng."""
+    pid_str = str(position_id).strip()
+    open_list: list[Any] = []
+    if hasattr(live_svc, "open_positions"):
+        open_list = list(live_svc.open_positions() or [])
+    else:
+        live_store_tmp = getattr(live_svc, "store", None)
+        if live_store_tmp is not None and hasattr(live_store_tmp, "get_open_positions"):
+            open_list = list(live_store_tmp.get_open_positions() or [])
+
+    matched_pos: Any = None
+    for row in open_list:
+        row_pid = str(row.get("position_id", "") if isinstance(row, dict) else getattr(row, "position_id", "")).strip()
+        if row_pid == pid_str:
+            matched_pos = row
+            break
+    if matched_pos is None:
+        raise LookupError(f"Không tìm thấy vị thế Live đang mở #{pid_str}.")
+
+    pos_sym = str(
+        matched_pos.get("symbol", "") if isinstance(matched_pos, dict) else getattr(matched_pos, "symbol", "")
+    ).strip()
+    pos_origin = (
+        matched_pos.get("origin") if isinstance(matched_pos, dict) else getattr(matched_pos, "origin", None)
+    )
+    live_store = getattr(live_svc, "store", None)
+    if not pos_origin and live_store is not None and hasattr(live_store, "get_position_origin"):
+        try:
+            pos_origin = live_store.get_position_origin(pid_str)
+        except Exception:
+            pos_origin = None
+
+    if pos_sym.casefold() != expected_symbol.strip().casefold() or pos_origin not in set(expected_origins):
+        raise PermissionError(
+            f"Từ chối đóng vị thế #{pid_str} (symbol={pos_sym}, origin={pos_origin!r}): "
+            f"không thuộc luồng {expected_symbol} {tuple(expected_origins)}."
+        )
+
+
+def _slot_flow_close(slot_num: int, position_id: str, symbol: str | None) -> dict[str, Any]:
     target_sym = (symbol or _selected_symbol() or "XAUUSDc").strip()
     sym_key = target_sym.casefold()
     auto_mgr = getattr(app.state, "smc_auto_engine", None) or getattr(app.state, "auto_manager", None)
     eng = auto_mgr.get_engine(target_sym) if auto_mgr is not None and hasattr(auto_mgr, "get_engine") else None
-    if (
-        eng is not None
-        and getattr(eng, "_l2_live_mode", False)
-        and getattr(app.state, "trading_service", None) is not None
-        and getattr(get_settings(), "trading_mode", "paper").strip().lower() == "live"
-    ):
+    mode_attr = "_l1_live_mode" if slot_num == 1 else "_l2_live_mode"
+    if eng is not None and getattr(eng, mode_attr, False):
+        live_svc = getattr(app.state, "live_service", None) or getattr(app.state, "trading_service", None)
+        if live_svc is None or not bool(getattr(app.state, "live_ready", False)):
+            raise HTTPException(status_code=503, detail="Dịch vụ Live MT5 chưa sẵn sàng.")
         try:
-            trade = app.state.trading_service.close_position(position_id)
+            verify_live_position_ownership(
+                live_svc,
+                position_id,
+                target_sym,
+                _slot_expected_origins(slot_num, sym_key),
+            )
+            trade = live_svc.close_position(position_id)
             return _to_dict({"status": "closed", "trade": trade})
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    svcs = getattr(app.state, "l2_services_by_symbol", {}) or {}
-    l2_svc = svcs.get(sym_key) or getattr(app.state, "l2_paper_service", None)
-    if l2_svc is None:
-        raise HTTPException(status_code=404, detail="L2 service chưa được kích hoạt.")
+    prof_slot = get_symbol_profile(target_sym)
+    if slot_num == 1 and prof_slot is not None and not prof_slot.enable_luong_1:
+        raise HTTPException(status_code=400, detail=f"{target_sym}: Luồng L1 đã bị loại bỏ khỏi hồ sơ chiến lược.")
+    if slot_num == 2 and prof_slot is not None and not prof_slot.enable_luong_2:
+        raise HTTPException(status_code=400, detail=f"{target_sym}: Luồng L2 đã bị loại bỏ khỏi hồ sơ chiến lược.")
+    svcs_attr = "l1_services_by_symbol" if slot_num == 1 else "l2_services_by_symbol"
+    fallback_svc_attr = "l1_paper_service" if slot_num == 1 else "l2_paper_service"
+    svcs = getattr(app.state, svcs_attr, {}) or {}
+    iso_svc = svcs.get(sym_key) if svcs else getattr(app.state, fallback_svc_attr, None)
+    if iso_svc is None:
+        raise HTTPException(status_code=404, detail=f"L{slot_num} service chưa được kích hoạt.")
     try:
-        trade = l2_svc.close_position(position_id)
+        trade = iso_svc.close_position(position_id)
         return _to_dict({"status": "closed", "trade": trade})
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/l1-paper/status")
+async def api_l1_paper_status(symbol: str | None = None) -> Any:
+    return _slot_flow_status(1, symbol)
+
+
+@app.post("/api/l1-paper/positions/{position_id}/close")
+async def api_l1_paper_close_position(position_id: str, symbol: str | None = None) -> Any:
+    return _slot_flow_close(1, position_id, symbol)
+
+
+@app.get("/api/l2-paper/status")
+async def api_l2_paper_status(symbol: str | None = None) -> Any:
+    return _slot_flow_status(2, symbol)
+
+
+@app.post("/api/l2-paper/positions/{position_id}/close")
+async def api_l2_paper_close_position(position_id: str, symbol: str | None = None) -> Any:
+    return _slot_flow_close(2, position_id, symbol)
 
 
 @app.get("/api/liquidity-pools")
@@ -567,32 +801,27 @@ if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-def load_index_html() -> str:
-    """Ghép các file template HTML, CSS và JS thành trang hoàn chỉnh."""
+def load_support_html() -> str:
+    """Ghép các file template HTML, CSS và JS thành trang Support (Plan & Biểu đồ Phân tích)."""
     index_tpl = (TEMPLATES_DIR / "index.html").read_text(encoding="utf-8")
-    trading_panel = (TEMPLATES_DIR / "trading_panel.html").read_text(encoding="utf-8")
-    luong2_path = TEMPLATES_DIR / "luong2_panel.html"
-    luong2_panel = luong2_path.read_text(encoding="utf-8") if luong2_path.exists() else ""
-    exp_path = TEMPLATES_DIR / "experimental_panel.html"
-    exp_panel = exp_path.read_text(encoding="utf-8") if exp_path.exists() else ""
-    analysis_panel = (TEMPLATES_DIR / "analysis_panel.html").read_text(encoding="utf-8")
-    pools_panel = (TEMPLATES_DIR / "pools_panel.html").read_text(encoding="utf-8")
     plan_panel_path = TEMPLATES_DIR / "plan_panel.html"
     plan_panel = plan_panel_path.read_text(encoding="utf-8") if plan_panel_path.exists() else ""
+    analysis_panel = (TEMPLATES_DIR / "analysis_panel.html").read_text(encoding="utf-8")
     styles_css = (STATIC_DIR / "css" / "styles.css").read_text(encoding="utf-8")
     app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
     return (
         index_tpl
         .replace("<!-- {{STYLES}} -->", f"<style>\n{styles_css}\n</style>")
-        .replace("<!-- {{TRADING_PANEL}} -->", trading_panel)
-        .replace("<!-- {{LUONG2_PANEL}} -->", luong2_panel)
-        .replace("<!-- {{EXPERIMENTAL_PANEL}} -->", exp_panel)
-        .replace("<!-- {{ANALYSIS_PANEL}} -->", analysis_panel)
-        .replace("<!-- {{POOLS_PANEL}} -->", pools_panel)
         .replace("<!-- {{PLAN_PANEL}} -->", plan_panel)
+        .replace("<!-- {{ANALYSIS_PANEL}} -->", analysis_panel)
         .replace("<!-- {{SCRIPTS}} -->", f"<script>\n{app_js}\n</script>")
     )
+
+
+def load_index_html() -> str:
+    """Alias tương thích ngược trỏ tới trang Support."""
+    return load_support_html()
 
 
 def load_xau_dashboard_html() -> str:
@@ -601,7 +830,7 @@ def load_xau_dashboard_html() -> str:
     return tpl.replace("<!-- {{SCRIPTS}} -->", f"<script>\n{xau_js}\n</script>")
 
 
-HTML_PAGE = load_index_html()
+HTML_PAGE = load_support_html()
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -609,6 +838,11 @@ async def index() -> HTMLResponse:
     return HTMLResponse(content=load_xau_dashboard_html())
 
 
+@app.get("/support", response_class=HTMLResponse)
+async def support_page() -> HTMLResponse:
+    return HTMLResponse(content=load_support_html())
+
+
 @app.get("/classic", response_class=HTMLResponse)
-async def classic_index() -> HTMLResponse:
-    return HTMLResponse(content=load_index_html())
+async def classic_redirect() -> Response:
+    return RedirectResponse(url="/support", status_code=307)

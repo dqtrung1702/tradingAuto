@@ -166,236 +166,146 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIn("LIVE MT5 • BTC B1", notifier.format_position_opened_message(pos_btc, origin="auto_smc"))
             self.assertIn("LIVE MT5 • BTC B2", notifier.format_position_opened_message(pos_btc, origin="auto_l2"))
             self.assertIn("Paper Trade • BTC B2", notifier.format_position_opened_message(pos_btc, origin="paper_B2_BTCUSDC"))
+            self.assertIn("Paper Trade • BTC B1", notifier.format_position_opened_message(pos_btc, origin="paper_B1_BTCUSDC"))
+            pos_gbp = SimpleNamespace(position_id="p_gbp_1", symbol="GBPUSDc", side="buy", volume=Decimal("0.10"), entry_price=Decimal("1.27000"), stop_loss=Decimal("1.26800"), take_profit=Decimal("1.27320"), opened_at_msc=1000)
+            self.assertIn("Paper Trade • L1", notifier.format_position_opened_message(pos_gbp, origin="paper_L1_GBPUSDC"))
+            self.assertIn("Paper Trade • XAU X1", notifier.format_position_opened_message(pos_iso, origin="paper_L1_XAUUSDC"))
+            self.assertIn("Paper Trade • XAU X1", notifier.format_position_opened_message(pos_iso, origin="paper_X1_XAUUSDC"))
+            self.assertIn("LIVE MT5 • XAU X1", notifier.format_position_opened_message(pos_iso, origin="auto_x1"))
+            self.assertIn("LIVE MT5 • XAU X1", notifier.format_position_opened_message(pos_iso, origin="auto_smc"))
+            pos_jpy = SimpleNamespace(position_id="p_jpy_1", symbol="USDJPYc", side="buy", volume=Decimal("0.50"), entry_price=Decimal("160.100"), stop_loss=Decimal("159.900"), take_profit=Decimal("160.400"), opened_at_msc=1000)
+            self.assertIn("LIVE MT5 • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="auto_j1"))
+            self.assertIn("LIVE MT5 • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="auto_smc"))
+            self.assertIn("Paper Trade • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="paper_J1_USDJPYC"))
 
-    def test_find_matching_plan_items_inside_zone(self) -> None:
-        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
-            matches = notifier._find_matching_plan_items(price=3478.0, symbol="XAUUSDc")
-            self.assertTrue(len(matches) > 0)
-            self.assertEqual(matches[0]["type"], "zone")
-            self.assertEqual(matches[0]["zone_type"], "buy")
+    def test_legacy_price_plan_alert_removed_and_map_plan_update_notifies(self) -> None:
+        # Đảm bảo nhánh thông báo Kế hoạch giá cũ (L3 -> L4) đã bị loại bỏ hoàn toàn
+        self.assertFalse(hasattr(notifier, "check_and_dispatch_l4_plan_alert"))
+        self.assertFalse(hasattr(notifier, "format_smc_plan_alert_message"))
+        self.assertFalse(hasattr(notifier, "_find_matching_plan_items"))
 
-    def test_find_matching_plan_items_touching_key(self) -> None:
-        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
-            matches = notifier._find_matching_plan_items(price=3636.9, buffer=1.0, symbol="XAUUSDc")
-            self.assertTrue(any(m["type"] == "key" and round(m["level"], 1) == 3636.7 for m in matches))
-
-    def test_find_matching_plan_items_no_match(self) -> None:
-        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
-            matches = notifier._find_matching_plan_items(price=3750.0, symbol="XAUUSDc")
-            self.assertEqual(len(matches), 0)
-
-    def test_format_smc_plan_alert_message(self) -> None:
-        setup = {
-            "symbol": "XAUUSDc",
-            "zone": {
-                "lower": 3896.0,
-                "upper": 3897.0,
-                "side": "sell",
-                "kind": "fvg",
-                "formed_at": "2026-11-13T10:39:00+00:00",
+        notifier.reset_smc_plan_alert_cache()
+        sample_map = {
+            "macro_summary": "Tâm điểm tối nay: FOMC Rate Decision <High & Volatility>.",
+            "news_blackout_windows": [
+                {
+                    "title": "USD FOMC Rate Decision",
+                    "currencies": ["USD"],
+                    "start_utc": "2099-12-09T18:40:00+00:00",
+                    "end_utc": "2099-12-09T19:45:00+00:00",
+                }
+            ],
+            "thin_liquidity_windows": [],
+            "symbols": {
+                "XAUUSDc": {
+                    "last_price": 3580.0,
+                    "base_min_pool_score": 2.5,
+                    "dealing_range_4h": {"macro_tf": "3h", "setup_tf": "45min", "bias_4h": "buy", "bias_1h": "buy"},
+                    "avoid_zones": [
+                        {"lower": 3470.0, "upper": 3484.0, "min_pool_score": 3.5, "reason": "Vùng cầu XAU 3470-3484"},
+                    ],
+                    "key_levels": [
+                        {"price": 3636.7, "side": "sell", "kind": "pdh", "base_score": 3.0, "label": "PDH (3636.7)"},
+                        {"price": 3600.0, "side": "sell", "kind": "weekly_sr_anchor", "base_score": 3.85, "manual": True, "label": "📌 Điểm Tựa Tuần (3600)"},
+                        {"price": 3508.0, "side": "buy", "kind": "pdl", "base_score": 3.0, "label": "PDL (3508)"},
+                    ],
+                },
+                "BTCUSDc": {
+                    "last_price": 58500.0,
+                    "base_min_pool_score": 2.5,
+                    "dealing_range_4h": {"macro_tf": "4h", "setup_tf": "1h", "bias_4h": "sell", "bias_1h": "sell"},
+                    "avoid_zones": [],
+                    "key_levels": [
+                        {"price": 60000.0, "side": "sell", "kind": "weekly_sr_anchor", "base_score": 3.9, "label": "Điểm Tựa Tuần BTC (60000)"},
+                        {"price": 56200.0, "side": "buy", "kind": "pwl", "base_score": 3.2, "label": "PWL (56200)"},
+                    ],
+                },
             },
-            "stage": "retest",
-            "retest_at": "2026-11-13T12:12:00+00:00",
-            "trigger_tf": "3min",
-            "setup_tf": "9min",
-            "macro_tf": "4h",
-            "displacement_mult": 0.8,
         }
-        snap = SimpleNamespace(symbol="XAUUSDc", last_price=3896.5)
-        long_note = "A" * 250 + " <test & verify>"
-        matched_plans = [
-            {
-                "type": "zone",
-                "zone_type": "buy",
-                "range": (3886.0, 3910.0),
-                "label": "Hỗ trợ lớn 3910-3886: " + long_note,
-            },
-            {
-                "type": "key",
-                "key_type": "sell",
-                "level": 3942.1,
-                "note": "Key note dài: " + long_note,
-            },
-        ]
-        msg = notifier.format_smc_plan_alert_message(setup, snap, matched_plans)  # type: ignore[arg-type]
-        self.assertIn("KẾ HOẠCH GIÁ", msg)
-        self.assertIn("Pass Layer 3 (Retest)", msg)
-        self.assertIn("Layer 4", msg)
-        self.assertIn("XAUUSDc", msg)
-        self.assertIn("3896.50", msg)
-        self.assertIn("3886.00 – 3910.00", msg)
-        self.assertIn("Trigger 3min", msg)
-        self.assertIn("0.8x ATR", msg)
-        # Verify no truncation at 150 chars and HTML is escaped
-        self.assertIn("A" * 250, msg)
-        self.assertIn("&lt;test &amp; verify&gt;", msg)
+        txt = notifier.format_liquidity_map_updated_message(sample_map, source="Cập nhật đầu phiên")
+        self.assertIn("CẬP NHẬT BẢN ĐỒ PLAN", txt)
+        self.assertNotIn("KẾ HOẠCH GIÁ", txt)
+        self.assertIn("<pre>", txt)
+        self.assertIn("FOMC Rate Decision", txt)
+        self.assertIn("XAUUSDc", txt)
+        self.assertIn("BTCUSDc", txt)
+        self.assertIn("3H=BUY/45min=BUY", txt)
+        self.assertIn("3600", txt)
 
-    def test_check_and_format_smc_plan_alert_lifecycle(self) -> None:
+    def test_map_plan_update_dedup_and_channel_routing(self) -> None:
+        import copy
+        import tempfile
+        from pathlib import Path
+
         notifier.reset_smc_plan_alert_cache()
-        settings = Settings(_env_file=None)
-        snap = SimpleNamespace(symbol="XAUUSDc", last_price=3600.0)
+        sample_map = copy.deepcopy(MOCK_LIQUIDITY_MAP)
+        sample_map["macro_summary"] = "Bản đồ thanh khoản ca Âu"
 
-        # 1. When setup stage is candidate (not pass L3 yet)
-        candidate_setup = {
-            "symbol": "XAUUSDc",
-            "zone": {"lower": 3595.0, "upper": 3612.0, "side": "sell", "kind": "ob"},
-            "stage": "candidate",
-            "retest_at": None,
-        }
-        with patch.object(notifier, "_get_active_retest_setup", return_value=None):
-            msg = notifier._check_and_format_smc_plan_alert(settings, snap)  # type: ignore[arg-type]
-            self.assertIsNone(msg)
-
-        # 2. When setup stage is retest (passed L3 -> L4) and price matches plan
-        retest_setup = {
-            "symbol": "XAUUSDc",
-            "zone": {"lower": 3595.0, "upper": 3612.0, "side": "sell", "kind": "ob"},
-            "stage": "retest",
-            "retest_at": "2026-11-20T12:00:00+00:00",
-            "trigger_tf": "3min",
-            "setup_tf": "9min",
-            "macro_tf": "4h",
-            "displacement_mult": 0.5,
-        }
-        with (
-            patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP),
-            patch.object(notifier, "_get_active_retest_setup", return_value=retest_setup),
-        ):
-            # First call -> sends notification
-            msg1 = notifier._check_and_format_smc_plan_alert(settings, snap)  # type: ignore[arg-type]
-            self.assertIsNotNone(msg1)
-            self.assertIn("KẾ HOẠCH GIÁ", msg1)
-
-            # Second call with same setup -> dedup returns None (no spam)
-            msg2 = notifier._check_and_format_smc_plan_alert(settings, snap)  # type: ignore[arg-type]
-            self.assertIsNone(msg2)
-
-    def test_event_driven_dispatch_l4_plan_alert(self) -> None:
-        notifier.reset_smc_plan_alert_cache()
-        settings = Settings()
-        retest_setup = {
-            "symbol": "XAUUSDc",
-            "stage": "retest",
-            "zone": {"side": "sell", "lower": 3595.0, "upper": 3612.0, "kind": "ob"},
-            "retest_at": "2026-11-20T10:00:00Z",
-            "trigger_tf": "4min",
-            "setup_tf": "6min",
-            "macro_tf": "20min",
-            "displacement_mult": 0.75,
-        }
-        with (
-            patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP),
-            patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch,
-        ):
-            msg = notifier.check_and_dispatch_l4_plan_alert(settings, setup=retest_setup, last_price=3600.0)
-            self.assertIsNotNone(msg)
-            self.assertIn("Chờ nến 4min đóng cửa", msg)
-            self.assertIn("Trigger 4min | Setup 6min | Macro 20min", msg)
-            self.assertIn("≥ 0.75x ATR", msg)
-            self.assertEqual(mock_dispatch.call_count, 1)
-            call_args = mock_dispatch.call_args
-            self.assertEqual(call_args[0][0], settings)
-            self.assertEqual(call_args[0][1], msg)
-            self.assertEqual(call_args[1].get("parse_mode"), "HTML")
-
-            # Second call with same setup -> does not dispatch again
-            mock_dispatch.reset_mock()
-            msg2 = notifier.check_and_dispatch_l4_plan_alert(settings, setup=retest_setup, last_price=3600.0)
-            self.assertIsNone(msg2)
-            mock_dispatch.assert_not_called()
-
-    def test_dual_symbol_anti_spam_isolation(self) -> None:
-        notifier.reset_smc_plan_alert_cache()
-        settings = Settings()
-        xau_setup = {
-            "symbol": "XAUUSDc",
-            "stage": "retest",
-            "zone": {"side": "buy", "lower": 4005.0, "upper": 4015.0, "kind": "ob"},
-            "retest_at": "2026-11-13T10:00:00Z",
-        }
-        with patch.object(notifier, "_find_matching_plan_items", return_value=[{"type": "key", "key_type": "support", "level": 4010.0, "note": "Plan key"}]):
-            with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
-                # 1. First alert for XAU -> dispatched
-                msg1 = notifier.check_and_dispatch_l4_plan_alert(settings, setup=xau_setup, last_price=4010.0)
-                self.assertIsNotNone(msg1)
-                self.assertEqual(mock_dispatch.call_count, 1)
-
-                # 2. Immediate second alert for XAU -> blocked by dedup
-                msg2 = notifier.check_and_dispatch_l4_plan_alert(settings, setup=xau_setup, last_price=4010.0)
-                self.assertIsNone(msg2)
-                self.assertEqual(mock_dispatch.call_count, 1)
-
-    def test_find_matching_plan_items_btc_vs_xau_isolation(self) -> None:
-        with patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP):
-            # BTC price (60000) matches BTC plan, but not XAU plan
-            btc_matches = notifier._find_matching_plan_items(price=60000.0, symbol="BTCUSDc")
-            self.assertTrue(len(btc_matches) > 0)
-            self.assertTrue(any(m.get("level") == 60000 or (m.get("type") == "zone" and m["range"][0] <= 60000 <= m["range"][1]) for m in btc_matches))
-
-            xau_matches_for_btc_price = notifier._find_matching_plan_items(price=60000.0, symbol="XAUUSDc")
-            self.assertEqual(len(xau_matches_for_btc_price), 0)
-
-            # XAU price (3508) matches XAU plan, but not BTC plan
-            xau_matches = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="XAUUSDc")
-            self.assertTrue(len(xau_matches) > 0)
-
-            btc_matches_for_xau_price = notifier._find_matching_plan_items(price=3508.0, buffer=1.0, symbol="BTCUSDc")
-            self.assertEqual(len(btc_matches_for_xau_price), 0)
-
-    def test_dispatch_l4_routes_to_correct_bot_token_and_chat_id(self) -> None:
-        notifier.reset_smc_plan_alert_cache()
-        settings = Settings(
+        # 1. Tất cả symbol dùng chung 1 (token, chat_id) -> chỉ gửi đúng 1 bản tổng hợp (không spam lặp 2-7 lần)
+        same_settings = Settings(
             _env_file=None,
-            telegram_bot_token="DEFAULT_TOKEN",
+            telegram_bot_token="SAME_TOK",
             telegram_chat_id=999,
-            telegram_bot_token_btc="BTC_BOT_TOKEN_123",
-            telegram_chat_id_btc=111111,
-            telegram_bot_token_xau="XAU_BOT_TOKEN_456",
-            telegram_chat_id_xau=222222,
+            telegram_bot_token_btc="SAME_TOK",
+            telegram_chat_id_btc=999,
+            telegram_bot_token_xau="SAME_TOK",
+            telegram_chat_id_xau=999,
         )
+        with tempfile.TemporaryDirectory() as tmp:
+            st_file = Path(tmp) / ".last_notified_map_plan.json"
+            with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+                sent1 = notifier.notify_liquidity_map_updated(
+                    same_settings, sample_map, source="Automation", digest_state_path=st_file
+                )
+                self.assertEqual(len(sent1), 1)
+                self.assertEqual(mock_dispatch.call_count, 1)
 
-        btc_setup = {
-            "symbol": "BTCUSDc",
-            "stage": "retest",
-            "zone": {"side": "sell", "lower": 59500.0, "upper": 60150.0, "kind": "ob"},
-            "retest_at": "2026-11-21T00:00:00Z",
-            "trigger_tf": "3min",
-            "setup_tf": "9min",
-            "macro_tf": "4h",
-            "displacement_mult": 0.5,
-        }
+                # Gọi lại với nội dung y hệt (chỉ đổi generated_at) -> chống trùng chặn hoàn toàn
+                sample_map["generated_at"] = "2026-12-09T12:00:00+00:00"
+                notifier.reset_smc_plan_alert_cache()  # Xóa RAM nhưng file digest vẫn còn
+                sent_dup = notifier.notify_liquidity_map_updated(
+                    same_settings, sample_map, source="Automation", digest_state_path=st_file
+                )
+                self.assertEqual(len(sent_dup), 0)
+                self.assertEqual(mock_dispatch.call_count, 1)
 
-        xau_setup = {
-            "symbol": "XAUUSDc",
-            "stage": "retest",
-            "zone": {"side": "buy", "lower": 3500.0, "upper": 3515.0, "kind": "ob"},
-            "retest_at": "2026-11-21T00:00:00Z",
-            "trigger_tf": "3min",
-            "setup_tf": "9min",
-            "macro_tf": "4h",
-            "displacement_mult": 0.5,
-        }
+                # Khi có mốc giá mới -> gửi ngay nội dung mới
+                sample_map["symbols"]["XAUUSDc"]["key_levels"].append(
+                    {"price": 3705.0, "side": "sell", "kind": "pmh", "label": "PMH 3705"}
+                )
+                sent_new = notifier.notify_liquidity_map_updated(
+                    same_settings, sample_map, source="Automation", digest_state_path=st_file
+                )
+                self.assertEqual(len(sent_new), 1)
+                self.assertIn("3705", sent_new[0])
+                self.assertEqual(mock_dispatch.call_count, 2)
 
-        with (
-            patch("app.liquidity_context.load_liquidity_map", return_value=MOCK_LIQUIDITY_MAP),
-            patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch,
-        ):
-            # 1. Dispatch BTC alert
-            msg_btc = notifier.check_and_dispatch_l4_plan_alert(settings, setup=btc_setup, last_price=60000.0)
-            self.assertIsNotNone(msg_btc)
-            self.assertEqual(mock_dispatch.call_count, 1)
-            btc_call = mock_dispatch.call_args
-            self.assertEqual(btc_call[1].get("token"), "BTC_BOT_TOKEN_123")
-            self.assertEqual(btc_call[1].get("chat_id"), 111111)
+        # 2. Khi các mã cấu hình kênh Telegram riêng biệt -> kênh mặc định nhận full map, kênh riêng nhận đúng mã đó
+        notifier.reset_smc_plan_alert_cache()
+        split_settings = Settings(
+            _env_file=None,
+            telegram_bot_token="DEF_TOK",
+            telegram_chat_id=999,
+            telegram_bot_token_btc="BTC_TOK",
+            telegram_chat_id_btc=111,
+            telegram_bot_token_xau="XAU_TOK",
+            telegram_chat_id_xau=222,
+        )
+        with patch.object(notifier, "dispatch_telegram_notify") as mock_dispatch:
+            notifier.notify_liquidity_map_updated(split_settings, sample_map, source="Automation")
+            self.assertEqual(mock_dispatch.call_count, 3)
+            routes = [(c.kwargs["token"], c.kwargs["chat_id"]) for c in mock_dispatch.call_args_list]
+            self.assertEqual(routes, [("DEF_TOK", 999), ("XAU_TOK", 222), ("BTC_TOK", 111)])
 
-            # 2. Dispatch XAU alert
+            # Sửa thủ công riêng 1 mã XAUUSDc trên Web UI -> chỉ bắn vào kênh XAU
             mock_dispatch.reset_mock()
-            msg_xau = notifier.check_and_dispatch_l4_plan_alert(settings, setup=xau_setup, last_price=3508.0)
-            self.assertIsNotNone(msg_xau)
+            notifier.notify_liquidity_map_updated(
+                split_settings, sample_map, source="Chỉnh sửa Key Level (Web UI)", changed_symbol="XAUUSDc"
+            )
             self.assertEqual(mock_dispatch.call_count, 1)
-            xau_call = mock_dispatch.call_args
-            self.assertEqual(xau_call[1].get("token"), "XAU_BOT_TOKEN_456")
-            self.assertEqual(xau_call[1].get("chat_id"), 222222)
+            self.assertEqual(mock_dispatch.call_args.kwargs["chat_id"], 222)
+            self.assertIn("XAUUSDc", mock_dispatch.call_args.args[1])
+            self.assertNotIn("BTCUSDc", mock_dispatch.call_args.args[1])
 
     def test_break_even_message_and_dispatch(self) -> None:
         pos = SimpleNamespace(
@@ -453,7 +363,7 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIn("PHÁT HIỆN ENTRY NHƯNG BỊ CIRCUIT BREAKER CHẶN", msg1)
             self.assertIn("XAUUSDc", msg1)
             self.assertIn("BUY", msg1)
-            self.assertIn("Luồng 1 - POI Retest", msg1)
+            self.assertIn("XAU X1 - POI Retest", msg1)
             self.assertIn("1 : 1.70", msg1)
             self.assertIn("15min / 1h / 4h", msg1)
             self.assertIn("Cooldown for 42m", msg1)

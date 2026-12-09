@@ -347,7 +347,8 @@ class BreakEvenAndCircuitBreakerTests(unittest.TestCase):
         self.assertFalse(in_cd)
         self.assertEqual(count, 0)
 
-    def test_engine_gate_blocks_entry_when_circuit_breaker_active(self) -> None:
+    def test_engine_gate_bypasses_circuit_breaker_by_design(self) -> None:
+        """Xác nhận `circuit_breaker` hiện đang tạm bypass chủ đích trên Live/Auto (xem docs/BA.md Mục 3.2)."""
         from unittest.mock import MagicMock
         from types import SimpleNamespace
         from app.smc_auto import SMCAutoEngine
@@ -748,7 +749,111 @@ class QuoteFreshnessRetryTests(unittest.TestCase):
         engine = SMCAutoEngine(MagicMock(), MagicMock(), MagicMock(), MagicMock(), symbol="BTCUSDc")
         self.assertTrue(engine._requires_l1_setup_alignment())
         self.assertAlmostEqual(engine._primary_rr, 1.6)
-        self.assertAlmostEqual(engine._l2_primary_rr, 1.6)
+        self.assertAlmostEqual(engine._l2_primary_rr, 1.30)
+        self.assertAlmostEqual(engine._l2_max_opposing_rr, 1.30)
+
+    def test_risk_controls_manifest_and_open_portfolio_risk(self) -> None:
+        from app.configs import BE_TRIGGER_RR, FLOW_DAILY_STOP_R, MAX_OPEN_PER_FLOW, TRADE_RISK_FRACTION
+        from app.smc_risk import compute_open_portfolio_risk, get_risk_controls_manifest
+
+        manifest = get_risk_controls_manifest()
+        self.assertEqual(manifest["circuit_breaker_consecutive_sl"]["status"], "bypassed_by_design")
+        self.assertEqual(manifest["session_loss_limit_8pct"]["status"], "bypassed_by_design")
+        self.assertEqual(manifest["portfolio_total_cap"]["status"], "disabled_by_design")
+        self.assertEqual(manifest["flow_daily_stop"]["status"], "active")
+        self.assertAlmostEqual(manifest["trade_risk_pct"], float(TRADE_RISK_FRACTION * D("100")))
+        self.assertEqual(manifest["max_open_per_flow"], MAX_OPEN_PER_FLOW)
+        self.assertAlmostEqual(manifest["flow_daily_stop"]["limit_r"], float(FLOW_DAILY_STOP_R))
+        self.assertAlmostEqual(manifest["pre_news_be_shield"]["min_profit_r"], 0.35)
+        self.assertAlmostEqual(manifest["auto_break_even"]["trigger_r"], float(BE_TRIGGER_RR))
+
+        positions = [
+            {"symbol": "XAUUSDc", "side": "buy", "volume": 0.01, "entry_price": 3000.0, "stop_loss": 2990.0},
+            {"symbol": "XAUUSDc", "side": "buy", "volume": 0.01, "entry_price": 3000.0, "stop_loss": 3001.0},
+            {"symbol": "BTCUSDc", "side": "sell", "volume": 0.01, "entry_price": 90000.0, "stop_loss": 0.0},
+        ]
+        risk_usd = compute_open_portfolio_risk(positions, equity_usd=10.0, account_currency="USD")
+        self.assertEqual(risk_usd["open_positions_count"], 3)
+        self.assertEqual(risk_usd["at_risk_positions_count"], 1)
+        self.assertEqual(risk_usd["protected_be_or_profit_count"], 1)
+        self.assertEqual(risk_usd["unprotected_no_sl_count"], 1)
+        self.assertAlmostEqual(risk_usd["at_risk_usd"], 0.10, places=2)
+        self.assertAlmostEqual(risk_usd["at_risk_account"], 0.10, places=2)
+        self.assertAlmostEqual(risk_usd["at_risk_pct_equity"], 1.0, places=2)
+
+        risk_usc = compute_open_portfolio_risk(positions, equity_usd=10.0, account_currency="USC")
+        self.assertAlmostEqual(risk_usc["at_risk_usd"], 0.10, places=2)
+        self.assertAlmostEqual(risk_usc["at_risk_account"], 10.0, places=2)
+
+    def test_be_trigger_rr_single_source_of_truth_propagates_to_execution_manifest_and_status(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+
+        from app.configs import risk_profiles
+        from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS, ExperimentalFlowRunner
+        from app.paper_store import PaperStore
+        from app.smc_auto import SMCAutoEngine
+        from app.smc_risk import check_break_even_trigger, get_risk_controls_manifest
+
+        entry = D("2000.00")
+        sl = D("1990.00")  # Risk = 10 -> +1.30R = 2013.00, +1.45R = 2014.50
+        tick = D("0.01")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            core_store = PaperStore(tmp_path / "core.sqlite3")
+            core_store.initialize()
+
+            mock_md = MagicMock()
+            mock_md.connected = False
+            mock_md.get_latest_quote.return_value = None
+            mock_md.get_quote_age_seconds.return_value = 0.5
+            mock_md.history_status.return_value = SimpleNamespace(state="ready", attempt=1, progress=100, error=None)
+
+            settings = SimpleNamespace(
+                parquet_dir=str(tmp_path / "parquet"),
+                ohlcv_dir=str(tmp_path / "ohlcv"),
+                paper_db_path=str(tmp_path / "core.sqlite3"),
+                trading_mode="paper",
+            )
+            mock_exec = MagicMock()
+            mock_exec.recovery_complete = True
+            mock_exec.current_equity.return_value = D("4000")
+
+            core_engine = SMCAutoEngine(core_store, mock_md, settings, mock_exec, symbol="XAUUSDc")
+            exp_cfg = DEFAULT_EXPERIMENTAL_FLOWS[0]
+            exp_cfg_isolated = type(exp_cfg)(
+                **{**exp_cfg.__dict__, "db_path": str(tmp_path / "exp_l8.sqlite3"), "live_mode": False}
+            )
+            exp_runner = ExperimentalFlowRunner(exp_cfg_isolated, mock_md, settings, live_executor=None)
+
+            with patch.object(risk_profiles, "BE_TRIGGER_RR", 1.45), patch.object(
+                risk_profiles, "TRADE_RISK_FRACTION", D("0.015")
+            ):
+                # 1. Execution caller không truyền trigger_rr (như live_trading.py & paper_api.py)
+                trig_low, sl_low = check_break_even_trigger("buy", entry, sl, D("2013.00"), offset=tick)
+                self.assertFalse(trig_low)
+                self.assertIsNone(sl_low)
+
+                trig_ok, sl_ok = check_break_even_trigger("buy", entry, sl, D("2014.50"), offset=tick)
+                self.assertTrue(trig_ok)
+                self.assertEqual(sl_ok, D("2000.01"))
+
+                # 2. Risk controls manifest đọc động từ SSOT
+                manifest = get_risk_controls_manifest()
+                self.assertAlmostEqual(manifest["auto_break_even"]["trigger_r"], 1.45)
+                self.assertAlmostEqual(manifest["trade_risk_pct"], 1.5)
+
+                # 3. Trạng thái runtime của cả SMCAutoEngine lẫn ExperimentalFlowRunner tự cập nhật theo SSOT
+                core_status = core_engine.status()
+                self.assertAlmostEqual(float(core_status.trading_params["break_even_trigger_r"]), 1.45)
+                self.assertAlmostEqual(float(core_status.trading_params["trade_risk_pct"]), 1.5)
+
+                exp_snap = exp_runner.snapshot()
+                self.assertAlmostEqual(float(exp_snap["constants"]["break_even_trigger_r"]), 1.45)
+                self.assertAlmostEqual(float(exp_snap["constants"]["trade_risk_pct"]), 1.5)
 
 
 if __name__ == "__main__":

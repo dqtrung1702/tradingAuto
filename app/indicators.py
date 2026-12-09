@@ -63,6 +63,17 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return rsi_val.fillna(50.0)
 
 
+def wilder_rsi(series: pd.Series, period: int = 14) -> pd.Series:
+    """Wilder's smoothed RSI (EMA alpha=1/period), zero-lookahead, trả 50.0 cho đoạn warm-up."""
+    s = series.astype(float)
+    delta = s.diff()
+    avg_gain = delta.clip(lower=0.0).ewm(alpha=1.0 / period, adjust=False, min_periods=period).mean()
+    avg_loss = (-delta.clip(upper=0.0)).ewm(alpha=1.0 / period, adjust=False, min_periods=period).mean()
+    rs = avg_gain / avg_loss.replace(0.0, np.nan)
+    rsi_val = 100.0 - (100.0 / (1.0 + rs))
+    return rsi_val.fillna(50.0)
+
+
 def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> Tuple[pd.Series, pd.Series, pd.Series]:
     fast_ema = ema(series, fast)
     slow_ema = ema(series, slow)

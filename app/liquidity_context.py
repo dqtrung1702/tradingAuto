@@ -1,7 +1,7 @@
 """Quản lý Bản đồ Key Liquidity Đích danh (D1/W1/M1) & Bộ chắn Tin Đỏ / Thanh khoản Mỏng (Trụ cột 2).
 
 Đọc trực tiếp file cấu trúc `data/daily_liquidity_map.json` với cơ chế hot-reload theo `mtime` (0ms I/O khi file không đổi).
-Phục vụ cả 5 mã giao dịch (`BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `GBPUSDc`):
+Phục vụ cả 7 mã giao dịch (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`, `EURUSDc`, `USDJPYc`, `USTECc`, `USOILc`):
   1. `get_external_liquidity_pools(symbol)`: Cấp các mốc Key Liquidity khung lớn (`PMH/PML`, `PWH/PWL`, `D1 Swing`,
      `D1 FVG/OB Edge`) cho Luồng 2 (`find_standalone_sfp_sweep`).
   2. `check_news_blackout(symbol, at_time)`: Chặn mở vị thế mới trong cửa sổ tin tức vĩ mô High-Impact
@@ -116,6 +116,63 @@ def _find_symbol_entry(data: dict[str, Any], symbol: str) -> dict[str, Any]:
         if k.strip().upper() == sym_up and isinstance(v, dict):
             return v
     return {}
+
+
+def get_symbol_regime_volatility(
+    symbol: str,
+    *,
+    current_price: float | None = None,
+    map_path: Path | None = None,
+) -> dict[str, float | None]:
+    """Đọc thống kê Rolling ATR_15m (25d) từ `daily_liquidity_map.json` (0ms hot-reload qua mtime).
+
+    Nếu truyền `current_price`, hàm kiểm tra tính nhất quán mặt bằng giá (`0.55x .. 1.80x` so với `last_price`
+    của bản đồ) để tránh áp nhầm dữ liệu bản đồ thực vào các bài unit test dùng chuỗi giá giả lập khác hẳn.
+    """
+    data = load_liquidity_map(map_path)
+    entry = _find_symbol_entry(data, symbol)
+    if not entry:
+        return {"atr_15m_med": None, "atr_15m_p85": None, "regime_scale": 1.0, "last_price": None}
+    rv = entry.get("regime_volatility")
+    if not isinstance(rv, dict):
+        return {"atr_15m_med": None, "atr_15m_p85": None, "regime_scale": 1.0, "last_price": None}
+    try:
+        med_v = float(rv["atr_15m_med"]) if rv.get("atr_15m_med") is not None else None
+        p85_v = float(rv["atr_15m_p85"]) if rv.get("atr_15m_p85") is not None else None
+        map_px = float(rv.get("last_price") or entry.get("last_price") or 0.0) or None
+        sc_v = float(rv.get("regime_scale") or 1.0)
+    except (TypeError, ValueError):
+        return {"atr_15m_med": None, "atr_15m_p85": None, "regime_scale": 1.0, "last_price": None}
+
+    if (
+        current_price is not None
+        and current_price > 0
+        and map_px is not None
+        and map_px > 0
+    ):
+        ratio_px = float(current_price) / float(map_px)
+        if ratio_px < 0.55 or ratio_px > 1.80:
+            return {"atr_15m_med": None, "atr_15m_p85": None, "regime_scale": 1.0, "last_price": map_px}
+    return {
+        "atr_15m_med": med_v if (med_v is not None and med_v > 0) else None,
+        "atr_15m_p85": p85_v if (p85_v is not None and p85_v > 0) else None,
+        "regime_scale": sc_v,
+        "last_price": map_px,
+    }
+
+
+def get_symbol_regime_atr_15m(
+    symbol: str,
+    *,
+    current_price: float | None = None,
+    map_path: Path | None = None,
+) -> float | None:
+    """Trả về Median ATR_15m (25d) của `symbol` từ Bản đồ Thanh khoản (hoặc None nếu chưa có)."""
+    return get_symbol_regime_volatility(
+        symbol,
+        current_price=current_price,
+        map_path=map_path,
+    ).get("atr_15m_med")
 
 
 def _is_level_intact_on_frame(

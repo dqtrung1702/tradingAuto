@@ -109,6 +109,34 @@ CENT_SYMBOL_SPECS: Dict[str, Dict[str, Any]] = {
         "currency_margin": "USD",
         "trade_calc_mode": 0,
     },
+    "USTECc": {
+        "name": "USTECc",
+        "external_symbol": "USTEC",
+        "digits": 2,
+        "trade_tick_size": Decimal("0.01"),
+        "volume_min": Decimal("0.05"),
+        "volume_max": Decimal("500.0"),
+        "volume_step": Decimal("0.01"),
+        "trade_contract_size": Decimal("0.01"),
+        "currency_base": "USTEC",
+        "currency_profit": "USD",
+        "currency_margin": "USD",
+        "trade_calc_mode": 4,
+    },
+    "USOILc": {
+        "name": "USOILc",
+        "external_symbol": "USOIL",
+        "digits": 3,
+        "trade_tick_size": Decimal("0.001"),
+        "volume_min": Decimal("0.01"),
+        "volume_max": Decimal("100.0"),
+        "volume_step": Decimal("0.01"),
+        "trade_contract_size": Decimal("10.0"),
+        "currency_base": "USOIL",
+        "currency_profit": "USD",
+        "currency_margin": "USD",
+        "trade_calc_mode": 4,
+    },
 }
 
 # Mapping các biến thể tên gọi về chuẩn nội bộ của bot
@@ -137,6 +165,12 @@ SYMBOL_CANONICAL_MAP: Dict[str, str] = {
     "usdjpyc": "USDJPYc",
     "usdjpy": "USDJPYc",
     "uj": "USDJPYc",
+    "ustecc": "USTECc",
+    "ustec": "USTECc",
+    "nas100": "USTECc",
+    "usoilc": "USOILc",
+    "usoil": "USOILc",
+    "wti": "USOILc",
 }
 
 

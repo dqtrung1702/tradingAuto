@@ -352,6 +352,7 @@ class PaperStoreTests(unittest.TestCase):
             self.store.open_position(make_position("manual-1"), origin="manual")
 
     def test_l2_live_mode_persists_per_symbol(self) -> None:
+        self.assertIsNone(self.store.get_auto_state("XAUUSDc").l1_live_mode)
         self.assertIsNone(self.store.get_auto_state("XAUUSDc").l2_live_mode)
         xau_state = paper_store.PaperAutoState(
             enabled=True,
@@ -359,6 +360,7 @@ class PaperStoreTests(unittest.TestCase):
             baseline_date="2026-12-05",
             baseline_equity=D("5000"),
             l2_live_mode=True,
+            l1_live_mode=False,
         )
         fx_state = paper_store.PaperAutoState(
             enabled=False,
@@ -366,13 +368,16 @@ class PaperStoreTests(unittest.TestCase):
             baseline_date=None,
             baseline_equity=None,
             l2_live_mode=False,
+            l1_live_mode=True,
         )
         self.store.save_auto_state(xau_state, symbol="XAUUSDc")
         self.store.save_auto_state(fx_state, symbol="EURUSDc")
 
         reopened = paper_store.PaperStore(self.db_path)
         reopened.initialize()
+        self.assertIs(reopened.get_auto_state("XAUUSDc").l1_live_mode, False)
         self.assertIs(reopened.get_auto_state("XAUUSDc").l2_live_mode, True)
+        self.assertIs(reopened.get_auto_state("EURUSDc").l1_live_mode, True)
         self.assertIs(reopened.get_auto_state("EURUSDc").l2_live_mode, False)
 
     def test_per_symbol_auto_state_isolation(self) -> None:
@@ -460,6 +465,148 @@ class PaperStoreTests(unittest.TestCase):
 
         bulk = self.store.get_position_origins_bulk(["btc-b3-1", "xau-l8-1", "missing-id"])
         self.assertEqual(bulk, {"btc-b3-1": "auto_b3", "xau-l8-1": "auto_l8"})
+
+    def test_l1_l2_strategy_overrides_and_experimental_flow_configs_crud(self) -> None:
+        # 1. Mặc định nullable overrides là None
+        base_st = self.store.get_auto_state("USDJPYc")
+        self.assertIsNone(base_st.primary_rr)
+        self.assertIsNone(base_st.l1_sl_min_dist)
+        self.assertIsNone(base_st.l2_sl_max_dist)
+        self.assertIsNone(base_st.l2_exclude_htf_swing)
+
+        # 2. Lưu & đọc lại đầy đủ 19 cột override L1/L2 cô lập theo từng mã
+        jpy_st = paper_store.PaperAutoState(
+            enabled=True,
+            setup_json=None,
+            baseline_date="2026-12-08",
+            baseline_equity=D("4000"),
+            trigger_tf="5min",
+            setup_tf="15min",
+            macro_tf="1h",
+            primary_rr=1.55,
+            max_chase_atr=3.2,
+            max_mss_body_atr=1.5,
+            l1_sl_min_dist=0.14,
+            l1_sl_max_dist=0.28,
+            l1_tp_floor=0.20,
+            l1_tp_ceiling=0.45,
+            l1_max_sl_atr=3.8,
+            l1_max_sl_chase_atr=5.3,
+            l1_ob_only=True,
+            l1_align_setup=True,
+            l1_london_ny_only=False,
+            l2_sl_min_dist=0.12,
+            l2_sl_max_dist=0.25,
+            l2_tp_floor=0.18,
+            l2_tp_ceiling=0.40,
+            l2_max_sl_atr=2.0,
+            l2_max_sl_chase_atr=3.0,
+            l2_exclude_htf_swing=True,
+        )
+        self.store.save_auto_state(jpy_st, symbol="USDJPYc")
+
+        reopened = paper_store.PaperStore(self.db_path)
+        reopened.initialize()
+        loaded = reopened.get_auto_state("USDJPYc")
+        self.assertEqual(loaded.primary_rr, 1.55)
+        self.assertEqual(loaded.max_chase_atr, 3.2)
+        self.assertEqual(loaded.max_mss_body_atr, 1.5)
+        self.assertEqual(loaded.l1_sl_min_dist, 0.14)
+        self.assertEqual(loaded.l1_sl_max_dist, 0.28)
+        self.assertEqual(loaded.l1_tp_floor, 0.20)
+        self.assertEqual(loaded.l1_tp_ceiling, 0.45)
+        self.assertEqual(loaded.l1_max_sl_atr, 3.8)
+        self.assertEqual(loaded.l1_max_sl_chase_atr, 5.3)
+        self.assertIs(loaded.l1_ob_only, True)
+        self.assertIs(loaded.l1_align_setup, True)
+        self.assertIs(loaded.l1_london_ny_only, False)
+        self.assertEqual(loaded.l2_sl_min_dist, 0.12)
+        self.assertEqual(loaded.l2_sl_max_dist, 0.25)
+        self.assertEqual(loaded.l2_tp_floor, 0.18)
+        self.assertEqual(loaded.l2_tp_ceiling, 0.40)
+        self.assertEqual(loaded.l2_max_sl_atr, 2.0)
+        self.assertEqual(loaded.l2_max_sl_chase_atr, 3.0)
+        self.assertIs(loaded.l2_exclude_htf_swing, True)
+
+        # 3. Kiểm tra CRUD experimental_flow_configs + version tăng đơn điệu
+        self.assertEqual(reopened.get_experimental_flow_configs(), {})
+        self.assertEqual(reopened.get_experimental_flow_configs_version(), (0, 0))
+        ts1 = reopened.save_all_experimental_flow_configs({"L4": {"primary_rr": 1.7}, "B7": {"min_rsi_mid_cool": 6.5}})
+        v1 = reopened.get_experimental_flow_configs_version()
+        self.assertEqual(v1, (ts1, 2))
+        ts2 = reopened.save_experimental_flow_config("B7", {"min_rsi_mid_cool": 7.0})
+        v2 = reopened.get_experimental_flow_configs_version()
+        self.assertGreater(ts2, ts1)
+        self.assertEqual(v2, (ts2, 2))
+        cfgs = reopened.get_experimental_flow_configs()
+        self.assertEqual(cfgs["L4"]["primary_rr"], 1.7)
+        self.assertEqual(cfgs["B7"]["min_rsi_mid_cool"], 7.0)
+
+        # 4. auto_j1, auto_t1, auto_u1 hợp lệ khi lưu position_owners cho USDJPYc J1, USTECc T1, USOILc U1
+        pos_jpy = make_position("jpy-j1-1")
+        self.assertTrue(reopened.upsert_live_position(pos_jpy, origin="auto_j1"))
+        self.assertEqual(reopened.get_position_origin("jpy-j1-1"), "auto_j1")
+
+        pos_t1 = replace(make_position("ustec-t1-1"), symbol="USTECc")
+        pos_u1 = replace(make_position("usoil-u1-1"), symbol="USOILc")
+        self.assertTrue(reopened.upsert_live_position(pos_t1, origin="auto_t1"))
+        self.assertTrue(reopened.upsert_live_position(pos_u1, origin="auto_u1"))
+        self.assertEqual(reopened.get_position_origin("ustec-t1-1"), "auto_t1")
+        self.assertEqual(reopened.get_position_origin("usoil-u1-1"), "auto_u1")
+
+        # 5. Cô lập paper_symbol_auto_state: lưu XAUUSDc enabled=True không rò rỉ sang USTECc chưa có bản ghi
+        xau_live = paper_store.PaperAutoState(
+            enabled=True,
+            setup_json=None,
+            baseline_date="2026-12-08",
+            baseline_equity=D("4000"),
+            l1_live_mode=True,
+            l2_live_mode=True,
+        )
+        reopened.save_auto_state(xau_live, symbol="XAUUSDc")
+        self.assertTrue(reopened.has_symbol_auto_state("XAUUSDc"))
+        self.assertFalse(reopened.has_symbol_auto_state("USTECc"))
+        ustec_st = reopened.get_auto_state("USTECc")
+        self.assertFalse(ustec_st.enabled)
+        self.assertIsNone(ustec_st.l1_live_mode)
+        self.assertIsNone(ustec_st.l2_live_mode)
+
+    def test_live_session_checkpoint_persistence_and_account_isolation(self) -> None:
+        b_msc = 1_765_152_000_000  # 2026-12-08T07:00 VN
+        self.assertIsNone(self.store.get_live_session_checkpoint(b_msc, account_login=111))
+
+        self.store.save_live_session_checkpoint(
+            boundary_msc=b_msc,
+            checkpoint_key="2026-12-08T07:00",
+            balance=D("5000.00"),
+            equity=D("4920.50"),
+            recorded_at_msc=b_msc + 250,
+            account_login=111,
+            account_currency="USC",
+            source="realtime_reconstructed",
+        )
+        # Không ghi đè bản ghi đầu phiên khi overwrite=False
+        self.store.save_live_session_checkpoint(
+            boundary_msc=b_msc,
+            checkpoint_key="2026-12-08T07:00",
+            balance=D("4500.00"),
+            equity=D("4500.00"),
+            recorded_at_msc=b_msc + 3_600_000,
+            account_login=111,
+            account_currency="USC",
+            source="reconstructed",
+            overwrite=False,
+        )
+        saved_111 = self.store.get_live_session_checkpoint(b_msc, account_login=111)
+        self.assertIsNotNone(saved_111)
+        assert saved_111 is not None
+        self.assertEqual(saved_111["equity"], D("4920.50"))
+        self.assertEqual(saved_111["balance"], D("5000.00"))
+        self.assertEqual(saved_111["account_currency"], "USC")
+        self.assertEqual(saved_111["source"], "realtime_reconstructed")
+
+        # Cô lập theo account_login: tài khoản MT5 khác không đọc nhầm baseline
+        self.assertIsNone(self.store.get_live_session_checkpoint(b_msc, account_login=222))
 
 
 if __name__ == "__main__":

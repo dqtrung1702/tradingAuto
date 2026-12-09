@@ -7,7 +7,7 @@ import logging
 import sys
 import urllib.error
 import urllib.request
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -275,6 +275,22 @@ def update_params(
                         )
         except Exception:
             pass
+        if db_path is None:
+            try:
+                from app.routine_state import update_routine_context_state
+
+                update_routine_context_state(
+                    updated_by="update_smc_params",
+                    extra_tuning={
+                        "last_param_update": {
+                            "symbol": symbol,
+                            "api_synced": api_synced,
+                            "logged_at_utc": datetime.now(timezone.utc).isoformat(),
+                        }
+                    },
+                )
+            except Exception:
+                pass
 
     return {
         "symbol": symbol,
@@ -285,9 +301,211 @@ def update_params(
     }
 
 
+def update_specialized_flow_params(
+    flow_id: str,
+    symbol: str | None = None,
+    trigger_tf: str | None = None,
+    setup_tf: str | None = None,
+    macro_tf: str | None = None,
+    displacement_mult: float | None = None,
+    buffer_atr_mult: float | None = None,
+    swing_left: int | None = None,
+    max_penetration_atr: float | None = None,
+    min_wick_body_ratio: float | None = None,
+    eqh_tolerance_atr: float | None = None,
+    config_path: Path | None = None,
+    db_path: Path | None = None,
+    changes_path: Path | None = None,
+    api_url: str = "http://127.0.0.1:8000",
+    log_cooldown: bool = True,
+) -> dict:
+    """Cập nhật tham số cho 1 trong 12 luồng chuyên biệt (`L4..L10`, `B3, B4, B6, B7`, `T1`, `U1`), lưu SQLite SSOT (hoặc JSON test) & đồng bộ Live API."""
+    from app.experimental_flows import (
+        BTC_FLOW_IDS,
+        BTC_FLOWS_CONFIG_PATH,
+        DEFAULT_BTC_FLOWS,
+        DEFAULT_EXPERIMENTAL_FLOWS,
+        DEFAULT_XAU_FLOWS,
+        EXPERIMENTAL_CONFIG_PATH,
+        XAU_FLOW_IDS,
+        ExperimentalFlowConfig,
+        _load_legacy_json_flow_overrides,
+    )
+    from app.paper_store import PaperStore
+
+    fid = flow_id.strip().upper()
+    base_map = {c.flow_id.upper(): c for c in DEFAULT_EXPERIMENTAL_FLOWS}
+    if fid not in base_map:
+        raise ValueError(f"Không nhận diện được mã luồng chuyên biệt {flow_id!r} (hỗ trợ: {sorted(base_map)}).")
+
+    use_db = config_path is None
+    target_db = Path(db_path) if db_path is not None else (BASE_DIR / "data" / "paper_trading.sqlite3")
+    raw_file: dict = {}
+    if use_db:
+        cfg_store = PaperStore(target_db)
+        cfg_store.initialize()
+        raw_file = {**_load_legacy_json_flow_overrides(BASE_DIR), **cfg_store.get_experimental_flow_configs()}
+        target_label = f"SQLite ({target_db.name}:experimental_flow_configs)"
+    else:
+        cfg_store = None
+        target_json = Path(config_path)
+        group_defaults = DEFAULT_EXPERIMENTAL_FLOWS
+        if target_json.exists():
+            loaded = json.loads(target_json.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                raw_file = {str(k).upper(): v for k, v in loaded.items() if isinstance(v, dict)}
+        target_label = target_json.name
+
+    base_d = asdict(base_map[fid])
+    ov_d = raw_file.get(fid, {})
+    cur_cfg = ExperimentalFlowConfig(**{**base_d, **{k: v for k, v in ov_d.items() if k in base_d}})
+    if symbol and symbol.strip().casefold() != cur_cfg.symbol.strip().casefold():
+        raise ValueError(
+            f"Luồng {fid} thuộc về mã {cur_cfg.symbol}, không khớp --symbol {symbol!r}."
+        )
+
+    old_state = asdict(cur_cfg)
+    updates: dict = {}
+    if trigger_tf:
+        updates["trigger_tf"] = str(trigger_tf).strip()
+    if setup_tf:
+        updates["setup_tf"] = str(setup_tf).strip()
+    if macro_tf:
+        updates["macro_tf"] = str(macro_tf).strip()
+    if displacement_mult is not None:
+        updates["displacement_mult"] = round(float(displacement_mult), 2)
+    if buffer_atr_mult is not None:
+        updates["buffer_atr_mult"] = round(float(buffer_atr_mult), 2)
+    if swing_left is not None:
+        updates["swing_left"] = max(1, int(swing_left))
+    if max_penetration_atr is not None:
+        updates["max_penetration_atr"] = round(float(max_penetration_atr), 2)
+    if min_wick_body_ratio is not None:
+        updates["min_wick_body_ratio"] = round(float(min_wick_body_ratio), 2)
+    if eqh_tolerance_atr is not None:
+        updates["eqh_tolerance_atr"] = round(float(eqh_tolerance_atr), 3)
+
+    new_cfg = replace(cur_cfg, **updates) if updates else cur_cfg
+    new_state = asdict(new_cfg)
+
+    # 1. Lưu cấu hình nguyên tử vào SQLite SSOT (hoặc file JSON khi chạy test truyền config_path)
+    out_group = DEFAULT_EXPERIMENTAL_FLOWS if use_db else group_defaults
+    out_payload: dict = {}
+    for g_base in out_group:
+        gk = g_base.flow_id.upper()
+        if gk == fid:
+            out_payload[gk] = new_state
+        elif gk in raw_file:
+            gb_d = asdict(g_base)
+            out_payload[gk] = {**gb_d, **{k: v for k, v in raw_file[gk].items() if k in gb_d}}
+        else:
+            out_payload[gk] = asdict(g_base)
+    for extra_k, extra_v in raw_file.items():
+        if extra_k not in out_payload:
+            out_payload[extra_k] = extra_v
+
+    if use_db and cfg_store is not None:
+        cfg_store.save_all_experimental_flow_configs(out_payload)
+    else:
+        target_json.parent.mkdir(parents=True, exist_ok=True)
+        tmp_json = target_json.with_suffix(target_json.suffix + ".tmp")
+        tmp_json.write_text(json.dumps(out_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp_json.replace(target_json)
+
+    # 2. Đồng bộ trực tiếp qua HTTP API nếu server FastAPI đang chạy
+    api_synced = False
+    api_message = ""
+    if updates:
+        try:
+            url = f"{api_url.rstrip('/')}/api/paper/experimental-flows/{fid}/config"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(updates).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                if resp.status in (200, 201):
+                    api_synced = True
+                    api_message = f"Đã đồng bộ luồng {fid} vào Live Engine."
+        except urllib.error.HTTPError as he:
+            try:
+                err_body = json.loads(he.read().decode("utf-8"))
+                detail = err_body.get("detail", str(he))
+            except Exception:
+                detail = str(he)
+            api_synced = False
+            api_message = f"Live Engine báo bận/từ chối ({detail}). Đã lưu vào {target_label} (tự động hot-reload)."
+        except Exception:
+            api_synced = False
+            api_message = f"Không kết nối được server Live (đã lưu vào {target_label}, tự động hot-reload)."
+    else:
+        api_message = "Không có tham số nào thay đổi."
+
+    # 3. Ghi lịch sử cooldown vào data/tuning/param_changes.jsonl (kèm nhãn `flow`)
+    if log_cooldown:
+        try:
+            c_path = Path(changes_path) if changes_path is not None else (BASE_DIR / "data" / "tuning" / "param_changes.jsonl")
+            changed_items = [
+                (k, old_state.get(k), new_state.get(k))
+                for k in updates
+                if old_state.get(k) != new_state.get(k)
+            ]
+            if changed_items:
+                c_path.parent.mkdir(parents=True, exist_ok=True)
+                now_iso = datetime.now(timezone.utc).isoformat()
+                with c_path.open("a", encoding="utf-8") as fh:
+                    for param_name, old_val, new_val in changed_items:
+                        fh.write(
+                            json.dumps(
+                                {
+                                    "logged_at": now_iso,
+                                    "symbol": new_cfg.symbol,
+                                    "flow": fid,
+                                    "param": param_name,
+                                    "old": old_val,
+                                    "new": new_val,
+                                    "api_synced": api_synced,
+                                },
+                                ensure_ascii=False,
+                            )
+                            + "\n"
+                        )
+        except Exception:
+            pass
+        if config_path is None and db_path is None and changes_path is None:
+            try:
+                from app.routine_state import update_routine_context_state
+
+                update_routine_context_state(
+                    updated_by="update_smc_params",
+                    extra_tuning={
+                        "last_param_update": {
+                            "symbol": new_cfg.symbol,
+                            "flow": fid,
+                            "api_synced": api_synced,
+                            "logged_at_utc": datetime.now(timezone.utc).isoformat(),
+                        }
+                    },
+                )
+            except Exception:
+                pass
+
+    return {
+        "symbol": new_cfg.symbol,
+        "flow": fid,
+        "config_file": str(target_db) if use_db else str(target_json),
+        "old": old_state,
+        "new": new_state,
+        "api_synced": api_synced,
+        "api_message": api_message,
+    }
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Cập nhật tham số SMC cho bot giao dịch RadarTrading.")
-    parser.add_argument("--symbol", type=str, required=True, help="Symbol cần cập nhật (BTCUSDc hoặc XAUUSDc).")
+    parser = argparse.ArgumentParser(description="Cập nhật tham số SMC cho bot giao dịch RadarTrading (toàn bộ 21 luồng).")
+    parser.add_argument("--symbol", type=str, default=None, help="Symbol cần cập nhật (bắt buộc cho luồng lõi; tùy chọn khi có --flow).")
+    parser.add_argument("--flow", type=str, default=None, help="Mã luồng chuyên biệt cần cập nhật (L8..L10, X2, X3, B3, B4, B6..B9, T1, U1).")
     parser.add_argument("--trigger-tf", type=str, default=None, help="Trigger timeframe (ví dụ: 2min, 3min, 5min).")
     parser.add_argument("--setup-tf", type=str, default=None, help="Setup timeframe (ví dụ: 6min, 9min, 15min).")
     parser.add_argument("--macro-tf", type=str, default=None, help="Macro timeframe (ví dụ: 45min, 1h, 2h).")
@@ -322,6 +540,42 @@ def main() -> int:
         if s in ("0", "false", "no", "off"):
             return False
         raise ValueError(f"Giá trị boolean không hợp lệ: {val!r}")
+
+    if args.flow:
+        result = update_specialized_flow_params(
+            flow_id=args.flow,
+            symbol=args.symbol,
+            trigger_tf=args.trigger_tf,
+            setup_tf=args.setup_tf,
+            macro_tf=args.macro_tf,
+            displacement_mult=args.displacement,
+            buffer_atr_mult=args.sl_buffer,
+            swing_left=args.swing_left,
+            max_penetration_atr=args.max_penetration,
+            min_wick_body_ratio=args.min_wick_ratio,
+            eqh_tolerance_atr=args.eqh_tolerance,
+            log_cooldown=not args.no_log_cooldown,
+        )
+        sym = result["symbol"]
+        fid = result["flow"]
+        old_s = result["old"]
+        new_s = result["new"]
+        print("=" * 60)
+        print(f"[✓] ĐÃ CẬP NHẬT THAM SỐ LUỒNG CHUYÊN BIỆT {sym} [{fid}]:")
+        print(f"  • Timeframes        : {old_s['trigger_tf']}/{old_s['setup_tf']}/{old_s['macro_tf']} ➔ {new_s['trigger_tf']}/{new_s['setup_tf']}/{new_s['macro_tf']}")
+        print(f"  • Displacement      : {old_s['displacement_mult']}x ➔ {new_s['displacement_mult']}x")
+        print(f"  • SL Buffer         : {old_s['buffer_atr_mult']}x ➔ {new_s['buffer_atr_mult']}x")
+        print(f"  • Swing Left        : {old_s['swing_left']} ➔ {new_s['swing_left']}")
+        print(f"  • Max Pen ATR       : {old_s['max_penetration_atr']}x ➔ {new_s['max_penetration_atr']}x")
+        print(f"  • Min Wick Ratio    : {old_s['min_wick_body_ratio']}x ➔ {new_s['min_wick_body_ratio']}x")
+        print(f"  • EQH Tol ATR       : {old_s['eqh_tolerance_atr']}x ➔ {new_s['eqh_tolerance_atr']}x")
+        print(f"  • JSON Config       : Đã lưu thành công vào {result['config_file']}")
+        print(f"  • Live Engine       : {result.get('api_message', 'OK')}")
+        print("=" * 60)
+        return 0
+
+    if not args.symbol:
+        parser.error("Cần truyền --symbol (hoặc truyền --flow cho luồng chuyên biệt).")
 
     result = update_params(
         symbol=args.symbol,

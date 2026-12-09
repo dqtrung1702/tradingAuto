@@ -3,27 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RadarTrading • Đông Phương Kim Mộc Đài</title>
+  <title>RadarTrading • Sơn Son Thiếp Vàng — Tùng Cúc Trúc Mai</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #110d0b;
-      --bg-deep: #0b0807;
-      --panel: #1b1511;
-      --panel-2: #241c17;
-      --border: rgba(212, 168, 83, 0.20);
-      --border-strong: rgba(212, 168, 83, 0.52);
-      --text: #f0e6d2;
-      --muted: #a8967e;
-      --accent: #d4a853;
-      --gold-soft: #e8c77b;
-      --green: #58b592;
-      --amber: #d99b38;
-      --red: #d45342;
-      --cinnabar-bg: rgba(196, 62, 47, 0.18);
-      --jade-bg: rgba(88, 181, 146, 0.15);
+      --bg: #1a0b0f;
+      --bg-deep: #12070a;
+      --panel: #251116;
+      --panel-2: #2f161d;
+      --border: rgba(245, 197, 66, 0.24);
+      --border-strong: rgba(245, 197, 66, 0.62);
+      --text: #fff8ee;
+      --muted: #dec4b8;
+      --burgundy: #9f1d2c;
+      --burgundy-dark: #6b111c;
+      --accent: #f5c542;
+      --accent-2: #eab308;
+      --gold-soft: #fde68a;
+      --peach: #f9a8d4;
+      --peach-soft: #fce7f3;
+      --peach-bg: rgba(244, 114, 182, 0.14);
+      --spring: #34d399;
+      --spring-soft: #a7f3d0;
+      --spring-bg: rgba(52, 211, 153, 0.14);
+      --green: #4ade80;
+      --amber: #fbbf24;
+      --red: #fb7185;
+      --cinnabar-bg: rgba(159, 29, 44, 0.34);
+      --jade-bg: rgba(52, 211, 153, 0.16);
       --font-serif: 'Cormorant Garamond', Georgia, serif;
       --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
       --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -34,9 +43,10 @@
       padding: 18px 24px 40px;
       background-color: var(--bg);
       background-image:
-        radial-gradient(ellipse at 85% 0%, rgba(212, 168, 83, 0.11) 0%, transparent 48%),
-        radial-gradient(ellipse at 10% 15%, rgba(184, 58, 45, 0.09) 0%, transparent 42%),
-        url("data:image/svg+xml,%3Csvg width='44' height='44' viewBox='0 0 44 44' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23d4a853' stroke-opacity='0.038' stroke-width='0.8'%3E%3Cpath d='M22 0v44M0 22h44M11 11h22v22H11z'/%3E%3Ccircle cx='22' cy='22' r='6'/%3E%3C/g%3E%3C/svg%3E");
+        radial-gradient(ellipse at 85% 0%, rgba(244, 114, 182, 0.18) 0%, transparent 48%),
+        radial-gradient(ellipse at 12% 10%, rgba(52, 211, 153, 0.13) 0%, transparent 44%),
+        radial-gradient(ellipse at 50% 100%, rgba(159, 29, 44, 0.22) 0%, transparent 54%),
+        url("data:image/svg+xml,%3Csvg width='88' height='88' viewBox='0 0 88 88' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none'%3E%3Cpath stroke='%2334d399' stroke-opacity='0.095' stroke-width='1.1' d='M0 22h88M0 66h88M22 0v88M66 0v88'/%3E%3Cpath stroke='%23c93352' stroke-opacity='0.11' stroke-width='1.1' d='M0 26h88M0 70h88M26 0v88M70 0v88'/%3E%3Cpath stroke='%23f5c542' stroke-opacity='0.075' stroke-width='0.8' stroke-dasharray='3 3' d='M0 0L88 88M88 0L0 88'/%3E%3Crect stroke='%23f5c542' stroke-opacity='0.09' stroke-width='0.8' x='19' y='19' width='10' height='10' transform='rotate(45 24 24)'/%3E%3Crect stroke='%23f5c542' stroke-opacity='0.09' stroke-width='0.8' x='63' y='63' width='10' height='10' transform='rotate(45 68 68)'/%3E%3Cg stroke='%23f9a8d4' stroke-opacity='0.095' stroke-width='0.8'%3E%3Ccircle cx='44' cy='39' r='2.8'/%3E%3Ccircle cx='48.8' cy='42.5' r='2.8'/%3E%3Ccircle cx='47' cy='48.2' r='2.8'/%3E%3Ccircle cx='41' cy='48.2' r='2.8'/%3E%3Ccircle cx='39.2' cy='42.5' r='2.8'/%3E%3C/g%3E%3Ccircle cx='44' cy='44' r='1.6' fill='%23f5c542' fill-opacity='0.14'/%3E%3C/g%3E%3C/svg%3E");
       color: var(--text);
       font-family: var(--font-sans);
       font-size: 13.5px;
@@ -51,12 +61,12 @@
       align-items: center;
       gap: 12px;
       padding: 14px 20px;
-      background: linear-gradient(180deg, rgba(38, 29, 23, 0.96), rgba(24, 18, 14, 0.96));
+      background: linear-gradient(135deg, rgba(84, 22, 34, 0.95) 0%, rgba(40, 18, 25, 0.96) 58%, rgba(28, 46, 38, 0.90) 100%);
       border: 1px solid var(--border-strong);
       border-radius: 6px;
       box-shadow:
-        inset 0 0 0 1px rgba(212, 168, 83, 0.08),
-        0 10px 30px rgba(0, 0, 0, 0.55);
+        inset 0 0 0 1px rgba(249, 168, 212, 0.16),
+        0 10px 28px rgba(12, 4, 6, 0.62);
       margin-bottom: 16px;
     }
     .topbar::after {
@@ -65,9 +75,9 @@
       left: 18px;
       right: 18px;
       top: 0;
-      height: 1px;
-      background: linear-gradient(90deg, transparent, var(--gold-soft), transparent);
-      opacity: 0.65;
+      height: 1.5px;
+      background: linear-gradient(90deg, transparent, var(--spring), var(--accent), var(--peach), transparent);
+      opacity: 0.88;
     }
 
     .brand-wrap {
@@ -75,23 +85,24 @@
       display: flex;
       align-items: center;
       gap: 12px;
+      flex-wrap: wrap;
     }
     .oriental-seal {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 32px;
-      height: 32px;
-      border: 1.5px solid #e05a47;
-      border-radius: 3px;
-      background: rgba(185, 48, 34, 0.22);
-      color: #ff9c8b;
+      width: 34px;
+      height: 34px;
+      border: 1.5px solid #f5c542;
+      border-radius: 4px;
+      background: linear-gradient(145deg, #a61c2e, #6e101c);
+      color: #fef08a;
       font-family: var(--font-serif);
       font-weight: 700;
-      font-size: 15px;
+      font-size: 17px;
       line-height: 1;
       letter-spacing: 0;
-      box-shadow: inset 0 0 0 1px rgba(224, 90, 71, 0.35), 0 2px 8px rgba(185, 48, 34, 0.28);
+      box-shadow: inset 0 0 0 1px rgba(253, 230, 138, 0.40), 0 2px 10px rgba(245, 197, 66, 0.28);
       user-select: none;
     }
     .brand {
@@ -103,7 +114,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      text-shadow: 0 2px 10px rgba(212, 168, 83, 0.18);
+      text-shadow: 0 2px 10px rgba(245, 197, 66, 0.22);
     }
     .brand-tag {
       font-family: var(--font-sans);
@@ -111,38 +122,55 @@
       font-weight: 600;
       padding: 3px 10px;
       border-radius: 3px;
-      background: rgba(212, 168, 83, 0.13);
-      color: var(--gold-soft);
-      border: 1px solid rgba(212, 168, 83, 0.38);
+      background: var(--peach-bg);
+      color: var(--peach-soft);
+      border: 1px solid rgba(249, 168, 212, 0.48);
       letter-spacing: 0.03em;
     }
+    .tu-quy-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 3px 11px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(52, 211, 153, 0.12), rgba(245, 197, 66, 0.10), rgba(249, 168, 212, 0.14));
+      border: 1px solid rgba(249, 168, 212, 0.36);
+      color: var(--spring-soft);
+      font-family: var(--font-serif);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      user-select: none;
+    }
+    .tu-quy-strip span:nth-child(2) { color: var(--gold-soft); }
+    .tu-quy-strip span:nth-child(4) { color: var(--peach-soft); }
 
     .pill {
       padding: 5px 11px;
       border-radius: 4px;
       font-size: 12px;
       font-weight: 600;
-      background: rgba(240, 230, 210, 0.04);
-      border: 1px solid var(--border);
+      background: rgba(249, 168, 212, 0.08);
+      border: 1px solid rgba(245, 197, 66, 0.24);
       color: var(--text);
       font-variant-numeric: tabular-nums;
     }
     .pill.live {
-      background: var(--cinnabar-bg);
-      border-color: rgba(212, 83, 66, 0.5);
-      color: #ffafa2;
+      background: linear-gradient(135deg, rgba(159, 29, 44, 0.50), rgba(112, 24, 48, 0.56));
+      border-color: rgba(249, 168, 212, 0.58);
+      color: var(--peach-soft);
     }
     .pill.ok {
-      background: var(--jade-bg);
-      border-color: rgba(88, 181, 146, 0.45);
-      color: #8ce0bf;
+      background: var(--spring-bg);
+      border-color: rgba(52, 211, 153, 0.48);
+      color: var(--spring-soft);
     }
 
     .btn {
       cursor: pointer;
-      border: 1px solid var(--border);
-      background: linear-gradient(180deg, #2a201a, #1d1612);
-      color: var(--text);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      background: linear-gradient(180deg, rgba(36, 62, 52, 0.88), rgba(24, 40, 34, 0.94));
+      color: var(--spring-soft);
       padding: 7px 14px;
       border-radius: 4px;
       font-family: inherit;
@@ -155,27 +183,28 @@
       gap: 6px;
     }
     .btn:hover {
-      border-color: var(--accent);
-      color: var(--gold-soft);
-      box-shadow: 0 3px 12px rgba(212, 168, 83, 0.14);
+      border-color: var(--spring);
+      color: #ecfdf5;
+      background: linear-gradient(180deg, rgba(44, 78, 64, 0.95), rgba(28, 52, 43, 0.96));
+      box-shadow: 0 3px 12px rgba(52, 211, 153, 0.22);
     }
     .btn.primary {
-      background: linear-gradient(135deg, #9c3326, #7a2419);
-      border-color: #d95b49;
-      color: #fff5eb;
-      box-shadow: 0 3px 12px rgba(185, 48, 34, 0.32);
+      background: linear-gradient(135deg, #b82942, #9f1d2c 55%, #b45309 100%);
+      border-color: #f5c542;
+      color: #fffbeb;
+      box-shadow: 0 3px 12px rgba(244, 114, 182, 0.24);
     }
     .btn.primary:hover {
-      background: linear-gradient(135deg, #b33b2c, #8c291d);
-      border-color: #f07b6a;
+      background: linear-gradient(135deg, #c93352, #b91c1c 55%, #ca8a04 100%);
+      border-color: #fde68a;
       color: #fff;
     }
     .btn.danger {
-      background: rgba(212, 83, 66, 0.15);
-      border-color: rgba(212, 83, 66, 0.48);
-      color: #ffafa2;
+      background: rgba(251, 113, 133, 0.16);
+      border-color: rgba(251, 113, 133, 0.48);
+      color: #fecdd3;
     }
-    .btn.danger:hover { background: rgba(212, 83, 66, 0.28); }
+    .btn.danger:hover { background: rgba(251, 113, 133, 0.30); }
 
     .symbol-bar {
       display: flex;
@@ -183,7 +212,7 @@
       gap: 9px;
       margin-bottom: 14px;
       padding-bottom: 12px;
-      border-bottom: 1px solid rgba(212, 168, 83, 0.15);
+      border-bottom: 1px solid rgba(52, 211, 153, 0.26);
     }
     .sym-tab {
       cursor: pointer;
@@ -201,14 +230,14 @@
       transition: all 0.18s ease;
     }
     .sym-tab:hover {
-      border-color: rgba(212, 168, 83, 0.45);
+      border-color: rgba(249, 168, 212, 0.56);
       color: var(--text);
     }
     .sym-tab.active {
-      background: linear-gradient(135deg, rgba(212, 168, 83, 0.22), rgba(156, 51, 38, 0.14));
-      border-color: var(--accent);
+      background: linear-gradient(135deg, rgba(159, 29, 44, 0.65), rgba(107, 26, 56, 0.78));
+      border-color: var(--peach);
       color: var(--gold-soft);
-      box-shadow: inset 0 0 0 1px rgba(212, 168, 83, 0.18), 0 4px 16px rgba(0, 0, 0, 0.4);
+      box-shadow: inset 0 0 0 1px rgba(245, 197, 66, 0.25), 0 4px 14px rgba(12, 4, 6, 0.50);
     }
 
     .flow-tabs {
@@ -225,7 +254,7 @@
       text-align: left;
       padding: 10px 12px;
       border-radius: 5px;
-      background: linear-gradient(180deg, #1f1814, #17120f);
+      background: linear-gradient(180deg, #2d141b, #200d12);
       border: 1px solid var(--border);
       color: var(--text);
       font-family: inherit;
@@ -235,15 +264,15 @@
       gap: 5px;
     }
     .flow-tab:hover {
-      border-color: rgba(212, 168, 83, 0.48);
+      border-color: rgba(249, 168, 212, 0.62);
       transform: translateY(-1px);
     }
     .flow-tab.active {
-      background: linear-gradient(145deg, rgba(212, 168, 83, 0.20), rgba(88, 181, 146, 0.08));
-      border-color: var(--gold-soft);
+      background: linear-gradient(145deg, rgba(159, 29, 44, 0.62), rgba(40, 56, 48, 0.75));
+      border-color: var(--accent);
       box-shadow:
-        inset 0 0 0 1px rgba(212, 168, 83, 0.16),
-        0 6px 20px rgba(0, 0, 0, 0.45);
+        inset 0 0 0 1px rgba(249, 168, 212, 0.28),
+        0 6px 18px rgba(12, 4, 6, 0.55);
     }
     .flow-tab-top {
       display: flex;
@@ -251,7 +280,7 @@
       justify-content: space-between;
       font-weight: 700;
       font-size: 13px;
-      color: var(--gold-soft);
+      color: var(--peach-soft);
     }
     .flow-tab-sub {
       font-size: 11px;
@@ -266,42 +295,41 @@
       height: 8px;
       border-radius: 2px;
       transform: rotate(45deg);
-      background: #6b5c4c;
+      background: #6b4c52;
       display: inline-block;
     }
-    .flow-dot.on { background: var(--green); box-shadow: 0 0 8px rgba(88, 181, 146, 0.75); }
-    .flow-dot.live { background: var(--red); box-shadow: 0 0 8px rgba(212, 83, 66, 0.8); }
+    .flow-dot.on { background: var(--spring); box-shadow: 0 0 8px rgba(52, 211, 153, 0.85); }
+    .flow-dot.live { background: #fde047; box-shadow: 0 0 9px rgba(253, 224, 71, 0.90); }
 
     .card {
       position: relative;
-      background: linear-gradient(180deg, rgba(31, 24, 19, 0.96), rgba(22, 17, 14, 0.97));
+      background: linear-gradient(180deg, rgba(42, 19, 26, 0.95), rgba(26, 11, 15, 0.97));
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 18px 20px;
       margin-bottom: 16px;
       box-shadow:
-        inset 0 0 0 1px rgba(212, 168, 83, 0.05),
-        0 12px 32px rgba(0, 0, 0, 0.45);
+        inset 0 0 0 1px rgba(249, 168, 212, 0.06),
+        0 12px 30px rgba(12, 4, 6, 0.55);
     }
     .card::before, .card::after {
       content: "";
       position: absolute;
-      width: 10px;
-      height: 10px;
-      border-color: rgba(212, 168, 83, 0.55);
+      width: 11px;
+      height: 11px;
       pointer-events: none;
     }
     .card::before {
       top: 5px;
       left: 5px;
-      border-top: 1.5px solid rgba(212, 168, 83, 0.55);
-      border-left: 1.5px solid rgba(212, 168, 83, 0.55);
+      border-top: 1.5px solid rgba(52, 211, 153, 0.65);
+      border-left: 1.5px solid rgba(52, 211, 153, 0.65);
     }
     .card::after {
       bottom: 5px;
       right: 5px;
-      border-bottom: 1.5px solid rgba(212, 168, 83, 0.55);
-      border-right: 1.5px solid rgba(212, 168, 83, 0.55);
+      border-bottom: 1.5px solid rgba(249, 168, 212, 0.65);
+      border-right: 1.5px solid rgba(249, 168, 212, 0.65);
     }
 
     .card-header {
@@ -312,7 +340,7 @@
       gap: 10px;
       margin-bottom: 13px;
       padding-bottom: 10px;
-      border-bottom: 1px solid rgba(212, 168, 83, 0.14);
+      border-bottom: 1px solid rgba(245, 197, 66, 0.22);
     }
     .card-title {
       font-family: var(--font-serif);
@@ -321,14 +349,15 @@
       letter-spacing: 0.02em;
       color: var(--gold-soft);
       margin: 0;
+      text-shadow: 0 1px 8px rgba(245, 197, 66, 0.16);
     }
 
     .status-banner {
       padding: 11px 14px;
       border-radius: 4px;
-      background: linear-gradient(90deg, rgba(212, 168, 83, 0.09), rgba(88, 181, 146, 0.05));
-      border: 1px solid rgba(212, 168, 83, 0.28);
-      border-left: 3px solid var(--accent);
+      background: linear-gradient(90deg, rgba(52, 211, 153, 0.13), rgba(49, 22, 30, 0.72), rgba(244, 114, 182, 0.12));
+      border: 1px solid rgba(249, 168, 212, 0.34);
+      border-left: 3px solid var(--spring);
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -378,7 +407,7 @@
       color: var(--muted);
     }
     .field input, .field select {
-      background: #130e0c;
+      background: var(--bg-deep);
       border: 1px solid var(--border);
       color: var(--text);
       padding: 7px 9px;
@@ -390,14 +419,14 @@
     .field input:focus, .field select:focus {
       outline: none;
       border-color: var(--accent);
-      box-shadow: 0 0 0 2px rgba(212, 168, 83, 0.14);
+      box-shadow: 0 0 0 2px rgba(245, 197, 66, 0.28);
     }
 
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
     th, td {
       padding: 9px 10px;
-      border-bottom: 1px solid rgba(212, 168, 83, 0.12);
+      border-bottom: 1px solid rgba(245, 197, 66, 0.18);
       text-align: left;
       white-space: nowrap;
     }
@@ -407,9 +436,9 @@
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.05em;
-      background: rgba(212, 168, 83, 0.04);
+      background: rgba(185, 28, 28, 0.30);
     }
-    tbody tr:hover { background: rgba(212, 168, 83, 0.04); }
+    tbody tr:hover { background: rgba(245, 197, 66, 0.08); }
     .pos { color: var(--green); font-weight: 600; font-family: var(--font-mono); }
     .neg { color: var(--red); font-weight: 600; font-family: var(--font-mono); }
     .muted { color: var(--muted); }
@@ -425,8 +454,8 @@
       font-weight: 700;
       letter-spacing: 0.03em;
     }
-    .badge.buy { background: var(--jade-bg); color: #8ce0bf; border: 1px solid rgba(88, 181, 146, 0.4); }
-    .badge.sell { background: var(--cinnabar-bg); color: #ffafa2; border: 1px solid rgba(212, 83, 66, 0.45); }
+    .badge.buy { background: var(--jade-bg); color: #bbf7d0; border: 1px solid rgba(74, 222, 128, 0.45); }
+    .badge.sell { background: var(--cinnabar-bg); color: #fef08a; border: 1px solid rgba(245, 197, 66, 0.55); }
 
     .live-switch {
       display: inline-flex;
@@ -442,9 +471,9 @@
       font-weight: 700;
     }
     .live-switch.is-live {
-      border-color: rgba(212, 83, 66, 0.6);
+      border-color: rgba(245, 197, 66, 0.78);
       background: var(--cinnabar-bg);
-      color: #ffafa2;
+      color: #fef08a;
     }
     .live-switch input { display: none; }
     .live-track {
@@ -452,10 +481,10 @@
       width: 34px;
       height: 18px;
       border-radius: 999px;
-      background: #42342b;
+      background: #611920;
       transition: background 0.15s ease;
     }
-    .live-switch.is-live .live-track { background: #c43e2f; }
+    .live-switch.is-live .live-track { background: #eab308; }
     .live-thumb {
       position: absolute;
       top: 2px;
@@ -463,19 +492,19 @@
       width: 14px;
       height: 14px;
       border-radius: 50%;
-      background: #f5ebd9;
+      background: #fff7e6;
       transition: transform 0.15s ease;
     }
-    .live-switch.is-live .live-thumb { transform: translateX(16px); }
+    .live-switch.is-live .live-thumb { transform: translateX(16px); background: #450a0a; }
 
     .tag-live {
       font-size: 9.5px;
       font-weight: 700;
       padding: 1px 5px;
       border-radius: 2px;
-      background: rgba(196, 62, 47, 0.26);
-      color: #ffafa2;
-      border: 1px solid rgba(212, 83, 66, 0.55);
+      background: rgba(185, 28, 28, 0.55);
+      color: #fef08a;
+      border: 1px solid rgba(245, 197, 66, 0.68);
       margin-left: 4px;
       letter-spacing: 0.04em;
     }
@@ -495,7 +524,7 @@
       gap: 10px;
       margin-top: 14px;
       padding-top: 14px;
-      border-top: 1px solid rgba(212, 168, 83, 0.15);
+      border-top: 1px solid rgba(245, 197, 66, 0.24);
     }
     .info-box {
       background: var(--panel-2);
@@ -511,7 +540,7 @@
       letter-spacing: 0.03em;
       margin-bottom: 8px;
       padding-bottom: 5px;
-      border-bottom: 1px solid rgba(212, 168, 83, 0.16);
+      border-bottom: 1px solid rgba(245, 197, 66, 0.30);
     }
     .kv-list { display: flex; flex-direction: column; gap: 4px; }
     .kv-row {
@@ -528,48 +557,42 @@
 <body>
   <header class="topbar">
     <div class="brand-wrap">
-      <span class="oriental-seal" title="Đông Phương Kim Mộc Ấn">印</span>
+      <span class="oriental-seal" title="Sơn Son Thiếp Vàng • Phúc Lộc Khai Xuân">福</span>
       <div class="brand">
         <span id="brandTitle">RadarTrading · XAUUSDc</span>
-        <span class="brand-tag" id="brandTag">8 Luồng Độc Lập</span>
+        <span class="brand-tag" id="brandTag">7 Luồng Độc Lập</span>
+      </div>
+      <div class="tu-quy-strip" title="Tứ Quý Cổ Truyền: Tùng · Cúc · Trúc · Mai">
+        <span>🌲 Tùng</span>·<span>🌼 Cúc</span>·<span>🎋 Trúc</span>·<span>🌸 Mai</span>
       </div>
     </div>
     <span class="pill" id="hdrPrice">Giá: -</span>
     <span class="pill" id="hdrMt5">MT5: -</span>
     <span class="pill live" id="hdrLiveAcct">Live MT5: -</span>
+    <span class="pill" id="hdrOpenRisk" title="Tổng rủi ro danh mục Live đang mở tới SL (các luồng độc lập, không chặn trần cứng)">Open Risk: -</span>
     <span class="pill ok" id="hdrActiveFlows">Luồng bật: -</span>
     <button type="button" class="btn" id="refreshAllBtn">↻ Làm mới</button>
-    <a href="/classic" class="btn">Thư phòng đầy đủ</a>
+    <a href="/support" class="btn">🛠️ Support (Plan &amp; Biểu đồ)</a>
   </header>
 
   <div class="symbol-bar" id="symbolTabs" aria-label="Nhóm theo mã giao dịch">
-    <button type="button" class="sym-tab active" data-symbol="XAUUSDc">🪙 XAUUSDc <span class="muted" style="font-weight:500;">(8 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="BTCUSDc">🟡 BTCUSDc <span class="muted" style="font-weight:500;">(5 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="GBPUSDc">💷 GBPUSDc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="EURUSDc">💶 EURUSDc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="USDJPYc">💵 USDJPYc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab active" data-symbol="XAUUSDc">🪙 XAUUSDc <span class="muted" style="font-weight:500;">(7 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="BTCUSDc">🟡 BTCUSDc <span class="muted" style="font-weight:500;">(8 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="GBPUSDc">💷 GBPUSDc <span class="muted" style="font-weight:500;">(3 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="EURUSDc">💶 EURUSDc <span class="muted" style="font-weight:500;">(3 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="USDJPYc">💵 USDJPYc <span class="muted" style="font-weight:500;">(1 luồng J1)</span></button>
+    <button type="button" class="sym-tab" data-symbol="USTECc">📈 USTECc <span class="muted" style="font-weight:500;">(1 luồng T1)</span></button>
+    <button type="button" class="sym-tab" data-symbol="USOILc">🛢️ USOILc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
   </div>
 
   <nav class="flow-tabs" id="flowTabs" aria-label="Các Luồng Độc Lập Của Mã Đang Chọn">
     <button type="button" class="flow-tab active" data-flow="L1">
-      <div class="flow-tab-top"><span id="lbl-L1">🎯 XAU L1</span><span class="flow-dot live" id="dot-L1"></span></div>
-      <div class="flow-tab-sub" id="sub-L1">Live MT5 • POI Retest</div>
+      <div class="flow-tab-top"><span id="lbl-L1">🎯 XAU X1</span><span class="flow-dot live" id="dot-L1"></span></div>
+      <div class="flow-tab-sub" id="sub-L1">Live MT5 • Composite POI</div>
     </button>
     <button type="button" class="flow-tab" data-flow="L2">
       <div class="flow-tab-top"><span id="lbl-L2">🌊 XAU L2</span><span class="flow-dot live" id="dot-L2"></span></div>
       <div class="flow-tab-sub" id="sub-L2">Live MT5 • Liquidity SFP</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="L4">
-      <div class="flow-tab-top"><span>🧱 XAU L4</span><span class="flow-dot live" id="dot-L4"></span></div>
-      <div class="flow-tab-sub" id="sub-L4">Live MT5 • OB Breaker</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="L5">
-      <div class="flow-tab-top"><span>⚡ XAU L5</span><span class="flow-dot live" id="dot-L5"></span></div>
-      <div class="flow-tab-sub" id="sub-L5">Live MT5 • FVG IFVG</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="L7">
-      <div class="flow-tab-top"><span>🚀 XAU L7</span><span class="flow-dot live" id="dot-L7"></span></div>
-      <div class="flow-tab-sub" id="sub-L7">Live MT5 • FVG Disp</div>
     </button>
     <button type="button" class="flow-tab" data-flow="L8">
       <div class="flow-tab-top"><span>⚡ XAU L8</span><span class="flow-dot live" id="dot-L8"></span></div>
@@ -583,6 +606,14 @@
       <div class="flow-tab-top"><span>💥 XAU L10</span><span class="flow-dot live" id="dot-L10"></span></div>
       <div class="flow-tab-sub" id="sub-L10">Live MT5 • Breakout-20</div>
     </button>
+    <button type="button" class="flow-tab" data-flow="X2">
+      <div class="flow-tab-top"><span>🚀 XAU X2</span><span class="flow-dot" id="dot-X2"></span></div>
+      <div class="flow-tab-sub" id="sub-X2">Paper • Liq Breakout</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="X3">
+      <div class="flow-tab-top"><span>🔄 XAU X3</span><span class="flow-dot" id="dot-X3"></span></div>
+      <div class="flow-tab-sub" id="sub-X3">Paper • Liq S/R Flip</div>
+    </button>
     <button type="button" class="flow-tab" data-flow="B3">
       <div class="flow-tab-top"><span>📈 BTC B3</span><span class="flow-dot live" id="dot-B3"></span></div>
       <div class="flow-tab-sub" id="sub-B3">Live MT5 • EMA21 Pullback</div>
@@ -591,9 +622,45 @@
       <div class="flow-tab-top"><span>🧱 BTC B4</span><span class="flow-dot live" id="dot-B4"></span></div>
       <div class="flow-tab-sub" id="sub-B4">Live MT5 • OB Breaker</div>
     </button>
-    <button type="button" class="flow-tab" data-flow="B5">
-      <div class="flow-tab-top"><span>🚀 BTC B5</span><span class="flow-dot live" id="dot-B5"></span></div>
-      <div class="flow-tab-sub" id="sub-B5">Live MT5 • FVG Disp</div>
+    <button type="button" class="flow-tab" data-flow="B6">
+      <div class="flow-tab-top"><span>⚡ BTC B6</span><span class="flow-dot" id="dot-B6"></span></div>
+      <div class="flow-tab-sub" id="sub-B6">Paper • V-Reversal</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B7">
+      <div class="flow-tab-top"><span>🎯 BTC B7</span><span class="flow-dot live" id="dot-B7"></span></div>
+      <div class="flow-tab-sub" id="sub-B7">Live MT5 • Swing RSI Div</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B8">
+      <div class="flow-tab-top"><span>🚀 BTC B8</span><span class="flow-dot" id="dot-B8"></span></div>
+      <div class="flow-tab-sub" id="sub-B8">Paper • Liq Breakout</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B9">
+      <div class="flow-tab-top"><span>🔄 BTC B9</span><span class="flow-dot" id="dot-B9"></span></div>
+      <div class="flow-tab-sub" id="sub-B9">Paper • Liq S/R Flip</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="T1">
+      <div class="flow-tab-top"><span>🎯 USTEC T1</span><span class="flow-dot live" id="dot-T1"></span></div>
+      <div class="flow-tab-sub" id="sub-T1">Live MT5 • Swing RSI Div</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="U1">
+      <div class="flow-tab-top"><span>⚡ USOIL U1</span><span class="flow-dot live" id="dot-U1"></span></div>
+      <div class="flow-tab-sub" id="sub-U1">Live MT5 • V-Reversal</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="U2">
+      <div class="flow-tab-top"><span>🚀 USOIL U2</span><span class="flow-dot" id="dot-U2"></span></div>
+      <div class="flow-tab-sub" id="sub-U2">Paper • Liq Breakout</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="E2">
+      <div class="flow-tab-top"><span>🚀 EUR E2</span><span class="flow-dot" id="dot-E2"></span></div>
+      <div class="flow-tab-sub" id="sub-E2">Paper • Liq Breakout</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="E3">
+      <div class="flow-tab-top"><span>🔄 EUR E3</span><span class="flow-dot" id="dot-E3"></span></div>
+      <div class="flow-tab-sub" id="sub-E3">Paper • Liq S/R Flip</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="G2">
+      <div class="flow-tab-top"><span>🚀 GBP G2</span><span class="flow-dot" id="dot-G2"></span></div>
+      <div class="flow-tab-sub" id="sub-G2">Paper • Liq Breakout</div>
     </button>
   </nav>
 

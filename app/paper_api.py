@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from .configs import MAX_QUOTE_AGE_SECONDS
+from .configs import DAILY_LOSS_FRACTION as _CFG_DAILY_LOSS_FRACTION, LIVE_SYMBOLS, MAX_QUOTE_AGE_SECONDS, TRADE_RISK_FRACTION
 from .market_data import HistoryUnavailableError, MarketDataError, MT5MarketDataService
 from .paper_store import PaperAutoState, PaperStore
 from .paper_trading import (
@@ -48,8 +48,7 @@ from .smc_risk import (
 logger = logging.getLogger(__name__)
 USD_CURRENCY = "USD"
 USD_EQUIVALENT_CURRENCIES = {"USD", "USC", "CENT", "CENTS", "EUC"}
-DAILY_LOSS_FRACTION = Decimal("0.08")
-TRADE_RISK_FRACTION = Decimal("0.02")
+DAILY_LOSS_FRACTION = _CFG_DAILY_LOSS_FRACTION
 MANUAL_SL_TP_OFFSET = Decimal("10")
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -130,8 +129,39 @@ class AutoTimeframeRequest(BaseModel):
     min_wick_body_ratio: float | None = None
     eqh_tolerance_atr: float | None = None
     primary_rr: float | None = None
+    clear_primary_rr: bool = False
     max_chase_atr: float | None = None
+    clear_max_chase_atr: bool = False
     max_mss_body_atr: float | None = None
+    clear_max_mss_body_atr: bool = False
+    l1_sl_min_dist: float | None = None
+    clear_l1_sl_min_dist: bool = False
+    l1_sl_max_dist: float | None = None
+    clear_l1_sl_max_dist: bool = False
+    l1_tp_floor: float | None = None
+    clear_l1_tp_floor: bool = False
+    l1_tp_ceiling: float | None = None
+    clear_l1_tp_ceiling: bool = False
+    l1_max_sl_atr: float | None = None
+    clear_l1_max_sl_atr: bool = False
+    l1_max_sl_chase_atr: float | None = None
+    clear_l1_max_sl_chase_atr: bool = False
+    l1_ob_only: bool | None = None
+    clear_l1_ob_only: bool = False
+    l1_align_setup: bool | None = None
+    clear_l1_align_setup: bool = False
+    l1_london_ny_only: bool | None = None
+    clear_l1_london_ny_only: bool = False
+
+
+class AutoL1ConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str | None = None
+    enabled: bool | None = None
+    paused: bool | None = None
+    l1_live_mode: bool | None = None
+    execution_mode: str | None = None
 
 
 class AutoL2ConfigRequest(BaseModel):
@@ -148,9 +178,6 @@ class AutoL2ConfigRequest(BaseModel):
     max_penetration_atr: float | None = None
     min_wick_body_ratio: float | None = None
     eqh_tolerance_atr: float | None = None
-    primary_rr: float | None = None
-    max_chase_atr: float | None = None
-    max_mss_body_atr: float | None = None
     l2_min_penetration_atr: float | None = None
     l2_primary_rr: float | None = None
     l2_min_opposing_rr: float | None = None
@@ -159,7 +186,22 @@ class AutoL2ConfigRequest(BaseModel):
     clear_l2_min_pool_score: bool = False
     l2_allow_counter_setup: bool | None = None
     clear_l2_allow_counter_setup: bool = False
+    l2_sl_min_dist: float | None = None
+    clear_l2_sl_min_dist: bool = False
+    l2_sl_max_dist: float | None = None
+    clear_l2_sl_max_dist: bool = False
+    l2_tp_floor: float | None = None
+    clear_l2_tp_floor: bool = False
+    l2_tp_ceiling: float | None = None
+    clear_l2_tp_ceiling: bool = False
+    l2_max_sl_atr: float | None = None
+    clear_l2_max_sl_atr: bool = False
+    l2_max_sl_chase_atr: float | None = None
+    clear_l2_max_sl_chase_atr: bool = False
+    l2_exclude_htf_swing: bool | None = None
+    clear_l2_exclude_htf_swing: bool = False
     l2_live_mode: bool | None = None
+    execution_mode: str | None = None
 
 
 class BypassDailyLossRequest(BaseModel):
@@ -199,7 +241,7 @@ class PaperTradingService:
         self.recovery_complete = False
         self.recovery_error: str | None = None
         self.bypass_daily_loss: bool = False
-        self._active_symbols: set[str] = {"BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc"}
+        self._active_symbols: set[str] = set(LIVE_SYMBOLS)
         self._specs: dict[str, SymbolSpec] = {}
         self._quotes: dict[str, Quote] = {}
         self._lock = threading.RLock()
@@ -324,9 +366,18 @@ class PaperTradingService:
                 heapq.heappush(heap, (quote.time_msc, sequence, symbol, quote))
                 sequence += 1
 
+            last_quotes: dict[str, Quote] = {}
+            replayed = 0
             while heap:
                 _, _, symbol, quote = heapq.heappop(heap)
-                self.process_tick(quote)
+                self.process_tick(quote, persist_cursor=False, update_watchlist=False)
+                last_quotes[symbol] = quote
+                replayed += 1
+                if replayed % 5_000 == 0:
+                    for sym_k, q_last in last_quotes.items():
+                        self.store.set_tick_cursor(sym_k, q_last.cursor)
+                    if not self.store.get_open_positions():
+                        break
                 iterator = iterators[symbol]
                 try:
                     next_quote = await anext(iterator)
@@ -334,6 +385,8 @@ class PaperTradingService:
                     continue
                 heapq.heappush(heap, (next_quote.time_msc, sequence, symbol, next_quote))
                 sequence += 1
+            for sym_k, q_last in last_quotes.items():
+                self.store.set_tick_cursor(sym_k, q_last.cursor)
         except (HistoryUnavailableError, PaperTradingError, TradingUnavailableError) as exc:
             self.recovery_error = str(exc)
             self.recovery_complete = False
@@ -666,9 +719,16 @@ class PaperTradingService:
             self._notify_position_closed(trade)
             return trade
 
-    def process_tick(self, quote: Quote) -> None:
+    def process_tick(
+        self,
+        quote: Quote,
+        *,
+        persist_cursor: bool = True,
+        update_watchlist: bool = True,
+    ) -> None:
         with self._lock:
             self._quotes[quote.symbol] = quote
+            position_mutated = False
             try:
                 for position in self.store.get_open_positions():
                     if position.symbol.casefold() != quote.symbol.casefold():
@@ -691,6 +751,7 @@ class PaperTradingService:
                             realized_pnl=pnl,
                         )
                         self.store.close_position(position.position_id, trade)
+                        position_mutated = True
                         self._notify_position_closed(trade)
                         continue
 
@@ -707,6 +768,7 @@ class PaperTradingService:
                         )
                         if triggered and new_sl is not None:
                             self.store.update_position_stop_loss(position.position_id, new_sl)
+                            position_mutated = True
                             position = PaperPosition(
                                 position_id=position.position_id,
                                 symbol=position.symbol,
@@ -820,6 +882,7 @@ class PaperTradingService:
                                         )
                                     else:
                                         self.store.update_position_protection(position.position_id, snapped_sl, snapped_tp)
+                                    position_mutated = True
                                     tp_ext_counts[position.position_id] = ext_cnt + 1
                                     pos_origin = (
                                         f"paper_{self.isolated_paper_label}"
@@ -855,6 +918,7 @@ class PaperTradingService:
                                     if def_ok and def_sl is not None:
                                         snapped_def_sl = _snap_price(def_sl, spec)
                                         self.store.update_position_stop_loss(position.position_id, snapped_def_sl)
+                                        position_mutated = True
                                         pos_origin = (
                                             f"paper_{self.isolated_paper_label}"
                                             if self.isolated_paper_label
@@ -874,12 +938,14 @@ class PaperTradingService:
                     except Exception as be_exc:
                         logger.warning("Lỗi xử lý Break-Even/TP-Ext cho vị thế %s: %s", position.position_id, be_exc)
 
-                self.store.set_tick_cursor(quote.symbol, quote.cursor)
+                if persist_cursor or position_mutated:
+                    self.store.set_tick_cursor(quote.symbol, quote.cursor)
             except (PaperTradingError, TradingUnavailableError) as exc:
                 self.recovery_complete = False
                 self.recovery_error = str(exc)
                 raise
-            self._update_watchlist()
+            if update_watchlist or position_mutated:
+                self._update_watchlist()
 
     def account_summary(self) -> PaperAccountSummary:
         account = self.store.get_account()
@@ -977,6 +1043,29 @@ class PaperTradingService:
             and quote_age is not None
             and quote_age <= MAX_QUOTE_AGE_SECONDS
         )
+        from . import tuning_journal
+        from .smc_risk import compute_open_portfolio_risk, get_risk_controls_manifest
+
+        open_risk: dict[str, Any] | None = None
+        try:
+            positions = self.store.get_open_positions()
+            eq_usd: Decimal | None = None
+            try:
+                eq_usd = self.current_equity()
+            except Exception:
+                try:
+                    eq_usd = self.store.get_account().balance
+                except Exception:
+                    eq_usd = None
+            open_risk = compute_open_portfolio_risk(
+                positions,
+                equity_usd=eq_usd,
+                account_currency="USD",
+                spec_resolver=self._get_supported_spec,
+            )
+        except Exception:
+            open_risk = None
+
         return {
             "trading_mode": "paper",
             "connected": bool(self.market_data.connected),
@@ -989,6 +1078,9 @@ class PaperTradingService:
             "can_open": can_open,
             "symbol_error": symbol_error,
             "scalp_cycle": None,
+            "journal_health": tuning_journal.get_journal_health(),
+            "risk_controls": get_risk_controls_manifest(),
+            "open_risk": open_risk,
         }
 
     def symbol_status(self) -> list[dict[str, Any]]:
@@ -1108,13 +1200,13 @@ class PaperTradingService:
             if latest is not None:
                 quote = latest
                 self._quotes[symbol] = latest
-        if quote is None or quote.time_msc > as_of_msc:
+        if quote is None:
             return None
         if live:
             age = self.market_data.get_quote_age_seconds(symbol)
             if age is None or age > MAX_QUOTE_AGE_SECONDS:
                 return None
-        elif as_of_msc - quote.time_msc > int(MAX_QUOTE_AGE_SECONDS * 1000):
+        elif quote.time_msc > as_of_msc or as_of_msc - quote.time_msc > int(MAX_QUOTE_AGE_SECONDS * 1000):
             return None
         if quote.bid <= 0 or quote.ask <= 0:
             return None
@@ -1412,8 +1504,29 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
                 min_wick_body_ratio=payload.min_wick_body_ratio,
                 eqh_tolerance_atr=payload.eqh_tolerance_atr,
                 primary_rr=payload.primary_rr,
+                clear_primary_rr=payload.clear_primary_rr,
                 max_chase_atr=payload.max_chase_atr,
+                clear_max_chase_atr=payload.clear_max_chase_atr,
                 max_mss_body_atr=payload.max_mss_body_atr,
+                clear_max_mss_body_atr=payload.clear_max_mss_body_atr,
+                l1_sl_min_dist=payload.l1_sl_min_dist,
+                clear_l1_sl_min_dist=payload.clear_l1_sl_min_dist,
+                l1_sl_max_dist=payload.l1_sl_max_dist,
+                clear_l1_sl_max_dist=payload.clear_l1_sl_max_dist,
+                l1_tp_floor=payload.l1_tp_floor,
+                clear_l1_tp_floor=payload.clear_l1_tp_floor,
+                l1_tp_ceiling=payload.l1_tp_ceiling,
+                clear_l1_tp_ceiling=payload.clear_l1_tp_ceiling,
+                l1_max_sl_atr=payload.l1_max_sl_atr,
+                clear_l1_max_sl_atr=payload.clear_l1_max_sl_atr,
+                l1_max_sl_chase_atr=payload.l1_max_sl_chase_atr,
+                clear_l1_max_sl_chase_atr=payload.clear_l1_max_sl_chase_atr,
+                l1_ob_only=payload.l1_ob_only,
+                clear_l1_ob_only=payload.clear_l1_ob_only,
+                l1_align_setup=payload.l1_align_setup,
+                clear_l1_align_setup=payload.clear_l1_align_setup,
+                l1_london_ny_only=payload.l1_london_ny_only,
+                clear_l1_london_ny_only=payload.clear_l1_london_ny_only,
             )
         if payload.displacement_mult is not None and hasattr(engine, "set_displacement_mult"):
             return engine.set_displacement_mult(payload.displacement_mult)
@@ -1432,6 +1545,27 @@ def set_auto_timeframe_preset(payload: AutoTimeframeRequest, request: Request) -
         if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
             raise _http_error(exc) from exc
         logger.exception("SMC auto timeframe selection failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/auto/l1-config")
+def set_auto_l1_config(payload: AutoL1ConfigRequest, request: Request) -> Any:
+    try:
+        engine = _auto_engine(request, symbol=payload.symbol)
+        return engine.set_l1_config(
+            enabled=payload.enabled,
+            paused=payload.paused,
+            l1_live_mode=payload.l1_live_mode,
+            execution_mode=payload.execution_mode,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        if isinstance(exc, (TradingUnavailableError, MarketDataError, PaperTradingError)):
+            raise _http_error(exc) from exc
+        logger.exception("SMC auto L1 config update failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
@@ -1458,7 +1592,22 @@ def set_auto_l2_config(payload: AutoL2ConfigRequest, request: Request) -> Any:
             clear_l2_min_pool_score=payload.clear_l2_min_pool_score,
             l2_allow_counter_setup=payload.l2_allow_counter_setup,
             clear_l2_allow_counter_setup=payload.clear_l2_allow_counter_setup,
+            l2_sl_min_dist=payload.l2_sl_min_dist,
+            clear_l2_sl_min_dist=payload.clear_l2_sl_min_dist,
+            l2_sl_max_dist=payload.l2_sl_max_dist,
+            clear_l2_sl_max_dist=payload.clear_l2_sl_max_dist,
+            l2_tp_floor=payload.l2_tp_floor,
+            clear_l2_tp_floor=payload.clear_l2_tp_floor,
+            l2_tp_ceiling=payload.l2_tp_ceiling,
+            clear_l2_tp_ceiling=payload.clear_l2_tp_ceiling,
+            l2_max_sl_atr=payload.l2_max_sl_atr,
+            clear_l2_max_sl_atr=payload.clear_l2_max_sl_atr,
+            l2_max_sl_chase_atr=payload.l2_max_sl_chase_atr,
+            clear_l2_max_sl_chase_atr=payload.clear_l2_max_sl_chase_atr,
+            l2_exclude_htf_swing=payload.l2_exclude_htf_swing,
+            clear_l2_exclude_htf_swing=payload.clear_l2_exclude_htf_swing,
             l2_live_mode=payload.l2_live_mode,
+            execution_mode=payload.execution_mode,
         )
     except HTTPException:
         raise
@@ -1475,7 +1624,8 @@ class ExperimentalFlowConfigRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool | None = None
-    live_mode: bool | None = None
+    execution_mode: str | None = None  # "paper" | "live" (nguồn quyết định chế độ thực thi của luồng)
+    live_mode: bool | None = None  # tương thích ngược: tương đương execution_mode == "live"
     symbol: str | None = None
     trigger_tf: str | None = None
     setup_tf: str | None = None
@@ -1491,20 +1641,43 @@ class ExperimentalFlowConfigRequest(BaseModel):
     min_penetration_atr: float | None = None
     max_penetration_atr: float | None = None
     min_wick_body_ratio: float | None = None
+    min_body_ratio: float | None = None
+    retest_tol_atr: float | None = None
     eqh_tolerance_atr: float | None = None
     allow_counter_setup: bool | None = None
     min_pool_score: float | None = None
     exclude_htf_swing: bool | None = None
     breakout_lookback: int | None = None
+    macro_swing_left: int | None = None
+    min_stretch_atr: float | None = None
+    max_macro_e21_overshoot_atr: float | None = None
+    clear_max_macro_e21_overshoot_atr: bool = False
+    rsi_period: int | None = None
+    div_lookback_bars: int | None = None
+    min_rsi_diff: float | None = None
+    rsi_extreme_low: float | None = None
+    rsi_extreme_high: float | None = None
+    min_rsi_mid_cool: float | None = None
     london_ny_only: bool | None = None
+    session_start_utc: int | None = None
+    clear_session_start_utc: bool = False
+    session_end_utc: int | None = None
+    clear_session_end_utc: bool = False
     align_setup_bias: bool | None = None
     buffer_cap_atr: float | None = None
+    clear_buffer_cap_atr: bool = False
     sl_min_dist: float | None = None
+    clear_sl_min_dist: bool = False
     sl_max_dist: float | None = None
+    clear_sl_max_dist: bool = False
     max_sl_atr: float | None = None
+    clear_max_sl_atr: bool = False
     max_sl_chase_atr: float | None = None
+    clear_max_sl_chase_atr: bool = False
     tp_floor: float | None = None
+    clear_tp_floor: bool = False
     tp_ceiling: float | None = None
+    clear_tp_ceiling: bool = False
 
 
 @router.get("/experimental-flows")
@@ -1542,7 +1715,9 @@ def close_experimental_flow_position(
     try:
         trade = mgr.close_position(flow_id, position_id)
         return _trade_data(trade)
-    except ValueError as exc:
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ValueError, LookupError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise _http_error(exc) from exc

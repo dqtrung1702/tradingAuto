@@ -83,8 +83,13 @@ if _HAS_PYDANTIC:
         telegram_chat_id_eur: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho EURUSDc.")
         telegram_chat_id_gbp: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho GBPUSDc.")
         telegram_chat_id_jpy: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho USDJPYc.")
+        telegram_chat_id_ustec: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho USTECc.")
+        telegram_chat_id_usoil: Optional[str | int] = Field(default=None, description="Chat ID Telegram cho USOILc.")
         paper_db_path: str = Field(default="data/paper_trading.sqlite3", description="Đường dẫn SQLite cho giao dịch giả lập.")
-        trading_mode: str = Field(default="paper", description="Chế độ giao dịch ('paper' hoặc 'live').")
+        trading_mode: str = Field(
+            default="paper",
+            description="Trường tương thích .env cũ (runtime do cấu hình Paper/Live của từng luồng tự quyết định).",
+        )
         live_magic_number: int = Field(default=888999, description="Magic Number phân biệt lệnh live của bot trên MT5.")
 
         # Tuỳ chọn MT5 & Bridge liên kết App 1 <-> App 2
@@ -138,6 +143,8 @@ else:
             telegram_chat_id_eur: Optional[str | int] = None,
             telegram_chat_id_gbp: Optional[str | int] = None,
             telegram_chat_id_jpy: Optional[str | int] = None,
+            telegram_chat_id_ustec: Optional[str | int] = None,
+            telegram_chat_id_usoil: Optional[str | int] = None,
             paper_db_path: str = "data/paper_trading.sqlite3",
             trading_mode: str = "paper",
             live_magic_number: int = 888999,
@@ -186,6 +193,8 @@ else:
             self.telegram_chat_id_eur = telegram_chat_id_eur
             self.telegram_chat_id_gbp = telegram_chat_id_gbp
             self.telegram_chat_id_jpy = telegram_chat_id_jpy
+            self.telegram_chat_id_ustec = telegram_chat_id_ustec
+            self.telegram_chat_id_usoil = telegram_chat_id_usoil
             self.paper_db_path = paper_db_path
             self.trading_mode = trading_mode
             self.live_magic_number = live_magic_number

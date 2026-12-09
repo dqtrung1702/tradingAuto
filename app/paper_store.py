@@ -4,10 +4,12 @@ import atexit
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from decimal import Decimal
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
-from typing import Iterator, Literal, Sequence
+import time
+from typing import Any, Iterator, Literal, Sequence
 
 from .paper_trading import (
     PaperAccount,
@@ -28,7 +30,7 @@ def _is_supported_position_origin(origin: str) -> bool:
         return False
     if origin in ("manual", "auto_smc"):
         return True
-    if (origin.startswith("auto_l") or origin.startswith("auto_b")) and origin[6:].isdigit():
+    if origin.startswith(("auto_l", "auto_b", "auto_j", "auto_t", "auto_u", "auto_x", "auto_e", "auto_g")) and origin[6:].isdigit():
         return True
     return False
 
@@ -66,6 +68,27 @@ class PaperAutoState:
     l2_min_pool_score: float | None = None
     l2_allow_counter_setup: bool | None = None
     l2_live_mode: bool | None = None
+    l1_live_mode: bool | None = None
+    # Override tham số L1/B1 & L2/B2 (None = dùng mặc định từ SymbolStrategyProfile / strategy_constants)
+    primary_rr: float | None = None
+    max_chase_atr: float | None = None
+    max_mss_body_atr: float | None = None
+    l1_sl_min_dist: float | None = None
+    l1_sl_max_dist: float | None = None
+    l1_tp_floor: float | None = None
+    l1_tp_ceiling: float | None = None
+    l1_max_sl_atr: float | None = None
+    l1_max_sl_chase_atr: float | None = None
+    l1_ob_only: bool | None = None
+    l1_align_setup: bool | None = None
+    l1_london_ny_only: bool | None = None
+    l2_sl_min_dist: float | None = None
+    l2_sl_max_dist: float | None = None
+    l2_tp_floor: float | None = None
+    l2_tp_ceiling: float | None = None
+    l2_max_sl_atr: float | None = None
+    l2_max_sl_chase_atr: float | None = None
+    l2_exclude_htf_swing: bool | None = None
 
 
 _L2_AUTO_STATE_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -83,6 +106,79 @@ _L2_AUTO_STATE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("l2_min_pool_score", "REAL"),
     ("l2_allow_counter_setup", "INTEGER"),
     ("l2_live_mode", "INTEGER"),
+    ("l1_live_mode", "INTEGER"),
+    ("primary_rr", "REAL"),
+    ("max_chase_atr", "REAL"),
+    ("max_mss_body_atr", "REAL"),
+    ("l1_sl_min_dist", "REAL"),
+    ("l1_sl_max_dist", "REAL"),
+    ("l1_tp_floor", "REAL"),
+    ("l1_tp_ceiling", "REAL"),
+    ("l1_max_sl_atr", "REAL"),
+    ("l1_max_sl_chase_atr", "REAL"),
+    ("l1_ob_only", "INTEGER"),
+    ("l1_align_setup", "INTEGER"),
+    ("l1_london_ny_only", "INTEGER"),
+    ("l2_sl_min_dist", "REAL"),
+    ("l2_sl_max_dist", "REAL"),
+    ("l2_tp_floor", "REAL"),
+    ("l2_tp_ceiling", "REAL"),
+    ("l2_max_sl_atr", "REAL"),
+    ("l2_max_sl_chase_atr", "REAL"),
+    ("l2_exclude_htf_swing", "INTEGER"),
+)
+
+_AUTO_STATE_COMMON_COLS: tuple[str, ...] = (
+    "enabled",
+    "setup_json",
+    "baseline_date",
+    "baseline_equity",
+    "strategy_mode",
+    "timeframe_preset",
+    "trigger_tf",
+    "setup_tf",
+    "macro_tf",
+    "displacement_mult",
+    "bypass_daily_loss",
+    "buffer_atr_mult",
+    "swing_left",
+    "max_penetration_atr",
+    "min_wick_body_ratio",
+    "eqh_tolerance_atr",
+    "l2_enabled",
+    "l2_timeframe_preset",
+    "l2_trigger_tf",
+    "l2_setup_tf",
+    "l2_macro_tf",
+    "l2_buffer_atr_mult",
+    "l2_swing_left",
+    "l2_min_penetration_atr",
+    "l2_primary_rr",
+    "l2_min_opposing_rr",
+    "l2_max_opposing_rr",
+    "l2_min_pool_score",
+    "l2_allow_counter_setup",
+    "l2_live_mode",
+    "l1_live_mode",
+    "primary_rr",
+    "max_chase_atr",
+    "max_mss_body_atr",
+    "l1_sl_min_dist",
+    "l1_sl_max_dist",
+    "l1_tp_floor",
+    "l1_tp_ceiling",
+    "l1_max_sl_atr",
+    "l1_max_sl_chase_atr",
+    "l1_ob_only",
+    "l1_align_setup",
+    "l1_london_ny_only",
+    "l2_sl_min_dist",
+    "l2_sl_max_dist",
+    "l2_tp_floor",
+    "l2_tp_ceiling",
+    "l2_max_sl_atr",
+    "l2_max_sl_chase_atr",
+    "l2_exclude_htf_swing",
 )
 
 
@@ -306,8 +402,8 @@ class PaperStore:
                         l2_enabled, l2_timeframe_preset, l2_trigger_tf, l2_setup_tf, l2_macro_tf,
                         l2_buffer_atr_mult, l2_swing_left, l2_min_penetration_atr,
                         l2_primary_rr, l2_min_opposing_rr, l2_max_opposing_rr,
-                        l2_min_pool_score, l2_allow_counter_setup, l2_live_mode
-                    ) VALUES (1, 0, NULL, NULL, NULL, 'smc', '3m_9m_1h', '3min', '9min', '1h', 0.5, 0, 0.8, 2, 1.0, 1.2, 0.12, 1, '3m_9m_1h', '3min', '9min', '1h', 0.8, 2, 0.025, 1.6, 1.3, 2.0, NULL, NULL, NULL)
+                        l2_min_pool_score, l2_allow_counter_setup, l2_live_mode, l1_live_mode
+                    ) VALUES (1, 0, NULL, NULL, NULL, 'smc', '3m_9m_1h', '3min', '9min', '1h', 0.5, 0, 0.8, 2, 1.0, 1.2, 0.12, 1, '3m_9m_1h', '3min', '9min', '1h', 0.8, 2, 0.025, 1.6, 1.3, 2.0, NULL, NULL, NULL, NULL)
                     """
                 )
                 connection.execute(
@@ -344,7 +440,8 @@ class PaperStore:
                         l2_max_opposing_rr REAL NOT NULL DEFAULT 2.0,
                         l2_min_pool_score REAL,
                         l2_allow_counter_setup INTEGER,
-                        l2_live_mode INTEGER
+                        l2_live_mode INTEGER,
+                        l1_live_mode INTEGER
                     )
                     """
                 )
@@ -415,6 +512,30 @@ class PaperStore:
                     )
                     connection.execute("DROP TABLE paper_position_owners")
                     connection.execute("ALTER TABLE paper_position_owners_v2 RENAME TO paper_position_owners")
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS experimental_flow_configs (
+                        flow_id TEXT PRIMARY KEY,
+                        config_json TEXT NOT NULL,
+                        updated_at_msc INTEGER NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS live_session_checkpoints (
+                        boundary_msc INTEGER NOT NULL,
+                        account_login INTEGER NOT NULL DEFAULT 0,
+                        checkpoint_key TEXT NOT NULL,
+                        account_currency TEXT NOT NULL DEFAULT 'USD',
+                        balance TEXT NOT NULL,
+                        equity TEXT NOT NULL,
+                        recorded_at_msc INTEGER NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'realtime',
+                        PRIMARY KEY (boundary_msc, account_login)
+                    )
+                    """
+                )
                 account = connection.execute(
                     "SELECT id FROM paper_account WHERE id = 1"
                 ).fetchone()
@@ -571,16 +692,35 @@ class PaperStore:
             ).fetchall()
         return [_position_from_row(row) for row in rows]
 
+    def has_symbol_auto_state(self, symbol: str) -> bool:
+        sym_clean = str(symbol or "").strip()
+        if not sym_clean:
+            return False
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM paper_symbol_auto_state WHERE symbol = ? LIMIT 1",
+                (sym_clean,),
+            ).fetchone()
+        return row is not None
+
     def get_auto_state(self, symbol: str | None = None) -> PaperAutoState:
         with self._connection() as connection:
             row = None
-            if symbol:
+            if symbol and symbol.strip():
                 sym_clean = symbol.strip()
                 row = connection.execute(
                     "SELECT * FROM paper_symbol_auto_state WHERE symbol = ?",
                     (sym_clean,),
                 ).fetchone()
-            if row is None:
+                if row is None:
+                    has_any_sym = connection.execute(
+                        "SELECT 1 FROM paper_symbol_auto_state LIMIT 1"
+                    ).fetchone()
+                    if has_any_sym is None:
+                        row = connection.execute(
+                            "SELECT * FROM paper_auto_state WHERE id = 1"
+                        ).fetchone()
+            else:
                 row = connection.execute(
                     "SELECT * FROM paper_auto_state WHERE id = 1"
                 ).fetchone()
@@ -625,6 +765,26 @@ class PaperStore:
             l2_min_pool_score=float(row["l2_min_pool_score"]) if "l2_min_pool_score" in cols and row["l2_min_pool_score"] is not None else None,
             l2_allow_counter_setup=bool(row["l2_allow_counter_setup"]) if "l2_allow_counter_setup" in cols and row["l2_allow_counter_setup"] is not None else None,
             l2_live_mode=bool(row["l2_live_mode"]) if "l2_live_mode" in cols and row["l2_live_mode"] is not None else None,
+            l1_live_mode=bool(row["l1_live_mode"]) if "l1_live_mode" in cols and row["l1_live_mode"] is not None else None,
+            primary_rr=float(row["primary_rr"]) if "primary_rr" in cols and row["primary_rr"] is not None else None,
+            max_chase_atr=float(row["max_chase_atr"]) if "max_chase_atr" in cols and row["max_chase_atr"] is not None else None,
+            max_mss_body_atr=float(row["max_mss_body_atr"]) if "max_mss_body_atr" in cols and row["max_mss_body_atr"] is not None else None,
+            l1_sl_min_dist=float(row["l1_sl_min_dist"]) if "l1_sl_min_dist" in cols and row["l1_sl_min_dist"] is not None else None,
+            l1_sl_max_dist=float(row["l1_sl_max_dist"]) if "l1_sl_max_dist" in cols and row["l1_sl_max_dist"] is not None else None,
+            l1_tp_floor=float(row["l1_tp_floor"]) if "l1_tp_floor" in cols and row["l1_tp_floor"] is not None else None,
+            l1_tp_ceiling=float(row["l1_tp_ceiling"]) if "l1_tp_ceiling" in cols and row["l1_tp_ceiling"] is not None else None,
+            l1_max_sl_atr=float(row["l1_max_sl_atr"]) if "l1_max_sl_atr" in cols and row["l1_max_sl_atr"] is not None else None,
+            l1_max_sl_chase_atr=float(row["l1_max_sl_chase_atr"]) if "l1_max_sl_chase_atr" in cols and row["l1_max_sl_chase_atr"] is not None else None,
+            l1_ob_only=bool(row["l1_ob_only"]) if "l1_ob_only" in cols and row["l1_ob_only"] is not None else None,
+            l1_align_setup=bool(row["l1_align_setup"]) if "l1_align_setup" in cols and row["l1_align_setup"] is not None else None,
+            l1_london_ny_only=bool(row["l1_london_ny_only"]) if "l1_london_ny_only" in cols and row["l1_london_ny_only"] is not None else None,
+            l2_sl_min_dist=float(row["l2_sl_min_dist"]) if "l2_sl_min_dist" in cols and row["l2_sl_min_dist"] is not None else None,
+            l2_sl_max_dist=float(row["l2_sl_max_dist"]) if "l2_sl_max_dist" in cols and row["l2_sl_max_dist"] is not None else None,
+            l2_tp_floor=float(row["l2_tp_floor"]) if "l2_tp_floor" in cols and row["l2_tp_floor"] is not None else None,
+            l2_tp_ceiling=float(row["l2_tp_ceiling"]) if "l2_tp_ceiling" in cols and row["l2_tp_ceiling"] is not None else None,
+            l2_max_sl_atr=float(row["l2_max_sl_atr"]) if "l2_max_sl_atr" in cols and row["l2_max_sl_atr"] is not None else None,
+            l2_max_sl_chase_atr=float(row["l2_max_sl_chase_atr"]) if "l2_max_sl_chase_atr" in cols and row["l2_max_sl_chase_atr"] is not None else None,
+            l2_exclude_htf_swing=bool(row["l2_exclude_htf_swing"]) if "l2_exclude_htf_swing" in cols and row["l2_exclude_htf_swing"] is not None else None,
         )
 
     def get_selected_symbol(self) -> str | None:
@@ -665,6 +825,16 @@ class PaperStore:
         l2_counter_val = getattr(state, "l2_allow_counter_setup", None)
         l2_pool_score_val = getattr(state, "l2_min_pool_score", None)
         l2_live_val = getattr(state, "l2_live_mode", None)
+        l1_live_val = getattr(state, "l1_live_mode", None)
+
+        def _opt_f(attr: str) -> float | None:
+            v = getattr(state, attr, None)
+            return None if v is None else float(v)
+
+        def _opt_b(attr: str) -> int | None:
+            v = getattr(state, attr, None)
+            return None if v is None else int(bool(v))
+
         common_params = (
             int(state.enabled),
             state.setup_json,
@@ -696,102 +866,215 @@ class PaperStore:
             None if l2_pool_score_val is None else float(l2_pool_score_val),
             None if l2_counter_val is None else int(bool(l2_counter_val)),
             None if l2_live_val is None else int(bool(l2_live_val)),
+            None if l1_live_val is None else int(bool(l1_live_val)),
+            _opt_f("primary_rr"),
+            _opt_f("max_chase_atr"),
+            _opt_f("max_mss_body_atr"),
+            _opt_f("l1_sl_min_dist"),
+            _opt_f("l1_sl_max_dist"),
+            _opt_f("l1_tp_floor"),
+            _opt_f("l1_tp_ceiling"),
+            _opt_f("l1_max_sl_atr"),
+            _opt_f("l1_max_sl_chase_atr"),
+            _opt_b("l1_ob_only"),
+            _opt_b("l1_align_setup"),
+            _opt_b("l1_london_ny_only"),
+            _opt_f("l2_sl_min_dist"),
+            _opt_f("l2_sl_max_dist"),
+            _opt_f("l2_tp_floor"),
+            _opt_f("l2_tp_ceiling"),
+            _opt_f("l2_max_sl_atr"),
+            _opt_f("l2_max_sl_chase_atr"),
+            _opt_b("l2_exclude_htf_swing"),
         )
+        col_list_sql = ", ".join(_AUTO_STATE_COMMON_COLS)
+        ph_sql = ", ".join("?" for _ in _AUTO_STATE_COMMON_COLS)
+        upd_sql = ",\n                    ".join(f"{c} = excluded.{c}" for c in _AUTO_STATE_COMMON_COLS)
         with self._connection() as connection:
-            if symbol:
+            if symbol and symbol.strip():
                 sym_clean = symbol.strip()
                 connection.execute(
-                    """
+                    f"""
                     INSERT INTO paper_symbol_auto_state (
-                        symbol, enabled, setup_json, baseline_date, baseline_equity,
-                        strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf,
-                        displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left,
-                        max_penetration_atr, min_wick_body_ratio, eqh_tolerance_atr,
-                        l2_enabled, l2_timeframe_preset, l2_trigger_tf, l2_setup_tf, l2_macro_tf,
-                        l2_buffer_atr_mult, l2_swing_left, l2_min_penetration_atr,
-                        l2_primary_rr, l2_min_opposing_rr, l2_max_opposing_rr,
-                        l2_min_pool_score, l2_allow_counter_setup, l2_live_mode
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        symbol, {col_list_sql}
+                    ) VALUES (?, {ph_sql})
                     ON CONFLICT(symbol) DO UPDATE SET
-                        enabled = excluded.enabled,
-                        setup_json = excluded.setup_json,
-                        baseline_date = excluded.baseline_date,
-                        baseline_equity = excluded.baseline_equity,
-                        strategy_mode = excluded.strategy_mode,
-                        timeframe_preset = excluded.timeframe_preset,
-                        trigger_tf = excluded.trigger_tf,
-                        setup_tf = excluded.setup_tf,
-                        macro_tf = excluded.macro_tf,
-                        displacement_mult = excluded.displacement_mult,
-                        bypass_daily_loss = excluded.bypass_daily_loss,
-                        buffer_atr_mult = excluded.buffer_atr_mult,
-                        swing_left = excluded.swing_left,
-                        max_penetration_atr = excluded.max_penetration_atr,
-                        min_wick_body_ratio = excluded.min_wick_body_ratio,
-                        eqh_tolerance_atr = excluded.eqh_tolerance_atr,
-                        l2_enabled = excluded.l2_enabled,
-                        l2_timeframe_preset = excluded.l2_timeframe_preset,
-                        l2_trigger_tf = excluded.l2_trigger_tf,
-                        l2_setup_tf = excluded.l2_setup_tf,
-                        l2_macro_tf = excluded.l2_macro_tf,
-                        l2_buffer_atr_mult = excluded.l2_buffer_atr_mult,
-                        l2_swing_left = excluded.l2_swing_left,
-                        l2_min_penetration_atr = excluded.l2_min_penetration_atr,
-                        l2_primary_rr = excluded.l2_primary_rr,
-                        l2_min_opposing_rr = excluded.l2_min_opposing_rr,
-                        l2_max_opposing_rr = excluded.l2_max_opposing_rr,
-                        l2_min_pool_score = excluded.l2_min_pool_score,
-                        l2_allow_counter_setup = excluded.l2_allow_counter_setup,
-                        l2_live_mode = excluded.l2_live_mode
+                    {upd_sql}
                     """,
                     (sym_clean, *common_params),
                 )
-            connection.execute(
-                """
-                INSERT INTO paper_auto_state (
-                    id, enabled, setup_json, baseline_date, baseline_equity,
-                    strategy_mode, timeframe_preset, trigger_tf, setup_tf, macro_tf,
-                    displacement_mult, bypass_daily_loss, buffer_atr_mult, swing_left,
-                    max_penetration_atr, min_wick_body_ratio, eqh_tolerance_atr,
-                    l2_enabled, l2_timeframe_preset, l2_trigger_tf, l2_setup_tf, l2_macro_tf,
-                    l2_buffer_atr_mult, l2_swing_left, l2_min_penetration_atr,
-                    l2_primary_rr, l2_min_opposing_rr, l2_max_opposing_rr,
-                    l2_min_pool_score, l2_allow_counter_setup, l2_live_mode
-                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    enabled = excluded.enabled,
-                    setup_json = excluded.setup_json,
-                    baseline_date = excluded.baseline_date,
-                    baseline_equity = excluded.baseline_equity,
-                    strategy_mode = excluded.strategy_mode,
-                    timeframe_preset = excluded.timeframe_preset,
-                    trigger_tf = excluded.trigger_tf,
-                    setup_tf = excluded.setup_tf,
-                    macro_tf = excluded.macro_tf,
-                    displacement_mult = excluded.displacement_mult,
-                    bypass_daily_loss = excluded.bypass_daily_loss,
-                    buffer_atr_mult = excluded.buffer_atr_mult,
-                    swing_left = excluded.swing_left,
-                    max_penetration_atr = excluded.max_penetration_atr,
-                    min_wick_body_ratio = excluded.min_wick_body_ratio,
-                    eqh_tolerance_atr = excluded.eqh_tolerance_atr,
-                    l2_enabled = excluded.l2_enabled,
-                    l2_timeframe_preset = excluded.l2_timeframe_preset,
-                    l2_trigger_tf = excluded.l2_trigger_tf,
-                    l2_setup_tf = excluded.l2_setup_tf,
-                    l2_macro_tf = excluded.l2_macro_tf,
-                    l2_buffer_atr_mult = excluded.l2_buffer_atr_mult,
-                    l2_swing_left = excluded.l2_swing_left,
-                    l2_min_penetration_atr = excluded.l2_min_penetration_atr,
-                    l2_primary_rr = excluded.l2_primary_rr,
-                    l2_min_opposing_rr = excluded.l2_min_opposing_rr,
-                    l2_max_opposing_rr = excluded.l2_max_opposing_rr,
-                    l2_min_pool_score = excluded.l2_min_pool_score,
-                    l2_allow_counter_setup = excluded.l2_allow_counter_setup,
-                    l2_live_mode = excluded.l2_live_mode
-                """,
-                common_params,
-            )
+            else:
+                connection.execute(
+                    f"""
+                    INSERT INTO paper_auto_state (
+                        id, {col_list_sql}
+                    ) VALUES (1, {ph_sql})
+                    ON CONFLICT(id) DO UPDATE SET
+                    {upd_sql}
+                    """,
+                    common_params,
+                )
+
+    def get_experimental_flow_configs(self) -> dict[str, dict[str, Any]]:
+        """Đọc cấu hình các luồng chuyên biệt (`L4..L10`, `B3..B7`) từ SQLite."""
+        with self._connection() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'experimental_flow_configs'"
+            ).fetchone()
+            if exists is None:
+                return {}
+            rows = connection.execute(
+                "SELECT flow_id, config_json FROM experimental_flow_configs ORDER BY flow_id"
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            try:
+                parsed = json.loads(str(row["config_json"]))
+                if isinstance(parsed, dict):
+                    out[str(row["flow_id"]).strip().upper()] = parsed
+            except Exception:
+                continue
+        return out
+
+    def get_experimental_flow_configs_version(self) -> tuple[int, int]:
+        """Trả `(max_updated_at_msc, row_count)` để phát hiện thay đổi tức thì không cần restart."""
+        with self._connection() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'experimental_flow_configs'"
+            ).fetchone()
+            if exists is None:
+                return (0, 0)
+            row = connection.execute(
+                "SELECT COALESCE(MAX(updated_at_msc), 0) AS max_ts, COUNT(*) AS cnt FROM experimental_flow_configs"
+            ).fetchone()
+        if row is None:
+            return (0, 0)
+        return (int(row["max_ts"] or 0), int(row["cnt"] or 0))
+
+    def save_experimental_flow_config(
+        self,
+        flow_id: str,
+        config_dict: dict[str, Any],
+        updated_at_msc: int | None = None,
+    ) -> int:
+        """Lưu cấu hình 1 luồng chuyên biệt vào SQLite với `updated_at_msc` tăng đơn điệu."""
+        fid = flow_id.strip().upper()
+        payload = json.dumps(config_dict, ensure_ascii=False)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS experimental_flow_configs (
+                        flow_id TEXT PRIMARY KEY,
+                        config_json TEXT NOT NULL,
+                        updated_at_msc INTEGER NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS live_session_checkpoints (
+                        boundary_msc INTEGER NOT NULL,
+                        account_login INTEGER NOT NULL DEFAULT 0,
+                        checkpoint_key TEXT NOT NULL,
+                        account_currency TEXT NOT NULL DEFAULT 'USD',
+                        balance TEXT NOT NULL,
+                        equity TEXT NOT NULL,
+                        recorded_at_msc INTEGER NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'realtime',
+                        PRIMARY KEY (boundary_msc, account_login)
+                    )
+                    """
+                )
+                row = connection.execute(
+                    "SELECT COALESCE(MAX(updated_at_msc), 0) AS max_ts FROM experimental_flow_configs"
+                ).fetchone()
+                cur_max = int(row["max_ts"] or 0) if row is not None else 0
+                ts = (
+                    int(updated_at_msc)
+                    if updated_at_msc is not None
+                    else max(int(time.time() * 1000), cur_max + 1)
+                )
+                connection.execute(
+                    """
+                    INSERT INTO experimental_flow_configs (flow_id, config_json, updated_at_msc)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(flow_id) DO UPDATE SET
+                        config_json = excluded.config_json,
+                        updated_at_msc = excluded.updated_at_msc
+                    """,
+                    (fid, payload, ts),
+                )
+                connection.commit()
+                return ts
+            except Exception:
+                connection.rollback()
+                raise
+
+    def save_all_experimental_flow_configs(
+        self,
+        configs: dict[str, dict[str, Any]],
+        updated_at_msc: int | None = None,
+    ) -> int:
+        """Lưu toàn bộ cấu hình các luồng chuyên biệt vào SQLite trong 1 transaction nguyên tử."""
+        if not configs:
+            return 0
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS experimental_flow_configs (
+                        flow_id TEXT PRIMARY KEY,
+                        config_json TEXT NOT NULL,
+                        updated_at_msc INTEGER NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS live_session_checkpoints (
+                        boundary_msc INTEGER NOT NULL,
+                        account_login INTEGER NOT NULL DEFAULT 0,
+                        checkpoint_key TEXT NOT NULL,
+                        account_currency TEXT NOT NULL DEFAULT 'USD',
+                        balance TEXT NOT NULL,
+                        equity TEXT NOT NULL,
+                        recorded_at_msc INTEGER NOT NULL,
+                        source TEXT NOT NULL DEFAULT 'realtime',
+                        PRIMARY KEY (boundary_msc, account_login)
+                    )
+                    """
+                )
+                row = connection.execute(
+                    "SELECT COALESCE(MAX(updated_at_msc), 0) AS max_ts FROM experimental_flow_configs"
+                ).fetchone()
+                cur_max = int(row["max_ts"] or 0) if row is not None else 0
+                ts = (
+                    int(updated_at_msc)
+                    if updated_at_msc is not None
+                    else max(int(time.time() * 1000), cur_max + 1)
+                )
+                rows_to_upsert = [
+                    (str(fid).strip().upper(), json.dumps(cfg_dict, ensure_ascii=False), ts)
+                    for fid, cfg_dict in configs.items()
+                ]
+                connection.executemany(
+                    """
+                    INSERT INTO experimental_flow_configs (flow_id, config_json, updated_at_msc)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(flow_id) DO UPDATE SET
+                        config_json = excluded.config_json,
+                        updated_at_msc = excluded.updated_at_msc
+                    """,
+                    rows_to_upsert,
+                )
+                connection.commit()
+                return ts
+            except Exception:
+                connection.rollback()
+                raise
 
     def reset_balance_and_baseline(
         self,
@@ -1133,6 +1416,132 @@ class PaperStore:
                 """,
                 (symbol, cursor),
             )
+
+    def get_live_session_checkpoint(
+        self, boundary_msc: int, account_login: int = 0
+    ) -> dict[str, Any] | None:
+        if isinstance(boundary_msc, bool) or not isinstance(boundary_msc, int) or boundary_msc < 0:
+            return None
+        login_val = int(account_login or 0)
+        with self._connection() as connection:
+            table_ok = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'live_session_checkpoints'"
+            ).fetchone()
+            if table_ok is None:
+                return None
+            row = connection.execute(
+                """
+                SELECT boundary_msc, account_login, checkpoint_key, account_currency,
+                       balance, equity, recorded_at_msc, source
+                FROM live_session_checkpoints
+                WHERE boundary_msc = ? AND account_login = ?
+                """,
+                (boundary_msc, login_val),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            bal_dec = Decimal(str(row["balance"]))
+            eq_dec = Decimal(str(row["equity"]))
+        except Exception:
+            return None
+        if not bal_dec.is_finite() or not eq_dec.is_finite() or eq_dec <= Decimal("0"):
+            return None
+        return {
+            "boundary_msc": int(row["boundary_msc"]),
+            "account_login": int(row["account_login"]),
+            "checkpoint_key": str(row["checkpoint_key"]),
+            "account_currency": str(row["account_currency"]),
+            "balance": bal_dec,
+            "equity": eq_dec,
+            "recorded_at_msc": int(row["recorded_at_msc"]),
+            "source": str(row["source"]),
+        }
+
+    def save_live_session_checkpoint(
+        self,
+        *,
+        boundary_msc: int,
+        checkpoint_key: str,
+        balance: Decimal,
+        equity: Decimal,
+        recorded_at_msc: int,
+        account_login: int = 0,
+        account_currency: str = "USD",
+        source: str = "realtime",
+        overwrite: bool = False,
+    ) -> None:
+        if isinstance(boundary_msc, bool) or not isinstance(boundary_msc, int) or boundary_msc < 0:
+            raise PaperTradingError("Live session checkpoint boundary_msc must be a non-negative integer.")
+        if not checkpoint_key or not str(checkpoint_key).strip():
+            raise PaperTradingError("Live session checkpoint requires a non-empty checkpoint_key.")
+        _require_positive_decimal(equity, "Live session checkpoint equity")
+        if not isinstance(balance, Decimal) or not balance.is_finite():
+            raise PaperTradingError("Live session checkpoint balance must be a finite decimal value.")
+        login_val = int(account_login or 0)
+        ccy_val = str(account_currency or "USD").strip().upper() or "USD"
+        src_val = str(source or "realtime").strip() or "realtime"
+        with self._connection() as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS live_session_checkpoints (
+                    boundary_msc INTEGER NOT NULL,
+                    account_login INTEGER NOT NULL DEFAULT 0,
+                    checkpoint_key TEXT NOT NULL,
+                    account_currency TEXT NOT NULL DEFAULT 'USD',
+                    balance TEXT NOT NULL,
+                    equity TEXT NOT NULL,
+                    recorded_at_msc INTEGER NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'realtime',
+                    PRIMARY KEY (boundary_msc, account_login)
+                )
+                """
+            )
+            if overwrite:
+                connection.execute(
+                    """
+                    INSERT INTO live_session_checkpoints (
+                        boundary_msc, account_login, checkpoint_key, account_currency,
+                        balance, equity, recorded_at_msc, source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(boundary_msc, account_login) DO UPDATE SET
+                        checkpoint_key = excluded.checkpoint_key,
+                        account_currency = excluded.account_currency,
+                        balance = excluded.balance,
+                        equity = excluded.equity,
+                        recorded_at_msc = excluded.recorded_at_msc,
+                        source = excluded.source
+                    """,
+                    (
+                        boundary_msc,
+                        login_val,
+                        str(checkpoint_key).strip(),
+                        ccy_val,
+                        str(balance),
+                        str(equity),
+                        int(recorded_at_msc),
+                        src_val,
+                    ),
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO live_session_checkpoints (
+                        boundary_msc, account_login, checkpoint_key, account_currency,
+                        balance, equity, recorded_at_msc, source
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        boundary_msc,
+                        login_val,
+                        str(checkpoint_key).strip(),
+                        ccy_val,
+                        str(balance),
+                        str(equity),
+                        int(recorded_at_msc),
+                        src_val,
+                    ),
+                )
 
 
 def _require_initialized_account(connection: sqlite3.Connection) -> None:

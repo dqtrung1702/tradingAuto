@@ -1,346 +1,478 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
 import logging
-import os
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 from urllib import parse, request
+from zoneinfo import ZoneInfo
 
 from .config import Settings
-from .models import AnalysisSnapshot
 
 logger = logging.getLogger(__name__)
+HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+TELEGRAM_SAFE_MAX_CHARS = 3850
 
-
-# ===========================================================================
-# NHÓM 2: KẾ HOẠCH GIÁ (SMC AUTO PASS LAYER 3 -> LAYER 4 & KHỚP PLAN)
-# ===========================================================================
-_last_sent_smc_plan_key: Optional[tuple] = None
-_last_sent_smc_plan_keys: dict[str, tuple] = {}
-_last_sent_smc_plan_times: dict[str, float] = {}
+# Bộ đệm chống gửi trùng thông báo (Circuit Breaker, Đóng vị thế & Cập nhật Map Plan)
 _last_sent_cb_blocked_keys: dict[str, tuple] = {}
 _notified_closed_position_ids: set[str] = set()
+_last_notified_map_plan_digests: dict[str, str] = {}
 
 
 def reset_smc_plan_alert_cache() -> None:
-    """Xóa bộ đệm chống spam (phục vụ test hoặc khi người dùng reset)."""
-    global _last_sent_smc_plan_key
-    _last_sent_smc_plan_key = None
-    _last_sent_smc_plan_keys.clear()
-    _last_sent_smc_plan_times.clear()
+    """Xóa bộ đệm chống spam Telegram (phục vụ test hoặc khi người dùng reset)."""
     _last_sent_cb_blocked_keys.clear()
     _notified_closed_position_ids.clear()
+    _last_notified_map_plan_digests.clear()
 
 
-def _get_active_retest_setup(settings: Settings, symbol: Optional[str] = None) -> Optional[dict[str, Any]]:
-    """Kiểm tra trạng thái Auto Trading trong PaperStore.
-
-    Chỉ trả về dict setup nếu bộ lọc SMC Auto đã pass Layer 3 (Retest)
-    và đang bắt đầu Layer 4 (stage == 'retest').
-    """
-    try:
-        from .paper_store import PaperStore
-
-        db_path = getattr(settings, "paper_db_path", "data/paper_trading.sqlite3")
-        store = PaperStore(Path(db_path))
-        auto_state = store.get_auto_state(symbol=symbol)
-        if not auto_state or not auto_state.setup_json:
-            return None
-
-        setup_data = json.loads(auto_state.setup_json)
-        if not isinstance(setup_data, dict):
-            return None
-
-        # Bộ lọc SMC Auto pass Layer 3 khi stage == "retest"
-        if setup_data.get("stage") != "retest":
-            return None
-
-        # Đính kèm thêm thông số cấu hình từ auto_state
-        setup_data["trigger_tf"] = getattr(auto_state, "trigger_tf", "3min")
-        setup_data["setup_tf"] = getattr(auto_state, "setup_tf", "9min")
-        setup_data["macro_tf"] = getattr(auto_state, "macro_tf", "4h")
-        setup_data["displacement_mult"] = getattr(auto_state, "displacement_mult", 0.5)
-
-        return setup_data
-    except Exception as exc:
-        logger.debug("Không thể đọc active retest setup: %s", exc)
-        return None
-
-
-def _default_plan_buffer_for_symbol(symbol: Optional[str], fallback: float = 1.0) -> float:
-    s = str(symbol or "").strip().upper()
-    if "BTC" in s:
-        return max(fallback, 120.0)
-    if "XAU" in s or "GOLD" in s:
-        return max(fallback, 2.5)
-    if "JPY" in s:
-        return 0.08
-    if any(fx in s for fx in ("EUR", "GBP", "AUD", "CAD", "CHF", "NZD")):
-        return 0.0008
-    return max(fallback, 1.0)
-
-
-def _find_matching_plan_items(
-    price: Optional[float],
-    setup_zone: Optional[dict[str, Any]] = None,
-    buffer: float = 1.0,
-    symbol: Optional[str] = None,
-) -> list[dict[str, Any]]:
-    """Kiểm tra xem giá hiện tại (hoặc vùng setup) có khớp mốc `key_levels` hoặc vùng `avoid_zones`
-    trong bản đồ động `data/daily_liquidity_map.json` của đúng `symbol` hay không.
-    """
-    if price is None and not setup_zone:
+def _split_telegram_html_chunks(text: str, max_len: int = TELEGRAM_SAFE_MAX_CHARS) -> list[str]:
+    """Chia tin nhắn HTML dài theo khối đoạn (`\\n\\n`) trước rồi mới theo dòng để mỗi mã luôn nằm trọn trong 1 tin nhắn."""
+    clean = str(text or "").strip()
+    if not clean:
         return []
+    if len(clean) <= max_len:
+        return [clean]
 
+    chunks: list[str] = []
+    cur_blocks: list[str] = []
+    cur_len = 0
+    for block in clean.split("\n\n"):
+        blk = block.strip()
+        if not blk:
+            continue
+        if len(blk) > max_len:
+            if cur_blocks:
+                chunks.append("\n\n".join(cur_blocks).strip())
+                cur_blocks, cur_len = [], 0
+            cur_lines: list[str] = []
+            line_len = 0
+            for ln in blk.split("\n"):
+                add_ln = len(ln) + (1 if cur_lines else 0)
+                if cur_lines and line_len + add_ln > max_len:
+                    chunks.append("\n".join(cur_lines).strip())
+                    cur_lines, line_len = [ln], len(ln)
+                else:
+                    cur_lines.append(ln)
+                    line_len += add_ln
+            if cur_lines:
+                chunks.append("\n".join(cur_lines).strip())
+            continue
+
+        add_blk = len(blk) + (2 if cur_blocks else 0)
+        if cur_blocks and cur_len + add_blk > max_len:
+            chunks.append("\n\n".join(cur_blocks).strip())
+            cur_blocks, cur_len = [blk], len(blk)
+        else:
+            cur_blocks.append(blk)
+            cur_len += add_blk
+    if cur_blocks:
+        chunks.append("\n\n".join(cur_blocks).strip())
+    return [c for c in chunks if c]
+
+
+def compute_liquidity_map_digest(
+    map_data: dict[str, Any],
+    *,
+    scope_key: str = "ALL",
+) -> str:
+    """Tính mã băm ngữ nghĩa của Map Plan (bỏ qua timestamp generated_at/updated_at để chỉ báo khi nội dung thật sự đổi)."""
+    scope_up = str(scope_key or "ALL").strip().upper()
+    syms_raw = map_data.get("symbols") or {}
+    norm_syms: dict[str, Any] = {}
+    for sym_k in sorted(syms_raw.keys()):
+        if scope_up not in ("ALL", "NEWS") and sym_k.strip().upper() != scope_up:
+            continue
+        b = syms_raw.get(sym_k)
+        if not isinstance(b, dict):
+            continue
+        dr = b.get("dealing_range_4h") or {}
+        kls = [
+            {
+                "kind": kl.get("kind"),
+                "side": kl.get("side"),
+                "price": kl.get("price"),
+                "base_score": kl.get("base_score"),
+                "label": kl.get("label"),
+                "manual": bool(kl.get("manual", False)),
+                "enabled": kl.get("enabled", True) is not False,
+            }
+            for kl in (b.get("key_levels") or [])
+            if isinstance(kl, dict)
+        ]
+        azs = [
+            {
+                "lower": az.get("lower"),
+                "upper": az.get("upper"),
+                "min_pool_score": az.get("min_pool_score"),
+                "reason": az.get("reason") or az.get("label"),
+                "enabled": az.get("enabled", True) is not False,
+            }
+            for az in (b.get("avoid_zones") or [])
+            if isinstance(az, dict)
+        ]
+        norm_syms[sym_k] = {
+            "bias_4h": dr.get("bias_4h"),
+            "bias_1h": dr.get("bias_1h"),
+            "base_min_pool_score": b.get("base_min_pool_score"),
+            "key_levels": kls,
+            "avoid_zones": azs,
+        }
+
+    if scope_up == "NEWS":
+        canonical_obj: dict[str, Any] = {
+            "scope": "NEWS",
+            "macro_summary": str(map_data.get("macro_summary") or "").strip(),
+            "news_blackout_windows": map_data.get("news_blackout_windows") or [],
+            "thin_liquidity_windows": map_data.get("thin_liquidity_windows") or [],
+        }
+    elif scope_up == "ALL":
+        canonical_obj = {
+            "scope": "ALL",
+            "macro_summary": str(map_data.get("macro_summary") or "").strip(),
+            "news_blackout_windows": map_data.get("news_blackout_windows") or [],
+            "thin_liquidity_windows": map_data.get("thin_liquidity_windows") or [],
+            "symbols": norm_syms,
+        }
+    else:
+        canonical_obj = {
+            "scope": scope_up,
+            "symbols": norm_syms,
+        }
+    raw_bytes = json.dumps(canonical_obj, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw_bytes).hexdigest()[:20]
+
+
+def _short_level_label(kl: dict[str, Any], max_len: int = 18) -> str:
+    pin = "📌" if kl.get("manual") else ""
+    raw_lbl = str(kl.get("label") or kl.get("kind") or "Key").strip()
+    if " [Hợp lưu:" in raw_lbl:
+        raw_lbl = raw_lbl.split(" [Hợp lưu:", 1)[0].strip() + "+HL"
+    if "(" in raw_lbl and raw_lbl.endswith(")"):
+        head = raw_lbl.rsplit("(", 1)[0].strip()
+        if head:
+            raw_lbl = head
+    for prefix in ("📌", "🎯", "💥"):
+        raw_lbl = raw_lbl.lstrip(prefix).strip()
+    txt = f"{pin}{raw_lbl}".strip()
+    if len(txt) > max_len:
+        txt = txt[: max_len - 1].rstrip() + "…"
+    return txt
+
+
+def _format_window_table_row(w: dict[str, Any], *, is_thin: bool = False) -> Optional[str]:
+    if not isinstance(w, dict) or w.get("enabled", True) is False:
+        return None
     from . import liquidity_context
 
-    data = liquidity_context.load_liquidity_map()
-    sym_entry = liquidity_context._find_symbol_entry(data, symbol or "XAUUSDc")
-    if not sym_entry:
-        return []
-
-    eff_buffer = _default_plan_buffer_for_symbol(symbol, fallback=buffer)
-    matches: list[dict[str, Any]] = []
-
-    prices_to_check: list[float] = []
-    if price is not None:
-        prices_to_check.append(float(price))
-
-    z_lower: Optional[float] = None
-    z_upper: Optional[float] = None
-    if setup_zone:
-        z_lower = setup_zone.get("lower") if setup_zone.get("lower") is not None else setup_zone.get("bottom")
-        z_upper = setup_zone.get("upper") if setup_zone.get("upper") is not None else setup_zone.get("top")
-        if z_lower is not None and z_upper is not None:
-            z_lower = float(z_lower)
-            z_upper = float(z_upper)
-
-    # 1. Kiểm tra nằm trong vùng Avoid / Plan Zone của daily_liquidity_map
-    for az in sym_entry.get("avoid_zones") or []:
-        if not isinstance(az, dict) or az.get("enabled", True) is False:
-            continue
-        try:
-            lower = float(az["lower"])
-            upper = float(az["upper"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        z_type = str(az.get("zone_type") or az.get("side") or "avoid").lower()
-        label = str(az.get("label") or az.get("reason") or "Vùng lưu ý trên bản đồ thanh khoản")
-        matched = any(lower <= p <= upper for p in prices_to_check)
-        if not matched and z_lower is not None and z_upper is not None:
-            matched = max(lower, z_lower) <= min(upper, z_upper)
-        if matched:
-            matches.append({
-                "type": "zone",
-                "zone_type": z_type,
-                "range": (lower, upper),
-                "label": label,
-            })
-
-    # 2. Kiểm tra chạm các mốc Key Liquidity của daily_liquidity_map
-    for kl in sym_entry.get("key_levels") or []:
-        if not isinstance(kl, dict) or kl.get("enabled", True) is False:
-            continue
-        try:
-            lvl = float(kl["price"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        key_type = str(kl.get("side") or kl.get("kind") or "key").lower()
-        note = str(kl.get("label") or kl.get("kind") or f"Key {lvl:g}")
-        matched = any(abs(p - lvl) <= eff_buffer for p in prices_to_check)
-        if not matched and z_lower is not None and z_upper is not None:
-            matched = (z_lower - eff_buffer) <= lvl <= (z_upper + eff_buffer)
-        if matched:
-            matches.append({
-                "type": "key",
-                "key_type": key_type,
-                "level": lvl,
-                "note": note,
-            })
-
-    return matches
+    now_utc = datetime.now(timezone.utc)
+    s_dt = liquidity_context._to_utc_dt(w.get("start_utc") or w.get("start"))
+    e_dt = liquidity_context._to_utc_dt(w.get("end_utc") or w.get("end"))
+    if e_dt is not None and e_dt < now_utc:
+        return None
+    win_txt = s_dt.astimezone(HCM).strftime("%d/%m %H:%M") if s_dt else "N/A"
+    ccys = ",".join(str(c).upper() for c in (w.get("currencies") or []) if str(c).strip()) or "ALL"
+    if len(ccys) > 3:
+        ccys = ccys[:3]
+    raw_title = str(w.get("title") or ("Thin Liq" if is_thin else "Tin Do")).strip()
+    # Rút gọn tiền tố đồng tiền bị lặp (vd "USD FOMC..." -> "FOMC...")
+    for pfx in ("USD ", "EUR ", "GBP ", "JPY ", "BTC ", "XAU "):
+        if raw_title.upper().startswith(pfx):
+            raw_title = raw_title[len(pfx):].strip()
+            break
+    if is_thin:
+        raw_title = f"[Thin] {raw_title}"
+    if len(raw_title) > 22:
+        raw_title = raw_title[:21].rstrip() + "…"
+    return f"{win_txt:<11} | {ccys:<3} | {raw_title}"
 
 
-def format_smc_plan_alert_message(
-    setup: dict[str, Any],
-    snap: Optional[AnalysisSnapshot],
-    matched_plans: list[dict[str, Any]],
-    last_price: Optional[float] = None,
+def _format_symbol_plan_block(sym_name: str, bucket: dict[str, Any], *, detailed: bool = False) -> str:
+    last_px_raw = bucket.get("last_price")
+    if last_px_raw is None:
+        rv = bucket.get("regime_volatility") or {}
+        last_px_raw = rv.get("last_price")
+    try:
+        last_px = float(last_px_raw) if last_px_raw is not None else None
+    except (TypeError, ValueError):
+        last_px = None
+
+    dr = bucket.get("dealing_range_4h") or {}
+    m_tf = str(dr.get("macro_tf") or "4h").upper()
+    s_tf = str(dr.get("setup_tf") or "1h")
+    b_m = str(dr.get("bias_4h") or "-").upper()
+    b_s = str(dr.get("bias_1h") or "-").upper()
+    min_sc = bucket.get("base_min_pool_score")
+    px_txt = f" • Giá <code>{last_px:g}</code>" if last_px is not None else ""
+    sc_txt = f" • Min <code>{float(min_sc):g}đ</code>" if min_sc is not None else ""
+
+    enabled_kls = [
+        kl for kl in (bucket.get("key_levels") or [])
+        if isinstance(kl, dict) and kl.get("enabled", True) is not False and kl.get("price") is not None
+    ]
+    bsl_all = [kl for kl in enabled_kls if str(kl.get("side") or "").lower() == "sell"]
+    ssl_all = [kl for kl in enabled_kls if str(kl.get("side") or "").lower() == "buy"]
+
+    if last_px is not None:
+        bsl_all.sort(key=lambda kl: (float(kl["price"]) < last_px, abs(float(kl["price"]) - last_px)))
+        ssl_all.sort(key=lambda kl: (float(kl["price"]) > last_px, abs(float(kl["price"]) - last_px)))
+    else:
+        bsl_all.sort(key=lambda kl: float(kl["price"]))
+        ssl_all.sort(key=lambda kl: float(kl["price"]), reverse=True)
+
+    max_per_side = 8 if detailed else 3
+    bsl_pick = list(bsl_all[:max_per_side])
+    ssl_pick = list(ssl_all[:max_per_side])
+    if not detailed:
+        for pool_all, pool_pick in ((bsl_all, bsl_pick), (ssl_all, ssl_pick)):
+            for kl_m in pool_all[max_per_side:]:
+                if kl_m.get("manual") and len(pool_pick) < 4:
+                    pool_pick.append(kl_m)
+
+    # Sắp BSL từ cao xuống thấp (đỉnh trên cùng), SSL từ cao xuống thấp (gần giá nhất ở trên)
+    bsl_pick.sort(key=lambda kl: float(kl["price"]), reverse=True)
+    ssl_pick.sort(key=lambda kl: float(kl["price"]), reverse=True)
+
+    header_line = (
+        f"🔹 <b>{html.escape(sym_name)}</b>{px_txt} • "
+        f"<code>{html.escape(m_tf)}={html.escape(b_m)}/{html.escape(s_tf)}={html.escape(b_s)}</code>{sc_txt}"
+    )
+
+    tbl_rows = [
+        "Bên | Giá      | Điểm | Mốc",
+        "----+----------+------+-------------------",
+    ]
+    for side_tag, group in (("BSL", bsl_pick), ("SSL", ssl_pick)):
+        for kl in group:
+            px_s = f"{kl.get('price')}"
+            sc_v = kl.get("base_score")
+            sc_s = f"{float(sc_v):.1f}" if sc_v is not None else "-"
+            lbl_s = _short_level_label(kl, max_len=18)
+            tbl_rows.append(f"{side_tag:<3} | {px_s:<8} | {sc_s:<4} | {lbl_s}")
+
+    if len(tbl_rows) == 2:
+        tbl_rows.append("(Không có mốc nào đang bật)")
+
+    lines = [header_line, f"<pre>{html.escape(chr(10).join(tbl_rows))}</pre>"]
+
+    enabled_az = [
+        az for az in (bucket.get("avoid_zones") or [])
+        if isinstance(az, dict) and az.get("enabled", True) is not False
+    ]
+    for az in enabled_az[: (4 if detailed else 1)]:
+        lo, hi = az.get("lower"), az.get("upper")
+        az_sc = az.get("min_pool_score")
+        sc_part = f"≥ {az_sc}đ" if az_sc is not None else "Avoid"
+        lines.append(f"⚠️ Avoid: <code>[{lo} – {hi}]</code> ({sc_part})")
+    return "\n".join(lines)
+
+
+def format_liquidity_map_updated_message(
+    map_data: dict[str, Any],
+    *,
+    source: str = "Cập nhật Map Plan",
+    changed_symbol: str | None = None,
+    include_macro_section: bool = True,
 ) -> str:
-    """Định dạng tin nhắn Telegram gửi kế hoạch giá khi:
+    """Định dạng tin nhắn Telegram dạng bảng (`<pre>`) mỗi khi Bản đồ Plan (`daily_liquidity_map.json`) được cập nhật."""
+    now_vn = datetime.now(HCM).strftime("%d/%m/%Y %H:%M (GMT+7)")
+    scope_up = str(changed_symbol or "").strip().upper()
+    title_suffix = f" • {html.escape(scope_up)}" if (scope_up and scope_up != "NEWS") else (" • LỊCH TIN ĐỎ" if scope_up == "NEWS" else "")
 
-    - Auto trade filter pass L3 (Retest) bắt đầu L4.
-    - Giá chạm mốc key hoặc nằm trong zone ở plan.
-    """
-    symbol = setup.get("symbol") or (getattr(snap, "symbol", "XAUUSD") if snap else "XAUUSD")
-    zone_data = setup.get("zone") or {}
-    side = str(zone_data.get("side", "")).upper()
-    side_icon = "🟢" if side == "BUY" else "🔴"
-    side_vi = "MUA" if side == "BUY" else "BÁN"
-    kind = str(zone_data.get("kind", "OB/FVG")).upper()
-
-    z_low = zone_data.get("lower") if zone_data.get("lower") is not None else zone_data.get("bottom")
-    z_high = zone_data.get("upper") if zone_data.get("upper") is not None else zone_data.get("top")
-    zone_str = f"[{z_low:.2f} – {z_high:.2f}]" if (z_low is not None and z_high is not None) else "N/A"
-
-    price_val = last_price if last_price is not None else (getattr(snap, "last_price", None) if snap else None)
-    price_str = f"{price_val:.2f}" if price_val is not None else "N/A"
-
-    trigger_tf = setup.get("trigger_tf", "3min")
-    setup_tf = setup.get("setup_tf", "9min")
-    macro_tf = setup.get("macro_tf", "4h")
-    disp_mult = setup.get("displacement_mult", 0.5)
-
-    retest_at = setup.get("retest_at")
-    time_str = datetime.now().strftime("%H:%M:%S %d/%m/%Y")
-    if retest_at:
-        try:
-            dt = datetime.fromisoformat(retest_at).astimezone()
-            time_str = dt.strftime("%H:%M:%S %d/%m/%Y")
-        except Exception:
-            time_str = str(retest_at)
-
-    lines = [
-        "🎯 <b>KẾ HOẠCH GIÁ (SMC AUTO - PASS L3 ➔ CHỜ L4)</b>",
-        "",
-        f"• <b>Cặp tiền:</b> <code>{symbol}</code>",
-        f"• <b>Giá hiện tại:</b> <code>{price_str}</code>",
-        f"• <b>Trạng thái lọc:</b> ✅ <b>Pass Layer 3 (Retest)</b> ➔ Bắt đầu <b>Layer 4</b>",
-        f"• <b>Thiết lập SMC:</b> {side_icon} <b>{side_vi} ({side})</b> ({kind} khung {setup_tf})",
-        f"• <b>Vùng Setup ({setup_tf}):</b> <code>{zone_str}</code>",
-        f"• <b>Thời điểm Retest:</b> {time_str}",
-        f"• <b>Khung giao dịch:</b> Trigger {trigger_tf} | Setup {setup_tf} | Macro {macro_tf}",
-        "",
-        "📌 <b>Khớp Kế Hoạch Ngày (Daily Plan):</b>",
+    lines: list[str] = [
+        f"🗺️ <b>CẬP NHẬT BẢN ĐỒ PLAN{title_suffix}</b>",
+        f"• <b>Nguồn:</b> {html.escape(source)} • <code>{now_vn}</code>",
     ]
 
-    for item in matched_plans[:4]:
-        if item["type"] == "zone":
-            r = item["range"]
-            lines.append(f"  ▫️ <b>Zone {item['zone_type'].upper()}:</b> [{r[0]:.2f} – {r[1]:.2f}]")
-            if item.get("label"):
-                text = html.escape(str(item["label"]).strip())
-                lines.append(f"     <i>{text}</i>")
-        elif item["type"] == "key":
-            lines.append(f"  ▫️ <b>Mốc Key {item['key_type'].upper()}:</b> <code>{item['level']:.2f}</code>")
-            if item.get("note"):
-                text = html.escape(str(item["note"]).strip())
-                lines.append(f"     <i>{text}</i>")
+    if include_macro_section or scope_up in ("", "NEWS"):
+        news_rows = [
+            ln for ln in (_format_window_table_row(w, is_thin=False) for w in (map_data.get("news_blackout_windows") or []))
+            if ln is not None
+        ]
+        thin_rows = [
+            ln for ln in (_format_window_table_row(w, is_thin=True) for w in (map_data.get("thin_liquidity_windows") or []))
+            if ln is not None
+        ]
+        all_win_rows = news_rows[:8] + thin_rows[:4]
+        lines.append("")
+        lines.append("📰 <b>Khiên Tin Đỏ &amp; Thanh Khoản Mỏng (VN):</b>")
+        if all_win_rows:
+            tbl_news = [
+                "Giờ VN      | Ccy | Sự kiện",
+                "------------+-----+-----------------------",
+                *all_win_rows,
+            ]
+            lines.append(f"<pre>{html.escape(chr(10).join(tbl_news))}</pre>")
+        else:
+            macro_sum = str(map_data.get("macro_summary") or "").strip()
+            if macro_sum:
+                lines.append(f"<i>{html.escape(macro_sum)}</i>")
+            else:
+                lines.append("🟢 Không có cửa sổ khóa Tin Đỏ sắp tới.")
 
-    lines.extend([
-        "",
-        "⚡ <b>Điều kiện kích hoạt lệnh L4:</b>",
-        f"  Chờ nến {trigger_tf} đóng cửa tạo MSS cùng chiều + nến xung lực Displacement (≥ {disp_mult}x ATR) để tự động vào vị thế.",
-    ])
+    if scope_up != "NEWS":
+        syms_dict = map_data.get("symbols") or {}
+        if isinstance(syms_dict, dict) and syms_dict:
+            from .configs import LIVE_SYMBOLS
+
+            ordered_keys: list[str] = []
+            seen_upper: set[str] = set()
+            for live_s in LIVE_SYMBOLS:
+                for k in syms_dict:
+                    if k.strip().upper() == live_s.strip().upper() and k.strip().upper() not in seen_upper:
+                        ordered_keys.append(k)
+                        seen_upper.add(k.strip().upper())
+            for k in syms_dict:
+                if k.strip().upper() not in seen_upper:
+                    ordered_keys.append(k)
+                    seen_upper.add(k.strip().upper())
+
+            if scope_up:
+                ordered_keys = [k for k in ordered_keys if k.strip().upper() == scope_up]
+
+            if ordered_keys:
+                is_single = len(ordered_keys) == 1
+                for sym_k in ordered_keys:
+                    bucket = syms_dict.get(sym_k)
+                    if not isinstance(bucket, dict):
+                        continue
+                    lines.append("")
+                    lines.append(_format_symbol_plan_block(sym_k, bucket, detailed=is_single))
 
     return "\n".join(lines)
 
 
-def _get_latest_price_fast(settings: Settings, symbol: Optional[str] = None) -> Optional[float]:
-    """Lấy giá thị trường gần nhất nhanh chóng từ tick store theo symbol."""
+def _load_persisted_map_digest(state_path: Path, scope_key: str) -> Optional[str]:
     try:
-        from .parquet_store import ParquetTickStore
-
-        sym = symbol or getattr(settings, "symbol", "XAUUSD")
-        store = ParquetTickStore(Path(settings.parquet_dir))
-        ticks = store.load_recent_sync(sym, 1)
-        if not ticks.empty:
-            last = ticks.iloc[-1]
-            bid = last.get("bid")
-            ask = last.get("ask")
-            if bid is not None and ask is not None:
-                return round((float(bid) + float(ask)) / 2.0, 3)
-            if bid is not None:
-                return float(bid)
-            if "price" in last:
-                return float(last["price"])
-    except Exception as exc:
-        logger.debug("Không thể đọc latest tick price: %s", exc)
+        if state_path.exists():
+            obj = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                return obj.get(scope_key)
+    except Exception:
+        pass
     return None
 
 
-def _check_and_format_smc_plan_alert(
-    settings: Settings,
-    snap: Optional[AnalysisSnapshot] = None,
-    setup: Optional[dict[str, Any]] = None,
-    last_price: Optional[float] = None,
-) -> Optional[str]:
-    """Kiểm tra điều kiện:
+def _save_persisted_map_digest(state_path: Path, scope_key: str, digest: str) -> None:
+    try:
+        existing: dict[str, Any] = {}
+        if state_path.exists():
+            raw = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                existing = raw
+        existing[scope_key] = digest
+        existing["updated_at"] = datetime.now(timezone.utc).isoformat()
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(state_path)
+    except Exception as exc:
+        logger.debug("Không thể lưu trạng thái digest Map Plan: %s", exc)
 
-    1. Filter ở auto trade pass L3 bắt đầu L4 (stage == 'retest').
-    2. Giá chạm mốc key hoặc nằm trong zone ở plan theo từng symbol riêng (BTC / XAU).
-    Chống spam: chỉ gửi 1 lần cho mỗi sự kiện retest setup.
+
+def notify_liquidity_map_updated(
+    settings: Settings,
+    map_data: dict[str, Any],
+    *,
+    source: str = "Cập nhật Map Plan",
+    changed_symbol: str | None = None,
+    sync: bool = False,
+    force: bool = False,
+    digest_state_path: Path | None = None,
+) -> list[str]:
+    """Gửi thông báo Telegram nội dung Map Plan mới mỗi khi `daily_liquidity_map.json` được cập nhật.
+
+    - Tự động chống gửi trùng khi nội dung ngữ nghĩa (`key_levels`, `avoid_zones`, `news_blackout_windows`, `macro_summary`) không đổi.
+    - Tự động gom kênh `(bot_token, chat_id)` trùng nhau để không gửi lặp nhiều bản vào cùng 1 chat, đồng thời vẫn gửi riêng cho các kênh Telegram tách biệt theo mã (nếu cấu hình khác `chat_id`).
     """
-    global _last_sent_smc_plan_key, _last_sent_smc_plan_keys, _last_sent_smc_plan_times
+    if not isinstance(map_data, dict) or not map_data:
+        return []
 
-    if setup is None:
-        setup = _get_active_retest_setup(settings)
-    if not setup:
-        return None
+    scope_key = str(changed_symbol or "ALL").strip().upper()
+    digest = compute_liquidity_map_digest(map_data, scope_key=scope_key)
+    if not force:
+        if _last_notified_map_plan_digests.get(scope_key) == digest:
+            return []
+        if digest_state_path is not None and _load_persisted_map_digest(digest_state_path, scope_key) == digest:
+            _last_notified_map_plan_digests[scope_key] = digest
+            return []
 
-    sym_name = str(setup.get("symbol") or (getattr(snap, "symbol", "") if snap else "") or getattr(settings, "symbol", "") or "DEFAULT").strip().upper()
+    send_fn = send_telegram_sync if sync else dispatch_telegram_notify
+    sent_messages: list[str] = []
+    delivered_ok = False
 
-    if last_price is None:
-        last_price = getattr(snap, "last_price", None) if snap else None
-    if last_price is None:
-        last_price = _get_latest_price_fast(settings, symbol=sym_name)
+    def _emit_chunk(chunk_text: str, cid_val: str | int, tok_val: str) -> None:
+        nonlocal delivered_ok
+        res = send_fn(settings, chunk_text, parse_mode="HTML", chat_id=cid_val, token=tok_val)
+        if not sync or res is not False:
+            delivered_ok = True
+            sent_messages.append(chunk_text)
 
-    zone_data = setup.get("zone") or {}
-    matched_plans = _find_matching_plan_items(last_price, zone_data, symbol=sym_name)
-    if not matched_plans:
-        return None
-    z_low = zone_data.get("lower") if zone_data.get("lower") is not None else zone_data.get("bottom")
-    z_high = zone_data.get("upper") if zone_data.get("upper") is not None else zone_data.get("top")
-    retest_sig = (
-        sym_name,
-        zone_data.get("side"),
-        z_low,
-        z_high,
-        setup.get("retest_at"),
-    )
+    try:
+        # 1. Nếu chỉ sửa 1 mã cụ thể trên Web UI -> gửi thẳng tới kênh của mã đó
+        if scope_key not in ("ALL", "NEWS"):
+            tok = get_bot_token_for_symbol(settings, scope_key)
+            cid = get_chat_id_for_symbol(settings, scope_key)
+            text = format_liquidity_map_updated_message(
+                map_data,
+                source=source,
+                changed_symbol=scope_key,
+                include_macro_section=False,
+            )
+            if tok and cid:
+                for chunk in _split_telegram_html_chunks(text):
+                    _emit_chunk(chunk, cid, tok)
+        else:
+            # 2. Cập nhật toàn bộ Map Plan (7 mã) hoặc Lịch Tin Đỏ:
+            #    - Kênh mặc định nhận bản tổng hợp đầy đủ.
+            #    - Nếu có mã nào cấu hình (token, chat_id) KHÁC kênh mặc định, gửi bản riêng của mã đó tới kênh riêng.
+            dispatched_routes: set[tuple[str, str]] = set()
+            def_tok = getattr(settings, "telegram_bot_token", None)
+            def_cid = getattr(settings, "telegram_chat_id", None)
+            full_text = format_liquidity_map_updated_message(
+                map_data,
+                source=source,
+                changed_symbol=("NEWS" if scope_key == "NEWS" else None),
+                include_macro_section=True,
+            )
+            if def_tok and def_cid:
+                route_def = (str(def_tok), str(def_cid))
+                dispatched_routes.add(route_def)
+                for chunk in _split_telegram_html_chunks(full_text):
+                    _emit_chunk(chunk, def_cid, def_tok)
 
-    # Nếu biến toàn cục bị reset về None (ví dụ qua test case), đồng bộ xóa cache per-symbol
-    if _last_sent_smc_plan_key is None:
-        _last_sent_smc_plan_keys.clear()
-        _last_sent_smc_plan_times.clear()
+            syms_dict = map_data.get("symbols") or {}
+            for sym_k in (syms_dict.keys() if isinstance(syms_dict, dict) else ()):
+                s_tok = get_bot_token_for_symbol(settings, sym_k)
+                s_cid = get_chat_id_for_symbol(settings, sym_k)
+                if not s_tok or not s_cid:
+                    continue
+                route_sym = (str(s_tok), str(s_cid))
+                if route_sym in dispatched_routes:
+                    continue
+                dispatched_routes.add(route_sym)
+                sym_text = format_liquidity_map_updated_message(
+                    map_data,
+                    source=source,
+                    changed_symbol=("NEWS" if scope_key == "NEWS" else sym_k),
+                    include_macro_section=True,
+                )
+                for chunk in _split_telegram_html_chunks(sym_text):
+                    _emit_chunk(chunk, s_cid, s_tok)
 
-    now_ts = datetime.now().timestamp()
-    last_sent_for_sym = _last_sent_smc_plan_keys.get(sym_name)
-    last_time_for_sym = _last_sent_smc_plan_times.get(sym_name, 0.0)
+        if delivered_ok and sent_messages:
+            _last_notified_map_plan_digests[scope_key] = digest
+            if digest_state_path is not None:
+                _save_persisted_map_digest(digest_state_path, scope_key, digest)
+    except Exception as exc:
+        logger.warning("Lỗi gửi thông báo cập nhật Map Plan qua Telegram: %s", exc)
 
-    # Chống spam cho từng symbol:
-    # 1. Cùng một retest setup -> không gửi lại.
-    # 2. Setup mới nhưng chưa qua thời gian hồi (cooldown 300s) -> không gửi để tránh nhồi tin.
-    if last_sent_for_sym is not None:
-        if last_sent_for_sym == retest_sig:
-            return None
-        if (now_ts - last_time_for_sym) < 300.0:
-            return None
-
-    _last_sent_smc_plan_keys[sym_name] = retest_sig
-    _last_sent_smc_plan_times[sym_name] = now_ts
-    _last_sent_smc_plan_key = retest_sig
-    return format_smc_plan_alert_message(setup, snap, matched_plans, last_price=last_price)
-
-
-def check_and_dispatch_l4_plan_alert(
-    settings: Settings,
-    setup: Optional[dict[str, Any]] = None,
-    last_price: Optional[float] = None,
-) -> Optional[str]:
-    """Kiểm tra sự kiện L3 -> L4 (Retest) và gửi Telegram tức thời nếu khớp daily plan."""
-    plan_msg = _check_and_format_smc_plan_alert(settings, setup=setup, last_price=last_price)
-    if plan_msg:
-        symbol = setup.get("symbol") if setup else None
-        target_chat_id = get_chat_id_for_symbol(settings, symbol)
-        target_token = get_bot_token_for_symbol(settings, symbol)
-        dispatch_telegram_notify(settings, plan_msg, parse_mode="HTML", chat_id=target_chat_id, token=target_token)
-    return plan_msg
+    return sent_messages
 
 
 def get_bot_token_for_symbol(settings: Settings, symbol: str | None = None) -> str | None:
@@ -368,6 +500,14 @@ def get_chat_id_for_symbol(settings: Settings, symbol: str | None = None) -> str
                 return cid
         elif "XAU" in sym_clean or "GOLD" in sym_clean or "PAXG" in sym_clean:
             cid = getattr(settings, "telegram_chat_id_xau", None)
+            if cid:
+                return cid
+        elif "USTEC" in sym_clean or "NAS100" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_ustec", None)
+            if cid:
+                return cid
+        elif "USOIL" in sym_clean or "WTI" in sym_clean:
+            cid = getattr(settings, "telegram_chat_id_usoil", None)
             if cid:
                 return cid
         elif "JPY" in sym_clean and "EUR" not in sym_clean:
@@ -421,12 +561,12 @@ def send_telegram_sync(
     parse_mode: str | None = "HTML",
     chat_id: str | int | None = None,
     token: str | None = None,
-) -> None:
+) -> bool:
     """Gửi tin nhắn Telegram đồng bộ (dùng trong background thread để không chặn tick loop)."""
     target_token = token or getattr(settings, "telegram_bot_token", None)
     target_chat_id = chat_id or getattr(settings, "telegram_chat_id", None)
     if not target_token or not target_chat_id:
-        return
+        return False
     url = f"https://api.telegram.org/bot{target_token}/sendMessage"
     payload = {"chat_id": str(target_chat_id), "text": text}
     if parse_mode:
@@ -437,8 +577,10 @@ def send_telegram_sync(
         with request.urlopen(req, timeout=10):
             pass
         logger.info("Đã gửi thông báo Telegram thành công.")
+        return True
     except Exception as exc:  # pragma: no cover - best effort
         logger.warning("Gửi Telegram thất bại: %s", exc)
+        return False
 
 
 def dispatch_telegram_notify(
@@ -464,22 +606,49 @@ def dispatch_telegram_notify(
 def _format_origin_label(origin: str | None, symbol: str | None = None) -> str:
     orig_s = str(origin or "manual").strip()
     orig_low = orig_s.lower()
-    is_btc = "BTC" in str(symbol or "").upper()
+    sym_up = str(symbol or "").upper()
+    is_btc = "BTC" in sym_up
+    is_jpy = "USDJPY" in sym_up
+    is_xau = "XAU" in sym_up or "GOLD" in sym_up
     if orig_low.startswith("paper_"):
         raw_lbl = orig_s.split("_", 1)[1].strip()
         up_lbl = raw_lbl.upper()
-        if up_lbl.startswith("B2") or (up_lbl.startswith("L2") and (is_btc or "BTC" in up_lbl)):
+        if up_lbl.startswith("B1") or (up_lbl.startswith("L1") and (is_btc or "BTC" in up_lbl)):
+            flow_tag = "BTC B1"
+        elif up_lbl.startswith("J1") or (up_lbl.startswith("L1") and (is_jpy or "USDJPY" in up_lbl)):
+            flow_tag = "JPY J1"
+        elif up_lbl.startswith("X1") or (up_lbl.startswith("L1") and (is_xau or "XAU" in up_lbl or "GOLD" in up_lbl)):
+            flow_tag = "XAU X1"
+        elif up_lbl.startswith("L1"):
+            flow_tag = "L1"
+        elif up_lbl.startswith("B2") or (up_lbl.startswith("L2") and (is_btc or "BTC" in up_lbl)):
             flow_tag = "BTC B2"
         elif up_lbl.startswith("L2"):
             flow_tag = "L2"
         elif up_lbl.startswith("B") and up_lbl[1:].isdigit():
             flow_tag = f"BTC {up_lbl}"
+        elif up_lbl.startswith("J") and up_lbl[1:].isdigit():
+            flow_tag = f"JPY {up_lbl}"
+        elif up_lbl.startswith("X") and up_lbl[1:].isdigit():
+            flow_tag = f"XAU {up_lbl}"
+        elif up_lbl.startswith("T") and up_lbl[1:].isdigit():
+            flow_tag = f"USTEC {up_lbl}"
+        elif up_lbl.startswith("U") and up_lbl[1:].isdigit():
+            flow_tag = f"USOIL {up_lbl}"
+        elif up_lbl.startswith("E") and up_lbl[1:].isdigit():
+            flow_tag = f"EUR {up_lbl}"
+        elif up_lbl.startswith("G") and up_lbl[1:].isdigit():
+            flow_tag = f"GBP {up_lbl}"
         else:
             flow_tag = up_lbl
         return f"🧪 Paper Trade • {flow_tag}"
     if orig_low == "auto_smc":
         if is_btc:
             return "🚀 LIVE MT5 • BTC B1 (SMC Auto Trading)"
+        if is_jpy:
+            return "🚀 LIVE MT5 • JPY J1 (SMC Auto Trading)"
+        if is_xau:
+            return "🚀 LIVE MT5 • XAU X1 (SMC Auto Trading)"
         return "🚀 LIVE MT5 • L1 (SMC Auto Trading)"
     if orig_low.startswith("auto_"):
         flow_tag = orig_s.split("_", 1)[1].strip().upper()
@@ -487,6 +656,18 @@ def _format_origin_label(origin: str | None, symbol: str | None = None) -> str:
             return "🚀 LIVE MT5 • BTC B2 (SMC Auto Trading)"
         if flow_tag.startswith("B") and flow_tag[1:].isdigit():
             return f"🚀 LIVE MT5 • BTC {flow_tag} (SMC Auto Trading)"
+        if flow_tag.startswith("J") and flow_tag[1:].isdigit():
+            return f"🚀 LIVE MT5 • JPY {flow_tag} (SMC Auto Trading)"
+        if flow_tag.startswith("X") and flow_tag[1:].isdigit():
+            return f"🚀 LIVE MT5 • XAU {flow_tag} (SMC Auto Trading)"
+        if flow_tag.startswith("T") and flow_tag[1:].isdigit():
+            return f"🚀 LIVE MT5 • USTEC {flow_tag} (SMC Auto Trading)"
+        if flow_tag.startswith("U") and flow_tag[1:].isdigit():
+            return f"🚀 LIVE MT5 • USOIL {flow_tag} (SMC Auto Trading)"
+        if flow_tag.startswith("E") and flow_tag[1:].isdigit():
+            return f"🚀 LIVE MT5 • EUR {flow_tag} (SMC Auto Trading)"
+        if flow_tag.startswith("G") and flow_tag[1:].isdigit():
+            return f"🚀 LIVE MT5 • GBP {flow_tag} (SMC Auto Trading)"
         if flow_tag.startswith("L") and flow_tag[1:].isdigit() and int(flow_tag[1:]) >= 3:
             return f"🚀 LIVE MT5 • XAU {flow_tag} (SMC Auto Trading)"
         return f"🚀 LIVE MT5 • {flow_tag} (SMC Auto Trading)"
@@ -722,9 +903,19 @@ def format_circuit_breaker_blocked_message(
     ctx = context or {}
 
     flow_up = str(flow or "").upper()
-    is_btc = "BTC" in str(symbol or "").upper()
-    if flow_up in ("L1", "B1"):
-        f_pfx = "BTC B1" if (is_btc or flow_up == "B1") else "Luồng 1"
+    sym_up = str(symbol or "").upper()
+    is_btc = "BTC" in sym_up
+    is_jpy = "USDJPY" in sym_up
+    is_xau = "XAU" in sym_up or "GOLD" in sym_up
+    if flow_up in ("L1", "B1", "J1", "X1"):
+        if is_btc or flow_up == "B1":
+            f_pfx = "BTC B1"
+        elif is_jpy or flow_up == "J1":
+            f_pfx = "JPY J1"
+        elif is_xau or flow_up == "X1":
+            f_pfx = "XAU X1"
+        else:
+            f_pfx = "Luồng 1"
         z_kind = str(ctx.get("zone_kind") or "OB/FVG").upper()
         z_low = ctx.get("zone_lower")
         z_high = ctx.get("zone_upper")

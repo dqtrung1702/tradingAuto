@@ -472,12 +472,34 @@ class EnrichedPOI:
     deep_mitigated: bool          # Đã bị chọc xuyên qua mốc cân bằng 50% (CE) ở đợt chạm trước
 
 
+X1_COMPOSITE_ZONE_KINDS: tuple[str, ...] = (
+    "order_block",
+    "breaker_ob",
+    "ifvg",
+    "displacement_fvg",
+)
+
+
+def allowed_l1_zone_kinds(*, ob_only: bool, composite_poi: bool = False) -> set[str] | None:
+    """Tập loại vùng cản hợp lệ cho Khe 1 (`L1 / B1 / J1 / X1`):
+    - `composite_poi=True` (`XAU X1`): nhận cả 4 mẫu tổ chức (`order_block`, `breaker_ob`, `ifvg`, `displacement_fvg`), vẫn loại `fvg` thường.
+    - `ob_only=True` (`GBP L1`, `JPY J1`): chỉ nhận `order_block`.
+    - Mặc định (`BTC B1`): nhận cả `order_block` và `fvg`.
+    """
+    if composite_poi:
+        return set(X1_COMPOSITE_ZONE_KINDS)
+    if ob_only:
+        return {"order_block"}
+    return None
+
+
 def find_institutional_pois(
     frame: pd.DataFrame,
     side: Bias,
     left: int = 2,
     *,
     strong_ob_only: bool = True,
+    composite_poi: bool = False,
     max_prior_touches: int = 2,
     reject_deep_mitigated: bool = False,
     is_counter_local: bool = False,
@@ -574,8 +596,18 @@ def find_institutional_pois(
                 break
         ob_strong_map[src_ts] = bool(has_leg_fvg or max_body_atr >= 1.05)
 
+    if composite_poi:
+        # XAU X1 (9m/45m/3h): hợp nhất 4 họ POI tổ chức (Strong OB + Breaker OB + Aligned IFVG + Aligned Disp FVG),
+        # loại bỏ FVG thường nhiễu cao; riêng IFVG & Displacement FVG chỉ kích hoạt khi Setup đồng pha Macro (!is_counter_local).
+        candidate_zones: list[SMCZone] = list(raw_obs) + find_breaker_blocks(sub, side, left=left)
+        if not is_counter_local:
+            candidate_zones.extend(find_inversion_fvgs(sub, side))
+            candidate_zones.extend(find_displacement_fvgs(sub, side))
+    else:
+        candidate_zones = raw_obs + raw_fvgs
+
     out: list[EnrichedPOI] = []
-    for z in raw_obs + raw_fvgs:
+    for z in candidate_zones:
         f_ts = pd.Timestamp(z.formed_at)
         z_idx = time_to_idx.get(f_ts, -1)
         if z_idx < 0 or z_idx >= m - 1:

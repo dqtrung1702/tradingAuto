@@ -1,6 +1,8 @@
 DATA_PROVIDER=mt5
-TRADING_MODE=live
-# paper / live
+# Chế độ Paper / Live được cấu hình ĐỘC LẬP cho từng luồng (X1/L1/B1/J1, L2/B2, L8..L10, B3, B4, B6, B7, T1, U1) qua UI/API/DB.
+# Mỗi luồng ở chế độ Paper chạy trên file SQLite cô lập riêng (l1_<sym>, l2_<sym>, l8..l10, btc_b3,b4,b6,b7, ustec_t1, usoil_u1),
+# không dùng chung data/paper_trading.sqlite3 của dịch vụ Live MT5. Luồng bật LIVE khi MT5 chưa sẵn sàng sẽ BLOCKED.
+# Xem mục "Chế độ thực thi hiệu lực" trong docs/OPERATION.md.
 
 # Kênh Telegram định tuyến theo tài sản
 TELEGRAM_BOT_TOKEN=your_bot_token
@@ -12,6 +14,8 @@ TELEGRAM_CHAT_ID_XAU=your_xau_chat_id
 TELEGRAM_CHAT_ID_GBP=your_gbp_chat_id
 TELEGRAM_CHAT_ID_EUR=your_eur_chat_id
 TELEGRAM_CHAT_ID_JPY=your_jpy_chat_id
+TELEGRAM_CHAT_ID_USTEC=your_ustec_chat_id
+TELEGRAM_CHAT_ID_USOIL=your_usoil_chat_id
 
 # Cấu hình MT5 & Bridge (tùy chọn nếu đã đăng nhập sẵn trên MT5 Terminal)
 # MT5_LOGIN=12345678
