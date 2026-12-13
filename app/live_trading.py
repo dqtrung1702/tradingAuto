@@ -366,8 +366,7 @@ class LiveMT5TradingService(PaperTradingService):
             return current_sl, current_tp, False, False
         if mt5 is None:
             return current_sl, current_tp, False, False
-        if not bool(getattr(self.settings, "protect_manual_positions", True)) and self._position_origin(p) == "manual":
-            # Chính sách: không can thiệp lệnh mở tay khi tắt `protect_manual_positions`.
+        if not bool(getattr(self.settings, "protect_manual_positions", False)) and self._position_origin(p) == "manual":
             return current_sl, current_tp, False, False
 
         ticket = int(p.ticket)
@@ -693,7 +692,7 @@ class LiveMT5TradingService(PaperTradingService):
 
                     if is_new_in_db and not is_initial_boot and origin != "manual":
                         notify_position_opened(self.settings, pos_obj, origin=origin)
-                    if (auto_sl or auto_tp) and origin != "manual":
+                    if auto_sl or auto_tp:
                         notify_auto_sltp_attached(
                             self.settings, pos_obj, auto_sl=auto_sl, auto_tp=auto_tp
                         )
@@ -1424,12 +1423,6 @@ class LiveMT5TradingService(PaperTradingService):
         now_ref_msc: int,
         risk_equity: Decimal,
     ) -> None:
-        """Bảo vệ vận hành, các luồng độc lập hoàn toàn với nhau:
-        - Tôn trọng vị thế tay (manual) đang mở trên cùng mã.
-        - Mỗi luồng (origin) chỉ giữ tối đa 1 vị thế; luồng khác KHÔNG ảnh hưởng.
-        - Fail-closed nếu MT5 không trả được danh sách vị thế.
-        - XAU/BTC: ngắt mạch trong ngày UTC riêng từng luồng nếu lỗ đã chốt của chính luồng đó chạm -3.0R.
-        """
         if origin == "manual":
             return
         sym_cf = symbol.strip().casefold()
@@ -1441,8 +1434,6 @@ class LiveMT5TradingService(PaperTradingService):
 
         live_open = mt5.positions_get() if mt5 is not None else ()
         if live_open is None:
-            # positions_get() trả None = lỗi truy vấn MT5 (IPC/kết nối), KHÔNG phải "không có vị thế" (tuple rỗng).
-            # Fail-closed: không xác nhận được trạng thái tài khoản thì không mở thêm lệnh.
             last_err = mt5.last_error() if hasattr(mt5, "last_error") else None
             raise PaperTradingError(
                 f"Không truy vấn được danh sách vị thế MT5 (last_error={last_err}); tạm chặn mở lệnh Auto để an toàn."
@@ -1452,10 +1443,6 @@ class LiveMT5TradingService(PaperTradingService):
                 lp for lp in live_open
                 if str(getattr(lp, "symbol", "")).strip().casefold() == sym_cf
             ]
-            if any(self._position_origin(lp) == "manual" for lp in sym_open):
-                raise PaperTradingError(
-                    f"Đã có vị thế tay đang mở cho {symbol} trên MT5; tạm ngưng mở chồng lệnh Auto."
-                )
             if any(self._position_origin(lp) in equiv_origins for lp in sym_open):
                 raise PaperTradingError(
                     f"Luồng {origin} đã có vị thế đang mở cho {symbol} trên MT5."
@@ -1477,6 +1464,28 @@ class LiveMT5TradingService(PaperTradingService):
                     f"🛡️ Ngắt mạch ngày luồng {origin} ({symbol}): Lỗ đã chốt hôm nay ({today_flow_pnl:.2f} USD) "
                     f"chạm ngưỡng {self.FLOW_DAILY_STOP_R}R."
                 )
+
+        if "BTC" in sym_up:
+            from app.configs.strategy_constants import BTC_SAME_SIDE_SL_COOLDOWN_HOURS
+
+            if BTC_SAME_SIDE_SL_COOLDOWN_HOURS > 0:
+                cd_window_msc = int(BTC_SAME_SIDE_SL_COOLDOWN_HOURS * 3_600_000)
+                since_cd_msc = max(0, int(now_ref_msc) - cd_window_msc)
+                for t in self.store.get_history_closed_since(since_cd_msc):
+                    if t.position.symbol.strip().casefold() != sym_cf:
+                        continue
+                    if t.position.side != side:
+                        continue
+                    t_orig = self._safe_position_origin(t.position.position_id, None)
+                    if t_orig not in equiv_origins:
+                        continue
+                    if t.realized_pnl < Decimal("0") and "stop_loss" in str(t.reason or "").lower():
+                        elapsed_min = max(0, (int(now_ref_msc) - int(t.closed_at_msc)) // 60_000)
+                        raise PaperTradingError(
+                            f"🛡️ Cooldown {BTC_SAME_SIDE_SL_COOLDOWN_HOURS:g}h cùng chiều BTC ({origin}): "
+                            f"Luồng {t_orig} vừa dính SL chiều {side.upper()} ({elapsed_min}p trước); "
+                            f"tạm khóa mở mới {side.upper()} cho luồng này."
+                        )
 
     def open_position_with_risk(
         self,
@@ -2024,13 +2033,12 @@ class LiveMT5TradingService(PaperTradingService):
                             origin=origin,
                         )
 
-                if (auto_sl or auto_tp) and origin != "manual":
+                if auto_sl or auto_tp:
                     notify_auto_sltp_attached(
                         self.settings, pos_snapshot, auto_sl=auto_sl, auto_tp=auto_tp
                     )
 
-                if origin == "manual" and not bool(getattr(self.settings, "protect_manual_positions", True)):
-                    # Chính sách: khi tắt protect_manual_positions, không sửa SL/TP, BE, partial hay khóa lãi lệnh tay.
+                if origin == "manual" and not bool(getattr(self.settings, "protect_manual_positions", False)):
                     continue
 
                 if current_sl > Decimal("0"):
@@ -2095,10 +2103,9 @@ class LiveMT5TradingService(PaperTradingService):
                                 opened_at_msc=int(p.time_msc) if hasattr(p, "time_msc") else int(time.time() * 1000),
                                 margin_used=Decimal("0"),
                             )
-                            if origin != "manual":
-                                notify_break_even_triggered(
-                                    self.settings, pos_obj, new_sl, reason_note=be_reason_note, origin=origin
-                                )
+                            notify_break_even_triggered(
+                                self.settings, pos_obj, new_sl, reason_note=be_reason_note, origin=origin
+                            )
                             try:
                                 self.store.update_position_stop_loss(str(ticket), new_sl)
                             except Exception as sl_err:
@@ -2264,18 +2271,17 @@ class LiveMT5TradingService(PaperTradingService):
                                         "tp_extensions": ext_count + 1,
                                         "partial_tp_done": bool(tracked_meta.get("partial_tp_done", False) or did_partial),
                                     }
-                                    if origin != "manual":
-                                        notify_tp_extended(
-                                            self.settings,
-                                            pos_ext,
-                                            old_tp=old_tp_val,
-                                            new_tp=snapped_ext_tp,
-                                            new_sl=snapped_ext_sl,
-                                            step_note=ext_note,
-                                            partial_closed_vol=part_vol if did_partial else None,
-                                            remaining_vol=eff_vol if did_partial else None,
-                                            origin=origin,
-                                        )
+                                    notify_tp_extended(
+                                        self.settings,
+                                        pos_ext,
+                                        old_tp=old_tp_val,
+                                        new_tp=snapped_ext_tp,
+                                        new_sl=snapped_ext_sl,
+                                        step_note=ext_note,
+                                        partial_closed_vol=part_vol if did_partial else None,
+                                        remaining_vol=eff_vol if did_partial else None,
+                                        origin=origin,
+                                    )
                             elif ext_count == 0 and not tracked_meta.get("defensive_locked", False):
                                 # Giá đã đạt >= 85% TP nhưng hụt xung lực / gặp cản cứng -> Khóa lãi phòng thủ (~38% TP)
                                 def_ok, def_sl, def_note = check_defensive_profit_lock(
@@ -2326,14 +2332,13 @@ class LiveMT5TradingService(PaperTradingService):
                                             "origin": origin,
                                             "defensive_locked": True,
                                         }
-                                        if origin != "manual":
-                                            notify_defensive_profit_lock(
-                                                self.settings,
-                                                pos_def,
-                                                new_sl=snapped_def_sl,
-                                                note=def_note,
-                                                origin=origin,
-                                            )
+                                        notify_defensive_profit_lock(
+                                            self.settings,
+                                            pos_def,
+                                            new_sl=snapped_def_sl,
+                                            note=def_note,
+                                            origin=origin,
+                                        )
 
             # 2. Phát hiện vị thế đã đóng (chạm SL, TP hoặc đóng thủ công trên sàn)
             closed_tickets = [t for t in list(self._tracked_positions) if t not in live_tickets]

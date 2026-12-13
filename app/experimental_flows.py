@@ -1,11 +1,12 @@
 """Các Cá Thể Luồng Giao Dịch Độc Lập Ngang Hàng — Chỉ Gom Nhóm Theo Mã Giao Dịch:
-  1) Nhóm XAUUSDc (`L8, L9, L10, X2, X3`, hoạt động ngang hàng cùng `XAU X1, L2` = 7 luồng độc lập của XAUUSDc) — cấu hình tại SQLite SSOT (`experimental_flow_configs`, seed `configs/experimental_flows_config.json`), DB Paper riêng từng luồng, nhãn `auto_l8..auto_l10, auto_x2, auto_x3`:
+  1) Nhóm XAUUSDc (`L8, L9, L10, X2, X3, X4`, hoạt động ngang hàng cùng `XAU X1, L2` = 8 luồng độc lập của XAUUSDc) — cấu hình tại SQLite SSOT (`experimental_flow_configs`, seed `configs/experimental_flows_config.json`), DB Paper riêng từng luồng, nhãn `auto_l8..auto_l10, auto_x2..auto_x4`:
      - XAU L8 : Liquidity SFP       (3min / 9min / 45min, SL [12..25]*scale, TP [15..32.5]*scale, RR=1.3, Lọc mốc cứng >= 3.0đ, bỏ HTF Swing)
      - XAU L9 : EMA21 Pullback      (15min / 1h / 4h, RR=1.4, Sóng Trend hồi nông phiên Âu–Mỹ)
      - XAU L10: Range Breakout      (15min / 1h / 4h, RR=1.5, Phá biên 20 nến phiên Âu–Mỹ)
      - XAU X2 : Liq Breakout        (5min / 15min / 1h, SL [10.5..24]*scale, TP [13.5..35]*scale, RR=1.35, Nến xung lực đóng thủng mốc cứng >= 3.0đ phiên Âu–Mỹ)
      - XAU X3 : Liq Flip Retest     (15min / 1h / 4h, SL [10..26]*scale, TP [14..38]*scale, RR=1.40, Phá mốc cứng >= 3.0đ rồi hồi retest S/R Flip phiên Âu–Mỹ)
-     *(Lưu ý: L3, L6 đã loại bỏ; L4 OB Breaker, L5 IFVG & L7 Disp FVG trên 9m/45m/3h đã hợp nhất vào luồng lõi `XAU X1` Composite POI).*
+     - XAU X4 : Breaker OB Retest   (5min / 1h / 4h, SL [10..22], TP [15..34], RR=1.6, tách khỏi X1 Composite — Paper)
+     *(Lưu ý: X1 chỉ còn Strong OB; Breaker OB tách thành X4; IFVG & Disp FVG trên 5m đã loại bỏ do âm trên Tick).*
 
   2) Nhóm BTCUSDc (`B3, B4, B6, B7, B8, B9`, hoạt động ngang hàng cùng `BTC B1, B2` = 8 luồng độc lập của BTCUSDc) — cấu hình tại SQLite SSOT (seed `configs/btc_flows_config.json`), DB Paper riêng từng luồng, nhãn `auto_b3,b4,b6..b9`:
      - BTC B3 : EMA21 Pullback      (15min / 1h / 4h, SL [420..1150], TP [700..1900], RR=1.6, 24/7)
@@ -49,11 +50,13 @@ from .configs import (
     L1_MAX_MSS_BODY_ATR,
     LONDON_NY_SESSION_END_HOUR_UTC,
     LONDON_NY_SESSION_START_HOUR_UTC,
+    MAX_QUOTE_AGE_SECONDS,
     MAX_SL_ATR_L1,
     MAX_SL_ATR_L2,
     MAX_SL_CHASE_ATR_L1,
     MAX_SL_CHASE_ATR_L2,
     PRIMARY_RR,
+    QUOTE_FRESHNESS_RETRY_SECONDS,
     THICK_ZONE_CE_THRESHOLD_ATR,
     US_SESSION_HOURS_UTC,
     US_SESSION_MAX_SL_MULT,
@@ -86,6 +89,7 @@ from .smc_strategy import (
     detect_poi_zones_by_kind,
     determine_structure_bias,
     find_liquidity_pools,
+    find_order_blocks,
     find_standalone_sfp_sweep,
     has_mss_displacement,
 )
@@ -275,12 +279,17 @@ class ExperimentalFlowConfig:
     macro_swing_left: int | None = None
     min_stretch_atr: float = 0.0
     max_macro_e21_overshoot_atr: float | None = None
+    max_macro_e21_counter_atr: float | None = None
+    max_setup_e21_stretch_atr: float | None = None
+    failed_pool_cooldown_hours: float = 0.0
+    min_opposing_htf_ob_room_r: float | None = None
     rsi_period: int = 14
     div_lookback_bars: int = 60
     min_rsi_diff: float = 2.0
     rsi_extreme_low: float = 38.0
     rsi_extreme_high: float = 62.0
     min_rsi_mid_cool: float = 6.0
+    allow_double_sweep: bool = False
     london_ny_only: bool = False
     session_start_utc: int | None = None
     session_end_utc: int | None = None
@@ -338,11 +347,11 @@ DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         trigger_tf="15min",
         setup_tf="1h",
         macro_tf="4h",
-        displacement_mult=0.45,
+        displacement_mult=0.40,
         buffer_atr_mult=0.55,
         swing_left=2,
         primary_rr=1.40,
-        max_mss_body_atr=1.80,
+        max_mss_body_atr=3.00,
         london_ny_only=True,
         align_setup_bias=True,
         tp_floor=10.5,
@@ -360,7 +369,7 @@ DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         macro_tf="4h",
         displacement_mult=0.50,
         buffer_atr_mult=0.55,
-        swing_left=2,
+        swing_left=3,
         primary_rr=1.5,
         max_chase_atr=1.00,
         breakout_lookback=20,
@@ -385,7 +394,7 @@ DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         min_penetration_atr=0.10,
         max_chase_atr=0.80,
         eqh_tolerance_atr=0.12,
-        min_pool_score=3.0,
+        min_pool_score=2.5,
         exclude_htf_swing=True,
         london_ny_only=True,
         align_setup_bias=True,
@@ -412,7 +421,7 @@ DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         swing_left=2,
         primary_rr=1.40,
         retest_window_bars=16,
-        min_penetration_atr=0.08,
+        min_penetration_atr=0.02,
         retest_tol_atr=0.25,
         max_penetration_atr=0.60,
         max_chase_atr=0.85,
@@ -429,6 +438,31 @@ DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         tp_floor=14.0,
         tp_ceiling=38.0,
         db_path="data/xau_x3_paper_trading.sqlite3",
+        live_mode=False,
+    ),
+    ExperimentalFlowConfig(
+        flow_id="X4",
+        name="XAU X4: Breaker OB Retest (5m/1h/4h · Âu–Mỹ)",
+        poi_kind="breaker_ob",
+        symbol="XAUUSDc",
+        trigger_tf="5min",
+        setup_tf="1h",
+        macro_tf="4h",
+        displacement_mult=0.55,
+        buffer_atr_mult=0.70,
+        swing_left=2,
+        primary_rr=1.6,
+        max_chase_atr=2.5,
+        max_mss_body_atr=1.65,
+        zone_ttl_bars=48,
+        retest_window_bars=12,
+        london_ny_only=True,
+        align_setup_bias=False,
+        sl_min_dist=10.0,
+        sl_max_dist=22.0,
+        tp_floor=15.0,
+        tp_ceiling=34.0,
+        db_path="data/xau_x4_paper_trading.sqlite3",
         live_mode=False,
     ),
 )
@@ -449,6 +483,7 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_mss_body_atr=1.80,
         london_ny_only=False,
         align_setup_bias=True,
+        max_macro_e21_counter_atr=0.25,
         buffer_cap_atr=0.85,
         sl_min_dist=420.0,
         sl_max_dist=1150.0,
@@ -473,6 +508,7 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         primary_rr=1.6,
         london_ny_only=False,
         align_setup_bias=False,
+        max_macro_e21_counter_atr=0.25,
         buffer_cap_atr=1.00,
         sl_min_dist=420.0,
         sl_max_dist=1050.0,
@@ -562,6 +598,8 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         eqh_tolerance_atr=0.12,
         min_pool_score=2.75,
         exclude_htf_swing=True,
+        max_setup_e21_stretch_atr=2.0,
+        failed_pool_cooldown_hours=12.0,
         london_ny_only=False,
         align_setup_bias=False,
         buffer_cap_atr=0.85,
@@ -594,6 +632,7 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         eqh_tolerance_atr=0.12,
         min_pool_score=2.90,
         exclude_htf_swing=False,
+        min_opposing_htf_ob_room_r=0.90,
         london_ny_only=False,
         align_setup_bias=True,
         buffer_cap_atr=1.05,
@@ -618,7 +657,7 @@ DEFAULT_USTEC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         setup_tf="15min",
         macro_tf="1h",
         displacement_mult=0.50,
-        buffer_atr_mult=0.85,
+        buffer_atr_mult=1.10,
         swing_left=2,
         primary_rr=1.35,
         min_penetration_atr=0.05,
@@ -627,15 +666,16 @@ DEFAULT_USTEC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         eqh_tolerance_atr=0.12,
         rsi_period=14,
         div_lookback_bars=60,
-        min_rsi_diff=2.0,
+        min_rsi_diff=4.0,
         rsi_extreme_low=38.0,
         rsi_extreme_high=62.0,
         min_rsi_mid_cool=6.0,
+        allow_double_sweep=True,
         london_ny_only=True,
         session_start_utc=6,
         session_end_utc=13,
         align_setup_bias=False,
-        buffer_cap_atr=1.0,
+        buffer_cap_atr=1.25,
         sl_min_dist=38.0,
         sl_max_dist=130.0,
         max_sl_atr=3.6,
@@ -901,6 +941,57 @@ class ExperimentalFlowRunner:
         self._latest_status: str = "Đang chờ nến đóng..."
         self._last_error: str | None = None
         self._last_processed_tick_sig: tuple[int, Any, Any] | None = None
+        self._latest_closed_frames: dict[str, pd.DataFrame] = {}
+        self._pending_quote_retry_deadline_mono: float = 0.0
+        self._pending_quote_retry_prev_ts: pd.Timestamp | None = None
+        self._pending_quote_retry_bar_ts: pd.Timestamp | None = None
+        self._pending_quote_retry_last_quote_msc: int = 0
+
+    def _clear_pending_quote_retry(self) -> None:
+        self._pending_quote_retry_deadline_mono = 0.0
+        self._pending_quote_retry_prev_ts = None
+        self._pending_quote_retry_bar_ts = None
+        self._pending_quote_retry_last_quote_msc = 0
+
+    def has_pending_quote_retry(self) -> bool:
+        return self._pending_quote_retry_deadline_mono > 0.0
+
+    def _try_pending_quote_retry(self, quote: Quote) -> None:
+        if self._pending_quote_retry_deadline_mono <= 0.0:
+            return
+        if not self.config.enabled:
+            self._clear_pending_quote_retry()
+            return
+        if quote.symbol.strip().casefold() != self.config.symbol.strip().casefold():
+            return
+        if time.monotonic() > self._pending_quote_retry_deadline_mono:
+            self._clear_pending_quote_retry()
+            return
+        bar_ts = self._pending_quote_retry_bar_ts
+        if bar_ts is None or not self._latest_closed_frames:
+            self._clear_pending_quote_retry()
+            return
+        trig_delta = TIMEFRAMES.get(self.config.trigger_tf, pd.Timedelta(minutes=9))
+        bar_close_utc = pd.to_datetime(bar_ts, utc=True) + trig_delta
+        quote_utc = pd.to_datetime(quote.time_msc, unit="ms", utc=True)
+        if abs((quote_utc - bar_close_utc).total_seconds()) > 45.0:
+            self._clear_pending_quote_retry()
+            return
+        q_msc = int(quote.time_msc)
+        if q_msc <= self._pending_quote_retry_last_quote_msc:
+            return
+        age_fn = getattr(self.market_data, "get_quote_age_seconds", None)
+        if callable(age_fn):
+            age = age_fn(self.config.symbol)
+            if age is None:
+                return
+            if isinstance(age, (int, float)) and age > float(MAX_QUOTE_AGE_SECONDS):
+                return
+        saved_deadline = self._pending_quote_retry_deadline_mono
+        saved_prev_ts = self._pending_quote_retry_prev_ts
+        self._clear_pending_quote_retry()
+        self._last_trigger_at = saved_prev_ts
+        self.on_quote(quote, self._latest_closed_frames, _retry_deadline_mono=saved_deadline)
 
     async def recover(self) -> None:
         if not self.config.enabled:
@@ -918,22 +1009,26 @@ class ExperimentalFlowRunner:
     def required_timeframes(self) -> set[str]:
         if not self.config.enabled:
             return set()
-        return {self.config.trigger_tf, self.config.setup_tf, self.config.macro_tf}
+        tfs = {self.config.trigger_tf, self.config.setup_tf, self.config.macro_tf}
+        if self.config.min_opposing_htf_ob_room_r is not None and self.config.min_opposing_htf_ob_room_r > 0:
+            tfs |= {"1h", "4h"}
+        return tfs
 
     def process_tick(self, quote: Quote) -> None:
-        """Xử lý khớp SL/TP, dời Break-Even (1.2R) và Momentum Ratchet trên từng tick thời gian thực."""
-        if not self.config.enabled or self.config.live_mode:
+        if not self.config.enabled:
             return
         if quote.symbol.strip().casefold() != self.config.symbol.strip().casefold():
             return
-        tick_sig = (int(quote.time_msc), quote.bid, quote.ask)
-        if self._last_processed_tick_sig == tick_sig:
-            return
-        self._last_processed_tick_sig = tick_sig
-        try:
-            self.service.process_tick(quote)
-        except Exception as exc:
-            logger.debug("[%s] process_tick paper_service error: %s", self.config.flow_id, exc)
+        if not self.config.live_mode:
+            tick_sig = (int(quote.time_msc), quote.bid, quote.ask)
+            if self._last_processed_tick_sig != tick_sig:
+                self._last_processed_tick_sig = tick_sig
+                try:
+                    self.service.process_tick(quote)
+                except Exception as exc:
+                    logger.debug("[%s] process_tick paper_service error: %s", self.config.flow_id, exc)
+        if self._pending_quote_retry_deadline_mono > 0.0:
+            self._try_pending_quote_retry(quote)
 
     def _live_ready_pair(self, shared_account: dict[str, Any] | None = None) -> tuple[bool, str | None]:
         if self.live_executor is None:
@@ -1020,12 +1115,13 @@ class ExperimentalFlowRunner:
         return "order_rejected"
 
     def warm_up(self, symbol: str, closed_frames: dict[str, pd.DataFrame]) -> None:
-        """Khởi tạo trạng thái Bias & vùng POI ngay khi khởi động server (không bắn lệnh trễ trên nến cũ)."""
         if symbol.strip().casefold() != self.config.symbol.strip().casefold():
             return
+        self._clear_pending_quote_retry()
         if not self.config.enabled:
             self._latest_status = "⏸️ Đang tắt"
             return
+        self._latest_closed_frames = closed_frames
         trig_df = closed_frames.get(self.config.trigger_tf, pd.DataFrame())
         setup_df = closed_frames.get(self.config.setup_tf, pd.DataFrame())
         macro_df = closed_frames.get(self.config.macro_tf, pd.DataFrame())
@@ -1036,15 +1132,23 @@ class ExperimentalFlowRunner:
         self._last_trigger_at = latest_ts
         self._evaluate_closed_bar(None, trig_df, setup_df, macro_df, latest_ts, allow_open=False)
 
-    def on_quote(self, quote: Quote, closed_frames: dict[str, pd.DataFrame]) -> None:
+    def on_quote(
+        self,
+        quote: Quote,
+        closed_frames: dict[str, pd.DataFrame],
+        *,
+        _retry_deadline_mono: float | None = None,
+    ) -> None:
         if quote.symbol.strip().casefold() != self.config.symbol.strip().casefold():
             return
         self.process_tick(quote)
 
         if not self.config.enabled:
+            self._clear_pending_quote_retry()
             self._latest_status = "⏸️ Đang tắt"
             return
 
+        self._latest_closed_frames = closed_frames
         trig_df = closed_frames.get(self.config.trigger_tf, pd.DataFrame())
         setup_df = closed_frames.get(self.config.setup_tf, pd.DataFrame())
         macro_df = closed_frames.get(self.config.macro_tf, pd.DataFrame())
@@ -1058,22 +1162,32 @@ class ExperimentalFlowRunner:
             return
         self._last_trigger_at = latest_ts
 
-        # Chống khớp lệnh muộn trên nến lịch sử cũ khi vừa khởi động hoặc vừa bấm Lưu cấu hình giữa cây nến
         trig_delta = TIMEFRAMES.get(self.config.trigger_tf, pd.Timedelta(minutes=9))
         bar_close_utc = pd.to_datetime(latest_ts, utc=True) + trig_delta
         quote_utc = pd.to_datetime(quote.time_msc, unit="ms", utc=True)
-        is_fresh_bar_close = (prev_ts is not None and latest_ts > prev_ts) or (
-            abs((quote_utc - bar_close_utc).total_seconds()) <= 45.0
-        )
+        is_fresh_bar_close = abs((quote_utc - bar_close_utc).total_seconds()) <= 45.0
         self._evaluate_closed_bar(
             quote, trig_df, setup_df, macro_df, latest_ts, allow_open=is_fresh_bar_close
         )
         if (
-            self._last_error
-            and ("đã cũ" in self._last_error or "fresh quote" in self._last_error.casefold())
-            and abs((quote_utc - bar_close_utc).total_seconds()) <= 45.0
+            is_fresh_bar_close
+            and self._last_error
+            and self._classify_order_error_gate(self._last_error) == "quote_freshness"
         ):
-            self._last_trigger_at = prev_ts
+            deadline = (
+                _retry_deadline_mono
+                if _retry_deadline_mono is not None
+                else (time.monotonic() + float(QUOTE_FRESHNESS_RETRY_SECONDS))
+            )
+            if time.monotonic() <= deadline:
+                self._pending_quote_retry_deadline_mono = deadline
+                self._pending_quote_retry_prev_ts = prev_ts
+                self._pending_quote_retry_bar_ts = latest_ts
+                self._pending_quote_retry_last_quote_msc = int(quote.time_msc)
+            else:
+                self._clear_pending_quote_retry()
+        else:
+            self._clear_pending_quote_retry()
 
     def _compute_sl_tp(
         self,
@@ -1231,6 +1345,29 @@ class ExperimentalFlowRunner:
             mode_tag = "LIVE MT5" if use_live else "Paper"
             self._latest_status = f"🟢 [{mode_tag}] Đang giữ 1 vị thế mở"
             return
+
+        if (
+            self.config.max_macro_e21_counter_atr is not None
+            and self.config.poi_kind not in ("v_reversal_breakout", "swing_sweep_div")
+            and macro_bias in ("buy", "sell")
+            and len(macro_df) >= 21
+        ):
+            m_closes_cnt = macro_df["close"].astype(float)
+            m_e21_cnt = float(m_closes_cnt.ewm(span=21, adjust=False).mean().iloc[-1])
+            m_atr_cnt = float(atr(macro_df, period=14).iloc[-1])
+            m_c_cnt = float(m_closes_cnt.iloc[-1])
+            if math.isfinite(m_atr_cnt) and m_atr_cnt > 0:
+                cnt_atr = (
+                    ((m_c_cnt - m_e21_cnt) / m_atr_cnt)
+                    if macro_bias == "sell"
+                    else ((m_e21_cnt - m_c_cnt) / m_atr_cnt)
+                )
+                if cnt_atr > float(self.config.max_macro_e21_counter_atr):
+                    self._latest_status = (
+                        f"🛡️ Khiên EMA21 {self.config.macro_tf}: giá ngược EMA21 {cnt_atr:.2f}x ATR "
+                        f"(>{self.config.max_macro_e21_counter_atr:.2f}x) — chặn {macro_bias.upper()} cản tàu"
+                    )
+                    return
 
         if self.config.poi_kind == "sfp_sweep":
             self._evaluate_sfp_sweep(
@@ -1906,15 +2043,24 @@ class ExperimentalFlowRunner:
         cand_side: Bias | None = None
         swept_p1: int | None = None
         swept_px = 0.0
+        allow_dbl = bool(self.config.allow_double_sweep)
         if bw > 0 and (bw / body >= min_wick or bw / rng >= 0.35):
             pivs = np.nonzero(sw_lo[p_start:p_end])[0] + p_start
             for p1 in pivs[::-1][:3]:
                 pl = float(l_a[p1])
+                mid_l = l_a[p1 + 1 : i]
+                if allow_dbl:
+                    mid_c = c_a[p1 + 1 : i]
+                    eff_pl = min(pl, float(mid_l.min())) if len(mid_l) > 0 else pl
+                    intact_ok = len(mid_c) == 0 or float(mid_c.min()) >= pl
+                else:
+                    eff_pl = pl
+                    intact_ok = len(mid_l) == 0 or float(mid_l.min()) >= pl
                 if (
-                    l < pl - min_pen * cur_atr
+                    intact_ok
+                    and l < eff_pl - min_pen * cur_atr
                     and c > pl
                     and (pl - l) <= max_pen * cur_atr
-                    and float(l_a[p1 + 1 : i].min()) >= pl
                 ):
                     cand_side = "buy"
                     swept_p1 = int(p1)
@@ -1925,11 +2071,19 @@ class ExperimentalFlowRunner:
             pivs = np.nonzero(sw_hi[p_start:p_end])[0] + p_start
             for p1 in pivs[::-1][:3]:
                 ph = float(h_a[p1])
+                mid_h = h_a[p1 + 1 : i]
+                if allow_dbl:
+                    mid_c = c_a[p1 + 1 : i]
+                    eff_ph = max(ph, float(mid_h.max())) if len(mid_h) > 0 else ph
+                    intact_ok = len(mid_c) == 0 or float(mid_c.max()) <= ph
+                else:
+                    eff_ph = ph
+                    intact_ok = len(mid_h) == 0 or float(mid_h.max()) <= ph
                 if (
-                    h > ph + min_pen * cur_atr
+                    intact_ok
+                    and h > eff_ph + min_pen * cur_atr
                     and c < ph
                     and (h - ph) <= max_pen * cur_atr
-                    and float(h_a[p1 + 1 : i].max()) <= ph
                 ):
                     cand_side = "sell"
                     swept_p1 = int(p1)
@@ -2035,6 +2189,45 @@ class ExperimentalFlowRunner:
         body = abs(c - o)
         rng = max(h - l, 1e-9)
 
+        # Chốt 1: Anti-Climax Stretch — chặn đu sóng kiệt sức khi giá đã dãn quá xa EMA21 của khung Setup
+        if self.config.max_setup_e21_stretch_atr is not None and len(setup_df) >= 21:
+            s_closes_st = setup_df["close"].astype(float)
+            s_e21_st = float(s_closes_st.ewm(span=21, adjust=False).mean().iloc[-1])
+            s_atr_st = float(atr(setup_df, period=14).iloc[-1])
+            if math.isfinite(s_atr_st) and s_atr_st > 0:
+                stretch_atr = ((c - s_e21_st) / s_atr_st) if macro_bias == "buy" else ((s_e21_st - c) / s_atr_st)
+                if stretch_atr > float(self.config.max_setup_e21_stretch_atr):
+                    self._latest_status = (
+                        f"🛡️ Anti-Climax {self.config.setup_tf}: giá dãn xa EMA21 {stretch_atr:.2f}x ATR "
+                        f"(>{self.config.max_setup_e21_stretch_atr:.1f}x) — chặn đu sóng kiệt sức"
+                    )
+                    return
+
+        # Chốt 2: Pool Cooldown — không đâm lại mỏ vừa bị cắn SL trong N giờ gần nhất (bền vững qua restart nhờ đọc SQLite)
+        recent_sl_entries: list[float] = []
+        pool_cd_h = float(self.config.failed_pool_cooldown_hours or 0.0)
+        if pool_cd_h > 0:
+            now_ref_msc = int(bar_close_utc.timestamp() * 1000)
+            since_cd_msc = max(0, now_ref_msc - int(pool_cd_h * 3_600_000))
+            active_store = (
+                getattr(self.live_executor, "store", None)
+                if (use_live and self.live_executor is not None)
+                else self.store
+            )
+            if active_store is not None and hasattr(active_store, "get_history_closed_since"):
+                sym_cf = self.config.symbol.strip().casefold()
+                for tr_prev in active_store.get_history_closed_since(since_cd_msc):
+                    if tr_prev.position.symbol.strip().casefold() != sym_cf:
+                        continue
+                    if tr_prev.position.side != macro_bias:
+                        continue
+                    if use_live and hasattr(active_store, "get_position_owner"):
+                        owner_info = active_store.get_position_owner(tr_prev.position.position_id)
+                        if owner_info and str(owner_info[0] or "").strip().lower() != origin_tag.lower():
+                            continue
+                    if float(tr_prev.realized_pnl) < 0 and "stop_loss" in str(tr_prev.reason or "").lower():
+                        recent_sl_entries.append(float(tr_prev.position.entry_price))
+
         s_sub = setup_df.tail(120).reset_index(drop=True)
         m_sub = macro_df.tail(80).reset_index(drop=True)
         t_sub = trig_df.tail(141).reset_index(drop=True)
@@ -2066,11 +2259,14 @@ class ExperimentalFlowRunner:
         )
 
         cands: list[tuple[float, float, float, str]] = []
+        sl_prox_tol = (float(self.config.max_chase_atr) + 0.5) * cur_atr
         if impulse_ok:
             for p in eligible_pools:
                 px = float(p.price)
                 crossed = (prev_c <= px < c) if macro_bias == "buy" else (c < px <= prev_c)
                 if not crossed:
+                    continue
+                if recent_sl_entries and any(abs(ep_prev - px) <= sl_prox_tol for ep_prev in recent_sl_entries):
                     continue
                 pen = (c - px) / cur_atr if macro_bias == "buy" else (px - c) / cur_atr
                 if float(self.config.min_penetration_atr) <= pen <= float(self.config.max_chase_atr):
@@ -2394,6 +2590,63 @@ class ExperimentalFlowRunner:
                 )
                 return
 
+        if (
+            cand_risk > 0
+            and self.config.min_opposing_htf_ob_room_r is not None
+            and self.config.min_opposing_htf_ob_room_r > 0
+        ):
+            trig_dt = TIMEFRAMES.get(self.config.trigger_tf, pd.Timedelta(minutes=5))
+            ref_close_utc = max(
+                quote_utc,
+                pd.to_datetime(trig_df.iloc[-1]["datetime"], utc=True) + trig_dt,
+            ) if not trig_df.empty else quote_utc
+            entry_f = float(entry)
+            risk_f = float(cand_risk)
+
+            def _causal_htf(tf_key: str) -> pd.DataFrame:
+                raw_h = self._latest_closed_frames.get(tf_key)
+                if raw_h is None or raw_h.empty:
+                    if tf_key == self.config.macro_tf and not trig_df.empty:
+                        raw_h = self._latest_closed_frames.get(self.config.macro_tf, pd.DataFrame())
+                    else:
+                        return pd.DataFrame()
+                dt_h = TIMEFRAMES.get(tf_key)
+                if dt_h is None or "datetime" not in raw_h.columns:
+                    return raw_h
+                cls_h = pd.to_datetime(raw_h["datetime"], utc=True) + dt_h
+                return raw_h[cls_h <= ref_close_utc].reset_index(drop=True)
+
+            min_ob_r = float(self.config.min_opposing_htf_ob_room_r)
+            opp_side: Bias = "buy" if side == "sell" else "sell"
+            for tf_ob in ("1h", "4h"):
+                df_ob = _causal_htf(tf_ob)
+                if len(df_ob) < 25:
+                    continue
+                sub_ob = df_ob.tail(61).reset_index(drop=True)
+                for ob_z in find_order_blocks(sub_ob, opp_side, left=2):
+                    edge_px = float(ob_z.upper) if side == "sell" else float(ob_z.lower)
+                    dist_px = (entry_f - edge_px) if side == "sell" else (edge_px - entry_f)
+                    if 0.0 < dist_px < min_ob_r * risk_f:
+                        room_r = dist_px / risk_f
+                        ob_reason = (
+                            f"OB {tf_ob.upper()} {opp_side.upper()} [{ob_z.lower:.2f}..{ob_z.upper:.2f}] "
+                            f"cách {room_r:.2f}R (< {min_ob_r:.2f}R)"
+                        )
+                        self._latest_status = f"🛡️ Chặn sát cản {ob_reason}"
+                        self._journal(
+                            "blocked",
+                            {
+                                "symbol": self.config.symbol,
+                                "flow": self.config.flow_id,
+                                "mode": mode_tag,
+                                "gate": "opposing_htf_ob_room",
+                                "reason": ob_reason,
+                                "side": side,
+                                "bar_time": bar_iso,
+                            },
+                        )
+                        return
+
         trig_atr_val: float | None = None
         if len(trig_df) >= 14:
             try:
@@ -2624,12 +2877,17 @@ class ExperimentalFlowRunner:
             "macro_swing_left": self.config.macro_swing_left,
             "min_stretch_atr": self.config.min_stretch_atr,
             "max_macro_e21_overshoot_atr": self.config.max_macro_e21_overshoot_atr,
+            "max_macro_e21_counter_atr": self.config.max_macro_e21_counter_atr,
+            "max_setup_e21_stretch_atr": self.config.max_setup_e21_stretch_atr,
+            "failed_pool_cooldown_hours": self.config.failed_pool_cooldown_hours,
+            "min_opposing_htf_ob_room_r": self.config.min_opposing_htf_ob_room_r,
             "rsi_period": self.config.rsi_period,
             "div_lookback_bars": self.config.div_lookback_bars,
             "min_rsi_diff": self.config.min_rsi_diff,
             "rsi_extreme_low": self.config.rsi_extreme_low,
             "rsi_extreme_high": self.config.rsi_extreme_high,
             "min_rsi_mid_cool": self.config.min_rsi_mid_cool,
+            "allow_double_sweep": bool(self.config.allow_double_sweep),
             "london_ny_only": self.config.london_ny_only,
             "session_start_utc": self.config.session_start_utc,
             "session_end_utc": self.config.session_end_utc,
@@ -3018,6 +3276,24 @@ class ExperimentalFlowManager:
                 tfs |= runner.required_timeframes()
         return tfs
 
+    def retry_pending_quote(self, quote: Quote) -> None:
+        sym_cf = quote.symbol.strip().casefold()
+        for runner in self.runners.values():
+            if runner.has_pending_quote_retry() and runner.config.symbol.strip().casefold() == sym_cf:
+                try:
+                    runner._try_pending_quote_retry(quote)
+                except Exception as exc:
+                    err_txt = f"{type(exc).__name__}: {exc}"
+                    runner._last_error = err_txt
+                    runner._latest_status = f"⚠️ Lỗi xử lý tick: {err_txt}"
+                    _log_warn_throttled(
+                        f"runner_retry_{runner.config.flow_id}",
+                        "[FLOW TICK ERROR] Luồng %s (%s) gặp lỗi khi retry quote_freshness: %s",
+                        runner.config.flow_id,
+                        runner.config.symbol,
+                        err_txt,
+                    )
+
     def on_quote(self, quote: Quote, closed_frames: dict[str, pd.DataFrame]) -> None:
         self.sync_from_disk_if_changed()
         for runner in self.runners.values():
@@ -3164,6 +3440,20 @@ class ExperimentalFlowManager:
             draft.max_macro_e21_overshoot_atr = None
         elif (v := _pos_float("max_macro_e21_overshoot_atr", 2, allow_zero=True)) is not None:
             draft.max_macro_e21_overshoot_atr = v
+        if updates.get("clear_max_macro_e21_counter_atr"):
+            draft.max_macro_e21_counter_atr = None
+        elif (v := _pos_float("max_macro_e21_counter_atr", 2, allow_zero=True)) is not None:
+            draft.max_macro_e21_counter_atr = v
+        if updates.get("clear_max_setup_e21_stretch_atr"):
+            draft.max_setup_e21_stretch_atr = None
+        elif (v := _pos_float("max_setup_e21_stretch_atr", 2, allow_zero=True)) is not None:
+            draft.max_setup_e21_stretch_atr = v
+        if (v := _pos_float("failed_pool_cooldown_hours", 2, allow_zero=True)) is not None:
+            draft.failed_pool_cooldown_hours = v
+        if updates.get("clear_min_opposing_htf_ob_room_r"):
+            draft.min_opposing_htf_ob_room_r = None
+        elif (v := _pos_float("min_opposing_htf_ob_room_r", 2, allow_zero=True)) is not None:
+            draft.min_opposing_htf_ob_room_r = v if v > 0 else None
         if updates.get("rsi_period") is not None:
             draft.rsi_period = max(5, int(updates["rsi_period"]))
         if updates.get("div_lookback_bars") is not None:
@@ -3180,6 +3470,8 @@ class ExperimentalFlowManager:
             )
         if (v := _pos_float("min_rsi_mid_cool", 1, allow_zero=True)) is not None:
             draft.min_rsi_mid_cool = v
+        if updates.get("allow_double_sweep") is not None:
+            draft.allow_double_sweep = bool(updates["allow_double_sweep"])
         if updates.get("london_ny_only") is not None:
             draft.london_ny_only = bool(updates["london_ny_only"])
         for sess_fld in ("session_start_utc", "session_end_utc"):
@@ -3233,6 +3525,7 @@ class ExperimentalFlowManager:
         # Chỉ commit đồng bộ vào runtime + đĩa sau khi TOÀN BỘ kiểm định hợp lệ.
         runner.config = draft
         runner._last_trigger_at = None
+        runner._clear_pending_quote_retry()
         self._save_overrides()
         return runner.snapshot()
 

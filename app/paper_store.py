@@ -1132,18 +1132,12 @@ class PaperStore:
                     same_sym = [
                         r for r in open_rows
                         if str(r["symbol"]).strip().casefold() == position.symbol.strip().casefold()
+                        and (r["origin"] or "legacy") == origin
                     ]
                     if same_sym:
                         raise PaperTradingError(
-                            f"Auto SMC position cannot coexist with an open position for {position.symbol}."
+                            f"Auto SMC position ({origin}) already has an open position for {position.symbol}."
                         )
-                else:
-                    if any(row["origin"] != "manual" for row in open_rows):
-                        raise PaperTradingError(
-                            "Manual positions cannot coexist with auto-managed or legacy positions."
-                        )
-                    if any(row["origin"] == "manual" for row in open_rows):
-                        raise PaperTradingError("Only one independent manual position is allowed.")
                 _insert_open_position(connection, position)
                 connection.execute(
                     "INSERT INTO paper_position_owners (position_id, origin) VALUES (?, ?)",

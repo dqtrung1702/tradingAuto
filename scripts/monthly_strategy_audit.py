@@ -85,7 +85,7 @@ def _role_label(symbol: str, trig_tf: str, setup_tf: str, macro_tf: str) -> str:
     s_up = symbol.strip().upper()
     combo = f"{trig_tf}/{setup_tf}/{macro_tf}"
     if "BTC" in s_up:
-        return f"8 Luồng Multi-TF ({combo} + 5m/9m/15m)"
+        return f"7 Luồng Multi-TF ({combo} + 5m/9m/15m)"
     if "XAU" in s_up:
         return f"7 Luồng Multi-TF (X1 {combo} + 3m/5m/15m)"
     if "EURUSD" in s_up:
@@ -93,7 +93,7 @@ def _role_label(symbol: str, trig_tf: str, setup_tf: str, macro_tf: str) -> str:
     if "USDJPY" in s_up:
         return f"J1 OB Sniper ({combo})"
     if "GBPUSD" in s_up:
-        return f"Dual L1+L2 ({combo})"
+        return f"Dual L1+G2 ({combo})"
     if "USTEC" in s_up or "NAS100" in s_up:
         return "T1 Swing-Sweep RSI Div (5min/15min/1h)"
     if "USOIL" in s_up or "WTI" in s_up:
@@ -232,15 +232,16 @@ def generate_audit_report(
     flow_catalog = (
         ("X1", "XAU X1 (Composite POI 9m — XAUUSDc)"),
         ("L1", "Luồng L1 (Strong OB Retest — GBPUSDc)"),
-        ("L2", "Luồng L2 (Key Liquidity SFP — XAU/GBP/EUR)"),
-        ("J1", "JPY J1 (Strong OB Aligned 5m — USDJPYc)"),
+        ("L2", "Luồng L2 (Key Liquidity SFP — XAU/EUR)"),
+        ("J1", "JPY J1 (Strong OB Aligned 30m — USDJPYc)"),
         ("L8", "XAU L8 (SFP Scalp 3m — XAUUSDc)"),
         ("L9", "XAU L9 (EMA21 Pullback — XAUUSDc)"),
         ("L10", "XAU L10 (Range Breakout-20 — XAUUSDc)"),
         ("X2", "XAU X2 (Liquidity Breakout 5m — XAUUSDc)"),
         ("X3", "XAU X3 (Broken Liquidity S/R Flip 15m — XAUUSDc)"),
+        ("X4", "XAU X4 (Breaker OB Retest 5m — XAUUSDc)"),
         ("B1", "BTC B1 (POI Retest — BTCUSDc)"),
-        ("B2", "BTC B2 (SFP Sweep — BTCUSDc)"),
+        ("B2", "BTC B2 (Legacy — Đã xóa)"),
         ("B3", "BTC B3 (EMA21 Pullback — BTCUSDc)"),
         ("B4", "BTC B4 (OB Breaker — BTCUSDc)"),
         ("B6", "BTC B6 (V-Reversal Breakout — BTCUSDc)"),

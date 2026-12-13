@@ -124,6 +124,108 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
             self.assertAlmostEqual(float(loaded.iloc[1]["close"]), 3612.5)
             self.assertAlmostEqual(float(loaded.iloc[2]["close"]), 3625.0)
 
+    def test_smart_delta_ohlcv_fetch_count_scales_with_downtime(self) -> None:
+        from app.smc_auto import SMCAutoEngine
+
+        now_utc = pd.Timestamp("2026-12-11 10:00:00Z")
+        stale_3m = pd.DataFrame({
+            "datetime": pd.date_range("2026-12-09 16:00:00Z", periods=80, freq="3min"),
+            "close": [3650.0] * 80,
+        })
+        is_fresh, fetch_cnt = SMCAutoEngine._compute_delta_fetch_count("3min", stale_3m, now_utc)
+        self.assertFalse(is_fresh)
+        self.assertGreater(fetch_cnt, 700)
+
+        fresh_3m = pd.DataFrame({
+            "datetime": pd.date_range("2026-12-11 06:00:00Z", periods=81, freq="3min"),
+            "close": [3650.0] * 81,
+        })
+        is_fresh_ok, fetch_zero = SMCAutoEngine._compute_delta_fetch_count("3min", fresh_3m, now_utc)
+        self.assertTrue(is_fresh_ok)
+        self.assertEqual(fetch_zero, 0)
+
+        empty_fresh, seed_15m = SMCAutoEngine._compute_delta_fetch_count("15min", pd.DataFrame(), now_utc)
+        self.assertFalse(empty_fresh)
+        self.assertEqual(seed_15m, 2500)
+
+    def test_find_missing_tick_ranges_and_chunked_2h_backfill_with_weekend_filter(self) -> None:
+        import asyncio
+        from unittest.mock import MagicMock
+        from app.config import Settings
+        from app.market_data import MT5MarketDataService
+        from app.parquet_store import ParquetTickStore, is_closed_weekend_window
+
+        sat_start = int(pd.Timestamp("2026-12-12 01:00:00Z").timestamp() * 1000)
+        sun_afternoon = int(pd.Timestamp("2026-12-13 18:00:00Z").timestamp() * 1000)
+        self.assertTrue(is_closed_weekend_window(sat_start, sun_afternoon, is_24_7=False))
+        self.assertFalse(is_closed_weekend_window(sat_start, sun_afternoon, is_24_7=True))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            t_dir = str(Path(temp_dir) / "ticks")
+            o_dir = str(Path(temp_dir) / "ohlcv")
+            tick_store = ParquetTickStore(t_dir)
+
+            t0 = int(pd.Timestamp("2026-12-10 08:00:00Z").timestamp() * 1000)
+            t1 = int(pd.Timestamp("2026-12-10 08:01:00Z").timestamp() * 1000)
+            t2 = int(pd.Timestamp("2026-12-10 13:01:00Z").timestamp() * 1000)
+            now_msc = int(pd.Timestamp("2026-12-10 14:31:00Z").timestamp() * 1000)
+
+            tick_store.append_ticks_sync([
+                {"symbol": "XAUUSDc", "time_msc": t0, "bid": 3680.0, "ask": 3680.2},
+                {"symbol": "XAUUSDc", "time_msc": t1, "bid": 3681.0, "ask": 3681.2},
+                {"symbol": "XAUUSDc", "time_msc": t2, "bid": 3690.0, "ask": 3690.2},
+            ])
+
+            gaps = tick_store.find_missing_tick_ranges_sync("XAUUSDc", now_msc, max_days=7, is_24_7=False)
+            self.assertEqual(gaps, [(t1 + 1, t2 - 1), (t2 + 1, now_msc)])
+
+            feed = MagicMock()
+            feed.resolve_symbol.side_effect = lambda s: s
+            calls: list[tuple[int, int]] = []
+
+            def _fake_fetch_range(sym: str, s_msc: int, e_msc: int):
+                calls.append((s_msc, e_msc))
+                if s_msc > t2:
+                    return []
+                out = []
+                cur = s_msc + 1000
+                while cur <= e_msc:
+                    out.append({"time_msc": cur, "bid": 3685.0, "ask": 3685.2, "last": 0.0, "volume": 1.0, "flags": 0})
+                    cur += 60_000
+                return out
+
+            feed.fetch_range.side_effect = _fake_fetch_range
+            settings = Settings(_env_file=None, parquet_dir=t_dir, ohlcv_dir=o_dir)
+            svc = MT5MarketDataService(settings, feed=feed)
+            svc.connected = True
+            auto_mgr = MagicMock()
+            auto_mgr.heal_ohlcv_and_warmup.return_value = {"XAUUSDc": True}
+
+            with patch("app.market_data.time.time", return_value=now_msc / 1000.0):
+                res = asyncio.run(
+                    svc.heal_symbol_gaps(
+                        ["XAUUSDc"],
+                        auto_engine=auto_mgr,
+                        chunk_msc=2 * 3_600_000,
+                        sleep_between_chunks=0.0,
+                    )
+                )
+                self.assertEqual(res["XAUUSDc"]["ohlcv_ok"], 1)
+                self.assertEqual(res["XAUUSDc"]["tick_chunks"], 4)
+                self.assertGreater(res["XAUUSDc"]["ticks_written"], 0)
+                self.assertEqual(len(calls), 4)
+
+                calls.clear()
+                asyncio.run(
+                    svc.heal_symbol_gaps(
+                        ["XAUUSDc"],
+                        auto_engine=auto_mgr,
+                        chunk_msc=2 * 3_600_000,
+                        sleep_between_chunks=0.0,
+                    )
+                )
+                self.assertEqual(len(calls), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

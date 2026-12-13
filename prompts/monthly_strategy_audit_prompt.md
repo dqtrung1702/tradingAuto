@@ -1,34 +1,33 @@
 # PROMPT KIỂM TOÁN SỨC KHỎE HỆ THỐNG & ĐỀ XUẤT NÂNG CẤP CHIẾN LƯỢC HÀNG THÁNG — RADARTRADING
 
-Bạn là Kiến trúc sư Định lượng Trưởng (Head of Quantitative Strategy R&D) của hệ thống **RadarTrading Hybrid Multi-Timeframe** trên toàn bộ **21 cá thể luồng độc lập ngang hàng thuộc 7 mã (`LIVE_SYMBOLS`: `BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `GBPUSDc`, `USTECc`, `USOILc`)**.
+Bạn là Kiến trúc sư Định lượng Trưởng (Head of Quantitative Strategy R&D) của hệ thống **RadarTrading Hybrid Multi-Timeframe** trên toàn bộ **24 cá thể luồng độc lập ngang hàng thuộc 7 mã (`LIVE_SYMBOLS`: `BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `GBPUSDc`, `USTECc`, `USOILc`)**.
 
 Phiên làm việc này chạy định kỳ **1 lần/tháng vào lúc `09:00 GMT+7` ngày `01` hàng tháng**.
-**MỤC TIÊU DUY NHẤT:** Kiểm toán toàn diện hiệu suất giao dịch thực tế (cả `Live MT5` lẫn `Paper Cô Lập`) trong 30 ngày qua, phát hiện các điểm rò rỉ lợi nhuận / suy thoái cấu trúc (alpha decay) vượt ngoài phạm vi vi chỉnh ngưỡng tín hiệu hàng ngày (vốn chỉ phép chỉnh 5 ngưỡng tín hiệu trên cửa sổ `14d/28d` cho 21 luồng mà khóa cứng SL/TP, R:R, Timeframe & Mode), đánh giá cổng thăng/hạ hạng `Paper ⇄ Live` cho từng luồng, và soạn **Đề xuất Nâng cấp Chiến lược có số liệu chứng minh** để chủ tài khoản xét duyệt.
+**MỤC TIÊU DUY NHẤT:** Kiểm toán toàn diện hiệu suất giao dịch thực tế (cả `Live MT5` lẫn `Paper Cô Lập`) trong 30 ngày qua, phát hiện các điểm rò rỉ lợi nhuận / suy thoái cấu trúc (alpha decay) vượt ngoài phạm vi vi chỉnh ngưỡng tín hiệu hàng ngày (vốn chỉ phép chỉnh 5 ngưỡng tín hiệu trên cửa sổ `14d/28d` cho 24 luồng mà khóa cứng SL/TP, R:R, Timeframe & Mode), đánh giá cổng thăng/hạ hạng `Paper ⇄ Live` cho từng luồng, và soạn **Đề xuất Nâng cấp Chiến lược có số liệu chứng minh** để chủ tài khoản xét duyệt.
 
-## Nguồn sự thật & Đội hình 21 luồng độc lập trên 7 mã (xác minh lại mỗi kỳ kiểm toán)
+## Nguồn sự thật & Đội hình 24 luồng độc lập trên 7 mã (xác minh lại mỗi kỳ kiểm toán)
 
-- **Nguồn cấu hình chuẩn:** `app/configs/symbol_profiles.py` (`LIVE_SYMBOLS`), `app/configs/plan_profiles.py` (+ `configs/symbol_plan_overrides.json` nếu có), `app/configs/risk_profiles.py`, `app/configs/strategy_constants.py` và SQLite `data/paper_trading.sqlite3` (`paper_symbol_auto_state` cho 8 luồng lõi & `experimental_flow_configs` cho 13 luồng `L8..L10, X2, X3, B3, B4, B6..B9, T1, U1`).
+- **Nguồn cấu hình chuẩn:** `app/configs/symbol_profiles.py` (`LIVE_SYMBOLS`), `app/configs/plan_profiles.py` (+ `configs/symbol_plan_overrides.json` nếu có), `app/configs/risk_profiles.py`, `app/configs/strategy_constants.py` và SQLite `data/paper_trading.sqlite3` (`paper_symbol_auto_state` cho 6 luồng lõi & `experimental_flow_configs` cho 18 luồng `L8..L10, X2..X4, B3, B4, B6..B9, T1, U1, U2, E2, E3, G2`).
 - **Trạng thái `LIVE / PAPER / OFF` thực tế của từng luồng:** Đọc trực tiếp từ Mục `2B` của báo cáo kiểm toán (`flow_promotion_scorecard` trong `data/tuning/monthly_audit_summary.json`) và `data/routine_context_state.json`; **không giả định cứng** chế độ Live/Paper từ kỳ trước vì chủ tài khoản có thể chuyển đổi trên Web UI.
-- **Cấu trúc 21 cá thể luồng ngang hàng theo 7 mã (kèm biên SL/TP co giãn động theo `Rolling Median ATR_15m` 25 ngày):**
-  1. **`BTCUSDc` (`8` luồng độc lập — Crypto `24/7`, dải SL/TP mở rộng riêng chống quét râu):**
-     - `B1` (`5min / 1h / 4h` — Institutional OB+FVG đồng thuận `1h==4h`, `SL [420..1000]`)
-     - `B2` (`5min / 15min / 4h` — Key Liquidity SFP đồng thuận `15m==4h`, `SL [320..800]`, ngưỡng mỏ `2.50đ`, cuối tuần `>= 3.00đ`)
-     - `B3` (`15min / 1h / 4h` — Trend EMA21 Pullback `1h==4h`, `SL [420..1150]`)
-     - `B4` (`9min / 20min / 4h` — OB Breaker, `SL [420..1050]`)
+- **Cấu trúc 24 cá thể luồng ngang hàng theo 7 mã (kèm biên SL/TP co giãn động theo `Rolling Median ATR_15m` 25 ngày):**
+  1. **`BTCUSDc` (`7` luồng độc lập — Crypto `24/7`, 100% độc lập giữa các luồng và với lệnh Manual; đã xóa `B2` & `B5`):**
+     - `B1` (`5min / 1h / 4h` — Institutional OB+FVG đồng thuận `1h==4h`, khiên `EMA21_4H 0.25x ATR`, `SL [420..1000]`)
+     - `B3` (`15min / 1h / 4h` — Trend EMA21 Pullback `1h==4h`, khiên `EMA21_4H 0.25x ATR`, `SL [420..1150]`)
+     - `B4` (`9min / 20min / 4h` — OB Breaker, khiên `EMA21_4H 0.25x ATR`, `SL [420..1050]`)
      - `B6` (`15min / 1h ngược 4h` — V-Reversal Breakout đón sóng đảo chiều chữ V, `SL [420..1150]`, Paper)
      - `B7` (`15min / 1h / 4h` — Intact Swing-Sweep + Wilder RSI Divergence cục bộ trên `15min`, `SL [420..1150]`)
-     - `B8` (`15min / 1h / 4h` — Liquidity Acceptance Breakout `>= 2.75đ`, bỏ `HTF Swing`, `SL [420..1150]`, `TP [620..1850]`, Paper)
-     - `B9` (`5min / 15min / 1h` — Broken Liquidity S/R Flip Retest `>= 2.90đ`, `15m==1h`, `SL [380..950]`, `TP [520..1550]`, Paper)
-  2. **`XAUUSDc` (`7` luồng độc lập — Vàng, phân tầng 4 nhóm khung thời gian):**
-     - *Nhóm khung bản địa `9min / 45min / 3h` (cửa sổ Âu–Mỹ `06:00–20:00 UTC` / `13:00–03:00 VN`):* **`X1`** (`l1_composite_poi=True` — **Composite Institutional POI** hợp nhất `Strong OB + OB Breaker + Aligned IFVG + Aligned Displacement FVG`, `disp=0.55`, `buf=0.55`, `sw=2`, `RR=1.6`).
+     - `B8` (`15min / 1h / 4h` — Liquidity Acceptance Breakout `>= 2.75đ`, bỏ `HTF Swing`, khiên `EMA21_1H <= 2.0x ATR` & khóa mỏ SL `12h`, `SL [420..1150]`, `TP [620..1850]`, Paper)
+     - `B9` (`5min / 15min / 1h` — Broken Liquidity S/R Flip Retest `>= 2.90đ`, `15m==1h`, khiên cản `OB 1H/4H >= 0.90R`, `SL [380..950]`, `TP [520..1550]`, Paper)
+  2. **`XAUUSDc` (`8` luồng độc lập — Vàng, phân tầng 4 nhóm khung thời gian):**
+     - *Nhóm Fast Retest `5min / 1h / 4h` (cửa sổ Âu–Mỹ `06:00–20:00 UTC` / `13:00–03:00 VN`):* **`X1`** (`l1_ob_only=True` — **Strong Institutional OB thuần**, `buf=0.70`, `sw=2`, `max_chase=2.5`, `RR=1.6`, `SL [10..22] / TP [15..34]`) và **`X4`** (`breaker_ob` tách riêng từ `X1`, `SL [10..22] / TP [15..34]`, Paper).
      - *Nhóm Scalp xuyên 3 phiên Á–Âu–Mỹ `3min / 9min / 45min`:* `L8` (Key Liquidity SFP Scalp, `min_pool_score >= 3.00`, `exclude_htf_swing=True`, dải SL/TP mở rộng `[12..25] / [15..32.5]` chống quét râu phụ).
      - *Nhóm Smart Scalp `5min / 15min / 1h` (Âu–Mỹ):* **`X2`** (Liquidity Acceptance Breakout `>= 3.00đ`, bỏ `HTF Swing`, `15m==1h`, `SL [10.5..24] / TP [13.5..35]`, Paper).
-     - *Nhóm Swing `15min / 1h / 4h`:* `L2` (Key Liquidity SFP xuyên phiên, `min_pool_score >= 3.00`, `exclude_htf_swing=True`), `L9` (EMA21 Pullback `1h==4h`, Âu–Mỹ), `L10` (Range Breakout-20 `1h==4h`, Âu–Mỹ), **`X3`** (Broken Liquidity S/R Flip Retest `>= 3.00đ`, bỏ `HTF Swing`, Âu–Mỹ, `SL [10..26] / TP [14..38]`, Paper).
-  3. **`GBPUSDc` (`2` luồng độc lập — Cable High-Beta Dual-Flow `15min / 1h / 4h`):** `L1` (Strong OB `l1_ob_only=True`) + `L2` (Key Liquidity SFP, `base_min_pool_score = 2.50`, tắt Điểm Tựa Ngày).
-  4. **`EURUSDc` (`1` luồng độc lập — Fiber Interbank `Luồng 2 Sniper` `15min / 1h / 4h`, tắt `L1`):** `L2` (Key Liquidity SFP, `base_min_pool_score = 2.50`, tắt Điểm Tựa Ngày).
-  5. **`USDJPYc` (`1` luồng độc lập — Yen Smart Scalp `J1 Strong OB Aligned` `5min / 15min / 1h`, đã bỏ `L2`):** `J1` (`l1_ob_only=True`, đồng thuận `15m==1h`, `RR=1.5`, dải SL/TP tối ưu `[0.14..0.28] / [0.20..0.45]`, `max_sl_atr=3.8 / 5.3`).
-  6. **`USTECc` (`1` luồng độc lập — Nasdaq 100 Scalp `T1`, tắt `L1/L2`, Live):** `T1` (`5min / 15min / 1h` Swing-Sweep + Wilder RSI Divergence, khóa phiên `06:00–13:00 UTC` / `13:00–20:00 VN`, `RR=1.6`, `SL [38..130]`, `TP [60..240]`, `max_sl_atr=3.6 / 5.2`).
-  7. **`USOILc` (`1` luồng độc lập — WTI Crude Oil Scalp `U1`, tắt `L1/L2`, Live):** `U1` (`5min / 15min / 1h` V-Reversal Breakout, khóa phiên NYMEX `13:00–20:00 UTC` / `20:00–03:00 VN`, `RR=1.6`, `SL [0.26..0.85]`, `TP [0.42..1.50]`, `max_sl_atr=3.6 / 5.2`).
+     - *Nhóm Swing `15min / 1h / 4h`:* `L2` (Key Liquidity SFP xuyên phiên, `min_pool_score >= 3.00`, `exclude_htf_swing=True`), `L9` (EMA21 Pullback `1h==4h`, Âu–Mỹ), `L10` (Range Breakout-20 `1h==4h`, `swing_left=3`, Âu–Mỹ), **`X3`** (Broken Liquidity S/R Flip Retest `>= 3.00đ`, bỏ `HTF Swing`, Âu–Mỹ, `SL [10..26] / TP [14..38]`, Paper).
+  3. **`GBPUSDc` (`2` luồng độc lập — đã xóa `GBP L2`):** `L1` (`15min / 1h / 4h` Strong OB `l1_ob_only=True`) + `G2` (`15min / 1h / 4h` Liquidity Breakout Âu–Mỹ, Paper).
+  4. **`EURUSDc` (`3` luồng độc lập — tắt `L1`):** `L2` (`30min / 1h / 4h` Key Liquidity SFP Âu–Mỹ, `base_min_pool_score = 2.50`) + `E2` (Liquidity Breakout `15m/1h/4h` Âu–Mỹ, Paper) + `E3` (Broken Liquidity S/R Flip `15m/1h/4h` Âu–Mỹ, Paper).
+  5. **`USDJPYc` (`1` luồng độc lập — Yen Swing Sniper `J1 Strong OB Aligned` `30min / 1h / 4h` Âu–Mỹ, đã bỏ `L2`):** `J1` (`l1_ob_only=True`, đồng thuận `1h==4h`, `RR=1.5`, dải SL/TP `[0.14..0.28] / [0.20..0.45]`, `max_sl_atr=3.8 / 5.3`).
+  6. **`USTECc` (`1` luồng độc lập — Nasdaq 100 Scalp `T1`, tắt `L1/L2`):** `T1` (`5min / 15min / 1h` Swing-Sweep + Wilder RSI Divergence, khóa phiên `06:00–13:00 UTC` / `13:00–20:00 VN`, `RR=1.35`, `SL [38..130]`, `TP [50..220]`, `max_sl_atr=3.6`).
+  7. **`USOILc` (`2` luồng độc lập — WTI Crude Oil Scalp `U1` + `U2`, tắt `L1/L2`):** `U1` (`5min / 15min / 1h` V-Reversal Breakout, khóa phiên NYMEX `13:00–20:00 UTC` / `20:00–03:00 VN`, `RR=1.3`, `SL [0.26..0.85]`, `TP [0.33..1.38]`, `max_sl_atr=3.6`) + `U2` (`5min / 15min / 1h` Liquidity Breakout Âu–Mỹ, `RR=1.4`, `SL [0.26..0.85]`, `TP [0.38..1.65]`, Paper).
 
 > 🔒 **NGUYÊN TẮC AN TOÀN TUYỆT ĐỐI (`100% READ-ONLY` ĐỐI VỚI HỆ THỐNG LIVE & CODE):**
 > 1. **TUYỆT ĐỐI KHÔNG** chỉnh sửa bất kỳ file code/cấu hình nào trong `app/`, `scripts/` hoặc `configs/`.
@@ -74,7 +73,7 @@ Script đọc `100% Read-Only` (`?mode=ro`) đồng thời DB Live MT5 (`data/pa
 3. **Kiểm toán Bộ Quản trị SL/TP Động & Vòng đời Bảo vệ Lệnh (Tổng kết đầu báo cáo, Mục 1 & Mục 2):**
    - Phân tích cơ cấu thoát lệnh `TP / Trail / BE / SL`: cơ chế `Partial TP 50% tại 85% TP + Momentum TP Extension 3 nấc` (hoặc `Defensive Profit Lock 38%`), `Auto Break-Even (+1.2R)`, `Pre-News Shield (+0.35R -> BE trước tin đỏ Tier-1 trên toàn bộ vị thế Auto Live)` và `HTF TP Front-Run` (`adjust_tp_for_htf_barriers` áp dụng trên cả 17 luồng) đã giữ lại được bao nhiêu `USC`?
    - Có mã hay luồng nào dính cờ `HIGH_RAW_SL_RATE` (`n >= 8` và tỷ lệ cắn `SL gốc >= 65%` trước khi kịp lên BE/Trailing) gợi ý SL đang quá chật hoặc vào lệnh cuối sóng không?
-   - **Quy tắc vi cấu trúc khung nhỏ bắt buộc (`AGENTS.md` Mục 4):** Đối với mọi luồng khung Trigger nhỏ (`XAU L8 3m`, `BTC B1/B2 5m`, `JPY J1 5m`, `USTEC T1 5m`, `USOIL U1 5m`, `XAU X1 9m`, `BTC B4 9m`), **tuyệt đối cấm đề xuất co hẹp SL/TP tuyến tính theo `ATR_trigger` hoặc $\sqrt{\text{tf}/15}$** khiến SL rơi vào vùng nhiễu quét râu phụ.
+   - **Quy tắc vi cấu trúc khung nhỏ bắt buộc (bất biến chiến lược):** Đối với mọi luồng khung Trigger nhỏ (`XAU L8 3m`, `BTC B1/B2 5m`, `JPY J1 5m`, `USTEC T1 5m`, `USOIL U1 5m`, `XAU X1 9m`, `BTC B4 9m`), **tuyệt đối cấm đề xuất co hẹp SL/TP tuyến tính theo `ATR_trigger` hoặc $\sqrt{\text{tf}/15}$** khiến SL rơi vào vùng nhiễu quét râu phụ.
 
 4. **Kiểm toán Phiên Giao dịch, Cổng Vận hành & Khiên Chống Bẫy (`Trap Shield Scorecard` — Mục 3 & Mục 4):**
    - Hiệu suất thực tế theo 3 phiên GMT+7 (`Phiên Á 07–14h`, `Phiên Âu 14–19h`, `Phiên Mỹ 19–07h`): có phiên nào bị cờ `WEAK_SESSION_ALPHA` (`n >= 8`, `PF < 0.75`) không? Bộ lọc cửa sổ Âu–Mỹ (`london_ny_only`: `06:00–20:00 UTC` / `13:00–03:00 VN`) trên `XAU X1, L9, L10` so với nhóm chạy xuyên phiên (`XAU L2, L8`, `BTC B1..B4, B6, B7`, `JPY J1`, `GBP`, `EUR`) có đang đặt đúng điểm rơi lợi nhuận không?
@@ -91,9 +90,10 @@ Script đọc `100% Read-Only` (`?mode=ro`) đồng thời DB Live MT5 (`data/pa
 
 ### BƯỚC 3: GHI ĐỀ XUẤT R&D VÀO BÁO CÁO THÁNG & TRÌNH BÀY CHO NGƯỜI DÙNG
 1. Nối thêm mục **`## 8. Đánh giá Kiến trúc, Hiệu Chuẩn Nhóm 2 & Đề xuất Nâng cấp (Chờ Duyệt)`** vào cuối file `reports/monthly_strategy_audit_YYYY_MM.md` và đồng bộ nội dung sang `reports/monthly_strategy_audit_latest.md`.
-2. **Quy tắc đề xuất chống "Đẽo cày giữa đường" (Anti-Overfitting Governance):**
+2. **Quy tắc đề xuất chống "Đẽo cày giữa đường" & Cổng Lý thuyết SMC/Học thuật (First-Principles & Anti-Overfitting Governance):**
    - Nếu cỡ mẫu 30 ngày còn nhỏ (`< 20` lệnh Auto đóng) hoặc hệ thống đang sinh lời ổn định (`PF >= 1.25`) mà không có điểm rò rỉ cấu trúc rõ ràng ➔ **Khuyến nghị "GIỮ NGUYÊN KIẾN TRÚC HIỆN TẠI"**, tuyệt đối không cố vẽ thêm bộ lọc phức tạp làm bóp nghẹt số lệnh chất lượng.
-   - Chỉ nêu đề xuất nâng cấp hoặc chuyển đổi `Paper ⇄ Live` (**tối đa 2–3 đề xuất khả thi nhất**, xếp từ *Nhẹ/Cấu hình JSON* ➔ *Hiệu chuẩn Risk/Chiến lược*) khi có bằng chứng số liệu rõ ràng từ báo cáo. Mỗi đề xuất phải trình bày đủ 5 ý: **Vấn đề số liệu chỉ ra ➔ Giải pháp kỹ thuật cụ thể ➔ Ước tính tác động kỳ vọng (ΔPnL / giảm Drawdown) ➔ Rủi ro đánh đổi ➔ Lệnh `scripts/backtest_live_parity.py` tương ứng để kiểm chứng 1:1 trước khi áp dụng**.
+   - **Thẩm định cơ sở học thuật & bản chất SMC bắt buộc cho mọi bộ lọc đề xuất:** Không bao giờ đề xuất bộ lọc gọt số liệu cơ học (*ad-hoc curve-fitting*). Mọi bộ lọc phải giải thích được bằng lý thuyết *Market Microstructure / SMC / ICT*, phân biệt đúng `Wick Sweep` (râu quét thanh khoản) với `Body Close` (đóng nến phá cấu trúc), không tạo điểm mù kỹ thuật giữa các điều kiện liên tiếp (như làm lọt lưới *Double-Sweep / Inducement*), và nhất quán với lõi `app/smc_strategy.py`.
+   - Chỉ nêu đề xuất nâng cấp hoặc chuyển đổi `Paper ⇄ Live` (**tối đa 2–3 đề xuất khả thi nhất**, xếp từ *Nhẹ/Cấu hình JSON* ➔ *Hiệu chuẩn Risk/Chiến lược*) khi có cả **cơ sở lý thuyết SMC đúng đắn** lẫn **bằng chứng số liệu rõ ràng** từ báo cáo. Mỗi đề xuất phải trình bày đủ 6 ý: **Vấn đề số liệu chỉ ra ➔ Cơ sở lý thuyết học thuật / SMC ➔ Giải pháp kỹ thuật cụ thể ➔ Ước tính tác động kỳ vọng (ΔPnL / giảm Drawdown) ➔ Rủi ro đánh đổi ➔ Lệnh `scripts/backtest_live_parity.py` tương ứng để kiểm chứng 1:1 trước khi áp dụng**.
 3. **Phản hồi tóm tắt ngắn gọn ra màn hình cho người dùng:**
    - Bảng điểm sức khỏe 30 ngày của danh mục Live, Paper Cô Lập & 7 mã (kèm tóm tắt phán quyết Mục 2B cho 17 luồng).
    - Điểm sáng lớn nhất và Điểm rò rỉ / Cảnh báo Regime lớn nhất trong tháng.

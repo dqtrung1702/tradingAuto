@@ -1,4 +1,4 @@
-"""Bộ nhớ tóm tắt xuyên phiên (Cross-Session Routine Context State) & kiểm định Read-Only 19 luồng ngang hàng.
+﻿"""Bộ nhớ tóm tắt xuyên phiên (Cross-Session Routine Context State) & kiểm định Read-Only 19 luồng ngang hàng.
 
 Cung cấp các hàm 100% Read-Only đối với SQLite (`?mode=ro`) phục vụ:
   1. `scripts/monthly_strategy_audit.py`: quét đồng thời DB Live MT5 (`data/paper_trading.sqlite3`) và toàn bộ
@@ -346,7 +346,7 @@ def discover_peer_flows_readonly(
     root_dir: Path | None = None,
     live_db_path: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Liệt kê toàn bộ 25 cá thể luồng ngang hàng (`B1..B4, B6..B9`, `XAU X1..X3, L2, L8..L10`, `GBP L1/L2/G2`, `EUR L2/E2/E3`, `JPY J1`, `USTEC T1`, `USOIL U1/U2`) ở chế độ Read-Only."""
+    """Liệt kê toàn bộ 26 cá thể luồng ngang hàng (`B1..B4, B6..B9`, `XAU X1..X4, L2, L8..L10`, `GBP L1/L2/G2`, `EUR L2/E2/E3`, `JPY J1`, `USTEC T1`, `USOIL U1/U2`) ở chế độ Read-Only."""
     root = Path(root_dir).resolve() if root_dir is not None else ROOT_DIR
     main_db = Path(live_db_path) if live_db_path is not None else (root / "data" / "paper_trading.sqlite3")
     flows: list[dict[str, Any]] = []

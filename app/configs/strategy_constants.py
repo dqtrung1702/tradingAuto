@@ -1,4 +1,4 @@
-"""Cấu hình Hằng số Lõi Chiến lược SMC (Luồng 1 V2 + Luồng 2 V3) & Quy tắc Quản trị Tự Tinh Chỉnh (Tuning Governance).
+﻿"""Cấu hình Hằng số Lõi Chiến lược SMC (Luồng 1 V2 + Luồng 2 V3) & Quy tắc Quản trị Tự Tinh Chỉnh (Tuning Governance).
 
 Nguồn chuẩn duy nhất (Single Source of Truth) dùng chung cho:
   - Live/Paper Engine (`app/smc_auto.py`, `app/smc_strategy.py`)
@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 # Phiên bản cấu trúc Dataset ứng viên (tăng số này khi thay đổi logic tạo ứng viên hoặc SL/TP)
-BUILDER_VERSION: int = 25
+BUILDER_VERSION: int = 29
 
 # ============================================================================
 # 1. THAM SỐ LÕI LUỒNG 1 V2 (3-ZONE INSTITUTIONAL POI STACK + MSS/SFP)
@@ -55,6 +55,7 @@ DEAD_ROLLOVER_END_MINUTE_UTC: int = 30
 # Cửa sổ phiên Âu–Mỹ mở sớm 1 tiếng tiền-London: 06:00 - 20:00 UTC (13:00 - 03:00 GMT+7)
 LONDON_NY_SESSION_START_HOUR_UTC: int = 6
 LONDON_NY_SESSION_END_HOUR_UTC: int = 20
+BTC_SAME_SIDE_SL_COOLDOWN_HOURS: float = 0.0
 
 # ============================================================================
 # 4. BỘ PRESET ĐA KHUNG THỜI GIAN CHUẨN (HYBRID MULTI-TIMEFRAME PRESETS)

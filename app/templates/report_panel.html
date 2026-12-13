@@ -1,0 +1,116 @@
+  <div class="screen-panel" id="screen-report" data-screen="report">
+    <div class="grid">
+      <div class="card">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+          <div>
+            <div class="section-title" style="margin:0; font-size:18px; color:var(--gold-soft);">
+              📊 Báo cáo Hiệu suất Giao dịch — <span id="rptSymbolTitle">XAUUSDc</span>
+            </div>
+            <div class="muted" style="font-size:12px; margin-top:3px;">
+              Tổng hợp tách bạch tài khoản <strong>Live MT5 (Cent)</strong> &amp; các luồng <strong>Paper Đối chứng</strong> · Cập nhật: <span id="rptUpdatedAt">-</span>
+            </div>
+          </div>
+
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="rpt-filter-group" id="rptPeriodBar" aria-label="Kỳ báo cáo">
+              <button type="button" class="rpt-chip" data-period="today">Hôm nay</button>
+              <button type="button" class="rpt-chip" data-period="yesterday">Hôm qua</button>
+              <button type="button" class="rpt-chip" data-period="7d">7 ngày</button>
+              <button type="button" class="rpt-chip active" data-period="30d">30 ngày</button>
+              <button type="button" class="rpt-chip" data-period="90d">90 ngày</button>
+              <button type="button" class="rpt-chip" data-period="all">Tất cả</button>
+            </div>
+
+            <div class="rpt-filter-group" id="rptModeBar" aria-label="Chế độ tài khoản">
+              <button type="button" class="rpt-chip active" data-mode="all">Tất cả</button>
+              <button type="button" class="rpt-chip" data-mode="live">🔴 Live MT5</button>
+              <button type="button" class="rpt-chip" data-mode="paper">🧪 Paper</button>
+            </div>
+
+            <button type="button" id="refreshReportBtn" class="paper-button" style="padding:6px 12px;">↻ Làm mới</button>
+          </div>
+        </div>
+
+        <div class="rpt-kpi-grid" id="rptKpiGrid"></div>
+      </div>
+
+      <div class="rpt-two-col">
+        <div class="card">
+          <div class="section-title" style="margin-bottom:10px;">🧭 Phân tích Chiều lệnh &amp; Kết cục Đóng lệnh</div>
+          <div id="rptBreakdownBox"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-bottom:10px;">📅 Hiệu suất theo Ngày (Giờ VN)</div>
+          <div id="rptDailyBox"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title" style="margin-bottom:10px;">⚡ Bảng Hiệu suất từng Luồng của <span class="rpt-sym-inline">XAUUSDc</span></div>
+        <div style="overflow-x:auto;">
+          <table class="paper-table" id="rptFlowTable">
+            <thead>
+              <tr>
+                <th>Luồng</th>
+                <th>Chế độ</th>
+                <th>Chiến lược &amp; TF</th>
+                <th>Đang mở</th>
+                <th>Số lệnh</th>
+                <th>Thắng / Thua</th>
+                <th>Win%</th>
+                <th>PF</th>
+                <th>Kết cục (TP / TR / BE / SL)</th>
+                <th>MaxDD</th>
+                <th>Net PnL</th>
+              </tr>
+            </thead>
+            <tbody id="rptFlowBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="rptOpenCard" style="display:none;">
+        <div class="section-title" style="margin-bottom:10px;">🟢 Vị thế <span class="rpt-sym-inline">XAUUSDc</span> Đang Mở (<span id="rptOpenCount">0</span>)</div>
+        <div style="overflow-x:auto;">
+          <table class="paper-table">
+            <thead>
+              <tr>
+                <th>Mở lúc (VN)</th>
+                <th>Luồng</th>
+                <th>Chế độ</th>
+                <th>Chiều</th>
+                <th>Lot</th>
+                <th>Entry</th>
+                <th>SL</th>
+                <th>TP</th>
+              </tr>
+            </thead>
+            <tbody id="rptOpenBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title" style="margin-bottom:10px;">📜 Nhật ký Lệnh Đã Đóng (<span id="rptTradeCount">0</span> lệnh gần nhất)</div>
+        <div style="overflow-x:auto;">
+          <table class="paper-table" id="rptTradesTable">
+            <thead>
+              <tr>
+                <th>Thời gian (VN)</th>
+                <th>Luồng</th>
+                <th>Chế độ</th>
+                <th>Chiều</th>
+                <th>Lot</th>
+                <th>Entry → Exit</th>
+                <th>Kết cục</th>
+                <th>Thời lượng</th>
+                <th>PnL</th>
+              </tr>
+            </thead>
+            <tbody id="rptTradesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>

@@ -302,7 +302,8 @@ class MT5Feed:
             if tf_norm in _CUSTOM_RESAMPLE_MAP:
                 base_tf, target_rule, mult = _CUSTOM_RESAMPLE_MAP[tf_norm]
                 mt5_code = _MT5_TIMEFRAME_MAP[base_tf]
-                raw_base = api.copy_rates_from_pos(canonical, mt5_code, 0, max(count * mult + 50, 500))
+                base_cnt = min(60_000, max(count * mult + 50, 500))
+                raw_base = api.copy_rates_from_pos(canonical, mt5_code, 0, base_cnt)
                 df_base = _rates_to_dataframe(raw_base)
                 return _resample_rates_frame(df_base, target_rule).tail(count).reset_index(drop=True)
 

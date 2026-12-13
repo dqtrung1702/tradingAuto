@@ -1,4 +1,4 @@
-"""Backtest đối chiếu Continuous-History 1:1 Signal & Tick-Lifecycle Parity cho đội hình đa mã & đa luồng.
+﻿"""Backtest đối chiếu Continuous-History 1:1 Signal & Tick-Lifecycle Parity cho đội hình đa mã & đa luồng.
 
 Phạm vi: Mô phỏng chuỗi lịch sử liên tục với vật lý khớp lệnh & vòng đời vị thế 1:1 theo runtime
 (`app/smc_auto.py`, `app/live_trading.py`, `app/experimental_flows.py`, `app/smc_risk.py`);
@@ -1127,6 +1127,7 @@ def backtest_l1_v2_flow(
     session_end_utc: int | None = None,
     max_chase: float = L1_MAX_CHASE_ATR,
     max_mss_body: float = L1_MAX_MSS_BODY_ATR,
+    max_macro_e21_counter_atr: float | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
 ) -> list[SimTrade]:
@@ -1148,6 +1149,9 @@ def backtest_l1_v2_flow(
     m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
     t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
     t_atr_arr = atr(t_df, 14).to_numpy(dtype=np.float64)
+    m_e21_arr = m_df["close"].astype(float).ewm(span=21, adjust=False).mean().to_numpy(dtype=np.float64)
+    m_atr_arr = atr(m_df, 14).to_numpy(dtype=np.float64)
+    m_close_arr = m_df["close"].astype(float).to_numpy(dtype=np.float64)
     f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
     f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
@@ -1294,6 +1298,14 @@ def backtest_l1_v2_flow(
             continue
         if align_setup and cached_setup_struct != bias:
             continue
+        if max_macro_e21_counter_atr is not None and idx_m >= 21:
+            m_a = float(m_atr_arr[idx_m - 1])
+            if math.isfinite(m_a) and m_a > 0:
+                m_c = float(m_close_arr[idx_m - 1])
+                m_e = float(m_e21_arr[idx_m - 1])
+                cnt_v = ((m_c - m_e) / m_a) if bias == "sell" else ((m_e - m_c) / m_a)
+                if cnt_v > float(max_macro_e21_counter_atr):
+                    continue
 
         retested_setups = []
         for it in active_stack:
@@ -1414,6 +1426,7 @@ def backtest_experimental_poi_flow(
     session_start_utc: int | None = None,
     session_end_utc: int | None = None,
     align_setup: bool = False,
+    max_macro_e21_counter_atr: float | None = None,
     live_cent_mode: bool = False,
     sl_tp_overrides: dict[str, Any] | None = None,
 ) -> list[SimTrade]:
@@ -1433,6 +1446,9 @@ def backtest_experimental_poi_flow(
     m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
     t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
     t_atr_arr = atr(t_df, 14).to_numpy(dtype=np.float64)
+    m_e21_poi = m_df["close"].astype(float).ewm(span=21, adjust=False).mean().to_numpy(dtype=np.float64)
+    m_atr_poi = atr(m_df, 14).to_numpy(dtype=np.float64)
+    m_close_poi = m_df["close"].astype(float).to_numpy(dtype=np.float64)
     f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
     f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
@@ -1468,6 +1484,14 @@ def backtest_experimental_poi_flow(
         bias = cached_m[1]
         if bias is None:
             continue
+        if max_macro_e21_counter_atr is not None and idx_m >= 21:
+            m_a = float(m_atr_poi[idx_m - 1])
+            if math.isfinite(m_a) and m_a > 0:
+                m_c = float(m_close_poi[idx_m - 1])
+                m_e = float(m_e21_poi[idx_m - 1])
+                cnt_v = ((m_c - m_e) / m_a) if bias == "sell" else ((m_e - m_c) / m_a)
+                if cnt_v > float(max_macro_e21_counter_atr):
+                    continue
         s_sub = s_df.iloc[max(0, idx_s - 120) : idx_s].reset_index(drop=True)
         if cached_s_zones[0] != idx_s or cached_s_zones[1] != bias:
             s_bias = determine_structure_bias(s_sub.tail(80).reset_index(drop=True), left=swing_left) if align_setup else bias
@@ -1872,6 +1896,7 @@ def backtest_ema_flow(
     session_start_utc: int | None = None,
     session_end_utc: int | None = None,
     align_setup: bool = True,
+    max_macro_e21_counter_atr: float | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
 ) -> list[SimTrade]:
@@ -1892,6 +1917,9 @@ def backtest_ema_flow(
     ema21_s = t_df["close"].astype(float).ewm(span=21, adjust=False).mean()
     ema50_s = t_df["close"].astype(float).ewm(span=50, adjust=False).mean()
     t_atr_s = atr(t_df, 14)
+    m_e21_ema = m_df["close"].astype(float).ewm(span=21, adjust=False).mean().to_numpy(dtype=np.float64)
+    m_atr_ema = atr(m_df, 14).to_numpy(dtype=np.float64)
+    m_close_ema = m_df["close"].astype(float).to_numpy(dtype=np.float64)
     f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
     f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
@@ -1932,6 +1960,14 @@ def backtest_ema_flow(
         mb, sb = cached_m[1], cached_s[1]
         if mb is None or (align_setup and sb != mb):
             continue
+        if max_macro_e21_counter_atr is not None and idx_m >= 21:
+            m_a = float(m_atr_ema[idx_m - 1])
+            if math.isfinite(m_a) and m_a > 0:
+                m_c = float(m_close_ema[idx_m - 1])
+                m_e = float(m_e21_ema[idx_m - 1])
+                cnt_v = ((m_c - m_e) / m_a) if mb == "sell" else ((m_e - m_c) / m_a)
+                if cnt_v > float(max_macro_e21_counter_atr):
+                    continue
         m_sub = m_df.iloc[max(0, idx_m - 80) : idx_m].reset_index(drop=True)
         s_sub = s_df.iloc[max(0, idx_s - 80) : idx_s].reset_index(drop=True)
         e21, e50, prev_e21 = float(ema21_s.iloc[i]), float(ema50_s.iloc[i]), float(ema21_s.iloc[i - 1])
@@ -2280,6 +2316,7 @@ def backtest_swing_sweep_div_flow(
     rsi_extreme_low: float = 38.0,
     rsi_extreme_high: float = 62.0,
     min_rsi_mid_cool: float = 6.0,
+    allow_double_sweep: bool = False,
     min_pen: float = 0.05,
     max_pen: float = 0.90,
     min_wick: float = 1.20,
@@ -2364,7 +2401,15 @@ def backtest_swing_sweep_div_flow(
         if bw > 0 and (bw / body >= min_wick or bw / rng >= 0.35):
             for p1 in (np.nonzero(sw_lo[p_start:p_end])[0] + p_start)[::-1][:3]:
                 pl = float(l_a[p1])
-                if l < pl - min_pen * ak and c > pl and (pl - l) <= max_pen * ak and float(l_a[p1 + 1 : i].min()) >= pl:
+                mid_l = l_a[p1 + 1 : i]
+                if allow_double_sweep:
+                    mid_c = c_a[p1 + 1 : i]
+                    eff_pl = min(pl, float(mid_l.min())) if len(mid_l) > 0 else pl
+                    intact_ok = len(mid_c) == 0 or float(mid_c.min()) >= pl
+                else:
+                    eff_pl = pl
+                    intact_ok = len(mid_l) == 0 or float(mid_l.min()) >= pl
+                if intact_ok and l < eff_pl - min_pen * ak and c > pl and (pl - l) <= max_pen * ak:
                     cand_side = "buy"
                     swept_p1 = int(p1)
                     swept_px = pl
@@ -2372,7 +2417,15 @@ def backtest_swing_sweep_div_flow(
         if cand_side is None and sw_w > 0 and (sw_w / body >= min_wick or sw_w / rng >= 0.35):
             for p1 in (np.nonzero(sw_hi[p_start:p_end])[0] + p_start)[::-1][:3]:
                 ph = float(h_a[p1])
-                if h > ph + min_pen * ak and c < ph and (h - ph) <= max_pen * ak and float(h_a[p1 + 1 : i].max()) <= ph:
+                mid_h = h_a[p1 + 1 : i]
+                if allow_double_sweep:
+                    mid_c = c_a[p1 + 1 : i]
+                    eff_ph = max(ph, float(mid_h.max())) if len(mid_h) > 0 else ph
+                    intact_ok = len(mid_c) == 0 or float(mid_c.max()) <= ph
+                else:
+                    eff_ph = ph
+                    intact_ok = len(mid_h) == 0 or float(mid_h.max()) <= ph
+                if intact_ok and h > eff_ph + min_pen * ak and c < ph and (h - ph) <= max_pen * ak:
                     cand_side = "sell"
                     swept_p1 = int(p1)
                     swept_px = ph
@@ -2630,6 +2683,9 @@ def backtest_liq_breakout_flow(
     london_ny_only: bool,
     session_start_utc: int | None = None,
     session_end_utc: int | None = None,
+    max_setup_e21_stretch_atr: float | None = None,
+    failed_pool_cooldown_hours: float = 0.0,
+    min_opposing_htf_ob_room_r: float | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
 ) -> list[SimTrade]:
@@ -2647,6 +2703,8 @@ def backtest_liq_breakout_flow(
     m_cls = (pd.to_datetime(m_df["datetime"], utc=True) + m_dt).tolist()
     t_cls_msc = (t_cls.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
     t_atr_arr = atr(t_df, 14).to_numpy(dtype=np.float64)
+    s_e21_arr = s_df["close"].astype(float).ewm(span=21, adjust=False).mean().to_numpy(dtype=np.float64)
+    s_atr_arr = atr(s_df, 14).to_numpy(dtype=np.float64)
     f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
     f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
@@ -2658,6 +2716,8 @@ def backtest_liq_breakout_flow(
     )
     trades: list[SimTrade] = []
     in_pos_until: pd.Timestamp | None = None
+    recent_sl_pool_exits: list[tuple[pd.Timestamp, str, float, str]] = []
+    pool_cd_delta = pd.Timedelta(hours=float(failed_pool_cooldown_hours)) if failed_pool_cooldown_hours > 0 else None
 
     for i in range(i_start, len(t_df)):
         inf = bar_info.get(i)
@@ -2677,9 +2737,24 @@ def backtest_liq_breakout_flow(
         if body < disp_mult * a or (body / rng) < min_body_ratio:
             continue
         c, h, l = inf["c"], inf["h"], inf["l"]
+        if max_setup_e21_stretch_atr is not None and inf["idx_s"] >= 21:
+            s_a = float(s_atr_arr[inf["idx_s"] - 1])
+            if math.isfinite(s_a) and s_a > 0:
+                s_e = float(s_e21_arr[inf["idx_s"] - 1])
+                st_v = ((c - s_e) / s_a) if mb == "buy" else ((s_e - c) / s_a)
+                if st_v > float(max_setup_e21_stretch_atr):
+                    continue
+        sl_prox_tol = (float(max_chase) + 0.5) * a
         cands = []
         for px, b_side, sc, _, name in inf["broken"]:
             if b_side != mb or sc < min_pool_score:
+                continue
+            if pool_cd_delta is not None and any(
+                (ex_ts <= bc < ex_ts + pool_cd_delta)
+                and ex_sd == mb
+                and (ex_name == name or abs(ex_ep - px) <= sl_prox_tol)
+                for ex_ts, ex_sd, ex_ep, ex_name in recent_sl_pool_exits
+            ):
                 continue
             pen = (c - px) / a if mb == "buy" else (px - c) / a
             if min_pen <= pen <= max_chase:
@@ -2729,6 +2804,8 @@ def backtest_liq_breakout_flow(
             )
         )
         in_pos_until = sim["exit_utc"]
+        if pool_cd_delta is not None and sim["outcome"] == "SL":
+            recent_sl_pool_exits.append((sim["exit_utc"], mb, entry, lvl_name))
     return trades
 
 
@@ -2759,6 +2836,9 @@ def backtest_liq_flip_retest_flow(
     london_ny_only: bool,
     session_start_utc: int | None = None,
     session_end_utc: int | None = None,
+    max_setup_e21_stretch_atr: float | None = None,
+    failed_pool_cooldown_hours: float = 0.0,
+    min_opposing_htf_ob_room_r: float | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
 ) -> list[SimTrade]:
@@ -2782,6 +2862,21 @@ def backtest_liq_flip_retest_flow(
     c_arr = t_df["close"].to_numpy(dtype=np.float64)
     f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
     f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
+
+    need_ob_gate = min_opposing_htf_ob_room_r is not None and min_opposing_htf_ob_room_r > 0
+    h1_gate_df = pd.DataFrame()
+    h1_gate_cls: list[pd.Timestamp] = []
+    h4_gate_df = pd.DataFrame()
+    h4_gate_cls: list[pd.Timestamp] = []
+    if need_ob_gate:
+        raw_h1 = frames.get("1h", pd.DataFrame())
+        if not raw_h1.empty:
+            h1_gate_df = raw_h1.sort_values("datetime").reset_index(drop=True)
+            h1_gate_cls = (pd.to_datetime(h1_gate_df["datetime"], utc=True) + pd.Timedelta(hours=1)).tolist()
+        raw_h4 = frames.get("4h", pd.DataFrame())
+        if not raw_h4.empty:
+            h4_gate_df = raw_h4.sort_values("datetime").reset_index(drop=True)
+            h4_gate_cls = (pd.to_datetime(h4_gate_df["datetime"], utc=True) + pd.Timedelta(hours=4)).tolist()
 
     retest_ttl = max(2, int(retest_win))
     i_start = max(45, int(t_cls.searchsorted(start_utc)))
@@ -2889,6 +2984,27 @@ def backtest_liq_flip_retest_flow(
             min_room_rr=Decimal("0.8"), htf_frame=s_sub,
         ):
             continue
+        if need_ob_gate and risk > 0:
+            opp_s = "buy" if mb == "sell" else "sell"
+            min_ob_r = float(min_opposing_htf_ob_room_r)
+            ob_blocked = False
+            for df_gh, cls_gh in ((h1_gate_df, h1_gate_cls), (h4_gate_df, h4_gate_cls)):
+                if df_gh.empty:
+                    continue
+                ix_h = bisect.bisect_right(cls_gh, bc) - 1
+                if ix_h < 25:
+                    continue
+                sub_gh = df_gh.iloc[max(0, ix_h - 60) : ix_h + 1].reset_index(drop=True)
+                for ob_z in find_order_blocks(sub_gh, opp_s, left=2):
+                    edge_px = float(ob_z.upper) if mb == "sell" else float(ob_z.lower)
+                    dist_px = (entry - edge_px) if mb == "sell" else (edge_px - entry)
+                    if 0.0 < dist_px < min_ob_r * risk:
+                        ob_blocked = True
+                        break
+                if ob_blocked:
+                    break
+            if ob_blocked:
+                continue
         vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
         opp_walls = _opposing_macro_walls(symbol, mb, s_sub)
         sim = _sim_forward_live_parity(
@@ -2991,6 +3107,8 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
         iso_path = ROOT / "data" / f"btc_{flow_id.lower()}_paper_trading.sqlite3"
     elif flow_id.startswith("L") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 3:
         iso_path = ROOT / "data" / f"{flow_id.lower()}_paper_trading.sqlite3"
+    elif flow_id.startswith("X") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 2:
+        iso_path = ROOT / "data" / f"xau_{flow_id.lower()}_paper_trading.sqlite3"
     elif flow_id == "T1":
         iso_path = ROOT / "data" / "ustec_t1_paper_trading.sqlite3"
     elif flow_id == "U1":
@@ -3006,10 +3124,11 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
     if iso_path and iso_path.exists():
         st_iso = PaperStore(iso_path)
         for p in st_iso.get_open_positions():
-            if p.symbol.upper() == symbol.upper() and p.opened_at_msc >= cutoff_ms:
+            if p.symbol.upper() == symbol.upper():
                 ts = datetime.fromtimestamp(p.opened_at_msc / 1000, timezone.utc).astimezone(VN_TZ).strftime("%d/%m %H:%M")
+                tag = "OPEN" if p.opened_at_msc >= cutoff_ms else "OPEN-CARRY"
                 out.append(
-                    f"[Paper] OPEN {p.side.upper()} @ {p.entry_price} (SL={p.stop_loss}, TP={p.take_profit}, {ts} VN)"
+                    f"[Paper] {tag} {p.side.upper()} @ {p.entry_price} (SL={p.stop_loss}, TP={p.take_profit}, {ts} VN)"
                 )
         for t in st_iso.get_history(limit=50):
             if t.position.symbol.upper() == symbol.upper() and (
@@ -3044,12 +3163,13 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
         else:
             expected_origins = {f"auto_{flow_id.lower()}"}
         for p in st_live.get_open_positions():
-            if p.symbol.upper() == symbol.upper() and p.opened_at_msc >= cutoff_ms:
+            if p.symbol.upper() == symbol.upper():
                 orig = st_live.get_position_origin(p.position_id)
                 if orig in expected_origins:
                     ts = datetime.fromtimestamp(p.opened_at_msc / 1000, timezone.utc).astimezone(VN_TZ).strftime("%d/%m %H:%M")
+                    tag = "OPEN" if p.opened_at_msc >= cutoff_ms else "OPEN-CARRY"
                     out.append(
-                        f"[Live] OPEN {p.side.upper()} @ {p.entry_price} (SL={p.stop_loss}, TP={p.take_profit}, {ts} VN)"
+                        f"[Live] {tag} {p.side.upper()} @ {p.entry_price} (SL={p.stop_loss}, TP={p.take_profit}, {ts} VN)"
                     )
         for t in st_live.get_history(limit=80):
             if t.position.symbol.upper() == symbol.upper() and (
@@ -3197,9 +3317,9 @@ def save_backtest_run_manifest(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Backtest Continuous-History Live-Parity (Tick + Lifecycle) cho toàn bộ 7 mã & 21 luồng.")
+    parser = argparse.ArgumentParser(description="Backtest Continuous-History Live-Parity (Tick + Lifecycle) cho toàn bộ 7 mã & 24 luồng.")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
-    parser.add_argument("--flows", default="X1,X2,X3,L1,L2,L8,L9,L10,B1,B2,B3,B4,B6,B7,B8,B9,J1,T1,U1")
+    parser.add_argument("--flows", default="X1,X2,X3,X4,L1,L2,L8,L9,L10,B1,B2,B3,B4,B6,B7,B8,B9,J1,T1,U1,U2,E2,E3,G2")
     parser.add_argument("--since-vn", default=None, help="Mốc bắt đầu giờ VN, vd '2026-12-01 00:00'")
     parser.add_argument("--days", type=float, default=4.0, help="Số ngày lùi lại nếu không truyền --since-vn")
     parser.add_argument("--full", action="store_true", help="Chạy toàn bộ lịch sử OHLCV + Tick dài nhất sẵn có trong kho")
@@ -3223,7 +3343,7 @@ def main() -> int:
     tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
     parquet_dir = ROOT / settings.parquet_dir
     exp_configs = _load_experimental_configs()
-    all_tfs: set[str] = {"1min", "3min", "5min", "9min", "15min", "20min", "45min", "1h", "3h", "4h", "1d"}
+    all_tfs: set[str] = {"1min", "3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "3h", "4h", "1d"}
     if args.sync_mt5:
         _sync_mt5_frames(store, symbols, all_tfs)
 
@@ -3275,7 +3395,7 @@ def main() -> int:
             else:
                 frames[tf] = df_tune
         stream = SymbolPriceStream(sym, frames, start_utc, parquet_dir)
-        _merge_ohlcv_from_ticks(frames, stream, {"3min", "5min", "9min", "15min", "20min", "45min", "1h", "3h", "4h"})
+        _merge_ohlcv_from_ticks(frames, stream, {"3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "3h", "4h"})
         news_wins = _merge_archived_news_windows(sym, _precompute_news_windows_msc(sym))
         dq = stream.data_quality_summary(start_utc, is_24_7=bool(getattr(prof, "is_24_7", False)))
         data_quality_by_symbol[sym] = dq
@@ -3434,11 +3554,13 @@ def main() -> int:
                 "ob_only": l1_ob_only, "composite_poi": l1_comp, "align_setup": l1_align, "london_ny_only": l1_lon_ny,
                 "sl_tp_overrides": l1_sl_tp_ov, "live_cent_mode": l1_is_live,
             }
+            l1_cnt_e21 = getattr(prof, "l1_max_macro_e21_counter_atr", None)
             t1 = backtest_l1_v2_flow(
                 sym, l1_trig, l1_setup, l1_macro, frames, stream, news_wins, start_utc,
                 ob_only=l1_ob_only, composite_poi=l1_comp, swing_left=l1_sw, disp_mult=l1_disp,
                 buf_mult=l1_buf, primary_rr=l1_rr, align_setup=l1_align,
                 london_ny_only=l1_lon_ny, max_chase=l1_max_chase, max_mss_body=l1_max_mss_body,
+                max_macro_e21_counter_atr=l1_cnt_e21,
                 live_cent_mode=l1_is_live, sl_tp_overrides=l1_sl_tp_ov,
             )
             for _x in t1:
@@ -3504,12 +3626,13 @@ def main() -> int:
             }
             for _tf in (l2_trig, l2_setup, l2_macro, "15min"):
                 _ensure_tf_frame(frames, _tf)
+            l2_lon_ny = bool(getattr(prof, "l2_london_ny_only", False))
             t2 = backtest_sfp_flow(
                 sym, slot2_id, l2_trig, l2_setup, l2_macro, frames, stream, news_wins, start_utc,
                 swing_left=l2_sw, min_pen=l2_min_pen, max_pen=l2_max_pen,
                 min_wick=l2_wick, eqh_tol=l2_eqh, buf_mult=l2_buf, primary_rr=l2_rr,
                 allow_counter_setup=l2_cnt, min_pool_score=l2_min_sc,
-                exclude_htf_swing=l2_excl_htf,
+                exclude_htf_swing=l2_excl_htf, london_ny_only=l2_lon_ny,
                 apply_antitrap_shield=l2_is_live, use_select_target=True, live_cent_mode=l2_is_live,
                 sl_tp_overrides=l2_sl_tp_ov,
             )
@@ -3555,6 +3678,7 @@ def main() -> int:
                     session_start_utc=cfg.session_start_utc,
                     session_end_utc=cfg.session_end_utc,
                     align_setup=cfg.align_setup_bias,
+                    max_macro_e21_counter_atr=cfg.max_macro_e21_counter_atr,
                     live_cent_mode=bool(cfg.live_mode), sl_tp_overrides=cfg_sl_tp_ov,
                 )
             elif cfg.poi_kind == "range_breakout":
@@ -3596,6 +3720,7 @@ def main() -> int:
                     rsi_extreme_low=cfg.rsi_extreme_low,
                     rsi_extreme_high=cfg.rsi_extreme_high,
                     min_rsi_mid_cool=cfg.min_rsi_mid_cool,
+                    allow_double_sweep=bool(getattr(cfg, "allow_double_sweep", False)),
                     min_pen=cfg.min_penetration_atr,
                     max_pen=cfg.max_penetration_atr,
                     min_wick=cfg.min_wick_body_ratio,
@@ -3625,6 +3750,8 @@ def main() -> int:
                     london_ny_only=cfg.london_ny_only,
                     session_start_utc=cfg.session_start_utc,
                     session_end_utc=cfg.session_end_utc,
+                    max_setup_e21_stretch_atr=cfg.max_setup_e21_stretch_atr,
+                    failed_pool_cooldown_hours=cfg.failed_pool_cooldown_hours,
                     live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
                 )
@@ -3648,6 +3775,7 @@ def main() -> int:
                     london_ny_only=cfg.london_ny_only,
                     session_start_utc=cfg.session_start_utc,
                     session_end_utc=cfg.session_end_utc,
+                    min_opposing_htf_ob_room_r=cfg.min_opposing_htf_ob_room_r,
                     live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
                 )
@@ -3662,7 +3790,9 @@ def main() -> int:
                     london_ny_only=cfg.london_ny_only,
                     session_start_utc=cfg.session_start_utc,
                     session_end_utc=cfg.session_end_utc,
-                    align_setup=cfg.align_setup_bias, live_cent_mode=bool(cfg.live_mode),
+                    align_setup=cfg.align_setup_bias,
+                    max_macro_e21_counter_atr=cfg.max_macro_e21_counter_atr,
+                    live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
                 )
             config_snapshot["experimental_flows"][cfg.flow_id] = asdict(cfg)

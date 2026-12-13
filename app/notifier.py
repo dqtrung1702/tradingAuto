@@ -148,11 +148,44 @@ def compute_liquidity_map_digest(
     return hashlib.sha256(raw_bytes).hexdigest()[:20]
 
 
-def _short_level_label(kl: dict[str, Any], max_len: int = 18) -> str:
+_KIND_SHORT_LABELS: dict[str, str] = {
+    "weekly_sr_anchor": "OB Tuần",
+    "daily_sr_anchor": "OB Ngày",
+    "d1_order_block": "D1 OB",
+    "d1_fvg": "D1 FVG",
+    "d1_high": "Đỉnh D1",
+    "d1_low": "Đáy D1",
+    "pdh": "PDH",
+    "pdl": "PDL",
+    "pwh": "PWH",
+    "pwl": "PWL",
+    "pmh": "PMH",
+    "pml": "PML",
+    "london_high": "Đỉnh Âu",
+    "london_low": "Đáy Âu",
+    "asia_high": "Đỉnh Á",
+    "asia_low": "Đáy Á",
+    "ny_high": "Đỉnh Mỹ",
+    "ny_low": "Đáy Mỹ",
+    "climax_high": "Râu 1H",
+    "climax_low": "Râu 1H",
+    "4h_high": "Đỉnh 4H",
+    "4h_low": "Đáy 4H",
+    "3h_high": "Đỉnh 3H",
+    "3h_low": "Đáy 3H",
+    "1h_high": "Đỉnh 1H",
+    "1h_low": "Đáy 1H",
+}
+
+
+def _short_level_label(kl: dict[str, Any], max_len: int = 14) -> str:
     pin = "📌" if kl.get("manual") else ""
+    kind_key = str(kl.get("kind") or "").strip().lower()
+    if kind_key in _KIND_SHORT_LABELS:
+        return f"{pin}{_KIND_SHORT_LABELS[kind_key]}"
     raw_lbl = str(kl.get("label") or kl.get("kind") or "Key").strip()
     if " [Hợp lưu:" in raw_lbl:
-        raw_lbl = raw_lbl.split(" [Hợp lưu:", 1)[0].strip() + "+HL"
+        raw_lbl = raw_lbl.split(" [Hợp lưu:", 1)[0].strip()
     if "(" in raw_lbl and raw_lbl.endswith(")"):
         head = raw_lbl.rsplit("(", 1)[0].strip()
         if head:
@@ -165,7 +198,30 @@ def _short_level_label(kl: dict[str, Any], max_len: int = 18) -> str:
     return txt
 
 
-def _format_window_table_row(w: dict[str, Any], *, is_thin: bool = False) -> Optional[str]:
+def _fmt_plan_price(val: Any, sym_name: str = "") -> str:
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return str(val)
+    sym_up = sym_name.upper()
+    if "BTC" in sym_up or "USTEC" in sym_up or "NAS" in sym_up or abs(num) >= 10000:
+        return f"{num:.0f}"
+    if "XAU" in sym_up or "GOLD" in sym_up or abs(num) >= 500:
+        return f"{num:.1f}".rstrip("0").rstrip(".")
+    if "JPY" in sym_up or abs(num) >= 50:
+        return f"{num:.2f}".rstrip("0").rstrip(".") if abs(num - round(num)) < 1e-6 else f"{num:.2f}"
+    return f"{num:.4f}".rstrip("0").rstrip(".") if abs(num - round(num, 2)) < 1e-6 else f"{num:.4f}"
+
+
+def _short_tf_tag(tf: Any, default_tag: str) -> str:
+    s = str(tf or default_tag).strip()
+    low = s.lower()
+    if low.endswith("min") and low[:-3].isdigit():
+        return f"{low[:-3]}m"
+    return s.upper()
+
+
+def _format_window_item(w: dict[str, Any], *, is_thin: bool = False) -> Optional[str]:
     if not isinstance(w, dict) or w.get("enabled", True) is False:
         return None
     from . import liquidity_context
@@ -175,21 +231,29 @@ def _format_window_table_row(w: dict[str, Any], *, is_thin: bool = False) -> Opt
     e_dt = liquidity_context._to_utc_dt(w.get("end_utc") or w.get("end"))
     if e_dt is not None and e_dt < now_utc:
         return None
-    win_txt = s_dt.astimezone(HCM).strftime("%d/%m %H:%M") if s_dt else "N/A"
+    if s_dt and e_dt:
+        s_vn = s_dt.astimezone(HCM)
+        e_vn = e_dt.astimezone(HCM)
+        win_txt = f"{s_vn.strftime('%d/%m %H:%M')}–{e_vn.strftime('%H:%M')}"
+    elif s_dt:
+        win_txt = s_dt.astimezone(HCM).strftime("%d/%m %H:%M")
+    else:
+        win_txt = "N/A"
     ccys = ",".join(str(c).upper() for c in (w.get("currencies") or []) if str(c).strip()) or "ALL"
-    if len(ccys) > 3:
-        ccys = ccys[:3]
-    raw_title = str(w.get("title") or ("Thin Liq" if is_thin else "Tin Do")).strip()
-    # Rút gọn tiền tố đồng tiền bị lặp (vd "USD FOMC..." -> "FOMC...")
+    raw_title = str(w.get("title") or ("Thanh khoản mỏng" if is_thin else "Tin Đỏ")).strip()
     for pfx in ("USD ", "EUR ", "GBP ", "JPY ", "BTC ", "XAU "):
         if raw_title.upper().startswith(pfx):
             raw_title = raw_title[len(pfx):].strip()
             break
+    if "(" in raw_title and raw_title.endswith(")"):
+        short_head = raw_title.split("(", 1)[0].strip()
+        if len(short_head) >= 8:
+            raw_title = short_head
     if is_thin:
-        raw_title = f"[Thin] {raw_title}"
-    if len(raw_title) > 22:
-        raw_title = raw_title[:21].rstrip() + "…"
-    return f"{win_txt:<11} | {ccys:<3} | {raw_title}"
+        raw_title = f"Thin Liq: {raw_title}"
+    if len(raw_title) > 30:
+        raw_title = raw_title[:29].rstrip() + "…"
+    return f"<b>{html.escape(ccys)}</b> • <code>{html.escape(win_txt)}</code> ({html.escape(raw_title)})"
 
 
 def _format_symbol_plan_block(sym_name: str, bucket: dict[str, Any], *, detailed: bool = False) -> str:
@@ -203,13 +267,28 @@ def _format_symbol_plan_block(sym_name: str, bucket: dict[str, Any], *, detailed
         last_px = None
 
     dr = bucket.get("dealing_range_4h") or {}
-    m_tf = str(dr.get("macro_tf") or "4h").upper()
-    s_tf = str(dr.get("setup_tf") or "1h")
-    b_m = str(dr.get("bias_4h") or "-").upper()
-    b_s = str(dr.get("bias_1h") or "-").upper()
-    min_sc = bucket.get("base_min_pool_score")
-    px_txt = f" • Giá <code>{last_px:g}</code>" if last_px is not None else ""
-    sc_txt = f" • Min <code>{float(min_sc):g}đ</code>" if min_sc is not None else ""
+    m_tf = _short_tf_tag(dr.get("macro_tf"), "4H")
+    s_tf = _short_tf_tag(dr.get("setup_tf"), "1H")
+    b_m = str(dr.get("bias_4h") or "").strip().upper()
+    b_s = str(dr.get("bias_1h") or "").strip().upper()
+    m_valid = b_m in ("BUY", "SELL")
+    s_valid = b_s in ("BUY", "SELL")
+    if m_valid and s_valid:
+        if b_m == b_s:
+            icon = "🟢" if b_m == "BUY" else "🔴"
+            bias_txt = f"{icon} Đồng thuận {b_m}"
+        else:
+            bias_txt = f"🟡 {html.escape(m_tf)}={b_m} / {html.escape(s_tf)}={b_s}"
+    elif m_valid:
+        icon = "🟢" if b_m == "BUY" else "🔴"
+        bias_txt = f"{icon} {html.escape(m_tf)}={b_m}"
+    elif s_valid:
+        icon = "🟢" if b_s == "BUY" else "🔴"
+        bias_txt = f"{icon} {html.escape(s_tf)}={b_s}"
+    else:
+        bias_txt = "⚪ Trung tính"
+
+    px_txt = f" (<code>{_fmt_plan_price(last_px, sym_name)}</code>)" if last_px is not None else ""
 
     enabled_kls = [
         kl for kl in (bucket.get("key_levels") or [])
@@ -225,50 +304,42 @@ def _format_symbol_plan_block(sym_name: str, bucket: dict[str, Any], *, detailed
         bsl_all.sort(key=lambda kl: float(kl["price"]))
         ssl_all.sort(key=lambda kl: float(kl["price"]), reverse=True)
 
-    max_per_side = 8 if detailed else 3
+    max_per_side = 6 if detailed else 2
     bsl_pick = list(bsl_all[:max_per_side])
     ssl_pick = list(ssl_all[:max_per_side])
     if not detailed:
         for pool_all, pool_pick in ((bsl_all, bsl_pick), (ssl_all, ssl_pick)):
             for kl_m in pool_all[max_per_side:]:
-                if kl_m.get("manual") and len(pool_pick) < 4:
+                if kl_m.get("manual") and len(pool_pick) < 3:
                     pool_pick.append(kl_m)
 
-    # Sắp BSL từ cao xuống thấp (đỉnh trên cùng), SSL từ cao xuống thấp (gần giá nhất ở trên)
-    bsl_pick.sort(key=lambda kl: float(kl["price"]), reverse=True)
-    ssl_pick.sort(key=lambda kl: float(kl["price"]), reverse=True)
+    def _fmt_level_list(items: list[dict[str, Any]]) -> str:
+        if not items:
+            return "<i>Trống</i>"
+        parts = []
+        for kl in items:
+            px_s = html.escape(_fmt_plan_price(kl.get("price"), sym_name))
+            lbl_s = html.escape(_short_level_label(kl))
+            parts.append(f"<code>{px_s}</code> ({lbl_s})")
+        return " • ".join(parts)
 
-    header_line = (
-        f"🔹 <b>{html.escape(sym_name)}</b>{px_txt} • "
-        f"<code>{html.escape(m_tf)}={html.escape(b_m)}/{html.escape(s_tf)}={html.escape(b_s)}</code>{sc_txt}"
-    )
-
-    tbl_rows = [
-        "Bên | Giá      | Điểm | Mốc",
-        "----+----------+------+-------------------",
+    lines = [
+        f"🔹 <b>{html.escape(sym_name)}</b>{px_txt} • {bias_txt}",
+        f"  🔼 Trên: {_fmt_level_list(bsl_pick)}",
+        f"  🔽 Dưới: {_fmt_level_list(ssl_pick)}",
     ]
-    for side_tag, group in (("BSL", bsl_pick), ("SSL", ssl_pick)):
-        for kl in group:
-            px_s = f"{kl.get('price')}"
-            sc_v = kl.get("base_score")
-            sc_s = f"{float(sc_v):.1f}" if sc_v is not None else "-"
-            lbl_s = _short_level_label(kl, max_len=18)
-            tbl_rows.append(f"{side_tag:<3} | {px_s:<8} | {sc_s:<4} | {lbl_s}")
-
-    if len(tbl_rows) == 2:
-        tbl_rows.append("(Không có mốc nào đang bật)")
-
-    lines = [header_line, f"<pre>{html.escape(chr(10).join(tbl_rows))}</pre>"]
 
     enabled_az = [
         az for az in (bucket.get("avoid_zones") or [])
         if isinstance(az, dict) and az.get("enabled", True) is not False
+        and az.get("lower") is not None and az.get("upper") is not None
     ]
+    if last_px is not None and len(enabled_az) > 1:
+        enabled_az.sort(key=lambda az: abs(((float(az["lower"]) + float(az["upper"])) / 2.0) - last_px))
     for az in enabled_az[: (4 if detailed else 1)]:
-        lo, hi = az.get("lower"), az.get("upper")
-        az_sc = az.get("min_pool_score")
-        sc_part = f"≥ {az_sc}đ" if az_sc is not None else "Avoid"
-        lines.append(f"⚠️ Avoid: <code>[{lo} – {hi}]</code> ({sc_part})")
+        lo_s = html.escape(_fmt_plan_price(az.get("lower"), sym_name))
+        hi_s = html.escape(_fmt_plan_price(az.get("upper"), sym_name))
+        lines.append(f"  ⚠️ Né: <code>[{lo_s} – {hi_s}]</code>")
     return "\n".join(lines)
 
 
@@ -279,41 +350,34 @@ def format_liquidity_map_updated_message(
     changed_symbol: str | None = None,
     include_macro_section: bool = True,
 ) -> str:
-    """Định dạng tin nhắn Telegram dạng bảng (`<pre>`) mỗi khi Bản đồ Plan (`daily_liquidity_map.json`) được cập nhật."""
-    now_vn = datetime.now(HCM).strftime("%d/%m/%Y %H:%M (GMT+7)")
+    now_vn = datetime.now(HCM).strftime("%d/%m %H:%M (GMT+7)")
     scope_up = str(changed_symbol or "").strip().upper()
     title_suffix = f" • {html.escape(scope_up)}" if (scope_up and scope_up != "NEWS") else (" • LỊCH TIN ĐỎ" if scope_up == "NEWS" else "")
 
     lines: list[str] = [
-        f"🗺️ <b>CẬP NHẬT BẢN ĐỒ PLAN{title_suffix}</b>",
-        f"• <b>Nguồn:</b> {html.escape(source)} • <code>{now_vn}</code>",
+        f"🗺️ <b>CẬP NHẬT BẢN ĐỒ PLAN{title_suffix}</b> • <code>{now_vn}</code>",
     ]
+    if source and source.strip() not in ("Cập nhật Map Plan", "Automation"):
+        lines.append(f"<i>Nguồn: {html.escape(source.strip())}</i>")
 
     if include_macro_section or scope_up in ("", "NEWS"):
         news_rows = [
-            ln for ln in (_format_window_table_row(w, is_thin=False) for w in (map_data.get("news_blackout_windows") or []))
+            ln for ln in (_format_window_item(w, is_thin=False) for w in (map_data.get("news_blackout_windows") or []))
             if ln is not None
         ]
         thin_rows = [
-            ln for ln in (_format_window_table_row(w, is_thin=True) for w in (map_data.get("thin_liquidity_windows") or []))
+            ln for ln in (_format_window_item(w, is_thin=True) for w in (map_data.get("thin_liquidity_windows") or []))
             if ln is not None
         ]
-        all_win_rows = news_rows[:8] + thin_rows[:4]
-        lines.append("")
-        lines.append("📰 <b>Khiên Tin Đỏ &amp; Thanh Khoản Mỏng (VN):</b>")
-        if all_win_rows:
-            tbl_news = [
-                "Giờ VN      | Ccy | Sự kiện",
-                "------------+-----+-----------------------",
-                *all_win_rows,
-            ]
-            lines.append(f"<pre>{html.escape(chr(10).join(tbl_news))}</pre>")
+        all_win_rows = news_rows[:6] + thin_rows[:3]
+        if len(all_win_rows) == 1:
+            lines.append(f"🛡️ <b>Khiên Tin Đỏ:</b> {all_win_rows[0]}")
+        elif len(all_win_rows) > 1:
+            lines.append("🛡️ <b>Khiên Tin Đỏ (GMT+7):</b>")
+            for row in all_win_rows:
+                lines.append(f"  • {row}")
         else:
-            macro_sum = str(map_data.get("macro_summary") or "").strip()
-            if macro_sum:
-                lines.append(f"<i>{html.escape(macro_sum)}</i>")
-            else:
-                lines.append("🟢 Không có cửa sổ khóa Tin Đỏ sắp tới.")
+            lines.append("🛡️ <b>Khiên Tin Đỏ:</b> 🟢 Không có cửa sổ khóa sắp tới")
 
     if scope_up != "NEWS":
         syms_dict = map_data.get("symbols") or {}
@@ -328,7 +392,7 @@ def format_liquidity_map_updated_message(
                         ordered_keys.append(k)
                         seen_upper.add(k.strip().upper())
             for k in syms_dict:
-                if k.strip().upper() not in seen_upper:
+                if k.strip().upper() not in seen_upper and syms_dict.get(k, {}).get("key_levels"):
                     ordered_keys.append(k)
                     seen_upper.add(k.strip().upper())
 
@@ -674,8 +738,132 @@ def _format_origin_label(origin: str | None, symbol: str | None = None) -> str:
     return "👤 Thủ công (Manual)"
 
 
+_STRATEGY_ARCHETYPE_LABELS: dict[str, str] = {
+    "strong_ob": "Strong Order Block Retest",
+    "ob_and_fvg": "Institutional OB + FVG Retest",
+    "composite_poi": "Composite Institutional POI Retest",
+    "order_block": "Order Block Retest",
+    "breaker_ob": "OB Breaker Retest",
+    "sfp_sweep": "Key Liquidity SFP (Quét rút râu)",
+    "swing_sweep_div": "Swing-Sweep + Phân kỳ RSI",
+    "ema_pullback": "EMA21 Trend Pullback",
+    "liq_flip_retest": "Phá Mỏ S/R Flip Retest",
+    "liq_breakout": "Phá Mỏ Đi Luôn (Liquidity Breakout)",
+    "range_breakout": "Phá Hộp Xu Hướng (Range Breakout)",
+    "v_reversal_breakout": "Đảo Chiều Chữ V (V-Reversal)",
+}
+
+
+def _tf_to_minutes(tf: str) -> int:
+    s = str(tf or "").strip()
+    low = s.lower()
+    if low.endswith("min") and low[:-3].isdigit():
+        return int(low[:-3])
+    if low.endswith("m") and s != "1M" and low[:-1].isdigit():
+        return int(low[:-1])
+    if low.endswith("h") and low[:-1].isdigit():
+        return int(low[:-1]) * 60
+    if low.endswith("d") and low[:-1].isdigit():
+        return int(low[:-1]) * 1440
+    return 15
+
+
+def _resolve_flow_entry_profile(origin: str | None, symbol: str | None = None) -> tuple[str, str, str] | None:
+    orig_s = str(origin or "").strip()
+    orig_low = orig_s.lower()
+    if not (orig_low.startswith("auto_") or orig_low.startswith("paper_")):
+        return None
+    sym_up = str(symbol or "").strip().upper()
+    is_btc = "BTC" in sym_up
+    is_jpy = "USDJPY" in sym_up
+    is_xau = "XAU" in sym_up or "GOLD" in sym_up
+
+    if orig_low in ("auto_smc", "auto_l1"):
+        flow_id = "B1" if is_btc else ("J1" if is_jpy else ("X1" if is_xau else "L1"))
+    elif orig_low.startswith("auto_"):
+        raw_fid = orig_s.split("_", 1)[1].strip().upper()
+        flow_id = "B2" if (raw_fid == "L2" and is_btc) else raw_fid
+    else:
+        raw_part = orig_s.split("_", 1)[1].strip()
+        first_tok = raw_part.split("_", 1)[0].strip().upper()
+        up_part = raw_part.upper()
+        if first_tok == "L1":
+            if is_btc or "BTC" in up_part:
+                flow_id = "B1"
+            elif is_jpy or "USDJPY" in up_part:
+                flow_id = "J1"
+            elif is_xau or "XAU" in up_part or "GOLD" in up_part:
+                flow_id = "X1"
+            else:
+                flow_id = "L1"
+        elif first_tok == "L2" and (is_btc or "BTC" in up_part):
+            flow_id = "B2"
+        else:
+            flow_id = first_tok
+
+    poi_kind: str | None = None
+    trig_tf = ""
+    setup_tf = ""
+    macro_tf = ""
+
+    try:
+        from .configs.symbol_profiles import SYMBOL_STRATEGY_PROFILES
+
+        prof = SYMBOL_STRATEGY_PROFILES.get(sym_up)
+        if prof is None and len(sym_up) >= 6:
+            prefix = sym_up[:6]
+            for k, v in SYMBOL_STRATEGY_PROFILES.items():
+                if k.upper().startswith(prefix):
+                    prof = v
+                    break
+        if prof is None:
+            for k, v in SYMBOL_STRATEGY_PROFILES.items():
+                if (is_btc and "BTC" in k) or (is_xau and "XAU" in k) or (is_jpy and "USDJPY" in k):
+                    prof = v
+                    break
+
+        if flow_id in ("L1", "X1", "B1", "J1") and prof is not None:
+            trig_tf, setup_tf, macro_tf = prof.trigger_tf, prof.setup_tf, prof.macro_tf
+            if prof.l1_ob_only:
+                poi_kind = "strong_ob"
+            elif getattr(prof, "l1_composite_poi", False):
+                poi_kind = "composite_poi"
+            else:
+                poi_kind = "ob_and_fvg"
+        elif flow_id in ("L2", "B2") and prof is not None:
+            trig_tf = prof.l2_trigger_tf or prof.trigger_tf
+            setup_tf = prof.l2_setup_tf or prof.setup_tf
+            macro_tf = prof.l2_macro_tf or prof.macro_tf
+            poi_kind = "sfp_sweep"
+        else:
+            from .experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS
+
+            for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
+                if cfg.flow_id.upper() == flow_id:
+                    poi_kind = cfg.poi_kind
+                    trig_tf, setup_tf, macro_tf = cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf
+                    break
+    except Exception:
+        return None
+
+    if not poi_kind or not trig_tf:
+        return None
+
+    strat_lbl = _STRATEGY_ARCHETYPE_LABELS.get(poi_kind, poi_kind)
+    tf_combo = f"{trig_tf}/{setup_tf}/{macro_tf}"
+    tf_min = _tf_to_minutes(trig_tf)
+    impulse_kinds = {"liq_breakout", "range_breakout", "v_reversal_breakout"}
+    if tf_min <= 5:
+        parity_group = "⚡ Nhạy trượt Entry đầu nến (Scalp 3m–5m • Tốc độ cao)"
+    elif tf_min >= 15 and poi_kind not in impulse_kinds:
+        parity_group = "🛡️ Chuẩn sát Backtest 1:1 (Swing 15m–30m • Ít lệch Entry)"
+    else:
+        parity_group = "⚖️ Độ nhạy Trung bình (Khung 9m–15m • Nến đóng xung lực)"
+
+    return strat_lbl, tf_combo, parity_group
+
+
 def format_position_opened_message(position: Any, origin: str = "manual") -> str:
-    """Định dạng tin nhắn Telegram khi vị thế được mở."""
     side = str(getattr(position, "side", "")).upper()
     side_icon = "🟢" if side == "BUY" else "🔴"
     symbol = getattr(position, "symbol", "N/A")
@@ -692,6 +880,7 @@ def format_position_opened_message(position: Any, origin: str = "manual") -> str
         time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     origin_label = _format_origin_label(origin, symbol=str(symbol))
+    flow_profile = _resolve_flow_entry_profile(origin, symbol=str(symbol))
 
     try:
         risk = abs(float(entry_price) - float(stop_loss))
@@ -704,6 +893,12 @@ def format_position_opened_message(position: Any, origin: str = "manual") -> str
         f"🔔 <b>MỞ VỊ THẾ MỚI</b> ({origin_label})",
         "",
         f"• <b>Cặp tiền:</b> <code>{symbol}</code>",
+    ]
+    if flow_profile is not None:
+        strat_lbl, tf_combo, parity_group = flow_profile
+        lines.append(f"• <b>Chiến lược:</b> {strat_lbl} • <code>{tf_combo}</code>")
+        lines.append(f"• <b>Nhóm khớp lệnh:</b> {parity_group}")
+    lines.extend([
         f"• <b>Lệnh:</b> {side_icon} <b>{side}</b>",
         f"• <b>Khối lượng:</b> <code>{volume} lot</code>",
         f"• <b>Giá vào (Entry):</b> <code>{entry_price}</code>",
@@ -711,7 +906,7 @@ def format_position_opened_message(position: Any, origin: str = "manual") -> str
         f"• <b>Chốt lời (TP):</b> <code>{take_profit}</code>",
         f"• <b>Tỷ lệ R:R:</b> <code>{rr_str}</code>",
         f"• <b>Thời gian:</b> {time_str}",
-    ]
+    ])
     return "\n".join(lines)
 
 

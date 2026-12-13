@@ -6,7 +6,34 @@ import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
+import numpy as np
 import pandas as pd
+
+
+def is_closed_weekend_window(start_msc: int, end_msc: int, *, is_24_7: bool = False) -> bool:
+    if is_24_7 or end_msc <= start_msc:
+        return False
+    if (end_msc - start_msc) > 60 * 3_600_000:
+        return False
+
+    def _in_weekend(ts_msc: int) -> bool:
+        dt = datetime.fromtimestamp(ts_msc / 1000.0, tz=timezone.utc)
+        wd = dt.weekday()
+        if wd == 5:
+            return True
+        if wd == 4 and dt.hour >= 22:
+            return True
+        if wd == 6 and dt.hour < 22:
+            return True
+        return False
+
+    step = 1_800_000
+    probe = int(start_msc)
+    while probe < end_msc:
+        if not _in_weekend(probe):
+            return False
+        probe += step
+    return _in_weekend(int(end_msc))
 
 
 def _mid_price(tick: Dict[str, Any]) -> float:
@@ -269,6 +296,71 @@ class ParquetTickStore:
 
     async def earliest_time_msc(self, symbol: str) -> Optional[int]:
         return await asyncio.to_thread(self.earliest_time_msc_sync, symbol)
+
+    def find_missing_tick_ranges_sync(
+        self,
+        symbol: str,
+        now_msc: int,
+        *,
+        max_days: int = 7,
+        min_gap_msc: int = 180_000,
+        tail_gap_msc: int = 60_000,
+        is_24_7: bool = False,
+    ) -> List[tuple[int, int]]:
+        eff_days = max(1, int(max_days))
+        floor_msc = max(0, int(now_msc) - eff_days * 86_400_000)
+        start_date = datetime.fromtimestamp(floor_msc / 1000.0, tz=timezone.utc).date() - timedelta(days=1)
+        files = self._list_candidate_files(symbol, start_date=start_date)
+        chunks: List[np.ndarray] = []
+        for path in files:
+            try:
+                part = pd.read_parquet(path, columns=["time_msc"])
+                if part is not None and not part.empty and "time_msc" in part.columns:
+                    vals = part["time_msc"].to_numpy(dtype=np.int64, copy=False)
+                    if vals.size > 0:
+                        chunks.append(vals)
+            except Exception:
+                continue
+
+        if not chunks:
+            last_any = self.latest_time_msc_sync(symbol)
+            if last_any is not None:
+                g_start = max(floor_msc, int(last_any) + 1)
+            else:
+                g_start = max(floor_msc, int(now_msc) - min(2, eff_days) * 86_400_000)
+            if int(now_msc) > g_start and not is_closed_weekend_window(g_start, int(now_msc), is_24_7=is_24_7):
+                return [(g_start, int(now_msc))]
+            return []
+
+        all_msc = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
+        in_win = all_msc[(all_msc >= floor_msc) & (all_msc <= int(now_msc))]
+        if in_win.size == 0:
+            older = all_msc[all_msc < floor_msc]
+            g_start = floor_msc if older.size > 0 else max(floor_msc, int(now_msc) - min(2, eff_days) * 86_400_000)
+            if int(now_msc) > g_start and not is_closed_weekend_window(g_start, int(now_msc), is_24_7=is_24_7):
+                return [(g_start, int(now_msc))]
+            return []
+
+        arr = np.unique(in_win)
+        gaps: List[tuple[int, int]] = []
+        older = all_msc[all_msc < floor_msc]
+        if older.size > 0 and (int(arr[0]) - floor_msc) > int(min_gap_msc):
+            gaps.append((floor_msc, int(arr[0]) - 1))
+
+        if arr.size >= 2:
+            diffs = np.diff(arr)
+            gap_idxs = np.nonzero(diffs > int(min_gap_msc))[0]
+            for idx in gap_idxs:
+                gaps.append((int(arr[idx]) + 1, int(arr[idx + 1]) - 1))
+
+        if (int(now_msc) - int(arr[-1])) > int(tail_gap_msc):
+            gaps.append((int(arr[-1]) + 1, int(now_msc)))
+
+        return [
+            (s, e)
+            for s, e in gaps
+            if e > s and not is_closed_weekend_window(s, e, is_24_7=is_24_7)
+        ]
 
     def purge_older_than(self, days: int, symbol: Optional[str] = None) -> int:
         """Xoá file parquet cũ hơn số ngày yêu cầu. Trả về số file đã xoá."""

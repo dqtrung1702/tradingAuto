@@ -179,6 +179,7 @@ class BridgeAndCalendarTests(unittest.TestCase):
         from app.main import app as main_app
 
         remote = TestClient(main_app, client=("203.0.113.9", 50000), raise_server_exceptions=False)
+        tailnet = TestClient(main_app, client=("100.101.60.111", 50000), raise_server_exceptions=False)
         local = TestClient(main_app, raise_server_exceptions=False)
         url = "/api/paper/auto/control"
         body = {"symbol": "XAUUSDc", "action": "pause"}
@@ -189,8 +190,14 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(remote.post(url, json=body, headers={"X-Radar-Key": "sai"}).status_code, 403)
             # IP ngoài, đúng key -> qua middleware (kết quả handler khác 403)
             self.assertNotEqual(remote.post(url, json=body, headers={"X-Radar-Key": "k-secret"}).status_code, 403)
-            # Loopback không cần key
+            # Loopback & thiết bị nội bộ Tailnet (100.64.0.0/10) được phép điều khiển từ UI điện thoại
             self.assertNotEqual(local.post(url, json=body).status_code, 403)
+            self.assertNotEqual(tailnet.post(url, json=body).status_code, 403)
+            # Nhưng nếu đi qua Tailscale Funnel công cộng -> luôn bị chặn cứng 403
+            self.assertEqual(
+                tailnet.post(url, json=body, headers={"Tailscale-Funnel-Request": "?1"}).status_code,
+                403,
+            )
             # Bridge có cơ chế riêng (không bị middleware chặn trước)
             self.assertNotEqual(remote.post("/api/bridge/smc-params", json={"symbol": "XAUUSDc"}).status_code, 0)
 

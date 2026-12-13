@@ -755,7 +755,13 @@ class PaperTradingService:
                         self._notify_position_closed(trade)
                         continue
 
-                    # Auto Break-Even Trailing: dời SL về hòa vốn khi giá chạy đạt 1.2R (Swing Intraday)
+                    if (
+                        not self.isolated_paper_label
+                        and self.store.get_position_origin(position.position_id) == "manual"
+                        and not bool(getattr(self._resolve_settings(), "protect_manual_positions", False))
+                    ):
+                        continue
+
                     try:
                         spec = self._get_supported_spec(position.symbol)
                         current_price = quote.bid if position.side == "buy" else quote.ask
@@ -1658,6 +1664,7 @@ class ExperimentalFlowConfigRequest(BaseModel):
     rsi_extreme_low: float | None = None
     rsi_extreme_high: float | None = None
     min_rsi_mid_cool: float | None = None
+    allow_double_sweep: bool | None = None
     london_ny_only: bool | None = None
     session_start_utc: int | None = None
     clear_session_start_utc: bool = False

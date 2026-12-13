@@ -127,8 +127,25 @@ FAVICON_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>
   <text x='32' y='43' text-anchor='middle' font-family='Georgia, serif' font-size='30' font-weight='bold' fill='#f5cbd6'>印</text>
 </svg>"""
 
+def _set_windows_system_awake(keep_awake: bool) -> None:
+    """Giữ CPU & mạng Windows luôn thức (ES_SYSTEM_REQUIRED) khi RadarTrading đang chạy,
+    nhưng vẫn cho phép màn hình tự tắt để bảo vệ tấm nền; tự nhả về mặc định khi tắt app."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        es_continuous = 0x80000000
+        es_system_required = 0x00000001
+        flags = (es_continuous | es_system_required) if keep_awake else es_continuous
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception:
+        pass
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    _set_windows_system_awake(True)
     settings = get_settings()
     store = PaperStore(Path(settings.paper_db_path))
     store.initialize()
@@ -301,10 +318,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
         process_tick._batch_sync = _process_tick_batch  # type: ignore[attr-defined]
 
+        if hasattr(market_data, "bind_gap_heal_context"):
+            market_data.bind_gap_heal_context(auto_engine, enabled=True)
+
         runtime_task = asyncio.create_task(
             market_data.run(process_tick),
             name="paper-market-data",
         )
+        if getattr(market_data, "connected", False) and hasattr(market_data, "trigger_background_gap_heal"):
+            market_data.trigger_background_gap_heal(active_syms)
 
         async def sync_db_state_periodically() -> None:
             from . import liquidity_context
@@ -378,11 +400,26 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                     fetch_fn = getattr(feed_obj, "fetch_rates", None)
                     if callable(fetch_fn) and getattr(market_data, "connected", False):
                         def _sync_once() -> None:
+                            now_utc = pd.Timestamp.now(tz="UTC")
+                            tf_secs = {
+                                "1M": 30 * 86_400,
+                                "1w": 7 * 86_400,
+                                "1d": 86_400,
+                                "4h": 4 * 3_600,
+                                "1h": 3_600,
+                            }
                             for sym in auto_engine.active_symbols:
                                 key = sym.strip().upper()
                                 for tf, cnt in tf_counts.items():
                                     try:
-                                        df_r = fetch_fn(sym, tf, count=cnt)
+                                        eff_cnt = cnt
+                                        last_dt = ohlcv_store.latest_datetime(tf, key)
+                                        if last_dt is not None:
+                                            last_utc = pd.to_datetime(last_dt, utc=True)
+                                            gap_s = max(0.0, float((now_utc - last_utc).total_seconds()))
+                                            miss = int(gap_s // tf_secs[tf]) + 10
+                                            eff_cnt = max(cnt, min(5_000, miss))
+                                        df_r = fetch_fn(sym, tf, count=eff_cnt)
                                         if df_r is not None and not df_r.empty:
                                             ohlcv_store.merge_frame(tf, key, df_r)
                                     except Exception:
@@ -432,6 +469,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         logger.exception("FastAPI startup or runtime failed.")
         raise
     finally:
+        _set_windows_system_awake(False)
         await market_data.stop()
         tasks = [task for task in (runtime_task, sync_task, htf_ohlcv_task) if task is not None]
         auto_engine = getattr(application.state, "smc_auto_engine", None)
@@ -450,18 +488,143 @@ app.include_router(bridge_router)
 app.include_router(plan_router)
 
 
+import ipaddress
+import os
+
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 _LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+_TAILSCALE_NETS = (
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("fd7a:115c:a1e0::/48"),
+)
+_REMOTE_AUTH_COOKIE = "radar_remote_session"
+
+
+def _is_trusted_local_or_tailnet_host(host: str) -> bool:
+    clean = (host or "").strip().lower()
+    if not clean:
+        return False
+    if clean in _LOOPBACK_HOSTS:
+        return True
+    if clean.startswith("[") and clean.endswith("]"):
+        clean = clean[1:-1]
+    if "%" in clean:
+        clean = clean.split("%", 1)[0]
+    try:
+        addr = ipaddress.ip_address(clean)
+    except ValueError:
+        return False
+    return addr.is_loopback or any(addr in net for net in _TAILSCALE_NETS)
+
+
+def _make_remote_session_token(pin: str) -> str:
+    return hmac.new(pin.encode("utf-8"), b"radartrading-tailscale-v1", "sha256").hexdigest()
+
+
+def _render_remote_pin_login_html(error_msg: str = "") -> str:
+    err_block = (
+        f'<div style="color:#fb7185;font-size:13px;margin-bottom:10px;font-weight:600;">{error_msg}</div>'
+        if error_msg
+        else ""
+    )
+    return f"""<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RadarTrading • Xác thực Truy cập Từ xa</title>
+  <style>
+    body {{
+      margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+      background:#1a0b0f; color:#fff8ee; font-family:system-ui,-apple-system,sans-serif; padding:16px;
+    }}
+    .box {{
+      width:100%; max-width:360px; padding:24px 22px; border-radius:8px;
+      background:linear-gradient(180deg,#2a131a,#1a0b0f);
+      border:1px solid rgba(245,197,66,0.58); box-shadow:0 16px 38px rgba(0,0,0,0.65);
+      text-align:center;
+    }}
+    h2 {{ margin:0 0 6px; color:#fde68a; font-size:20px; }}
+    p {{ margin:0 0 16px; color:#dec4b8; font-size:12.5px; }}
+    input {{
+      width:100%; box-sizing:border-box; padding:11px 12px; border-radius:6px;
+      border:1px solid rgba(245,197,66,0.45); background:#12070a; color:#fff8ee;
+      font-size:15px; text-align:center; margin-bottom:12px; outline:none;
+    }}
+    button {{
+      width:100%; padding:11px; border-radius:6px; border:1px solid #f5c542;
+      background:linear-gradient(135deg,#b91c1c,#6e101c); color:#fef08a;
+      font-weight:700; font-size:14px; cursor:pointer;
+    }}
+  </style>
+</head>
+<body>
+  <form class="box" method="post" action="/auth/remote-pin">
+    <h2>🔒 RadarTrading Private</h2>
+    <p>Nhập mã PIN truy cập từ xa qua Tailscale</p>
+    {err_block}
+    <input type="password" name="pin" placeholder="Mã PIN bảo mật" autofocus required>
+    <button type="submit">Mở khóa Bảng điều khiển</button>
+  </form>
+</body>
+</html>"""
+
+
+@app.post("/auth/remote-pin", response_class=HTMLResponse)
+async def submit_remote_pin(request: Request) -> Response:
+    configured_pin = (os.getenv("RADAR_REMOTE_PIN") or "").strip()
+    if not configured_pin:
+        return RedirectResponse(url="/", status_code=303)
+    body_bytes = await request.body()
+    from urllib.parse import parse_qs
+
+    parsed = parse_qs(body_bytes.decode("utf-8", errors="ignore"))
+    submitted = (parsed.get("pin", [""])[0] or "").strip()
+    if submitted and hmac.compare_digest(submitted, configured_pin):
+        resp = RedirectResponse(url="/", status_code=303)
+        resp.set_cookie(
+            key=_REMOTE_AUTH_COOKIE,
+            value=_make_remote_session_token(configured_pin),
+            max_age=30 * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=request.headers.get("x-forwarded-proto", "").lower() == "https",
+        )
+        return resp
+    return HTMLResponse(content=_render_remote_pin_login_html("Mã PIN không đúng, vui lòng thử lại."), status_code=401)
 
 
 @app.middleware("http")
 async def require_key_for_remote_mutations(request: Request, call_next: Any) -> Any:
-    """Chặn API thay đổi trạng thái (mở/đóng lệnh, đổi tham số, bypass daily-loss, sửa plan...) khi gọi từ IP không phải loopback
-    trừ khi kèm header `X-Radar-Key` khớp `API_KEY`. Bridge API (`/api/bridge`) có cơ chế riêng (`X-Bridge-Key`)."""
+    """Bảo vệ kết nối từ xa:
+    1. Chặn cứng nếu đi qua Tailscale Funnel công cộng (`Tailscale-Funnel-Request`) để tránh lộ app ra Internet.
+    2. Nếu truy cập qua Reverse Proxy / Tailscale Serve (`X-Forwarded-For` / `X-Forwarded-Host`) và có đặt `RADAR_REMOTE_PIN`
+       trong `.env`, yêu cầu mở khóa bằng mã PIN (lưu cookie HttpOnly 30 ngày). Trên máy local `127.0.0.1` vào thẳng.
+    3. Chặn API thay đổi trạng thái gọi trực tiếp từ IP không phải loopback trừ khi kèm `X-Radar-Key` khớp `API_KEY`."""
     path = request.url.path
+
+    # 1. Fail-closed chống bật nhầm Tailscale Funnel ra Internet công cộng
+    if request.headers.get("Tailscale-Funnel-Request"):
+        logger.warning("Chặn truy cập công cộng qua Tailscale Funnel tới %s", path)
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "RadarTrading chỉ cho phép Tailscale Serve nội bộ (Tailnet), không cho phép Funnel công cộng."},
+        )
+
+    # 2. Khóa mã PIN tùy chọn khi đi qua proxy từ xa (Tailscale Serve gắn X-Forwarded-For / X-Forwarded-Host)
+    is_proxied = bool(request.headers.get("X-Forwarded-For") or request.headers.get("X-Forwarded-Host"))
+    configured_pin = (os.getenv("RADAR_REMOTE_PIN") or "").strip()
+    if is_proxied and configured_pin and path != "/auth/remote-pin" and not path.startswith("/api/bridge"):
+        cookie_tok = (request.cookies.get(_REMOTE_AUTH_COOKIE) or "").strip()
+        expected_tok = _make_remote_session_token(configured_pin)
+        if not cookie_tok or not hmac.compare_digest(cookie_tok, expected_tok):
+            if path.startswith("/api/"):
+                return JSONResponse(status_code=401, content={"detail": "Yêu cầu mở khóa mã PIN truy cập từ xa."})
+            return HTMLResponse(content=_render_remote_pin_login_html(), status_code=401)
+
     if request.method in _MUTATING_METHODS and path.startswith("/api/") and not path.startswith("/api/bridge"):
         client_host = (request.client.host if request.client else "") or ""
-        if client_host.strip().lower() not in _LOOPBACK_HOSTS:
+        if not _is_trusted_local_or_tailnet_host(client_host):
             configured = (getattr(get_settings(), "api_key", None) or "").strip()
             provided = (request.headers.get("X-Radar-Key") or "").strip()
             if not configured or not provided or not hmac.compare_digest(provided, configured):
@@ -802,11 +965,13 @@ if STATIC_DIR.is_dir():
 
 
 def load_support_html() -> str:
-    """Ghép các file template HTML, CSS và JS thành trang Support (Plan & Biểu đồ Phân tích)."""
+    """Ghép các file template HTML, CSS và JS thành trang Support (Plan, Biểu đồ & Báo cáo Giao dịch)."""
     index_tpl = (TEMPLATES_DIR / "index.html").read_text(encoding="utf-8")
     plan_panel_path = TEMPLATES_DIR / "plan_panel.html"
     plan_panel = plan_panel_path.read_text(encoding="utf-8") if plan_panel_path.exists() else ""
     analysis_panel = (TEMPLATES_DIR / "analysis_panel.html").read_text(encoding="utf-8")
+    report_panel_path = TEMPLATES_DIR / "report_panel.html"
+    report_panel = report_panel_path.read_text(encoding="utf-8") if report_panel_path.exists() else ""
     styles_css = (STATIC_DIR / "css" / "styles.css").read_text(encoding="utf-8")
     app_js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
 
@@ -815,8 +980,20 @@ def load_support_html() -> str:
         .replace("<!-- {{STYLES}} -->", f"<style>\n{styles_css}\n</style>")
         .replace("<!-- {{PLAN_PANEL}} -->", plan_panel)
         .replace("<!-- {{ANALYSIS_PANEL}} -->", analysis_panel)
+        .replace("<!-- {{REPORT_PANEL}} -->", report_panel)
         .replace("<!-- {{SCRIPTS}} -->", f"<script>\n{app_js}\n</script>")
     )
+
+
+@app.get("/api/support/trading-report")
+async def get_support_trading_report(
+    symbol: str = "XAUUSDc",
+    period: str = "30d",
+    mode: str = "all",
+) -> dict[str, Any]:
+    from app.trading_report import build_symbol_trading_report
+
+    return build_symbol_trading_report(symbol, period=period, mode_filter=mode)
 
 
 def load_index_html() -> str:

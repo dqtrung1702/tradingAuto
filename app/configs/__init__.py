@@ -58,6 +58,7 @@ from .risk_profiles import (
     resolve_dynamic_sl_tp_bounds,
 )
 from .strategy_constants import (
+    BTC_SAME_SIDE_SL_COOLDOWN_HOURS,
     BUILDER_VERSION,
     DEAD_ROLLOVER_END_HOUR_UTC,
     DEAD_ROLLOVER_END_MINUTE_UTC,

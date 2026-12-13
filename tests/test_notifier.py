@@ -178,6 +178,24 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIn("LIVE MT5 • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="auto_smc"))
             self.assertIn("Paper Trade • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="paper_J1_USDJPYC"))
 
+            msg_j1 = notifier.format_position_opened_message(pos_jpy, origin="auto_j1")
+            self.assertIn("Strong Order Block Retest", msg_j1)
+            self.assertIn("30min/1h/4h", msg_j1)
+            self.assertIn("Chuẩn sát Backtest 1:1", msg_j1)
+
+            msg_x1 = notifier.format_position_opened_message(pos_iso, origin="auto_x1")
+            self.assertIn("Strong Order Block Retest", msg_x1)
+            self.assertIn("5min/1h/4h", msg_x1)
+            self.assertIn("Nhạy trượt Entry đầu nến", msg_x1)
+
+            msg_b4 = notifier.format_position_opened_message(pos_btc, origin="auto_b4")
+            self.assertIn("OB Breaker Retest", msg_b4)
+            self.assertIn("9min/20min/4h", msg_b4)
+            self.assertIn("Độ nhạy Trung bình", msg_b4)
+
+            msg_manual = notifier.format_position_opened_message(pos_iso, origin="manual")
+            self.assertNotIn("Nhóm khớp lệnh:", msg_manual)
+
     def test_legacy_price_plan_alert_removed_and_map_plan_update_notifies(self) -> None:
         # Đảm bảo nhánh thông báo Kế hoạch giá cũ (L3 -> L4) đã bị loại bỏ hoàn toàn
         self.assertFalse(hasattr(notifier, "check_and_dispatch_l4_plan_alert"))
@@ -225,11 +243,15 @@ class PeriodicNotifierTests(unittest.TestCase):
         txt = notifier.format_liquidity_map_updated_message(sample_map, source="Cập nhật đầu phiên")
         self.assertIn("CẬP NHẬT BẢN ĐỒ PLAN", txt)
         self.assertNotIn("KẾ HOẠCH GIÁ", txt)
-        self.assertIn("<pre>", txt)
+        self.assertNotIn("<pre>", txt)
         self.assertIn("FOMC Rate Decision", txt)
         self.assertIn("XAUUSDc", txt)
         self.assertIn("BTCUSDc", txt)
-        self.assertIn("3H=BUY/45min=BUY", txt)
+        self.assertIn("Đồng thuận BUY", txt)
+        self.assertIn("Đồng thuận SELL", txt)
+        self.assertIn("🔼 Trên:", txt)
+        self.assertIn("🔽 Dưới:", txt)
+        self.assertIn("📌OB Tuần", txt)
         self.assertIn("3600", txt)
 
     def test_map_plan_update_dedup_and_channel_routing(self) -> None:
@@ -269,15 +291,14 @@ class PeriodicNotifierTests(unittest.TestCase):
                 self.assertEqual(len(sent_dup), 0)
                 self.assertEqual(mock_dispatch.call_count, 1)
 
-                # Khi có mốc giá mới -> gửi ngay nội dung mới
                 sample_map["symbols"]["XAUUSDc"]["key_levels"].append(
-                    {"price": 3705.0, "side": "sell", "kind": "pmh", "label": "PMH 3705"}
+                    {"price": 3590.0, "side": "sell", "kind": "pmh", "label": "PMH 3590"}
                 )
                 sent_new = notifier.notify_liquidity_map_updated(
                     same_settings, sample_map, source="Automation", digest_state_path=st_file
                 )
                 self.assertEqual(len(sent_new), 1)
-                self.assertIn("3705", sent_new[0])
+                self.assertIn("3590", sent_new[0])
                 self.assertEqual(mock_dispatch.call_count, 2)
 
         # 2. Khi các mã cấu hình kênh Telegram riêng biệt -> kênh mặc định nhận full map, kênh riêng nhận đúng mã đó

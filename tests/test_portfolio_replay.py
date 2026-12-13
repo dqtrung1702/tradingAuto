@@ -180,6 +180,50 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertEqual([w[2] for w in xau_wins], ["US CPI"])
         self.assertEqual(len(eur_wins), 2)
 
+    def test_btc_same_side_sl_cooldown_4h(self) -> None:
+        t1 = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B1", side="sell", outcome="SL",
+            entry_utc=pd.Timestamp("2026-12-09 02:30", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 07:08", tz="UTC"),
+            r_mult=-1.0, tick_exact=True,
+        )
+        t2_b3_independent = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B3", side="sell", outcome="SL",
+            entry_utc=pd.Timestamp("2026-12-09 09:30", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 10:20", tz="UTC"),
+            r_mult=-1.0, tick_exact=True,
+        )
+        t3_opposite_ok = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B4", side="buy", outcome="TP",
+            entry_utc=pd.Timestamp("2026-12-09 08:00", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 10:00", tz="UTC"),
+            r_mult=1.6, tick_exact=True,
+        )
+        t4_b1_within_cd = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B1", side="sell", outcome="TP",
+            entry_utc=pd.Timestamp("2026-12-09 09:45", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 11:00", tz="UTC"),
+            r_mult=1.5, tick_exact=True,
+        )
+        t5_after_cd_ok = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B3", side="sell", outcome="TP",
+            entry_utc=pd.Timestamp("2026-12-09 14:30", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 16:00", tz="UTC"),
+            r_mult=1.5, tick_exact=True,
+        )
+        res_default = pr.replay_portfolio([t1, t2_b3_independent, t3_opposite_ok, t4_b1_within_cd, t5_after_cd_ok])
+        self.assertEqual([t.flow_id for t in res_default.accepted], ["B1", "B4", "B3", "B1", "B3"])
+        self.assertEqual(len(res_default.rejected), 0)
+
+        res_opt_cd = pr.replay_portfolio(
+            [t1, t2_b3_independent, t3_opposite_ok, t4_b1_within_cd, t5_after_cd_ok],
+            btc_sl_cooldown_hours=4.0,
+        )
+        self.assertEqual([t.flow_id for t in res_opt_cd.accepted], ["B1", "B4", "B3", "B3"])
+        self.assertEqual(len(res_opt_cd.rejected), 1)
+        self.assertEqual(res_opt_cd.rejected[0][0].flow_id, "B1")
+        self.assertEqual(res_opt_cd.rejected[0][1], "btc_same_side_sl_cooldown_4h")
+
 
 if __name__ == "__main__":
     unittest.main()

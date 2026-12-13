@@ -13,8 +13,8 @@
       --bg-deep: #12070a;
       --panel: #251116;
       --panel-2: #2f161d;
-      --border: rgba(245, 197, 66, 0.24);
-      --border-strong: rgba(245, 197, 66, 0.62);
+      --border: rgba(52, 211, 153, 0.36);
+      --border-strong: rgba(52, 211, 153, 0.72);
       --text: #fff8ee;
       --muted: #dec4b8;
       --burgundy: #9f1d2c;
@@ -65,7 +65,7 @@
       border: 1px solid var(--border-strong);
       border-radius: 6px;
       box-shadow:
-        inset 0 0 0 1px rgba(249, 168, 212, 0.16),
+        inset 0 0 0 1px rgba(52, 211, 153, 0.18),
         0 10px 28px rgba(12, 4, 6, 0.62);
       margin-bottom: 16px;
     }
@@ -124,7 +124,7 @@
       border-radius: 3px;
       background: var(--peach-bg);
       color: var(--peach-soft);
-      border: 1px solid rgba(249, 168, 212, 0.48);
+      border: 1px solid rgba(52, 211, 153, 0.45);
       letter-spacing: 0.03em;
     }
     .tu-quy-strip {
@@ -134,7 +134,7 @@
       padding: 3px 11px;
       border-radius: 999px;
       background: linear-gradient(90deg, rgba(52, 211, 153, 0.12), rgba(245, 197, 66, 0.10), rgba(249, 168, 212, 0.14));
-      border: 1px solid rgba(249, 168, 212, 0.36);
+      border: 1px solid rgba(52, 211, 153, 0.45);
       color: var(--spring-soft);
       font-family: var(--font-serif);
       font-size: 13px;
@@ -151,7 +151,7 @@
       font-size: 12px;
       font-weight: 600;
       background: rgba(249, 168, 212, 0.08);
-      border: 1px solid rgba(245, 197, 66, 0.24);
+      border: 1px solid var(--border);
       color: var(--text);
       font-variant-numeric: tabular-nums;
     }
@@ -166,6 +166,10 @@
       color: var(--spring-soft);
     }
 
+    .btn, .sym-tab, .flow-tab, .live-switch {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
     .btn {
       cursor: pointer;
       border: 1px solid rgba(52, 211, 153, 0.38);
@@ -230,26 +234,25 @@
       transition: all 0.18s ease;
     }
     .sym-tab:hover {
-      border-color: rgba(249, 168, 212, 0.56);
+      border-color: var(--border-strong);
       color: var(--text);
     }
     .sym-tab.active {
       background: linear-gradient(135deg, rgba(159, 29, 44, 0.65), rgba(107, 26, 56, 0.78));
-      border-color: var(--peach);
+      border-color: var(--spring);
       color: var(--gold-soft);
-      box-shadow: inset 0 0 0 1px rgba(245, 197, 66, 0.25), 0 4px 14px rgba(12, 4, 6, 0.50);
+      box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.28), 0 4px 14px rgba(12, 4, 6, 0.50);
     }
 
     .flow-tabs {
       display: grid;
-      grid-template-columns: repeat(8, minmax(128px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
       gap: 9px;
       margin-bottom: 16px;
-      overflow-x: auto;
-      padding-bottom: 4px;
     }
     .flow-tab {
       position: relative;
+      min-width: 0;
       cursor: pointer;
       text-align: left;
       padding: 10px 12px;
@@ -264,14 +267,14 @@
       gap: 5px;
     }
     .flow-tab:hover {
-      border-color: rgba(249, 168, 212, 0.62);
+      border-color: var(--border-strong);
       transform: translateY(-1px);
     }
     .flow-tab.active {
       background: linear-gradient(145deg, rgba(159, 29, 44, 0.62), rgba(40, 56, 48, 0.75));
-      border-color: var(--accent);
+      border-color: var(--spring);
       box-shadow:
-        inset 0 0 0 1px rgba(249, 168, 212, 0.28),
+        inset 0 0 0 1px rgba(52, 211, 153, 0.30),
         0 6px 18px rgba(12, 4, 6, 0.55);
     }
     .flow-tab-top {
@@ -309,7 +312,7 @@
       padding: 18px 20px;
       margin-bottom: 16px;
       box-shadow:
-        inset 0 0 0 1px rgba(249, 168, 212, 0.06),
+        inset 0 0 0 1px rgba(52, 211, 153, 0.10),
         0 12px 30px rgba(12, 4, 6, 0.55);
     }
     .card::before, .card::after {
@@ -322,14 +325,14 @@
     .card::before {
       top: 5px;
       left: 5px;
-      border-top: 1.5px solid rgba(52, 211, 153, 0.65);
-      border-left: 1.5px solid rgba(52, 211, 153, 0.65);
+      border-top: 1.5px solid rgba(52, 211, 153, 0.82);
+      border-left: 1.5px solid rgba(52, 211, 153, 0.82);
     }
     .card::after {
       bottom: 5px;
       right: 5px;
-      border-bottom: 1.5px solid rgba(249, 168, 212, 0.65);
-      border-right: 1.5px solid rgba(249, 168, 212, 0.65);
+      border-bottom: 1.5px solid rgba(52, 211, 153, 0.82);
+      border-right: 1.5px solid rgba(52, 211, 153, 0.82);
     }
 
     .card-header {
@@ -340,7 +343,7 @@
       gap: 10px;
       margin-bottom: 13px;
       padding-bottom: 10px;
-      border-bottom: 1px solid rgba(245, 197, 66, 0.22);
+      border-bottom: 1px solid rgba(52, 211, 153, 0.28);
     }
     .card-title {
       font-family: var(--font-serif);
@@ -356,7 +359,7 @@
       padding: 11px 14px;
       border-radius: 4px;
       background: linear-gradient(90deg, rgba(52, 211, 153, 0.13), rgba(49, 22, 30, 0.72), rgba(244, 114, 182, 0.12));
-      border: 1px solid rgba(249, 168, 212, 0.34);
+      border: 1px solid rgba(52, 211, 153, 0.42);
       border-left: 3px solid var(--spring);
       display: flex;
       flex-wrap: wrap;
@@ -418,15 +421,15 @@
     }
     .field input:focus, .field select:focus {
       outline: none;
-      border-color: var(--accent);
-      box-shadow: 0 0 0 2px rgba(245, 197, 66, 0.28);
+      border-color: var(--spring);
+      box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.26);
     }
 
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
     th, td {
       padding: 9px 10px;
-      border-bottom: 1px solid rgba(245, 197, 66, 0.18);
+      border-bottom: 1px solid rgba(52, 211, 153, 0.22);
       text-align: left;
       white-space: nowrap;
     }
@@ -458,16 +461,17 @@
     .badge.sell { background: var(--cinnabar-bg); color: #fef08a; border: 1px solid rgba(245, 197, 66, 0.55); }
 
     .live-switch {
+      position: relative;
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 12px;
+      padding: 8px 13px;
       border-radius: 4px;
       border: 1px solid var(--border);
       background: var(--panel-2);
       cursor: pointer;
       user-select: none;
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: 700;
     }
     .live-switch.is-live {
@@ -475,7 +479,14 @@
       background: var(--cinnabar-bg);
       color: #fef08a;
     }
-    .live-switch input { display: none; }
+    .live-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      pointer-events: none;
+    }
     .live-track {
       position: relative;
       width: 34px;
@@ -524,7 +535,7 @@
       gap: 10px;
       margin-top: 14px;
       padding-top: 14px;
-      border-top: 1px solid rgba(245, 197, 66, 0.24);
+      border-top: 1px solid rgba(52, 211, 153, 0.28);
     }
     .info-box {
       background: var(--panel-2);
@@ -540,7 +551,7 @@
       letter-spacing: 0.03em;
       margin-bottom: 8px;
       padding-bottom: 5px;
-      border-bottom: 1px solid rgba(245, 197, 66, 0.30);
+      border-bottom: 1px solid rgba(52, 211, 153, 0.32);
     }
     .kv-list { display: flex; flex-direction: column; gap: 4px; }
     .kv-row {
@@ -552,6 +563,82 @@
     }
     .kv-key { color: var(--muted); }
     .kv-val { color: var(--text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* Căn giữa toàn bộ khối nội dung chiếm 3/4 chiều ngang trang để đỡ mỏi mắt */
+    .symbol-bar,
+    .flow-tabs,
+    main#flowStage {
+      position: relative;
+      z-index: 1;
+      width: 75%;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    .topbar {
+      position: relative;
+      z-index: 2;
+    }
+    .tet-peach-tree-bg {
+      position: fixed;
+      left: -8px;
+      bottom: -8px;
+      width: min(340px, 23vw);
+      height: auto;
+      z-index: 0;
+      pointer-events: none;
+      user-select: none;
+      opacity: 0.90;
+      filter: drop-shadow(0 8px 22px rgba(10, 3, 5, 0.55));
+    }
+    .tet-peach-tree-bg .tet-lantern-hang {
+      transform-origin: 226px 220px;
+      animation: tetLanternSway 5.5s ease-in-out infinite;
+    }
+    @keyframes tetLanternSway {
+      0%, 100% { transform: rotate(-2.2deg); }
+      50% { transform: rotate(2.4deg); }
+    }
+    @media (max-width: 1180px) {
+      .symbol-bar,
+      .flow-tabs,
+      main#flowStage {
+        width: 94%;
+      }
+      .tet-peach-tree-bg {
+        opacity: 0.24;
+        width: 220px;
+      }
+    }
+    @media (max-width: 680px) {
+      body {
+        padding: 10px 10px 32px;
+      }
+      .symbol-bar,
+      .flow-tabs,
+      main#flowStage {
+        width: 100%;
+      }
+      .flow-tabs {
+        grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+        gap: 8px;
+      }
+      .flow-tab {
+        padding: 9px 10px;
+      }
+      .topbar {
+        padding: 11px 12px;
+        gap: 8px;
+      }
+      .card-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+      }
+      #stageActions {
+        width: 100%;
+        flex-wrap: wrap;
+      }
+    }
   </style>
 </head>
 <body>
@@ -572,13 +659,13 @@
     <span class="pill" id="hdrOpenRisk" title="Tổng rủi ro danh mục Live đang mở tới SL (các luồng độc lập, không chặn trần cứng)">Open Risk: -</span>
     <span class="pill ok" id="hdrActiveFlows">Luồng bật: -</span>
     <button type="button" class="btn" id="refreshAllBtn">↻ Làm mới</button>
-    <a href="/support" class="btn">🛠️ Support (Plan &amp; Biểu đồ)</a>
+    <a href="/support" class="btn">🛠️ Support (Plan · Biểu đồ · Báo cáo)</a>
   </header>
 
   <div class="symbol-bar" id="symbolTabs" aria-label="Nhóm theo mã giao dịch">
     <button type="button" class="sym-tab active" data-symbol="XAUUSDc">🪙 XAUUSDc <span class="muted" style="font-weight:500;">(7 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="BTCUSDc">🟡 BTCUSDc <span class="muted" style="font-weight:500;">(8 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="GBPUSDc">💷 GBPUSDc <span class="muted" style="font-weight:500;">(3 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="BTCUSDc">🟡 BTCUSDc <span class="muted" style="font-weight:500;">(7 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="GBPUSDc">💷 GBPUSDc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
     <button type="button" class="sym-tab" data-symbol="EURUSDc">💶 EURUSDc <span class="muted" style="font-weight:500;">(3 luồng độc lập)</span></button>
     <button type="button" class="sym-tab" data-symbol="USDJPYc">💵 USDJPYc <span class="muted" style="font-weight:500;">(1 luồng J1)</span></button>
     <button type="button" class="sym-tab" data-symbol="USTECc">📈 USTECc <span class="muted" style="font-weight:500;">(1 luồng T1)</span></button>
@@ -613,6 +700,10 @@
     <button type="button" class="flow-tab" data-flow="X3">
       <div class="flow-tab-top"><span>🔄 XAU X3</span><span class="flow-dot" id="dot-X3"></span></div>
       <div class="flow-tab-sub" id="sub-X3">Paper • Liq S/R Flip</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="X4">
+      <div class="flow-tab-top"><span>🧱 XAU X4</span><span class="flow-dot" id="dot-X4"></span></div>
+      <div class="flow-tab-sub" id="sub-X4">Paper • Breaker OB 5m</div>
     </button>
     <button type="button" class="flow-tab" data-flow="B3">
       <div class="flow-tab-top"><span>📈 BTC B3</span><span class="flow-dot live" id="dot-B3"></span></div>
@@ -668,18 +759,18 @@
     <div class="card">
       <div class="card-header">
         <h2 class="card-title" id="stageTitle">Đang tải dữ liệu XAUUSDc...</h2>
-        <div id="stageActions" style="display:flex; gap:8px; align-items:center;"></div>
+        <div id="stageActions" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;"></div>
       </div>
 
       <div class="status-banner" id="stageBanner">
         <span id="stageStatusText">Đang kết nối...</span>
         <span class="pill" id="stageBiasPill">Bias: -</span>
       </div>
+      <div id="stageFeedback" style="margin:6px 0 10px;"></div>
 
       <div class="kpi-grid" id="stageKpis"></div>
 
       <div id="stageConfigArea"></div>
-      <div id="stageFeedback" style="margin-top:8px;"></div>
       <div id="stageDetailsArea"></div>
     </div>
 
@@ -713,6 +804,156 @@
       </div>
     </div>
   </main>
+
+  <svg class="tet-peach-tree-bg" viewBox="0 0 380 480" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="barkGrad" x1="0" y1="480" x2="260" y2="100" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#2a1113"/>
+        <stop offset="55%" stop-color="#4a1f20"/>
+        <stop offset="100%" stop-color="#68302d"/>
+      </linearGradient>
+      <radialGradient id="petalGrad" cx="50%" cy="65%" r="65%">
+        <stop offset="0%" stop-color="#ec4899"/>
+        <stop offset="48%" stop-color="#f9a8d4"/>
+        <stop offset="100%" stop-color="#fdf2f8"/>
+      </radialGradient>
+      <radialGradient id="petalDeep" cx="50%" cy="65%" r="65%">
+        <stop offset="0%" stop-color="#be185d"/>
+        <stop offset="55%" stop-color="#f472b6"/>
+        <stop offset="100%" stop-color="#fbcfe8"/>
+      </radialGradient>
+      <radialGradient id="glowAura" cx="30%" cy="75%" r="65%">
+        <stop offset="0%" stop-color="#f472b6" stop-opacity="0.18"/>
+        <stop offset="60%" stop-color="#f5c542" stop-opacity="0.06"/>
+        <stop offset="100%" stop-color="#1a0b0f" stop-opacity="0"/>
+      </radialGradient>
+      <g id="peachBlossom">
+        <ellipse cx="0" cy="-10.5" rx="6.2" ry="8.5" fill="url(#petalGrad)"/>
+        <ellipse cx="10" cy="-3.2" rx="6.2" ry="8.5" transform="rotate(72 10 -3.2)" fill="url(#petalGrad)"/>
+        <ellipse cx="6.2" cy="8.6" rx="6.2" ry="8.5" transform="rotate(144 6.2 8.6)" fill="url(#petalGrad)"/>
+        <ellipse cx="-6.2" cy="8.6" rx="6.2" ry="8.5" transform="rotate(216 -6.2 8.6)" fill="url(#petalGrad)"/>
+        <ellipse cx="-10" cy="-3.2" rx="6.2" ry="8.5" transform="rotate(288 -10 -3.2)" fill="url(#petalGrad)"/>
+        <circle cx="0" cy="0" r="3.4" fill="#be185d"/>
+        <g stroke="#fde047" stroke-width="0.85" stroke-linecap="round">
+          <line x1="0" y1="0" x2="0" y2="-5.8"/><line x1="0" y1="0" x2="5.2" y2="-2"/>
+          <line x1="0" y1="0" x2="3.4" y2="4.8"/><line x1="0" y1="0" x2="-3.4" y2="4.8"/>
+          <line x1="0" y1="0" x2="-5.2" y2="-2"/>
+        </g>
+        <circle cx="0" cy="-6.1" r="1.05" fill="#fef08a"/>
+        <circle cx="5.4" cy="-2.1" r="1.05" fill="#fef08a"/>
+        <circle cx="3.6" cy="5.0" r="1.05" fill="#fef08a"/>
+        <circle cx="-3.6" cy="5.0" r="1.05" fill="#fef08a"/>
+        <circle cx="-5.4" cy="-2.1" r="1.05" fill="#fef08a"/>
+      </g>
+      <g id="peachBlossomDeep">
+        <ellipse cx="0" cy="-10" rx="5.8" ry="8" fill="url(#petalDeep)"/>
+        <ellipse cx="9.5" cy="-3.1" rx="5.8" ry="8" transform="rotate(72 9.5 -3.1)" fill="url(#petalDeep)"/>
+        <ellipse cx="5.9" cy="8.1" rx="5.8" ry="8" transform="rotate(144 5.9 8.1)" fill="url(#petalDeep)"/>
+        <ellipse cx="-5.9" cy="8.1" rx="5.8" ry="8" transform="rotate(216 -5.9 8.1)" fill="url(#petalDeep)"/>
+        <ellipse cx="-9.5" cy="-3.1" rx="5.8" ry="8" transform="rotate(288 -9.5 -3.1)" fill="url(#petalDeep)"/>
+        <circle cx="0" cy="0" r="3.1" fill="#831843"/>
+        <circle cx="0" cy="-4.8" r="1" fill="#fde047"/>
+        <circle cx="4.5" cy="-1.5" r="1" fill="#fde047"/>
+        <circle cx="2.8" cy="4.0" r="1" fill="#fde047"/>
+        <circle cx="-2.8" cy="4.0" r="1" fill="#fde047"/>
+        <circle cx="-4.5" cy="-1.5" r="1" fill="#fde047"/>
+      </g>
+      <g id="peachBud">
+        <path d="M0 -7 C4 -6 5 -1 0 4 C-5 -1 -4 -6 0 -7Z" fill="#f472b6"/>
+        <path d="M-3 1 Q0 6 3 1" stroke="#3b191a" stroke-width="1.4" fill="none"/>
+      </g>
+      <g id="springLeaf">
+        <path d="M0 0 C5 -8 13 -9 16 -2 C11 3 5 3 0 0Z" fill="#34d399" fill-opacity="0.86"/>
+        <path d="M1 0 Q8 -3 14 -2" stroke="#a7f3d0" stroke-width="0.7" fill="none"/>
+      </g>
+    </defs>
+
+    <circle cx="120" cy="340" r="210" fill="url(#glowAura)"/>
+
+    <!-- Gốc & Thân Đào Cổ Thụ Dáng Long Sơn Mài Viền Kim -->
+    <path d="M-12 486 C22 448 34 402 48 358 C60 318 92 286 122 252 C148 223 188 212 246 220 C268 223 288 216 306 204"
+          stroke="url(#barkGrad)" stroke-width="20" stroke-linecap="round"/>
+    <path d="M-4 486 C26 448 39 402 53 358 C65 318 97 286 126 254"
+          stroke="#f5c542" stroke-opacity="0.28" stroke-width="1.6" stroke-linecap="round"/>
+
+    <!-- Các cành chính & cành thứ cấp -->
+    <path d="M62 336 C56 282 74 232 98 182 C116 144 142 108 176 78"
+          stroke="url(#barkGrad)" stroke-width="11" stroke-linecap="round"/>
+    <path d="M65 332 C59 282 77 233 101 184 C118 148 143 113 175 82"
+          stroke="#f5c542" stroke-opacity="0.24" stroke-width="1.1" stroke-linecap="round"/>
+
+    <path d="M92 222 C74 186 48 158 24 134" stroke="url(#barkGrad)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M116 154 C126 116 126 82 118 48" stroke="url(#barkGrad)" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M126 250 C158 210 184 172 224 146 C248 130 272 124 298 122" stroke="url(#barkGrad)" stroke-width="7.5" stroke-linecap="round"/>
+    <path d="M182 184 C192 150 208 118 234 94" stroke="url(#barkGrad)" stroke-width="4.8" stroke-linecap="round"/>
+    <path d="M174 220 C208 246 238 262 278 268" stroke="url(#barkGrad)" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M44 378 C84 360 124 356 164 366" stroke="url(#barkGrad)" stroke-width="6" stroke-linecap="round"/>
+
+    <!-- Đèn lồng / Liễn đỏ thiếp vàng treo cành đào -->
+    <g class="tet-lantern-hang">
+      <line x1="226" y1="220" x2="226" y2="252" stroke="#f5c542" stroke-width="1.3"/>
+      <rect x="217" y="250" width="18" height="4" rx="1.5" fill="#f5c542"/>
+      <ellipse cx="226" cy="267" rx="14" ry="15" fill="#b91c1c" stroke="#f5c542" stroke-width="1.4"/>
+      <path d="M220 253 C216 262 216 272 220 281 M232 253 C236 262 236 272 232 281" stroke="#fde68a" stroke-opacity="0.45" stroke-width="0.9"/>
+      <circle cx="226" cy="267" r="4.5" fill="#f5c542" fill-opacity="0.25"/>
+      <rect x="218" y="281" width="16" height="3.8" rx="1.5" fill="#f5c542"/>
+      <line x1="223" y1="285" x2="221" y2="303" stroke="#f5c542" stroke-width="1.1"/>
+      <line x1="226" y1="285" x2="226" y2="306" stroke="#ef4444" stroke-width="1.2"/>
+      <line x1="229" y1="285" x2="231" y2="303" stroke="#f5c542" stroke-width="1.1"/>
+    </g>
+
+    <!-- Chồi lộc xanh non đầu xuân -->
+    <use href="#springLeaf" transform="translate(68 292) rotate(-35) scale(1.05)"/>
+    <use href="#springLeaf" transform="translate(106 196) rotate(18) scale(0.95)"/>
+    <use href="#springLeaf" transform="translate(152 108) rotate(-20) scale(0.9)"/>
+    <use href="#springLeaf" transform="translate(196 168) rotate(25) scale(1.0)"/>
+    <use href="#springLeaf" transform="translate(254 132) rotate(-12) scale(0.95)"/>
+    <use href="#springLeaf" transform="translate(262 216) rotate(15) scale(0.9)"/>
+    <use href="#springLeaf" transform="translate(128 358) rotate(-18) scale(0.95)"/>
+    <use href="#springLeaf" transform="translate(38 152) rotate(-55) scale(0.85)"/>
+
+    <!-- Hoa đào nở rộ & Hoa đào thắm xen kẽ nhiều tầng -->
+    <use href="#peachBlossom" transform="translate(174 80) scale(1.12)"/>
+    <use href="#peachBlossomDeep" transform="translate(148 106) rotate(22) scale(0.88)"/>
+    <use href="#peachBlossom" transform="translate(118 52) rotate(-15) scale(0.96)"/>
+    <use href="#peachBlossomDeep" transform="translate(124 92) rotate(35) scale(0.76)"/>
+    <use href="#peachBlossom" transform="translate(94 184) rotate(12) scale(1.08)"/>
+    <use href="#peachBlossomDeep" transform="translate(66 248) rotate(-18) scale(0.92)"/>
+    <use href="#peachBlossom" transform="translate(26 136) rotate(-25) scale(0.95)"/>
+    <use href="#peachBlossomDeep" transform="translate(56 164) rotate(18) scale(0.78)"/>
+
+    <use href="#peachBlossom" transform="translate(234 94) rotate(15) scale(1.02)"/>
+    <use href="#peachBlossomDeep" transform="translate(206 134) rotate(-20) scale(0.84)"/>
+    <use href="#peachBlossom" transform="translate(226 150) rotate(28) scale(1.14)"/>
+    <use href="#peachBlossom" transform="translate(270 126) rotate(-12) scale(0.96)"/>
+    <use href="#peachBlossomDeep" transform="translate(298 122) rotate(20) scale(0.82)"/>
+
+    <use href="#peachBlossom" transform="translate(162 214) rotate(-14) scale(1.05)"/>
+    <use href="#peachBlossomDeep" transform="translate(202 214) rotate(24) scale(0.85)"/>
+    <use href="#peachBlossom" transform="translate(274 214) rotate(-18) scale(1.04)"/>
+    <use href="#peachBlossomDeep" transform="translate(304 204) rotate(15) scale(0.78)"/>
+    <use href="#peachBlossom" transform="translate(252 264) rotate(10) scale(0.92)"/>
+    <use href="#peachBlossomDeep" transform="translate(280 268) rotate(-22) scale(0.74)"/>
+
+    <use href="#peachBlossom" transform="translate(108 358) rotate(16) scale(0.98)"/>
+    <use href="#peachBlossomDeep" transform="translate(158 366) rotate(-14) scale(0.84)"/>
+    <use href="#peachBlossom" transform="translate(52 356) rotate(-24) scale(0.86)"/>
+
+    <!-- Nụ đào chúm chím đầu cành -->
+    <use href="#peachBud" transform="translate(190 66) rotate(32)"/>
+    <use href="#peachBud" transform="translate(114 36) rotate(-10)"/>
+    <use href="#peachBud" transform="translate(16 122) rotate(-42)"/>
+    <use href="#peachBud" transform="translate(248 84) rotate(28)"/>
+    <use href="#peachBud" transform="translate(312 118) rotate(55)"/>
+    <use href="#peachBud" transform="translate(318 198) rotate(48)"/>
+    <use href="#peachBud" transform="translate(174 368) rotate(62)"/>
+
+    <!-- Vài cánh hoa đào bay nhẹ trong gió xuân -->
+    <ellipse cx="264" cy="172" rx="4.2" ry="2.4" transform="rotate(-28 264 172)" fill="#fbcfe8" fill-opacity="0.82"/>
+    <ellipse cx="318" cy="158" rx="3.8" ry="2.1" transform="rotate(22 318 158)" fill="#f9a8d4" fill-opacity="0.72"/>
+    <ellipse cx="294" cy="242" rx="4.0" ry="2.2" transform="rotate(35 294 242)" fill="#fbcfe8" fill-opacity="0.76"/>
+    <ellipse cx="196" cy="328" rx="3.6" ry="2.0" transform="rotate(-18 196 328)" fill="#f472b6" fill-opacity="0.68"/>
+  </svg>
 
   <!-- {{SCRIPTS}} -->
 </body>

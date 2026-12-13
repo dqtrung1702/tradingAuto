@@ -137,11 +137,11 @@ class TuningJournalTests(unittest.TestCase):
                     ),
                 )
 
-            l4_db = root / "data" / "l4_paper_trading.sqlite3"
-            l4_store = PaperStore(l4_db)
-            l4_store.initialize(initial_balance=Decimal("4000"), leverage=500)
-            p_l4 = PaperPosition(
-                position_id="p-l4-1",
+            l8_db = root / "data" / "l8_paper_trading.sqlite3"
+            l8_store = PaperStore(l8_db)
+            l8_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            p_l8 = PaperPosition(
+                position_id="p-l8-1",
                 symbol="XAUUSDc",
                 side="sell",
                 volume=Decimal("0.01"),
@@ -151,11 +151,11 @@ class TuningJournalTests(unittest.TestCase):
                 opened_at_msc=now_msc - 7200_000,
                 margin_used=Decimal("5"),
             )
-            l4_store.open_position(p_l4, origin="auto_smc")
-            l4_store.close_position(
-                "p-l4-1",
+            l8_store.open_position(p_l8, origin="auto_smc")
+            l8_store.close_position(
+                "p-l8-1",
                 PaperTrade(
-                    position=p_l4,
+                    position=p_l8,
                     exit_price=Decimal("2644"),
                     closed_at_msc=now_msc - 1800_000,
                     reason="take_profit",
@@ -171,7 +171,7 @@ class TuningJournalTests(unittest.TestCase):
                         "logged_at": (now - timedelta(hours=1)).isoformat(),
                         "event": "blocked",
                         "symbol": "XAUUSDc",
-                        "flow": "L4",
+                        "flow": "L8",
                         "gate": "dead_rollover",
                     }
                 )
@@ -227,16 +227,16 @@ class TuningJournalTests(unittest.TestCase):
             )
 
             self.assertEqual(state["updated_by"], "smc_param_tuning")
-            self.assertEqual(len(state["flow_modes"]), 19)
+            self.assertEqual(len(state["flow_modes"]), 24)
             self.assertEqual(state["rolling_7d_health"]["live_7d"]["n"], 2)
             self.assertEqual(state["rolling_7d_health"]["paper_isolated_7d"]["n"], 1)
             self.assertEqual(
                 state["rolling_7d_health"]["losing_streak_flows"][0]["flow"],
-                "L1",
+                "X1",
             )
             self.assertEqual(
                 state["rolling_7d_health"]["top_blocked_gates_24h"][0]["flow"],
-                "L4",
+                "L8",
             )
             self.assertEqual(len(state["recent_param_changes_7d"]), 1)
             self.assertEqual(
@@ -248,14 +248,13 @@ class TuningJournalTests(unittest.TestCase):
                 "US CPI",
             )
 
-            # Audit Read-Only: DB không tồn tại -> không tự tạo DB mới và vẫn xuất đủ bảng 2B 19 luồng
             missing_db = root / "missing_ro.sqlite3"
             md_text, summary = msa.generate_audit_report(
                 days=30, root_dir=root, live_db_path=missing_db
             )
             self.assertFalse(missing_db.exists())
             self.assertIn("## 2B. Kiểm Định Tách Biệt Paper Cô Lập", md_text)
-            self.assertEqual(len(summary["flow_promotion_scorecard"]), 19)
+            self.assertEqual(len(summary["flow_promotion_scorecard"]), 24)
 
     def test_journal_failure_telemetry_and_rate_limited_warning(self) -> None:
         from app import tuning_journal

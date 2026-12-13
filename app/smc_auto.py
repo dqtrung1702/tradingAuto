@@ -309,6 +309,10 @@ class SMCAutoEngine:
         self._l2_ready_stale_logged: bool = False
         self._l2_ready_ctx: dict[str, object] | None = None
         self._l2_entry_block_reason: str | None = None
+        self._l2_live_ready_to_open: tuple[Bias, Decimal, Decimal] | None = None
+        self._l2_live_ready_deadline_mono: float = 0.0
+        self._l2_live_ready_stale_logged: bool = False
+        self._l2_live_ready_ctx: dict[str, object] | None = None
         _sym_prof_init = get_symbol_profile(self.symbol)
         self._l1_live_mode: bool = bool(getattr(_sym_prof_init, "l1_live_mode", False))
         self._l2_live_mode: bool = bool(getattr(_sym_prof_init, "l2_live_mode", False))
@@ -664,6 +668,12 @@ class SMCAutoEngine:
         ):
             self._l2_ready_to_open = None
             self._l2_ready_stale_logged = False
+        if not (
+            getattr(self, "_l2_live_ready_stale_logged", False)
+            and now_mono <= getattr(self, "_l2_live_ready_deadline_mono", 0.0)
+        ):
+            self._l2_live_ready_to_open = None
+            self._l2_live_ready_stale_logged = False
         self._l2_entry_block_reason = None
 
         now_msc = quote.time_msc
@@ -682,6 +692,11 @@ class SMCAutoEngine:
             self._process_closed_frames(quote)
         elif self._bias is None:
             self._process_closed_frames(quote)
+        elif self._experimental_flows is not None and hasattr(self._experimental_flows, "retry_pending_quote"):
+            try:
+                self._experimental_flows.retry_pending_quote(quote)
+            except Exception as exc:
+                logger.debug("[%s] experimental_flows retry_pending_quote error: %s", self.symbol, exc)
 
         # Mỗi luồng là một cá thể độc lập hoàn toàn (Paper cô lập theo từng luồng/mã hoặc Live MT5):
         l1_prof_on = self._is_l1_profile_enabled()
@@ -1411,6 +1426,7 @@ class SMCAutoEngine:
             self._l2_live_mode = next_l2_live
             self._ready_to_open = None
             self._l2_ready_to_open = None
+            self._l2_live_ready_to_open = None
         if clear_l2_allow_counter_setup:
             self._l2_allow_counter_setup = None
         elif l2_allow_counter_setup is not None:
@@ -1439,6 +1455,7 @@ class SMCAutoEngine:
 
         if tf_changed:
             self._l2_ready_to_open = None
+            self._l2_live_ready_to_open = None
             self._l2_last_trigger_at = None
             self._sync_rates_from_mt5_or_store(self.symbol)
             needed = {next_trig, next_setup, next_macro}
@@ -1782,6 +1799,15 @@ class SMCAutoEngine:
             return bool(self._l1_london_ny_only)
         prof = get_symbol_profile(self.symbol)
         return bool(prof is not None and getattr(prof, "l1_london_ny_only", False))
+
+    def _requires_l2_london_ny_only(self) -> bool:
+        prof = get_symbol_profile(self.symbol)
+        return bool(prof is not None and getattr(prof, "l2_london_ny_only", False))
+
+    def _l1_max_macro_e21_counter_atr(self) -> float | None:
+        prof = get_symbol_profile(self.symbol)
+        val = getattr(prof, "l1_max_macro_e21_counter_atr", None) if prof is not None else None
+        return float(val) if val is not None else None
 
     def _allows_l2_counter_setup(self) -> bool:
         if self._l2_allow_counter_setup is not None:
@@ -2554,62 +2580,82 @@ class SMCAutoEngine:
                 pass
         return base
 
-    def _sync_rates_from_mt5_or_store(self, symbol: str) -> bool:
-        """Đồng bộ OHLCV cho active timeframes. Ưu tiên nạp từ ParquetOHLCVStore cục bộ cực nhanh (<2ms),
-        nếu thiếu mới gọi MT5 fetch_rates_sync để bổ sung."""
+    def _healing_timeframes(self) -> set[str]:
+        tfs = set(self._active_timeframes) | {"1min", "15min"}
+        try:
+            tfs |= set(get_plan_profile(self.symbol).required_tf_counts().keys())
+        except Exception:
+            pass
+        return {tf for tf in tfs if tf in TIMEFRAMES}
+
+    @staticmethod
+    def _compute_delta_fetch_count(tf: str, frame: pd.DataFrame | None, now_utc: pd.Timestamp) -> tuple[bool, int]:
+        tf_delta = TIMEFRAMES.get(tf, pd.Timedelta(hours=1))
+        tf_sec = max(60.0, float(tf_delta.total_seconds()))
+        if frame is not None and not frame.empty and "datetime" in frame.columns:
+            try:
+                last_bar_utc = pd.to_datetime(frame["datetime"].iloc[-1], utc=True)
+                gap_sec = max(0.0, float((now_utc - last_bar_utc).total_seconds()))
+                if len(frame) >= 50 and gap_sec <= tf_sec * 1.5:
+                    return True, 0
+                missing_bars = int(math.ceil(gap_sec / tf_sec)) + 15
+                min_seed = 50 if len(frame) >= 50 else (2500 if tf == "15min" else 200)
+                return False, max(200, min_seed, min(10_000, missing_bars))
+            except Exception:
+                pass
+        if tf == "15min":
+            return False, 2500
+        if tf_sec <= 900.0:
+            return False, 500
+        return False, 300
+
+    def _sync_rates_from_mt5_or_store(self, symbol: str, *, include_auxiliary: bool = False) -> bool:
         active = self._active_timeframes
+        targets = self._healing_timeframes() if include_auxiliary else active
         ohlcv_store = ParquetOHLCVStore(self.settings.ohlcv_dir)
         fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
-        synced_count = 0
+        now_utc = pd.Timestamp.now(tz="UTC")
+        synced_active = 0
 
-        for tf in active:
+        for tf in targets:
             frame = pd.DataFrame()
             try:
                 frame = ohlcv_store.load_frame(tf, symbol)
             except Exception:
                 frame = pd.DataFrame()
 
-            # Kiểm tra cache có đủ >= 50 nến VÀ còn tươi (không trễ quá 2 chu kỳ nến so với hiện tại)
-            is_fresh_cache = False
-            if frame is not None and not frame.empty and len(frame) >= 50 and "datetime" in frame.columns:
-                try:
-                    last_bar_utc = pd.to_datetime(frame["datetime"].iloc[-1], utc=True)
-                    tf_delta = TIMEFRAMES.get(tf, pd.Timedelta(hours=1))
-                    if (pd.Timestamp.now(tz="UTC") - last_bar_utc) <= tf_delta * 2:
-                        is_fresh_cache = True
-                except Exception:
-                    is_fresh_cache = False
-
+            is_fresh_cache, fetch_count = self._compute_delta_fetch_count(tf, frame, now_utc)
             if is_fresh_cache:
-                self._frames[tf] = frame.tail(300).reset_index(drop=True)
-                synced_count += 1
+                if tf in active:
+                    self._frames[tf] = frame.tail(300).reset_index(drop=True)
+                    synced_active += 1
                 continue
 
-            # Nếu cache thiếu nến hoặc đã cũ (bị hở gap), kéo bổ sung 200 nến mới nhất trực tiếp từ MT5
-            if callable(fetch_sync):
+            if callable(fetch_sync) and fetch_count > 0:
                 try:
-                    fetched = fetch_sync(symbol, tf, count=200)
+                    fetched = fetch_sync(symbol, tf, count=fetch_count)
                     if isinstance(fetched, pd.DataFrame) and not fetched.empty:
-                        if frame is not None and not frame.empty:
-                            combined = pd.concat([frame, fetched], ignore_index=True)
-                            combined["datetime"] = pd.to_datetime(combined["datetime"], utc=True)
-                            combined = combined.drop_duplicates(subset=["datetime"], keep="last")
-                            combined = combined.sort_values("datetime").reset_index(drop=True)
-                            frame = combined
-                        else:
-                            fetched = fetched.copy()
-                            fetched["datetime"] = pd.to_datetime(fetched["datetime"], utc=True)
-                            frame = fetched.sort_values("datetime").reset_index(drop=True)
-                        ohlcv_store.save_frame(tf, symbol, frame)
+                        ohlcv_store.merge_frame(tf, symbol, fetched)
+                        frame = ohlcv_store.load_frame(tf, symbol)
                 except Exception as exc:
                     logger.debug("Không thể fetch rates %s cho %s từ MT5: %s", tf, symbol, exc)
 
-            if frame is not None and not frame.empty:
+            if frame is not None and not frame.empty and tf in active:
                 self._frames[tf] = frame.tail(300).reset_index(drop=True)
-                synced_count += 1
+                synced_active += 1
 
-        self._rates_synced = (synced_count == len(active))
+        self._rates_synced = (synced_active == len(active))
         return self._rates_synced
+
+    def heal_ohlcv_and_warmup(self) -> bool:
+        ok = self._sync_rates_from_mt5_or_store(self.symbol, include_auxiliary=True)
+        now_msc = int(datetime.now(timezone.utc).timestamp() * 1000)
+        self._warm_up_closed_frames(now_msc)
+        try:
+            self._verify_warmup_history()
+        except Exception:
+            pass
+        return ok
 
     @staticmethod
     def _merge_ohlc_frames(existing: pd.DataFrame, incoming: pd.DataFrame, *, incoming_authoritative: bool = False) -> pd.DataFrame:
@@ -3444,7 +3490,7 @@ class SMCAutoEngine:
                 {"macro_bias": self._bias, "local_bias": self._local_bias, "clean_bars": len(frame9)},
             )
         else:
-            zone_label = "Order Block" if ob_only else "OB/FVG"
+            zone_label = "Order Block" if self._is_l1_ob_only_symbol() else "OB/FVG"
             self._record_gate(
                 "zone",
                 f"No fresh institutional {self._setup_tf} {zone_label} matches {self._bias} bias.",
@@ -3764,6 +3810,11 @@ class SMCAutoEngine:
             return l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing
         if frame3.empty or bias is None:
             return l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing
+        if self._requires_l2_london_ny_only() and confirmation_close is not None:
+            c_utc = pd.to_datetime(confirmation_close, utc=True)
+            if not (LONDON_NY_SESSION_START_HOUR_UTC <= int(c_utc.hour) < LONDON_NY_SESSION_END_HOUR_UTC):
+                self._latest_sfp_status = "⏸️ Luồng 2 ngoài phiên Âu–Mỹ (06–20 UTC)"
+                return l2_candidate, l2_score, l2_zone, standalone_sfp, l2_target_opposing
 
         c_last_price = float(frame3.iloc[-1]["close"])
         ext_pools = liquidity_context.get_external_liquidity_pools(self.symbol, htf_frame=frame9)
@@ -3912,13 +3963,28 @@ class SMCAutoEngine:
                 confirmation_close,
                 {"side": l2_side, "entry": str(l2_entry), "target": str(l2_target), "model": "standalone_sfp"},
             )
-            self._ready_to_open = (l2_side, l2_stop, l2_target)
-            self._ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
-            self._ready_stale_logged = False
-            self._pending_l1_setup = None
-            self._journal_signal(
-                "L2", l2_side, l2_entry, l2_stop, l2_target, l2_frame3, standalone_sfp, None, confirmation_close,
-            )
+            existing_flow = str((getattr(self, "_ready_ctx", None) or {}).get("flow") or "").upper()
+            if getattr(self, "_ready_to_open", None) is not None and existing_flow not in ("", "L2", "B2"):
+                self._l2_live_ready_to_open = (l2_side, l2_stop, l2_target)
+                self._l2_live_ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+                self._l2_live_ready_stale_logged = False
+                l2_live_ctx = self._build_signal_ctx(
+                    "L2", l2_side, l2_entry, l2_stop, l2_target, l2_frame3, standalone_sfp, None, confirmation_close,
+                )
+                self._l2_live_ready_ctx = l2_live_ctx
+                if l2_live_ctx is not None:
+                    try:
+                        tuning_journal.append_event("signal", l2_live_ctx)
+                    except Exception:
+                        pass
+            else:
+                self._ready_to_open = (l2_side, l2_stop, l2_target)
+                self._ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+                self._ready_stale_logged = False
+                self._pending_l1_setup = None
+                self._journal_signal(
+                    "L2", l2_side, l2_entry, l2_stop, l2_target, l2_frame3, standalone_sfp, None, confirmation_close,
+                )
 
     def _try_mss_entry(
         self,
@@ -3977,6 +4043,8 @@ class SMCAutoEngine:
         l1_exhausted_mss = False
         l1_setup_misaligned = False
         l1_outside_session = False
+        l1_macro_e21_counter = False
+        l1_macro_e21_diff_atr = 0.0
         if not l1_disabled and self._requires_l1_setup_alignment():
             setup_struct_bias = (
                 determine_structure_bias(frame9.tail(60).reset_index(drop=True), left=self._swing_left)
@@ -3989,6 +4057,25 @@ class SMCAutoEngine:
             c_utc = pd.to_datetime(confirmation_close, utc=True)
             if not (LONDON_NY_SESSION_START_HOUR_UTC <= int(c_utc.hour) < LONDON_NY_SESSION_END_HOUR_UTC):
                 l1_outside_session = True
+        max_cnt_e21_l1 = self._l1_max_macro_e21_counter_atr()
+        if (
+            not l1_disabled
+            and max_cnt_e21_l1 is not None
+            and self._bias in ("buy", "sell")
+            and len(frame_macro) >= 21
+        ):
+            m_closes_l1 = frame_macro["close"].astype(float)
+            m_e21_l1 = float(m_closes_l1.ewm(span=21, adjust=False).mean().iloc[-1])
+            m_atr_l1 = float(atr(frame_macro, period=14).iloc[-1])
+            m_c_l1 = float(m_closes_l1.iloc[-1])
+            if math.isfinite(m_atr_l1) and m_atr_l1 > 0:
+                l1_macro_e21_diff_atr = (
+                    ((m_c_l1 - m_e21_l1) / m_atr_l1)
+                    if self._bias == "sell"
+                    else ((m_e21_l1 - m_c_l1) / m_atr_l1)
+                )
+                if l1_macro_e21_diff_atr > max_cnt_e21_l1:
+                    l1_macro_e21_counter = True
 
         l1_runtime_allowed = (not self._initialized) or bool(self._enabled and not self._paused)
         if not l1_disabled and l1_runtime_allowed and not frame3.empty and confirmation_close is not None:
@@ -4029,7 +4116,7 @@ class SMCAutoEngine:
 
             active_setups = (
                 []
-                if (l1_setup_misaligned or l1_outside_session)
+                if (l1_setup_misaligned or l1_outside_session or l1_macro_e21_counter)
                 else (list(self._setup_stack) if self._setup_stack else ([setup] if setup is not None else []))
             )
             retested_setups: list[_PendingSetup] = []
@@ -4147,6 +4234,12 @@ class SMCAutoEngine:
                     f"🌙 Ngủ sáng Á — chờ mở phiên 13:00 VN "
                     f"({LONDON_NY_SESSION_START_HOUR_UTC:02d}:00-{LONDON_NY_SESSION_END_HOUR_UTC:02d}:00 UTC)"
                 )
+            elif l1_macro_e21_counter:
+                gate_key = "local_bias"
+                l1_info = (
+                    f"🛡️ Khiên EMA21 {self._macro_tf}: giá ngược EMA21 {l1_macro_e21_diff_atr:.2f}x ATR "
+                    f"(>{(max_cnt_e21_l1 or 0.0):.2f}x) — chặn {str(self._bias).upper()} cản tàu"
+                )
             elif setup is None:
                 gate_key = "zone"
                 l1_info = f"Chờ tạo {self._setup_tf} {'Order Block' if ob_only else 'OB/FVG'}"
@@ -4257,13 +4350,7 @@ class SMCAutoEngine:
         elif l2_wants_main and l2_zone is not None:
             candidate_queue = [("L2", l2_zone, l2_target_opposing)]
 
-        selected_flow: str | None = None
-        active_zone: SMCZone | None = None
-        trade_side: Bias = "buy"
-        entry = Decimal("0")
-        stop = Decimal("0")
-        target = Decimal("0")
-
+        ready_main_items: list[tuple[str, SMCZone, Bias, Decimal, Decimal, Decimal]] = []
         for flow_tag, cand_zone, cand_opp_tp in candidate_queue:
             res_eval = self._evaluate_candidate_order(
                 flow_tag, cand_zone, cand_opp_tp, quote, frame3, frame9, frame_macro,
@@ -4271,15 +4358,23 @@ class SMCAutoEngine:
             )
             if res_eval is None:
                 continue
-            self._entry_block_reason = None
-            selected_flow = flow_tag
-            active_zone = cand_zone
-            trade_side, entry, stop, _, target = res_eval
-            break
+            c_side, c_entry, c_stop, _, c_target = res_eval
+            ready_main_items.append((flow_tag, cand_zone, c_side, c_entry, c_stop, c_target))
 
-        if selected_flow is None or active_zone is None:
+        if not ready_main_items:
             return
 
+        self._entry_block_reason = None
+        prev_ready = getattr(self, "_ready_to_open", None)
+        prev_ctx = getattr(self, "_ready_ctx", None)
+        prev_flow = str((prev_ctx or {}).get("flow") or "").upper()
+        if prev_ready is not None and prev_flow in ("L2", "B2") and any(it[0] == "L1" for it in ready_main_items):
+            self._l2_live_ready_to_open = prev_ready
+            self._l2_live_ready_deadline_mono = getattr(self, "_ready_deadline_mono", 0.0)
+            self._l2_live_ready_stale_logged = getattr(self, "_ready_stale_logged", False)
+            self._l2_live_ready_ctx = prev_ctx
+
+        selected_flow, active_zone, trade_side, entry, stop, target = ready_main_items[0]
         model_1_triggered = selected_flow == "L1"
         model_name = "POI Retest Confirmation" if model_1_triggered else "Standalone SFP Liquidity Sweep"
         self._record_gate(
@@ -4301,6 +4396,32 @@ class SMCAutoEngine:
             "L1" if model_1_triggered else "L2", trade_side, entry, stop, target,
             frame3, standalone_sfp, l1_selected_setup if model_1_triggered else setup, confirmation_close,
         )
+
+        if len(ready_main_items) > 1:
+            sec_flow, _, sec_side, sec_entry, sec_stop, sec_target = ready_main_items[1]
+            sec_is_l1 = sec_flow == "L1"
+            self._l2_live_ready_to_open = (sec_side, sec_stop, sec_target)
+            self._l2_live_ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
+            self._l2_live_ready_stale_logged = False
+            if sec_is_l1:
+                self._pending_l1_setup = l1_selected_setup
+            sec_ctx = self._build_signal_ctx(
+                "L1" if sec_is_l1 else "L2",
+                sec_side,
+                sec_entry,
+                sec_stop,
+                sec_target,
+                frame3,
+                standalone_sfp,
+                l1_selected_setup if sec_is_l1 else setup,
+                confirmation_close,
+            )
+            self._l2_live_ready_ctx = sec_ctx
+            if sec_ctx is not None:
+                try:
+                    tuning_journal.append_event("signal", sec_ctx)
+                except Exception:
+                    pass
 
     def _journal_signal(
         self,
@@ -4353,22 +4474,36 @@ class SMCAutoEngine:
 
     def _try_entry(self, quote: Quote) -> None:
         self._try_l2_paper_entry(quote)
-        prepared = getattr(self, "_ready_to_open", None)
-        pending_l1 = getattr(self, "_pending_l1_setup", None)
-        self._ready_to_open = None
-        self._pending_l1_setup = None
+        self._execute_main_ready_slot(quote, primary=True)
+        self._execute_main_ready_slot(quote, primary=False)
+
+    def _execute_main_ready_slot(self, quote: Quote, *, primary: bool) -> None:
+        ready_attr = "_ready_to_open" if primary else "_l2_live_ready_to_open"
+        ctx_attr = "_ready_ctx" if primary else "_l2_live_ready_ctx"
+        deadline_attr = "_ready_deadline_mono" if primary else "_l2_live_ready_deadline_mono"
+        stale_attr = "_ready_stale_logged" if primary else "_l2_live_ready_stale_logged"
+
+        prepared = getattr(self, ready_attr, None)
+        setattr(self, ready_attr, None)
         if prepared is None:
             return
-        _ctx_gate = getattr(self, "_ready_ctx", None) or {}
-        if str(_ctx_gate.get("flow") or "").upper() in ("L2", "B2"):
+        _ctx_gate = getattr(self, ctx_attr, None) or {}
+        slot_is_l2 = str(_ctx_gate.get("flow") or "").upper() in ("L2", "B2")
+        pending_l1 = None
+        if not slot_is_l2:
+            pending_l1 = getattr(self, "_pending_l1_setup", None)
+            self._pending_l1_setup = None
+
+        if slot_is_l2:
             if not self._is_l2_enabled():
-                self._ready_ctx = None
+                setattr(self, ctx_attr, None)
                 return
         elif self._initialized and not (self._enabled and not self._paused):
-            self._ready_ctx = None
+            setattr(self, ctx_attr, None)
             return
+
         side, stop, target = prepared
-        reason = self._entry_gate_reason(quote)
+        reason = self._entry_gate_reason(quote, ctx_override=_ctx_gate)
         if reason:
             self._entry_block_reason = reason
             gate_name = self._entry_gate_name(reason)
@@ -4377,30 +4512,29 @@ class SMCAutoEngine:
             can_retry_fresh = (
                 gate_name == "quote_freshness"
                 and reason == "A fresh quote is required."
-                and _time.monotonic() <= getattr(self, "_ready_deadline_mono", 0.0)
+                and _time.monotonic() <= getattr(self, deadline_attr, 0.0)
             )
             if can_retry_fresh:
-                self._ready_to_open = prepared
-                self._pending_l1_setup = pending_l1
-                if not getattr(self, "_ready_stale_logged", False):
-                    ctx = getattr(self, "_ready_ctx", None) or {}
+                setattr(self, ready_attr, prepared)
+                if not slot_is_l2:
+                    self._pending_l1_setup = pending_l1
+                if not getattr(self, stale_attr, False):
                     tuning_journal.append_event(
                         "blocked",
-                        {"symbol": self.symbol, "gate": gate_name, "reason": reason, "flow": ctx.get("flow"), "side": ctx.get("side"), "retrying": True},
+                        {"symbol": self.symbol, "gate": gate_name, "reason": reason, "flow": _ctx_gate.get("flow"), "side": _ctx_gate.get("side"), "retrying": True},
                     )
-                    self._ready_stale_logged = True
+                    setattr(self, stale_attr, True)
                 return
-            ctx = getattr(self, "_ready_ctx", None) or {}
             tuning_journal.append_event(
                 "blocked",
-                {"symbol": self.symbol, "gate": gate_name, "reason": reason, "flow": ctx.get("flow"), "side": ctx.get("side")},
+                {"symbol": self.symbol, "gate": gate_name, "reason": reason, "flow": _ctx_gate.get("flow"), "side": _ctx_gate.get("side")},
             )
-            self._ready_ctx = None
+            setattr(self, ctx_attr, None)
             if gate_name == "circuit_breaker":
                 try:
                     from .notifier import notify_circuit_breaker_blocked
 
-                    planned_entry = ctx.get("entry") if ctx.get("entry") is not None else entry_price(side, quote)
+                    planned_entry = _ctx_gate.get("entry") if _ctx_gate.get("entry") is not None else entry_price(side, quote)
                     notify_circuit_breaker_blocked(
                         self.settings,
                         symbol=self.symbol,
@@ -4409,25 +4543,24 @@ class SMCAutoEngine:
                         stop_loss=stop,
                         take_profit=target,
                         reason=reason,
-                        flow=str(ctx["flow"]) if ctx.get("flow") is not None else None,
-                        bar_time=str(ctx["bar_time"]) if ctx.get("bar_time") is not None else None,
-                        context=ctx,
+                        flow=str(_ctx_gate["flow"]) if _ctx_gate.get("flow") is not None else None,
+                        bar_time=str(_ctx_gate["bar_time"]) if _ctx_gate.get("bar_time") is not None else None,
+                        context=_ctx_gate,
                     )
                 except Exception as exc:
                     logger.debug("Lỗi gửi thông báo Telegram khi Circuit Breaker chặn entry: %s", exc)
             return
-        if getattr(self, "_ready_stale_logged", False):
+
+        if getattr(self, stale_attr, False):
             cur_entry = entry_price(side, quote)
             valid_stops = (stop < cur_entry < target) if side == "buy" else (target < cur_entry < stop)
             if not valid_stops:
-                self._ready_ctx = None
-                self._ready_stale_logged = False
+                setattr(self, ctx_attr, None)
+                setattr(self, stale_attr, False)
                 return
-        self._ready_stale_logged = False
-        _ctx = getattr(self, "_ready_ctx", None) or {}
-        fill_is_l2 = str(_ctx.get("flow") or "").upper() in ("L2", "B2")
-        fill_origin = self._primary_origin_for_flow(is_l2=fill_is_l2)
-        fill_flow = _ctx.get("flow") or self._public_flow_label(is_l2=fill_is_l2)
+        setattr(self, stale_attr, False)
+        fill_origin = self._primary_origin_for_flow(is_l2=slot_is_l2)
+        fill_flow = _ctx_gate.get("flow") or self._public_flow_label(is_l2=slot_is_l2)
         try:
             position = self.executor.open_position_with_risk(
                 self.symbol,
@@ -4446,16 +4579,17 @@ class SMCAutoEngine:
         tuning_journal.append_event(
             "filled",
             {"symbol": self.symbol, "position_id": position.position_id, "flow": fill_flow,
-             "side": _ctx.get("side"), "entry_price": position.entry_price,
+             "side": _ctx_gate.get("side"), "entry_price": position.entry_price,
              "stop_loss": position.stop_loss, "take_profit": position.take_profit},
         )
-        self._ready_ctx = None
-        if pending_l1 is not None and self._setup_stack:
-            self._setup_stack = [it for it in self._setup_stack if it is not pending_l1]
-            self._sync_primary_setup()
-        elif str(_ctx.get("flow") or "").upper() in ("L1", "B1", "J1"):
-            self._setup = None
-            self._setup_stack.clear()
+        setattr(self, ctx_attr, None)
+        if not slot_is_l2:
+            if pending_l1 is not None and self._setup_stack:
+                self._setup_stack = [it for it in self._setup_stack if it is not pending_l1]
+                self._sync_primary_setup()
+            elif str(_ctx_gate.get("flow") or "").upper() in ("L1", "B1", "J1", "X1"):
+                self._setup = None
+                self._setup_stack.clear()
         self._entry_block_reason = None
         self._persist_state()
 
@@ -4715,13 +4849,16 @@ class SMCAutoEngine:
             and self.store.get_position_origin(position.position_id) in origins
         )
 
-    def _entry_gate_reason(self, quote: Quote) -> str | None:
+    def _entry_gate_reason(
+        self, quote: Quote, ctx_override: dict[str, object] | None = None
+    ) -> str | None:
         reason = self._recovery_block_reason()
         if reason:
             return reason
         if quote.symbol.casefold() != self.symbol.casefold():
             return "Quote does not match the selected symbol."
-        _gate_flow = str((getattr(self, "_ready_ctx", None) or {}).get("flow") or "").upper()
+        eff_ctx = ctx_override if ctx_override is not None else (getattr(self, "_ready_ctx", None) or {})
+        _gate_flow = str(eff_ctx.get("flow") or "").upper()
         blocked_msg = self._execution_block_reason(is_l2=_gate_flow in ("L2", "B2"))
         if blocked_msg:
             return blocked_msg
@@ -4739,21 +4876,9 @@ class SMCAutoEngine:
             if p.symbol.casefold() == self.symbol.casefold()
         ]
         if positions:
-            has_manual = False
-            for p in positions:
-                try:
-                    if self.store.get_position_origin(p.position_id) == "manual":
-                        has_manual = True
-                        break
-                except Exception:
-                    pass
-            if has_manual:
-                return f"Manual position for {self.symbol} is open; skipping overlapping Auto entry."
-            ctx_flow = str((getattr(self, "_ready_ctx", None) or {}).get("flow") or "").upper()
-            want_is_l2 = ctx_flow in ("L2", "B2")
+            want_is_l2 = _gate_flow in ("L2", "B2")
             want_origin = self._primary_origin_for_flow(is_l2=want_is_l2)
             matching_origins = self._matching_origins_for_flow(is_l2=want_is_l2)
-            # Các luồng hoàn toàn độc lập: chỉ chặn khi CHÍNH luồng này đã có lệnh mở (1 luồng = 1 lệnh).
             for p in positions:
                 try:
                     p_orig = self.store.get_position_origin(p.position_id)
@@ -5327,6 +5452,17 @@ class SMCAutoManager:
         else:
             for eng in self.engines.values():
                 eng.schedule_history_warmup(eng.symbol)
+
+    def heal_ohlcv_and_warmup(self, symbol: str | None = None) -> dict[str, bool]:
+        out: dict[str, bool] = {}
+        if symbol:
+            engine = self.get_engine(symbol)
+            if engine is not None:
+                out[engine.symbol] = engine.heal_ohlcv_and_warmup()
+            return out
+        for eng in self.engines.values():
+            out[eng.symbol] = eng.heal_ohlcv_and_warmup()
+        return out
 
     def process_tick(self, quote: Quote) -> None:
         key = quote.symbol.strip().casefold()

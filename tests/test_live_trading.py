@@ -392,14 +392,25 @@ class TestLiveTrading(unittest.TestCase):
         )
         self.assertEqual(pos.volume, Decimal("0.02"))
 
+    @patch("app.live_trading.notify_defensive_profit_lock")
+    @patch("app.live_trading.notify_tp_extended")
     @patch("app.live_trading.notify_position_closed")
     @patch("app.live_trading.notify_break_even_triggered")
     @patch("app.live_trading.notify_auto_sltp_attached")
     @patch("app.live_trading.notify_position_opened")
     @patch("app.live_trading.mt5")
-    def test_process_tick_manages_manual_magic_silently_and_notifies_only_on_close(
-        self, mock_mt5, mock_open_notify, mock_sltp_notify, mock_be_notify, mock_close_notify
+    def test_process_tick_manages_manual_magic_and_notifies_lifecycle_events(
+        self,
+        mock_mt5,
+        mock_open_notify,
+        mock_sltp_notify,
+        mock_be_notify,
+        mock_close_notify,
+        mock_tp_notify,
+        mock_def_notify,
     ):
+        import pandas as pd
+
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=443010499,
             company="Exness",
@@ -407,19 +418,21 @@ class TestLiveTrading(unittest.TestCase):
             currency="USC",
         )
         mock_mt5.ORDER_TYPE_SELL = 1
+        mock_mt5.TRADE_ACTION_DEAL = 1
         mock_mt5.TRADE_ACTION_SLTP = 6
         mock_mt5.TRADE_RETCODE_DONE = 10009
         mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, comment="Done")
 
+        self.assertFalse(Settings(_env_file=None).protect_manual_positions)
+        self.settings.protect_manual_positions = True
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
         service._initialized = True
         service._initial_sync_done = True
 
-        # 1 vị thế thủ công có magic = 0 và để trống SL = 0.0, TP = 0.0
         manual_pos = SimpleNamespace(
             ticket=61881246,
             symbol="XAUUSDc",
-            type=1,  # SELL
+            type=1,
             volume=0.5,
             price_open=2600.00,
             price_current=2600.30,
@@ -433,7 +446,6 @@ class TestLiveTrading(unittest.TestCase):
         tick = Quote("XAUUSDc", 1700000060000, Decimal("2600.00"), Decimal("2600.30"), '{"time_msc": 1700000060000}')
         service.process_tick(tick)
 
-        # Phải track vị thế thủ công + tự gắn SL/TP âm thầm, KHÔNG spam Telegram lúc mở / gắn SL / dời BE
         self.assertIn(61881246, service._tracked_positions)
         self.assertEqual(self.store.get_position_origin("61881246"), "manual")
         mock_mt5.order_send.assert_called_once()
@@ -442,10 +454,61 @@ class TestLiveTrading(unittest.TestCase):
         self.assertGreater(sltp_req["sl"], 2606.0)
         self.assertLess(sltp_req["tp"], 2590.0)
         mock_open_notify.assert_not_called()
-        mock_sltp_notify.assert_not_called()
-        mock_be_notify.assert_not_called()
+        mock_sltp_notify.assert_called_once()
 
-        # Khi lệnh manual đóng -> BẮT BUỘC gửi thông báo đóng lệnh 1 lần duy nhất
+        attached_sl = sltp_req["sl"]
+        attached_tp = sltp_req["tp"]
+        manual_with_sltp = SimpleNamespace(
+            ticket=61881246,
+            symbol="XAUUSDc",
+            type=1,
+            volume=0.5,
+            price_open=2600.00,
+            price_current=2590.00,
+            sl=attached_sl,
+            tp=attached_tp,
+            time_msc=1700000000000,
+            magic=0,
+        )
+        mock_mt5.positions_get.return_value = (manual_with_sltp,)
+        be_ask = Decimal(str(round(2600.00 - (attached_sl - 2600.00) * 1.25, 2)))
+        tick_be = Quote("XAUUSDc", 1700000075000, be_ask - Decimal("0.20"), be_ask, '{"time_msc": 1700000075000}')
+        service.process_tick(tick_be)
+        mock_be_notify.assert_called_once()
+        self.assertEqual(mock_be_notify.call_args.kwargs.get("origin"), "manual")
+
+        rows = []
+        for i in range(16):
+            o = 2600.0 - i * 0.5
+            c = o - 0.7
+            h, l = o + 0.1, c - 0.1
+            if i == 15:
+                o, h, l, c = 2590.0, 2590.2, float(attached_tp) + 0.2, float(attached_tp) + 2.0
+            rows.append({"datetime": pd.Timestamp("2026-11-27 08:00:00+00:00") + pd.Timedelta(minutes=15 * i), "open": o, "high": h, "low": l, "close": c})
+        service._cached_15m_frames["xauusdc"] = (9999999999.0, pd.DataFrame(rows))
+        near_tp_ask = Decimal(str(round(2600.00 - (2600.00 - attached_tp) * 0.90, 2)))
+        manual_at_be = SimpleNamespace(
+            ticket=61881246,
+            symbol="XAUUSDc",
+            type=1,
+            volume=0.5,
+            price_open=2600.00,
+            price_current=float(near_tp_ask),
+            sl=2599.40,
+            tp=attached_tp,
+            time_msc=1700000000000,
+            magic=0,
+        )
+        mock_mt5.positions_get.return_value = (manual_at_be,)
+        tick_near_tp = Quote("XAUUSDc", 1700000090000, near_tp_ask - Decimal("0.20"), near_tp_ask, '{"time_msc": 1700000090000}')
+        with patch.object(service, "_opposing_htf_levels", return_value=[]):
+            service.process_tick(tick_near_tp)
+        self.assertEqual(mock_tp_notify.call_count + mock_def_notify.call_count, 1)
+        if mock_tp_notify.called:
+            self.assertEqual(mock_tp_notify.call_args.kwargs.get("origin"), "manual")
+        if mock_def_notify.called:
+            self.assertEqual(mock_def_notify.call_args.kwargs.get("origin"), "manual")
+
         mock_mt5.positions_get.return_value = ()
         mock_mt5.history_deals_get.return_value = (
             SimpleNamespace(price=2600.00, profit=0.0),
@@ -577,10 +640,7 @@ class TestLiveTrading(unittest.TestCase):
         xau_engine._baseline_equity = Decimal("1000")
         xau_quote = self.market_data.get_latest_quote("XAUUSDc")
         xau_engine._last_quote = xau_quote
-        # XAUUSDc đang có lệnh tay mở -> tạm không mở chồng lệnh Auto trên XAUUSDc
-        gate_reason = xau_engine._entry_gate_reason(xau_quote)
-        self.assertIsNotNone(gate_reason)
-        self.assertIn("Manual position for XAUUSDc is open", gate_reason)
+        self.assertIsNone(xau_engine._entry_gate_reason(xau_quote))
 
     @patch("app.live_trading.notify_tp_extended")
     @patch("app.live_trading.mt5")
@@ -1228,11 +1288,25 @@ class TestLiveTrading(unittest.TestCase):
         )
         self.assertEqual(service._position_origin(lp_manual), "manual")
         mock_mt5.positions_get.return_value = (lp_manual,)
-        with self.assertRaisesRegex(PaperTradingError, "vị thế tay"):
+        service._enforce_live_portfolio_guard(
+            symbol="XAUUSDc", side="buy", origin="auto_l4",
+            now_ref_msc=1700000050000, risk_equity=Decimal("1000"),
+        )
+        lp_auto_l4 = SimpleNamespace(
+            ticket=777105, symbol="XAUUSDc", type=0, volume=0.01,
+            price_open=2600.30, price_current=2601.00, sl=2590.30, tp=2616.30,
+            time_msc=1700000000000, magic=888999, comment="SMC_auto_l4",
+        )
+        mock_mt5.positions_get.return_value = (lp_manual, lp_auto_l4)
+        with self.assertRaisesRegex(PaperTradingError, "auto_l4"):
             service._enforce_live_portfolio_guard(
                 symbol="XAUUSDc", side="buy", origin="auto_l4",
                 now_ref_msc=1700000050000, risk_equity=Decimal("1000"),
             )
+        service._enforce_live_portfolio_guard(
+            symbol="XAUUSDc", side="buy", origin="auto_l8",
+            now_ref_msc=1700000050000, risk_equity=Decimal("1000"),
+        )
 
         # Ngược lại, lệnh Auto bị broker đổi comment sau Partial TP1 nhưng còn magic=888999 & lưu DB -> vẫn giữ origin auto_l4
         from app.paper_trading import PaperPosition

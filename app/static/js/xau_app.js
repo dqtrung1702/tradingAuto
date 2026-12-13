@@ -66,10 +66,10 @@
   function flowsForSymbol(sym) {
     const u = String(sym).toUpperCase();
     if (u === 'XAUUSDC') return ['L1', 'L2', 'L8', 'L9', 'L10', 'X2', 'X3'];
-    if (u === 'BTCUSDC') return ['L1', 'L2', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9'];
+    if (u === 'BTCUSDC') return ['L1', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9'];
     if (u === 'USDJPYC') return ['L1'];
     if (u === 'EURUSDC') return ['L2', 'E2', 'E3'];
-    if (u === 'GBPUSDC') return ['L1', 'L2', 'G2'];
+    if (u === 'GBPUSDC') return ['L1', 'G2'];
     if (u === 'USTECC') return ['T1'];
     if (u === 'USOILC') return ['U1', 'U2'];
     return ['L1', 'L2'];
@@ -301,12 +301,21 @@
 
   function renderLiveSwitchHtml(id, isOn, labelOn = 'LIVE MT5: ON', labelOff = 'LIVE MT5: OFF (Paper)') {
     return `
-      <label class="live-switch ${isOn ? 'is-live' : ''}" title="Bật để gửi lệnh thật lên MT5 cho luồng này">
+      <label class="live-switch ${isOn ? 'is-live' : ''}" for="${id}" title="Bật để gửi lệnh thật lên MT5 cho luồng này">
         <input type="checkbox" id="${id}" ${isOn ? 'checked' : ''} />
         <span class="live-track"><span class="live-thumb"></span></span>
         <span>${isOn ? '🔴 ' + labelOn : '🧪 ' + labelOff}</span>
       </label>
     `;
+  }
+
+  function updateStageActions(sig, force, html, bindFn) {
+    const el = document.getElementById('stageActions');
+    if (!el) return;
+    if (!force && el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    el.innerHTML = html;
+    bindFn();
   }
 
   function renderTabBadges() {
@@ -353,8 +362,6 @@
       }
     }
 
-    const tabsEl = document.getElementById('flowTabs');
-    if (tabsEl) tabsEl.style.gridTemplateColumns = `repeat(${allowedFlows.length}, minmax(130px, 1fr))`;
     document.querySelectorAll('.flow-tab').forEach(btn => {
       const fid = btn.dataset.flow;
       btn.style.display = allowedFlows.includes(fid) ? 'flex' : 'none';
@@ -425,32 +432,38 @@
     const f1Code = flowSlotCode(activeSymbol, 1);
     const f1Full = flowFullTag(activeSymbol, 1);
     document.getElementById('stageTitle').textContent = `🎯 ${f1Full}: 3-Zone OB/FVG Retest (${modeWord(l1Eff)}) · ${activeSymbol}`;
-    document.getElementById('stageActions').innerHTML = `
-      ${renderLiveSwitchHtml('l1LiveSwitch', l1RequestedLive)}
-      <button type="button" class="btn" id="l1PauseBtn">${l1Active ? `⏸ Tạm dừng ${f1Code}` : `▶ Tiếp tục ${f1Code}`}</button>
-    `;
-    document.getElementById('l1LiveSwitch').addEventListener('change', async (e) => {
-      try {
-        await apiJson('/api/paper/auto/l1-config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: activeSymbol, l1_live_mode: e.target.checked }),
+    updateStageActions(
+      `L1:${activeSymbol}:${l1RequestedLive}:${l1Active}`,
+      forceConfig,
+      `
+        ${renderLiveSwitchHtml('l1LiveSwitch', l1RequestedLive)}
+        <button type="button" class="btn" id="l1PauseBtn">${l1Active ? `⏸ Tạm dừng ${f1Code}` : `▶ Tiếp tục ${f1Code}`}</button>
+      `,
+      () => {
+        document.getElementById('l1LiveSwitch').addEventListener('change', async (e) => {
+          try {
+            await apiJson('/api/paper/auto/l1-config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ symbol: activeSymbol, l1_live_mode: e.target.checked }),
+            });
+            setFeedback(`${f1Full} đã chuyển sang ${e.target.checked ? 'LIVE MT5 (ON)' : 'Paper Độc Lập (OFF Live)'}.`);
+            await fetchAll(true);
+          } catch (err) { setFeedback(err.message, true); await fetchAll(true); }
         });
-        setFeedback(`${f1Full} đã chuyển sang ${e.target.checked ? 'LIVE MT5 (ON)' : 'Paper Độc Lập (OFF Live)'}.`);
-        await fetchAll(true);
-      } catch (err) { setFeedback(err.message, true); await fetchAll(true); }
-    });
-    document.getElementById('l1PauseBtn').addEventListener('click', async () => {
-      try {
-        await apiJson('/api/paper/auto/l1-config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: activeSymbol, enabled: !l1Active }),
+        document.getElementById('l1PauseBtn').addEventListener('click', async () => {
+          try {
+            await apiJson('/api/paper/auto/l1-config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ symbol: activeSymbol, enabled: !l1Active }),
+            });
+            setFeedback(`${f1Full} đã ${l1Active ? 'tạm dừng' : 'tiếp tục chạy'}.`);
+            await fetchAll(true);
+          } catch (e) { setFeedback(e.message, true); }
         });
-        setFeedback(`${f1Full} đã ${l1Active ? 'tạm dừng' : 'tiếp tục chạy'}.`);
-        await fetchAll(true);
-      } catch (e) { setFeedback(e.message, true); }
-    });
+      }
+    );
 
     const gateTxt = a.latest_gate?.measurements?.luong_1 || a.poi_status || 'Đang theo dõi';
     document.getElementById('stageStatusText').textContent = (l1Eff === 'BLOCKED' ? '⛔ BLOCKED: ' + (a.l1_mode_reason || '') + ' | ' : '') + `Trạng thái (${a.mode || '-'}): ${gateTxt}${a.entry_block_reason ? ' | Chặn: ' + a.entry_block_reason : ''}`;
@@ -641,32 +654,38 @@
     const f2Code = flowSlotCode(activeSymbol, 2);
     const f2Full = flowFullTag(activeSymbol, 2);
     document.getElementById('stageTitle').textContent = `🌊 ${f2Full}: Key Liquidity SFP (${modeWord(l2Eff)}) · ${activeSymbol}`;
-    document.getElementById('stageActions').innerHTML = `
-      ${renderLiveSwitchHtml('l2LiveSwitch', l2RequestedLive)}
-      <button type="button" class="btn" id="l2PauseBtn">${l2Enabled ? `⏸ Tạm dừng ${f2Code}` : `▶ Tiếp tục ${f2Code}`}</button>
-    `;
-    document.getElementById('l2LiveSwitch').addEventListener('change', async (e) => {
-      try {
-        await apiJson('/api/paper/auto/l2-config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: activeSymbol, l2_live_mode: e.target.checked }),
+    updateStageActions(
+      `L2:${activeSymbol}:${l2RequestedLive}:${l2Enabled}`,
+      forceConfig,
+      `
+        ${renderLiveSwitchHtml('l2LiveSwitch', l2RequestedLive)}
+        <button type="button" class="btn" id="l2PauseBtn">${l2Enabled ? `⏸ Tạm dừng ${f2Code}` : `▶ Tiếp tục ${f2Code}`}</button>
+      `,
+      () => {
+        document.getElementById('l2LiveSwitch').addEventListener('change', async (e) => {
+          try {
+            await apiJson('/api/paper/auto/l2-config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ symbol: activeSymbol, l2_live_mode: e.target.checked }),
+            });
+            setFeedback(`${f2Full} đã chuyển sang ${e.target.checked ? 'LIVE MT5 (ON)' : 'Paper Độc Lập (OFF Live)'}.`);
+            await fetchAll(true);
+          } catch (err) { setFeedback(err.message, true); await fetchAll(true); }
         });
-        setFeedback(`${f2Full} đã chuyển sang ${e.target.checked ? 'LIVE MT5 (ON)' : 'Paper Độc Lập (OFF Live)'}.`);
-        await fetchAll(true);
-      } catch (err) { setFeedback(err.message, true); await fetchAll(true); }
-    });
-    document.getElementById('l2PauseBtn').addEventListener('click', async () => {
-      try {
-        await apiJson('/api/paper/auto/l2-config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ symbol: activeSymbol, l2_enabled: !l2Enabled }),
+        document.getElementById('l2PauseBtn').addEventListener('click', async () => {
+          try {
+            await apiJson('/api/paper/auto/l2-config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ symbol: activeSymbol, l2_enabled: !l2Enabled }),
+            });
+            setFeedback(`${f2Full} đã ${l2Enabled ? 'tạm dừng' : 'tiếp tục chạy'}.`);
+            await fetchAll(true);
+          } catch (err) { setFeedback(err.message, true); }
         });
-        setFeedback(`${f2Full} đã ${l2Enabled ? 'tạm dừng' : 'tiếp tục chạy'}.`);
-        await fetchAll(true);
-      } catch (err) { setFeedback(err.message, true); }
-    });
+      }
+    );
 
     const gateTxt = a.latest_gate?.measurements?.luong_2 || a.sfp_status || 'Đang rình quét thanh khoản...';
     document.getElementById('stageStatusText').textContent = (l2Eff === 'BLOCKED' ? '⛔ BLOCKED: ' + (a.l2_mode_reason || '') + ' | ' : '') + gateTxt;
@@ -845,32 +864,38 @@
     }
     const expEnabled = Boolean(flow.enabled);
     document.getElementById('stageTitle').textContent = `⚡ ${flow.name} (${modeWord(flow.effective_mode)}) · ${flow.symbol}`;
-    document.getElementById('stageActions').innerHTML = `
-      ${renderLiveSwitchHtml(`expLiveSwitch-${flowId}`, Boolean(flow.live_mode))}
-      <button type="button" class="btn" id="expPauseBtn-${flowId}">${expEnabled ? `⏸ Tạm dừng ${flowId}` : `▶ Tiếp tục ${flowId}`}</button>
-    `;
-    document.getElementById(`expLiveSwitch-${flowId}`).addEventListener('change', async (e) => {
-      try {
-        await apiJson(`/api/paper/experimental-flows/${encodeURIComponent(flowId)}/config`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ live_mode: e.target.checked }),
+    updateStageActions(
+      `EXP:${flowId}:${Boolean(flow.live_mode)}:${expEnabled}`,
+      forceConfig,
+      `
+        ${renderLiveSwitchHtml(`expLiveSwitch-${flowId}`, Boolean(flow.live_mode))}
+        <button type="button" class="btn" id="expPauseBtn-${flowId}">${expEnabled ? `⏸ Tạm dừng ${flowId}` : `▶ Tiếp tục ${flowId}`}</button>
+      `,
+      () => {
+        document.getElementById(`expLiveSwitch-${flowId}`).addEventListener('change', async (e) => {
+          try {
+            await apiJson(`/api/paper/experimental-flows/${encodeURIComponent(flowId)}/config`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ live_mode: e.target.checked }),
+            });
+            setFeedback(`${flowId} đã chuyển sang ${e.target.checked ? 'LIVE MT5 (ON)' : 'Paper Độc Lập (OFF Live)'}.`);
+            await fetchAll(true);
+          } catch (err) { setFeedback(err.message, true); await fetchAll(true); }
         });
-        setFeedback(`${flowId} đã chuyển sang ${e.target.checked ? 'LIVE MT5 (ON)' : 'Paper Độc Lập (OFF Live)'}.`);
-        await fetchAll(true);
-      } catch (err) { setFeedback(err.message, true); await fetchAll(true); }
-    });
-    document.getElementById(`expPauseBtn-${flowId}`).addEventListener('click', async () => {
-      try {
-        await apiJson(`/api/paper/experimental-flows/${encodeURIComponent(flowId)}/config`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: !expEnabled }),
+        document.getElementById(`expPauseBtn-${flowId}`).addEventListener('click', async () => {
+          try {
+            await apiJson(`/api/paper/experimental-flows/${encodeURIComponent(flowId)}/config`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ enabled: !expEnabled }),
+            });
+            setFeedback(`${flowId} đã ${expEnabled ? 'tạm dừng' : 'tiếp tục chạy'}.`);
+            await fetchAll(true);
+          } catch (err) { setFeedback(err.message, true); }
         });
-        setFeedback(`${flowId} đã ${expEnabled ? 'tạm dừng' : 'tiếp tục chạy'}.`);
-        await fetchAll(true);
-      } catch (err) { setFeedback(err.message, true); }
-    });
+      }
+    );
     document.getElementById('stageStatusText').textContent = `${flow.status || '-'}${flow.last_error ? ' | Lỗi: ' + flow.last_error : ''}`;
     setStageBiasPill(
       flow.trigger_tf, flow.trigger_bias,
@@ -950,6 +975,7 @@
             <label class="field">Min Penetration (ATR)<input type="number" id="cfgExpMinPen" step="0.005" value="${flow.min_penetration_atr ?? 0.05}"></label>
             <label class="field">Max Penetration (ATR)<input type="number" id="cfgExpMaxPen" step="0.05" value="${flow.max_penetration_atr ?? 0.90}"></label>
             <label class="field">Min Wick/Body Ratio<input type="number" id="cfgExpWick" step="0.05" value="${flow.min_wick_body_ratio ?? 1.20}"></label>
+            <label class="field">Quét 2 Nhịp (Double-Sweep)<select id="cfgExpAllowDblSweep"><option value="true" ${flow.allow_double_sweep ? 'selected' : ''}>Bật (Body Close)</option><option value="false" ${!flow.allow_double_sweep ? 'selected' : ''}>Tắt (Chỉ nhịp 1)</option></select></label>
           ` : isLiqBo ? `
             <label class="field">Min Pool Score<input type="number" id="cfgExpMinScore" step="0.05" value="${flow.min_pool_score ?? 2.75}"></label>
             <label class="field">Min Body (x ATR)<input type="number" id="cfgExpDisp" step="0.05" value="${flow.displacement_mult ?? 0.60}"></label>
@@ -1058,6 +1084,7 @@
             payload.min_penetration_atr = Number(document.getElementById('cfgExpMinPen').value);
             payload.max_penetration_atr = Number(document.getElementById('cfgExpMaxPen').value);
             payload.min_wick_body_ratio = Number(document.getElementById('cfgExpWick').value);
+            payload.allow_double_sweep = document.getElementById('cfgExpAllowDblSweep').value === 'true';
           } else if (isLiqBo) {
             payload.min_pool_score = Number(document.getElementById('cfgExpMinScore').value);
             payload.displacement_mult = Number(document.getElementById('cfgExpDisp').value);
@@ -1148,6 +1175,7 @@
           ['Wilder RSI Period / Min ΔRSI', `${flow.rsi_period ?? 14} / >= ${flow.min_rsi_diff ?? 2.0}`],
           ['Vùng Cực Trị Pivot 1', `Buy <= ${flow.rsi_extreme_low ?? 38.0} | Sell >= ${flow.rsi_extreme_high ?? 62.0}`],
           ['Hạ nhiệt RSI giữa 2 đỉnh/đáy', `>= ${flow.min_rsi_mid_cool ?? 6.0}đ`],
+          ['Quét 2 Nhịp (Double-Sweep)', bExp(flow.allow_double_sweep ?? false)],
           ['Penetration (Min/Max)', `${flow.min_penetration_atr ?? 0.05}x / ${flow.max_penetration_atr ?? 0.90}x ATR`],
           ['Min Wick/Body Ratio', `${flow.min_wick_body_ratio ?? 1.20}x`],
           ['SL Buffer Mult', `${flow.buffer_atr_mult}x ATR`],

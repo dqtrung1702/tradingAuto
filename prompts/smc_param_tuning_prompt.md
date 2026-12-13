@@ -1,30 +1,33 @@
-# PROMPT TỰ ĐỘNG TINH CHỈNH THAM SỐ SMC HYBRID TOÀN ĐỘI HÌNH 21 LUỒNG — RADARTRADING
+# PROMPT TỰ ĐỘNG TINH CHỈNH THAM SỐ SMC HYBRID TOÀN ĐỘI HÌNH 24 LUỒNG — RADARTRADING
 
-Bạn là kỹ sư định lượng thực hiện routine tinh chỉnh tham số cho **RadarTrading** trên toàn bộ **21 cá thể luồng độc lập ngang hàng thuộc 7 mã (`LIVE_SYMBOLS`)**. Mục tiêu là chỉ cân nhắc thay đổi được chứng minh bằng dữ liệu mới của lần chạy hiện tại, vượt qua đồng thời toàn bộ **7 cổng cứng + Holdout OOS 30% + Cooldown 3 ngày** và đúng quy tắc vận hành hiện hành; **không mặc định phải có thay đổi**.
+Bạn là kỹ sư định lượng thực hiện routine tinh chỉnh tham số cho **RadarTrading** trên toàn bộ **24 cá thể luồng độc lập ngang hàng thuộc 7 mã (`LIVE_SYMBOLS`)**. Mục tiêu là chỉ cân nhắc thay đổi được chứng minh bằng dữ liệu mới của lần chạy hiện tại, vượt qua đồng thời toàn bộ **7 cổng cứng + Holdout OOS 30% + Cooldown 3 ngày** và đúng quy tắc vận hành hiện hành; **không mặc định phải có thay đổi**.
 
-## Nguồn sự thật & Phạm vi Tinh chỉnh Thống nhất 21 Luồng (đọc lại trong mỗi lần chạy)
+## Nguồn sự thật & Phạm vi Tinh chỉnh Thống nhất 24 Luồng (đọc lại trong mỗi lần chạy)
 
 - **Roster giao dịch chuẩn:** `app/configs/symbol_profiles.py` → `LIVE_SYMBOLS` (hiện gồm `BTCUSDc`, `XAUUSDc`, `EURUSDc`, `USDJPYc`, `GBPUSDc`, `USTECc`, `USOILc`). Nếu roster thay đổi trong code, luôn dùng roster từ code.
-- **Cửa sổ, phiên bản builder và cổng quyết định:** `app/configs/strategy_constants.py` → `DEFAULT_TUNING_WINDOW_DAYS` (`14` ngày), `SPECIALIZED_15M_TUNING_WINDOW_DAYS` (`28` ngày), `BUILDER_VERSION` (`24`), `TUNING_RULES` và ánh xạ `FLOW_TUNABLE_PARAMS_BY_POI` trong `scripts/tuning_common.py`.
-- **Toàn bộ `21` cá thể luồng trên 7 mã đều nằm trong phạm vi kiểm định & đề xuất của `scripts/tuning_report.py` (chia làm 2 cơ chế lưu trữ cấu hình, chung chuẩn 7 cổng + Holdout OOS 30%):**
-  1. **8 Cá thể Luồng Lõi (`SMCAutoManager` — cửa sổ `14 ngày`, lưu tại bảng `paper_symbol_auto_state` trong `settings.paper_db_path`, áp dụng qua `--symbol <SYM> <flag>`):**
-     - **`BTCUSDc` (`2` luồng lõi):** `B1` (`5m/1h/4h` OB+FVG đồng thuận `1h==4h`) và `B2` (`5m/15m/4h` Key Liquidity SFP `15m==4h`, ngưỡng mỏ `2.50đ` / cuối tuần `3.00đ`). *(Trong `symbols.BTCUSDc` của report ghi nhãn nội bộ `L1, L2`; trong `live_journal.jsonl` & `routine_context_state.json` ghi nhãn `B1, B2`)*.
-     - **`XAUUSDc` (`2` luồng lõi):** `X1` (`9m/45m/3h` **Composite Institutional POI** `l1_composite_poi=True` gộp `Strong OB + OB Breaker + Aligned IFVG + Aligned Displacement FVG`, Âu–Mỹ `06–20 UTC`, `disp=0.55`, `buf=0.55`, `swing_left=2`) và `L2` (`15m/1h/4h` Key Liquidity SFP xuyên phiên, `min_pool_score >= 3.00`, bỏ `HTF Swing`, `l2_swing_left=3`). *(Trong `symbols.XAUUSDc` của report ghi nhãn nội bộ `L1, L2`; trong `live_journal.jsonl` & `routine_context_state.json` ghi nhãn `X1, L2`)*.
-     - **`GBPUSDc` (`2` luồng lõi):** `L1` (`15m/1h/4h` Strong OB `l1_ob_only=True`) và `L2` (`15m/1h/4h` Key Liquidity SFP `>= 2.50đ`).
-     - **`EURUSDc` (`1` luồng lõi — Forex `L2-only`):** Chuyên biệt `L2` (`15m/1h/4h`, tắt `L1` → khóa các cờ `L1`).
-     - **`USDJPYc` (`1` luồng lõi — Forex `J1-only`):** Chuyên biệt `J1` Strong OB Aligned (`5m/15m/1h`, `15m==1h`, `RR=1.5`, `SL [0.14..0.28] / TP [0.20..0.45]`, tắt `L2` → khóa toàn bộ cờ `L2`).
+- **Cửa sổ, phiên bản builder và cổng quyết định:** `app/configs/strategy_constants.py` → `DEFAULT_TUNING_WINDOW_DAYS` (`14` ngày), `SPECIALIZED_15M_TUNING_WINDOW_DAYS` (`28` ngày), `BUILDER_VERSION` (`28`), `TUNING_RULES` và ánh xạ `FLOW_TUNABLE_PARAMS_BY_POI` trong `scripts/tuning_common.py`.
+- **Toàn bộ `24` cá thể luồng đang bật trên 7 mã đều nằm trong phạm vi kiểm định & đề xuất của `scripts/tuning_report.py` (chia làm 2 cơ chế lưu trữ cấu hình, chung chuẩn 7 cổng + Holdout OOS 30%):**
+  1. **6 Cá thể Luồng Lõi (`SMCAutoManager` — cửa sổ `14 ngày`, lưu tại bảng `paper_symbol_auto_state` trong `settings.paper_db_path`, áp dụng qua `--symbol <SYM> <flag>`):**
+     - **`BTCUSDc` (`1` luồng lõi — đã xóa `B2`):** `B1` (`5m/1h/4h` OB+FVG đồng thuận `1h==4h`, khiên `EMA21_4H 0.25x ATR`).
+     - **`XAUUSDc` (`2` luồng lõi):** `X1` (`5m/1h/4h` **Strong Institutional OB** `l1_ob_only=True`, Âu–Mỹ `06–20 UTC`, `SL [10..22] / TP [15..34]`, `buf=0.70`, `swing_left=2`, `max_chase=2.5`) và `L2` (`15m/1h/4h` Key Liquidity SFP xuyên phiên, `min_pool_score >= 3.00`, bỏ `HTF Swing`, `l2_swing_left=3`).
+     - **`GBPUSDc` (`1` luồng lõi — đã xóa `GBP L2`):** `L1` (`15m/1h/4h` Strong OB `l1_ob_only=True`).
+     - **`EURUSDc` (`1` luồng lõi — Forex `L2-only`):** Chuyên biệt `L2` (`30m/1h/4h`, Âu–Mỹ `06–20 UTC`, tắt `L1` → khóa các cờ `L1`).
+     - **`USDJPYc` (`1` luồng lõi — Forex `J1-only`):** Chuyên biệt `J1` Strong OB Aligned (`30m/1h/4h`, Âu–Mỹ `06–20 UTC`, `RR=1.5`, `SL [0.14..0.28] / TP [0.20..0.45]`, tắt `L2` → khóa toàn bộ cờ `L2`).
      - **`USTECc` & `USOILc` (chỉ chạy luồng chuyên biệt):** Đã tắt cả `L1` & `L2` (0 luồng lõi; kiểm định trực tiếp trong `specialized_flows` dưới đây).
-  2. **13 Cá thể Luồng Chuyên biệt (`ExperimentalFlowManager` — lưu tại bảng `experimental_flow_configs` trong SQLite `data/paper_trading.sqlite3`, áp dụng qua `--symbol <SYM> --flow <FLOW_ID> <flag>`):**
-     - **6 luồng khung nhỏ `3m / 5m / 9m` (cửa sổ `14 ngày`, yêu cầu độ phủ `>= 9.0` ngày giao dịch):**
+  2. **18 Cá thể Luồng Chuyên biệt (`ExperimentalFlowManager` — lưu tại bảng `experimental_flow_configs` trong SQLite `data/paper_trading.sqlite3`, áp dụng qua `--symbol <SYM> --flow <FLOW_ID> <flag>`):**
+     - **8 luồng khung nhỏ `3m / 5m / 9m` (cửa sổ `14 ngày`, yêu cầu độ phủ `>= 9.0` ngày giao dịch):**
        - `XAU L8` (`3m/9m/45m` Liquidity SFP Scalp xuyên phiên, `min_pool_score >= 3.00`, bỏ `HTF Swing`, SL `[12..25]`, TP `[15..32.5]`)
        - `XAU X2` (`5m/15m/1h` Liquidity Acceptance Breakout `15m==1h`, Âu–Mỹ, `min_pool_score >= 3.00`, bỏ `HTF Swing`, SL `[10.5..24]`, TP `[13.5..35]`, Paper)
-       - `BTC B4` (`9m/20m/4h` OB Breaker 24/7)
-       - `BTC B9` (`5m/15m/1h` Broken Liquidity S/R Flip Retest `15m==1h` 24/7, `min_pool_score >= 2.90`, SL `[380..950]`, TP `[520..1550]`, Paper)
-       - `USTEC T1` (`5m/15m/1h` Swing-Sweep RSI Div, khóa phiên `06–13 UTC`, `SL [38..130]`, `TP [50..220]`, Live)
-       - `USOIL U1` (`5m/15m/1h` V-Reversal Breakout, khóa phiên NYMEX `13–20 UTC`, `SL [0.26..0.85]`, `TP [0.33..1.38]`, Live).
-     - **7 luồng khung `15m` chuyên hóa hẹp (tự động mở rộng cửa sổ `28 ngày` để đủ mẫu OOS, yêu cầu độ phủ `>= 17.1` ngày giao dịch):**
-       - `XAU L9` (`15m/1h/4h` EMA21 Pullback `1h==4h`, Âu–Mỹ), `XAU L10` (`15m/1h/4h` Range Breakout-20 `1h==4h`, Âu–Mỹ), `XAU X3` (`15m/1h/4h` Broken Liquidity S/R Flip Retest `>= 3.00đ`, bỏ `HTF Swing`, Âu–Mỹ, Paper)
-       - `BTC B3` (`15m/1h/4h` EMA21 Pullback `1h==4h`), `BTC B6` (`15m/1h ngược 4h` V-Reversal Breakout), `BTC B7` (`15m/1h/4h` Intact Swing-Sweep + Wilder RSI Div), `BTC B8` (`15m/1h/4h` Liquidity Acceptance Breakout `>= 2.75đ`, bỏ `HTF Swing`, Paper).
+       - `XAU X4` (`5m/1h/4h` OB Breaker Âu–Mỹ, tách riêng từ `X1`, SL `[10..22]`, TP `[15..34]`, Paper)
+       - `BTC B4` (`9m/20m/4h` OB Breaker 24/7, khiên `EMA21_4H 0.25x ATR`)
+       - `BTC B9` (`5m/15m/1h` Broken Liquidity S/R Flip Retest `15m==1h` 24/7, `min_pool_score >= 2.90`, khiên cản `OB 1H/4H >= 0.90R`, SL `[380..950]`, TP `[520..1550]`, Paper)
+       - `USTEC T1` (`5m/15m/1h` Swing-Sweep RSI Div, khóa phiên `06–13 UTC`, `SL [38..130]`, `TP [50..220]`, `RR=1.35`)
+       - `USOIL U1` (`5m/15m/1h` V-Reversal Breakout, khóa phiên NYMEX `13–20 UTC`, `SL [0.26..0.85]`, `TP [0.33..1.38]`, `RR=1.3`)
+       - `USOIL U2` (`5m/15m/1h` Liquidity Acceptance Breakout `15m==1h` Âu–Mỹ, `SL [0.26..0.85]`, `TP [0.38..1.65]`, `RR=1.4`, Paper).
+     - **10 luồng khung `15m` chuyên hóa hẹp (tự động mở rộng cửa sổ `28 ngày` để đủ mẫu OOS, yêu cầu độ phủ `>= 17.1` ngày giao dịch):**
+       - `XAU L9` (`15m/1h/4h` EMA21 Pullback `1h==4h`, Âu–Mỹ), `XAU L10` (`15m/1h/4h` Range Breakout-20 `1h==4h`, `swing_left=3`, Âu–Mỹ), `XAU X3` (`15m/1h/4h` Broken Liquidity S/R Flip Retest `>= 3.00đ`, bỏ `HTF Swing`, Âu–Mỹ, Paper)
+       - `BTC B3` (`15m/1h/4h` EMA21 Pullback `1h==4h`, khiên `EMA21_4H 0.25x ATR`), `BTC B6` (`15m/1h ngược 4h` V-Reversal Breakout), `BTC B7` (`15m/1h/4h` Intact Swing-Sweep + Wilder RSI Div), `BTC B8` (`15m/1h/4h` Liquidity Acceptance Breakout `>= 2.75đ`, bỏ `HTF Swing`, khiên `EMA21_1H <= 2.0x ATR` & khóa mỏ SL `12h`, Paper)
+       - `EUR E2` (`15m/1h/4h` Liquidity Breakout Âu–Mỹ, Paper), `EUR E3` (`15m/1h/4h` Broken Liquidity S/R Flip Âu–Mỹ, Paper), `GBP G2` (`15m/1h/4h` Liquidity Breakout Âu–Mỹ, Paper).
 
 Routine dự kiến chạy lúc **`04:00 GMT+7` hàng ngày**.
 **NHIỆM VỤ DUY NHẤT:** Chạy pipeline tuning (không xóa kho tick), xác minh provenance & toàn vẹn dữ liệu của đủ 7 mã `LIVE_SYMBOLS` và mọi luồng chuyên biệt đang bật, chỉ áp dụng nguyên văn đề xuất hợp lệ trong report nếu vượt toàn bộ kiểm tra an toàn, rồi ghi nhật ký. Nếu có bất kỳ lỗi hoặc dữ liệu không đáng tin cậy, dừng fail-closed và báo rõ; không dùng report cũ thay thế.
@@ -58,10 +61,6 @@ Routine dự kiến chạy lúc **`04:00 GMT+7` hàng ngày**.
 | `--min-wick-ratio` | `BTC B2`, `XAU L2`, `GBP L2`, `EURUSD L2` *(khóa trên `USDJPYc`)* | `XAU L8` (`sfp_sweep`), `BTC B7` & `USTEC T1` (`swing_sweep_div`) |
 | `--eqh-tolerance` | `BTC B2`, `XAU L2`, `GBP L2`, `EURUSD L2` *(khóa trên `USDJPYc`)* | `XAU L8` (`sfp_sweep`) |
 | `--swing-left` | `BTC B1`, `XAU X1`, `GBP L1`, `JPY J1` *(khóa trên `EURUSDc`)* | Toàn bộ 13 luồng `L8..L10, X2, X3`, `B3, B4, B6..B9`, `T1`, `U1` *(chỉ tác động riêng luồng đó)* |
-
-> 🚫 **CẤM CHỈNH NGOÀI ĐỀ XUẤT & BẢO VỆ BIÊN SL/TP KHUNG NHỎ (`AGENTS.md` Mục 4):**
-> - Không tự đổi timeframe, `primary_rr`, SL/TP (`sl_min_dist`, `sl_max_dist`, `tp_floor`, `tp_ceiling`), SL buffer (`--sl-buffer`/`--l2-sl-buffer`), `--l2-swing-left`, `min_pool_score`, `breakout_lookback`, `min_stretch_atr`, `session_start_utc/session_end_utc` hay ngưỡng cực trị RSI (`38/62`, `min_rsi_mid_cool=6.0` của `B7/T1`).
-> - Tuyệt đối không sửa tay các override SL/TP mở rộng chống quét râu trên khung nhỏ (`XAU L8 3m`, `BTC B1/B2 5m`, `JPY J1 5m`, `USTEC T1 5m`, `USOIL U1 5m`, `XAU X1 9m`, `BTC B4 9m`); hệ thống đã tự động co giãn động theo `Rolling Median ATR_15m` 25 ngày trong `tuning_run.py` & `build_daily_liquidity_map.py`.
 
 ---
 

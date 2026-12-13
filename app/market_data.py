@@ -7,19 +7,27 @@ import logging
 import time
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, Iterable
 
 import pandas as pd
 
 from .config import Settings
+from .configs import is_crypto_24_7
 from .ingestion import MT5Feed
 from .paper_trading import Quote, SymbolSpec
-from .parquet_store import ParquetTickStore, downsample_per_second_extremes
+from .parquet_store import (
+    ParquetTickStore,
+    downsample_per_second_extremes,
+    is_closed_weekend_window,
+)
 
 logger = logging.getLogger(__name__)
 
 REPLAY_BATCH_LIMIT = 2_000
 REPLAY_WINDOW_MSC = 15 * 60_000
+MAX_TICK_BACKFILL_DAYS = 7
+TICK_BACKFILL_CHUNK_MSC = 2 * 3_600_000
+RECONNECT_GAP_THRESHOLD_MSC = 60_000
 
 
 class MarketDataError(RuntimeError):
@@ -75,6 +83,11 @@ class MT5MarketDataService:
         self._last_parquet_flush_mono: float = 0.0
         self._empty_poll_streaks: dict[str, int] = {}
         self._next_symbol_poll_mono: dict[str, float] = {}
+        self._gap_heal_auto_engine: Any = None
+        self._auto_gap_heal_enabled: bool = False
+        self._pending_heal_symbols: set[str] = set()
+        self._gap_heal_task: asyncio.Task[Any] | None = None
+        self._checked_empty_chunks: set[tuple[str, int, int]] = set()
         self._stop_event = asyncio.Event()
         self.connected = False
         self.connection_error: str | None = None
@@ -113,10 +126,173 @@ class MT5MarketDataService:
 
     async def stop(self) -> None:
         self._stop_event.set()
+        task = self._gap_heal_task
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._gap_heal_task = None
         try:
             self.feed.close()
         finally:
             self.connected = False
+
+    def bind_gap_heal_context(self, auto_engine: Any = None, *, enabled: bool = True) -> None:
+        self._gap_heal_auto_engine = auto_engine
+        self._auto_gap_heal_enabled = bool(enabled)
+
+    def trigger_background_gap_heal(
+        self, symbols: Iterable[str] | None = None
+    ) -> asyncio.Task[Any] | None:
+        targets = (
+            {s.strip() for s in symbols if isinstance(s, str) and s.strip()}
+            if symbols is not None
+            else set(self._watchlist)
+        )
+        if not targets or self._stop_event.is_set():
+            return self._gap_heal_task
+        self._pending_heal_symbols.update(targets)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        if self._gap_heal_task is None or self._gap_heal_task.done():
+            self._gap_heal_task = loop.create_task(
+                self._run_gap_heal_worker(),
+                name="mt5-gap-heal",
+            )
+        return self._gap_heal_task
+
+    async def _run_gap_heal_worker(self) -> None:
+        while self._pending_heal_symbols and not self._stop_event.is_set():
+            if not self.connected:
+                return
+            batch = sorted(self._pending_heal_symbols)
+            self._pending_heal_symbols.clear()
+            try:
+                await self.heal_symbol_gaps(batch, auto_engine=self._gap_heal_auto_engine)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Lỗi tiến trình vá lỗ hổng dữ liệu nền: %s", exc)
+
+    async def heal_symbol_gaps(
+        self,
+        symbols: Iterable[str] | None = None,
+        *,
+        auto_engine: Any = None,
+        max_days: int = MAX_TICK_BACKFILL_DAYS,
+        chunk_msc: int = TICK_BACKFILL_CHUNK_MSC,
+        sleep_between_chunks: float = 0.05,
+    ) -> dict[str, dict[str, int]]:
+        targets = [
+            s.strip()
+            for s in (symbols if symbols is not None else sorted(self._watchlist))
+            if isinstance(s, str) and s.strip()
+        ]
+        summary: dict[str, dict[str, int]] = {}
+        if not targets or self._stop_event.is_set():
+            return summary
+
+        eng_mgr = auto_engine if auto_engine is not None else self._gap_heal_auto_engine
+        for sym in targets:
+            if self._stop_event.is_set():
+                return summary
+            summary[sym] = {"ohlcv_ok": 0, "tick_chunks": 0, "ticks_written": 0}
+            if eng_mgr is not None and hasattr(eng_mgr, "heal_ohlcv_and_warmup"):
+                try:
+                    res_ohlcv = await asyncio.to_thread(eng_mgr.heal_ohlcv_and_warmup, sym)
+                    if isinstance(res_ohlcv, dict):
+                        summary[sym]["ohlcv_ok"] = int(any(res_ohlcv.values()))
+                    else:
+                        summary[sym]["ohlcv_ok"] = int(bool(res_ohlcv))
+                except Exception as exc:
+                    logger.debug("Không thể vá nến OHLCV cho %s: %s", sym, exc)
+
+        if self._pending_parquet_rows:
+            try:
+                await asyncio.to_thread(self._flush_pending_parquet_sync)
+            except Exception:
+                pass
+
+        if self._tick_store is None:
+            self._tick_store = ParquetTickStore(self.settings.parquet_dir)
+        tick_store = self._tick_store
+        eff_chunk = max(60_000, int(chunk_msc))
+
+        for sym in targets:
+            if self._stop_event.is_set():
+                break
+            try:
+                canonical = await asyncio.to_thread(self.feed.resolve_symbol, sym)
+            except Exception:
+                canonical = sym
+            is_24_7 = is_crypto_24_7(canonical)
+            now_msc = int(time.time() * 1000)
+            try:
+                missing_ranges = await asyncio.to_thread(
+                    tick_store.find_missing_tick_ranges_sync,
+                    canonical,
+                    now_msc,
+                    max_days=max_days,
+                    is_24_7=is_24_7,
+                )
+            except Exception as exc:
+                logger.debug("Không đọc được khoảng thiếu tick cho %s: %s", canonical, exc)
+                continue
+
+            for g_start, g_end in missing_ranges:
+                cursor_start = int(g_start)
+                while cursor_start < int(g_end) and not self._stop_event.is_set():
+                    cursor_end = min(cursor_start + eff_chunk - 1, int(g_end))
+                    if is_closed_weekend_window(cursor_start, cursor_end, is_24_7=is_24_7):
+                        cursor_start = cursor_end + 1
+                        continue
+                    chunk_key = (
+                        canonical.upper(),
+                        cursor_start // 60_000,
+                        cursor_end // 60_000,
+                    )
+                    if chunk_key in self._checked_empty_chunks:
+                        cursor_start = cursor_end + 1
+                        continue
+                    try:
+                        raw_ticks = await self.fetch_history_range(canonical, cursor_start, cursor_end)
+                    except Exception as exc:
+                        logger.debug(
+                            "Tạm hoãn vá tick %s [%s..%s]: %s",
+                            canonical,
+                            cursor_start,
+                            cursor_end,
+                            exc,
+                        )
+                        break
+
+                    summary[sym]["tick_chunks"] += 1
+                    if raw_ticks:
+                        compacted = downsample_per_second_extremes(raw_ticks)
+                        if compacted:
+                            written = await asyncio.to_thread(tick_store.append_ticks_sync, compacted)
+                            summary[sym]["ticks_written"] += int(written)
+                    if cursor_end <= (now_msc - 5_000) or not raw_ticks:
+                        if len(self._checked_empty_chunks) > 4_000:
+                            self._checked_empty_chunks.clear()
+                        self._checked_empty_chunks.add(chunk_key)
+
+                    cursor_start = cursor_end + 1
+                    if sleep_between_chunks > 0 and not self._stop_event.is_set():
+                        await asyncio.sleep(sleep_between_chunks)
+
+            if summary[sym]["ticks_written"] > 0:
+                logger.info(
+                    "🩹 [GAP-HEAL] Đã vá bù %d ticks (%d chunks) cho %s.",
+                    summary[sym]["ticks_written"],
+                    summary[sym]["tick_chunks"],
+                    canonical,
+                )
+        return summary
 
     def get_symbols(self) -> list[SymbolSpec]:
         try:
@@ -299,6 +475,7 @@ class MT5MarketDataService:
         self._last_parquet_flush_mono = time.monotonic()
         try:
             while not self._stop_event.is_set():
+                was_connected = self.connected
                 try:
                     if not self.connected:
                         symbols = self.feed.list_symbols()
@@ -316,6 +493,8 @@ class MT5MarketDataService:
                     if batches and self.connection_error is not None:
                         self.connected = True
                         self.connection_error = None
+                    if not was_connected and self.connected and self._auto_gap_heal_enabled:
+                        self.trigger_background_gap_heal()
                 except Exception as exc:
                     self._set_connection_error(exc)
                     try:
@@ -349,6 +528,17 @@ class MT5MarketDataService:
                         result = on_tick(quote)
                         if inspect.isawaitable(result):
                             await result
+                    prev_seen = self._last_seen_msc.get(symbol)
+                    tick_ts = int(tick["time_msc"])
+                    if (
+                        self._auto_gap_heal_enabled
+                        and prev_seen is not None
+                        and (tick_ts - prev_seen) > RECONNECT_GAP_THRESHOLD_MSC
+                        and not is_closed_weekend_window(
+                            prev_seen, tick_ts, is_24_7=is_crypto_24_7(symbol)
+                        )
+                    ):
+                        self.trigger_background_gap_heal([symbol])
                     self._remember_tick(symbol, tick, cursor=cursor)
                     row = dict(tick)
                     row["symbol"] = symbol

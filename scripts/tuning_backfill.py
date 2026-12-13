@@ -79,7 +79,10 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
         for cfg in load_specialized_flow_configs(symbol):
             if cfg.enabled:
                 fl_days = specialized_flow_window_days(cfg.trigger_tf, days)
-                for tf_e in (cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf):
+                req_tfs = [cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf]
+                if getattr(cfg, "min_opposing_htf_ob_room_r", None):
+                    req_tfs.extend(["1h", "4h"])
+                for tf_e in req_tfs:
                     tf_e = str(tf_e).strip()
                     if tf_e:
                         if tf_e not in tf_list:

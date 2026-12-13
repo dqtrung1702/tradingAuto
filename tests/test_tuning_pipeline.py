@@ -216,7 +216,7 @@ class TuningPipelineUnitTests(unittest.TestCase):
         ev_xau = tr.l1_events(df_l1, 2, 0.60, symbol="XAUUSDc")
         ev_gbp = tr.l1_events(df_l1, 2, 0.60, symbol="GBPUSDc")
         ev_btc = tr.l1_events(df_l1, 2, 0.60, symbol="BTCUSDc")
-        self.assertEqual(list(ev_xau["zone_id"]), ["z4", "z5"])
+        self.assertEqual(list(ev_xau["zone_id"]), ["z4"])  # X1 chỉ còn Strong OB (Breaker tách sang X4)
         self.assertEqual(list(ev_gbp["zone_id"]), ["z4"])
         self.assertEqual(list(ev_btc["zone_id"]), ["z3", "z4", "z5"])
 
@@ -363,14 +363,14 @@ class TuningPipelineUnitTests(unittest.TestCase):
         cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
         self.assertEqual(
             set(cfgs),
-            {"L8", "L9", "L10", "X2", "X3", "B3", "B4", "B6", "B7", "B8", "B9", "T1", "U1"},
+            {"L8", "L9", "L10", "X2", "X3", "X4", "B3", "B4", "B6", "B7", "B8", "B9", "T1", "U1", "U2", "E2", "E3", "G2"},
         )
         # 3m/5m/9m flows -> 14d (min 9.0d), 15m flows -> 28d (min 17.1d)
-        for fid_fast in ("L8", "X2", "B4", "B9", "T1", "U1"):
+        for fid_fast in ("L8", "X2", "X4", "B4", "B9", "T1", "U1", "U2"):
             w_d = tc.specialized_flow_window_days(cfgs[fid_fast].trigger_tf, 14)
             self.assertEqual(w_d, 14)
             self.assertEqual(tc.min_trading_days_for_window(w_d), 9.0)
-        for fid_15m in ("L9", "L10", "X3", "B3", "B6", "B7", "B8"):
+        for fid_15m in ("L9", "L10", "X3", "B3", "B6", "B7", "B8", "E2", "E3", "G2"):
             w_d = tc.specialized_flow_window_days(cfgs[fid_15m].trigger_tf, 14)
             self.assertEqual(w_d, 28)
             self.assertEqual(tc.min_trading_days_for_window(w_d), 17.1)

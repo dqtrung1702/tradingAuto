@@ -516,6 +516,8 @@ def get_risk_controls_manifest() -> dict[str, Any]:
         "trade_risk_pct": float(risk_profiles.TRADE_RISK_FRACTION * Decimal("100")),
         "max_open_per_flow": int(risk_profiles.MAX_OPEN_PER_FLOW),
         "flow_independence": True,
+        "manual_independence": True,
+        "protect_manual_positions_default": False,
         "portfolio_total_cap": {
             "status": "disabled_by_design",
             "limit_pct": None,

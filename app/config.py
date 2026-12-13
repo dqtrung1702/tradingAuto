@@ -17,7 +17,7 @@ except Exception:  # pragma: no cover - optional dependency
     SettingsConfigDict = dict  # type: ignore
 
 
-DEFAULT_TIMEFRAMES = ["5min", "9min", "15min", "45min", "1h", "3h", "4h", "1d", "1w", "1M"]
+DEFAULT_TIMEFRAMES = ["5min", "9min", "15min", "20min", "30min", "45min", "1h", "3h", "4h", "1d", "1w", "1M"]
 
 
 def resolve_default_symbol(db_path: Optional[str] = None, fallback: str = "XAUUSDc") -> str:
@@ -99,7 +99,7 @@ if _HAS_PYDANTIC:
         mt5_terminal_path: Optional[str] = Field(default=None, description="Đường dẫn terminal64.exe nếu cần.")
         bridge_api_key: Optional[str] = Field(default=None, description="Khóa bảo mật kết nối từ xa cho REST Bridge API của RadarTrading WebApp.")
         api_key: Optional[str] = Field(default=None, description="Khóa X-Radar-Key bắt buộc cho các API thay đổi trạng thái (POST/PUT/DELETE) khi gọi từ IP không phải loopback.")
-        protect_manual_positions: bool = Field(default=True, description="Tự gắn SL/TP ATR Swing cho lệnh mở tay thiếu SL/TP (False = không đụng lệnh tay).")
+        protect_manual_positions: bool = Field(default=False, description="Tự gắn SL/TP ATR Swing cho lệnh mở tay thiếu SL/TP (False = không đụng lệnh tay).")
 else:
     class Settings:
         """Fallback tối giản nếu thiếu pydantic_settings."""
@@ -154,7 +154,7 @@ else:
             mt5_terminal_path: Optional[str] = None,
             bridge_api_key: Optional[str] = None,
             api_key: Optional[str] = None,
-            protect_manual_positions: bool = True,
+            protect_manual_positions: bool = False,
         ) -> None:
             self.data_provider = data_provider
             self.symbol = symbol if symbol is not None else resolve_default_symbol(paper_db_path)

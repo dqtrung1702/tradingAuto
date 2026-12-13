@@ -24,11 +24,13 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from app.configs import (
+    BTC_SAME_SIDE_SL_COOLDOWN_HOURS as _CFG_BTC_SL_CD_HOURS,
     FLOW_DAILY_STOP_R as _CFG_FLOW_DAILY_STOP_R,
     TRADE_RISK_FRACTION as _CFG_TRADE_RISK_FRACTION,
 )
 
 FLOW_DAILY_STOP_R = float(_CFG_FLOW_DAILY_STOP_R)
+BTC_SAME_SIDE_SL_COOLDOWN_HOURS = float(_CFG_BTC_SL_CD_HOURS)
 RISK_FRACTION = float(_CFG_TRADE_RISK_FRACTION)
 DEFAULT_START_EQUITY = 4000.0
 
@@ -66,25 +68,30 @@ def replay_portfolio(
     start_equity: float = DEFAULT_START_EQUITY,
     risk_fraction: float = RISK_FRACTION,
     flow_daily_stop_r: float = FLOW_DAILY_STOP_R,
+    btc_sl_cooldown_hours: float = BTC_SAME_SIDE_SL_COOLDOWN_HOURS,
 ) -> ReplayResult:
     """Replay danh sách lệnh ứng viên (đã sinh độc lập theo từng luồng) trên trạng thái danh mục chung."""
+    import pandas as pd
+
     ordered = sorted(trades, key=lambda t: (t.entry_utc, t.exit_utc))
     res = ReplayResult(start_equity=float(start_equity), final_equity=float(start_equity))
 
     accepted: list[Any] = []
     # chỉ mục theo (symbol, flow) để kiểm tra nhanh luồng đang bận và lỗ trong ngày
     by_key: dict[tuple[str, str], list[Any]] = {}
+    btc_sl_exits_by_flow_side: dict[tuple[str, str], list[Any]] = {}
+    cd_delta = pd.Timedelta(hours=float(btc_sl_cooldown_hours)) if btc_sl_cooldown_hours > 0 else None
 
     for t in ordered:
-        key = (str(t.symbol).upper(), str(t.flow_id).upper())
+        sym_up = str(t.symbol).upper()
+        fid_up = str(t.flow_id).upper()
+        key = (sym_up, fid_up)
         hist = by_key.get(key, [])
 
-        # 1. Mỗi luồng 1 lệnh trên mã: lệnh trước của CHÍNH luồng này còn mở tại thời điểm vào lệnh -> loại
         if any(prev.exit_utc > t.entry_utc for prev in hist):
             res.rejected.append((t, "flow_busy"))
             continue
 
-        # 2. Ngắt mạch ngày riêng từng luồng (XAU/BTC)
         if _is_daily_stop_symbol(t.symbol):
             day = t.entry_utc.tz_convert("UTC").date() if t.entry_utc.tzinfo else t.entry_utc.date()
             flow_day_r = 0.0
@@ -98,8 +105,21 @@ def replay_portfolio(
                 res.rejected.append((t, "flow_daily_stop"))
                 continue
 
+        if cd_delta is not None and "BTC" in sym_up:
+            sd = str(getattr(t, "side", "")).strip().lower()
+            prev_exits = btc_sl_exits_by_flow_side.get((fid_up, sd), ())
+            if any((prev_ex <= t.entry_utc) and (t.entry_utc < prev_ex + cd_delta) for prev_ex in prev_exits):
+                res.rejected.append((t, "btc_same_side_sl_cooldown_4h"))
+                continue
+
         accepted.append(t)
         by_key.setdefault(key, []).append(t)
+        if cd_delta is not None and "BTC" in sym_up:
+            sd = str(getattr(t, "side", "")).strip().lower()
+            oc = str(getattr(t, "outcome", "")).strip().upper()
+            is_sl = (oc == "SL") if oc else (float(t.r_mult) < -0.05)
+            if is_sl and sd in ("buy", "sell"):
+                btc_sl_exits_by_flow_side.setdefault((fid_up, sd), []).append(t.exit_utc)
 
     # Vốn dùng chung + mức đồng thời: duyệt sự kiện theo thời gian (đóng trước mở nếu trùng mốc)
     events: list[tuple[Any, int, int]] = []
