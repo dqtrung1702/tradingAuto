@@ -1,0 +1,24 @@
+=== BACKTEST TRUE LIVE-PARITY (TICK + LIFECYCLE) | FULL HISTORY ===
+
+--- GBPUSDc (ticks=629,552 | max_gap=816.0s, gaps>120s=68) ---
+  [G2 ] liq_breakout (15min/1h/2h)           | n=16 (0TP/6TR/2BE/8SL/0OP) | TP%= 0.0% Win%=37.5% PF=0.79 DD=2.34R | AvgSL=0.0024125 AvgTP=0.00336438 [10/09->10/12] | Net=-1.65R
+      ... (ẩn 10 lệnh trước đó, hiển thị 6 lệnh gần nhất)
+      BT[TICK]: 30/11 17:00->01/12 05:29 VN SELL 27.21lot @ 1.30672 -> 1.30487 (SL=1.30966->1.30487, TP=1.3026->1.29995) => TRAIL (+0.91R) [liq_bo:Macro EQL x2 (1.31) | Part50%@1.30321 -> Ext1(sl=1.30487,tp=1.29995)]
+      BT[TICK]: 04/12 14:30->04/12 19:58 VN SELL 40.20lot @ 1.29363 -> 1.29562 (SL=1.29562, TP=1.29084) => SL (-1.00R) [liq_bo:🎯 Điểm Tựa Tuần 4H Mua (1.29387) | direct_sl]
+      BT[TICK]: 09/12 14:15->09/12 18:13 VN BUY  53.33lot @ 1.30102 -> 1.30196 (SL=1.29952->1.30196, TP=1.30312->1.30447) => TRAIL (+0.91R) [liq_bo:🎯 Điểm Tựa Tuần 1H Bán (1.30067) | Part50%@1.30281 -> Ext1(sl=1.30196,tp=1.30447)]
+      BT[TICK]: 09/12 19:00->09/12 21:57 VN BUY  39.40lot @ 1.30354 -> 1.30472 (SL=1.30151->1.30472, TP=1.30616->1.30799) => TRAIL (+0.84R) [liq_bo:PWH (1.30) | DefLock38%(sl=1.30454) -> Part50%@1.30577 -> Ext1(sl=1.30472,tp=1.30799)]
+      BT[TICK]: 10/12 15:00->10/12 17:18 VN SELL 40.20lot @ 1.30249 -> 1.30448 (SL=1.30448, TP=1.2997) => SL (-1.00R) [liq_bo:Asian Low (1.30) | direct_sl]
+      BT[TICK]: 11/12 02:45->11/12 14:37 VN SELL 28.98lot @ 1.29111 -> 1.29387 (SL=1.29387, TP=1.28725) => SL (-1.00R) [liq_bo:PWL Đáy Tuần Trước (1.29179) [Hợp lưu: D1 Low (1.29179)] | direct_sl]
+
+=== TỔNG CỘNG (cộng từng flow độc lập, KHÔNG qua cổng danh mục; xem PORTFOLIO REPLAY bên dưới để có kết quả danh mục): 16 lệnh (0 TP | 6 TRAIL | 2 BE | 8 SL | 0 OPEN) | Net = -1.65R ===
+
+=== PORTFOLIO REPLAY (trạng thái chung: mỗi luồng 1 lệnh, ngắt mạch ngày -3R riêng từng luồng, vốn dùng chung) ===
+  Ứng viên 16 lệnh -> chấp nhận 16 | bị cổng danh mục loại 0 (không có)
+  Net chấp nhận = -1.65R | Net của các lệnh bị loại = +0.00R
+  Equity 4,000.00 -> 3,858.60 (-3.53%, lãi kép 2%/lệnh) | MaxDD theo realized equity (vốn đã chốt) = 4.71%
+  Đồng thời tối đa: 1 lệnh mở (rủi ro danh nghĩa tối đa ≈ 2% equity)
+  Nguồn giá: 6 lệnh tick thật (38%) | 10 lệnh suy từ nến OHLC (không phải tick 1:1)
+    [G2 ] ứng viên= 16 chấp nhận= 16 loại=  0 Net=-1.65R
+=== TÁCH NGUỒN GIÁ: TICK-EXACT n=6 (WR=50.0%, PF=0.89, Net=-0.34R) | OHLC-FALLBACK n=10 (WR=30.0%, PF=0.74, Net=-1.31R) ===
+=== MÔ HÌNH CHI PHÍ: Exness Cent Zero-Commission ($0/lot), Swap-Free; Tick dùng trực tiếp Bid/Ask, OHLC fallback cộng spread_cost + slippage_cost ===
+=== ĐÃ LƯU RUN MANIFEST BẤT BIẾN: scratch\flow_opt\g2_htf4h\run_20261216T031155Z_076c9986.json (sha256=076c9986a4ca) ===

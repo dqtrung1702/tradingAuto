@@ -1,20 +1,3 @@
-"""Hồ sơ Bản đồ Thanh khoản Hành vi & Ngưỡng Điểm Hợp Lưu Chuyên Biệt Từng Mã (`SymbolPlanProfile`).
-
-Mỗi mã trong đội hình 7 mã (`BTCUSDc`, `XAUUSDc`, `GBPUSDc`, `EURUSDc`, `USDJPYc`, `USTECc`, `USOILc`) sở hữu một hồ sơ Plan độc lập
-khớp chính xác với bộ khung thời gian gốc, phiên thanh khoản tổ chức chủ đạo và biên độ biến động riêng:
-  - `BTCUSDc` (`5m/1h/4h` B1, `5m/15m/4h` B2 & `B3..B7`, Crypto 24/7): Bật Điểm Tựa Ngày `1h`, bổ sung đỉnh/đáy Phiên Mỹ/Spot ETF (`13:00-21:00 UTC`),
-    `base_min_pool_score = 2.50`, tự nâng điểm tối thiểu cuối tuần (`Sat-Sun >= 3.00đ`).
-  - `XAUUSDc` (`9m/45m/3h` L1/L4/L5/L7, `15m/1h/4h` L2/L9/L10, `3m/9m/45m` L8): Bật Điểm Tựa Ngày `45min`, Swings trung hạn `3h`,
-    Dealing Range & Avoid Zone `3h / 45min`, bổ sung đỉnh/đáy Phiên COMEX/NY (`13:00-21:00 UTC`); riêng `XAU L2` & `L8` ép sàn `>= 3.00đ` + bỏ `HTF Swing`.
-  - `GBPUSDc` (`15m / 1h / 4h`, Cable Dual-Flow L1+L2): Tắt Điểm Tựa Ngày chống nhiễu nội biên FX, `base_min_pool_score = 2.50`,
-    ưu tiên Phiên Âu London (`3.10đ`) + Phiên Mỹ hôm trước (`3.05đ`).
-  - `EURUSDc` (`15m / 1h / 4h`, Fiber L2-only): Tắt Điểm Tựa Ngày, `base_min_pool_score = 2.50`, ưu tiên Phiên Âu (`3.10đ`) + NY hôm trước (`3.05đ`).
-  - `USDJPYc` (`5m / 15m / 1h`, Yen L1 Strong OB Aligned — đã tắt L2): Đồng bộ về khung gốc `1h` Swings & Dealing Range `1h / 15min`,
-    nâng trọng số Phiên Tokyo (`3.15đ`) + NY hôm trước (`3.10đ`), cấp cản HTF & tường Tháng cho `USDJPYc L1`.
-
-Hỗ trợ ghi đè nóng (tùy chọn) qua file JSON `configs/symbol_plan_overrides.json` mà không cần sửa code Python.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace

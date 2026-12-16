@@ -8,25 +8,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from app.configs.symbol_profiles import LIVE_SYMBOLS, SYMBOL_STRATEGY_PROFILES
+from app.configs.symbol_profiles import (
+    LIVE_SYMBOLS,
+    SYMBOL_STRATEGY_PROFILES,
+    core_slot_flow_id,
+    core_slot_paper_db_relpath,
+)
 from app.experimental_flows import resolve_effective_flow_configs
 
 VN_TZ = timezone(timedelta(hours=7))
 
 
 def _core_slot_code(symbol: str, slot: int) -> str:
-    s = symbol.strip().upper()
-    if slot == 1:
-        if s == "XAUUSDC":
-            return "X1"
-        if s == "BTCUSDC":
-            return "B1"
-        if s == "USDJPYC":
-            return "J1"
-        return "L1"
-    if s == "BTCUSDC":
-        return "B2"
-    return "L2"
+    return core_slot_flow_id(symbol, slot)
 
 
 def _resolve_live_flow_id(symbol: str, origin: str) -> str:
@@ -107,7 +101,7 @@ def _build_symbol_flow_roster(symbol: str, data_dir: Path) -> list[dict[str, Any
                     "mode": "live" if prof.l1_live_mode else "paper",
                     "strategy": poi1,
                     "tf": f"{prof.trigger_tf}/{prof.setup_tf}/{prof.macro_tf}",
-                    "paper_db": data_dir / f"l1_{prof.symbol.lower()}_paper_trading.sqlite3",
+                    "paper_db": data_dir.parent / core_slot_paper_db_relpath(prof.symbol, 1),
                 }
             )
         if prof.enable_luong_2:
@@ -121,7 +115,7 @@ def _build_symbol_flow_roster(symbol: str, data_dir: Path) -> list[dict[str, Any
                     "mode": "live" if prof.l2_live_mode else "paper",
                     "strategy": "sfp_sweep",
                     "tf": f"{t2}/{s2}/{m2}",
-                    "paper_db": data_dir / f"l2_{prof.symbol.lower()}_paper_trading.sqlite3",
+                    "paper_db": data_dir.parent / core_slot_paper_db_relpath(prof.symbol, 2),
                 }
             )
 
@@ -140,6 +134,13 @@ def _build_symbol_flow_roster(symbol: str, data_dir: Path) -> list[dict[str, Any
                 "paper_db": db_p,
             }
         )
+    roster.sort(
+        key=lambda item: (
+            str(item["flow_id"])[:1],
+            int(str(item["flow_id"])[1:]) if str(item["flow_id"])[1:].isdigit() else 999,
+            str(item["flow_id"]),
+        )
+    )
     return roster
 
 

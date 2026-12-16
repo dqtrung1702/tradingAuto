@@ -130,25 +130,20 @@ class LiveMT5TradingService(PaperTradingService):
         if direct_cached is not None and (now_mono - direct_cached[0]) < 15.0:
             return direct_cached[1]
 
-        # Với vị thế Auto: ưu tiên đọc đúng khung Trigger thực tế của từng luồng (XAU L1, L2, L4..L10 & BTC B1..B7)
         target_tf = "15min"
         orig_low = str(origin or "").strip().lower()
         if orig_low.startswith("auto"):
             try:
-                if orig_low in ("auto_l2", "auto_b2"):
+                from .configs import core_slot_matching_origins
+
+                s1_origs = set(core_slot_matching_origins(symbol, 1))
+                s2_origs = set(core_slot_matching_origins(symbol, 2))
+                if orig_low in s2_origs:
                     st = self.store.get_auto_state(symbol)
                     cand_tf = str(getattr(st, "l2_trigger_tf", None) or getattr(st, "trigger_tf", "") or "").strip()
                     if cand_tf:
                         target_tf = cand_tf
-                elif orig_low.startswith("auto_") and orig_low not in (
-                    "auto_smc",
-                    "auto_l1",
-                    "auto_l2",
-                    "auto_b1",
-                    "auto_b2",
-                    "auto_j1",
-                    "auto_x1",
-                ):
+                elif orig_low.startswith("auto_") and orig_low not in s1_origs:
                     from .experimental_flows import resolve_effective_flow_configs
 
                     fid_up = orig_low[5:].upper()
@@ -230,14 +225,11 @@ class LiveMT5TradingService(PaperTradingService):
                 return stored
         p_magic = getattr(p, "magic", None)
         if p_magic is None or int(p_magic) == int(self.magic):
+            from .configs import core_slot_primary_origin, is_forex_l2_only_symbol
+
             sym_up = str(getattr(p, "symbol", "") or "").strip().upper()
-            if "BTC" in sym_up:
-                return "auto_b1"
-            if "USDJPY" in sym_up:
-                return "auto_j1"
-            if "XAU" in sym_up or "GOLD" in sym_up:
-                return "auto_x1"
-            return "auto_smc"
+            slot = 2 if is_forex_l2_only_symbol(sym_up) else 1
+            return core_slot_primary_origin(sym_up, slot)
         return "manual"
 
     def _snap_for_symbol(self, symbol: str, value: Decimal, fallback_digits: int = 5) -> Decimal:
@@ -1400,19 +1392,15 @@ class LiveMT5TradingService(PaperTradingService):
 
     @staticmethod
     def _equivalent_origins(origin: str, symbol: str) -> set[str]:
-        """Nhãn origin tương đương (tương thích ngược BTC: auto_smc==auto_b1, auto_l2==auto_b2; XAU: auto_smc==auto_x1; USDJPY: auto_smc==auto_j1)."""
-        eq: set[str] = {origin}
-        sym_up = symbol.strip().upper()
-        if "BTC" in sym_up:
-            if origin in ("auto_b1", "auto_smc"):
-                eq.update(("auto_b1", "auto_smc"))
-            elif origin in ("auto_b2", "auto_l2"):
-                eq.update(("auto_b2", "auto_l2"))
-        elif "USDJPY" in sym_up and origin in ("auto_j1", "auto_smc"):
-            eq.update(("auto_j1", "auto_smc"))
-        elif any(k in sym_up for k in ("XAU", "GOLD")) and origin in ("auto_x1", "auto_l1", "auto_smc"):
-            eq.update(("auto_x1", "auto_l1", "auto_smc"))
-        return eq
+        from .configs import core_slot_matching_origins
+
+        s1 = set(core_slot_matching_origins(symbol, 1))
+        if origin in s1:
+            return s1
+        s2 = set(core_slot_matching_origins(symbol, 2))
+        if origin in s2:
+            return s2
+        return {origin}
 
     def _enforce_live_portfolio_guard(
         self,

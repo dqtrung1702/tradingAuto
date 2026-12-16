@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "plan_file": "docs/HARNESS_MCP_PLAN.md",
+  "updated_at_utc": "2026-12-16T13:23:40+00:00",
+  "tasks": [
+    {
+      "id": "S1",
+      "plan_section": "SESSION 1",
+      "title": "Core SSOT, Diagnostics & Safe-Patch Library",
+      "status": "DONE",
+      "depends_on": [],
+      "required_files": [
+        "tools/radartrading_ops/__init__.py",
+        "tools/radartrading_ops/roster_ssot.py",
+        "tools/radartrading_ops/diagnostics.py",
+        "tools/radartrading_ops/safe_patch.py",
+        "tests/test_radartrading_ops.py"
+      ],
+      "python_scan_dirs": [
+        "tools/radartrading_ops"
+      ],
+      "test_targets": [
+        "tests/test_radartrading_ops.py"
+      ],
+      "claimed_by": "gemini-4-carbon",
+      "claimed_at_utc": "2026-12-16T07:47:21+00:00",
+      "completed_at_utc": "2026-12-16T08:04:16+00:00",
+      "note": "Triển khai tools/radartrading_ops (roster_ssot, diagnostics, safe_patch) và pass 7/7 tests/test_radartrading_ops.py (0 comment/docstring)",
+      "last_verification": {
+        "verified_at_utc": "2026-12-16T08:04:16+00:00",
+        "checked_python_files": [
+          "tools/radartrading_ops/__init__.py",
+          "tools/radartrading_ops/roster_ssot.py",
+          "tools/radartrading_ops/diagnostics.py",
+          "tools/radartrading_ops/safe_patch.py",
+          "tests/test_radartrading_ops.py"
+        ],
+        "checked_json_files": [],
+        "test_command": "C:\\Users\\trung\\Desktop\\tradingAuto\\.venv\\Scripts\\python.exe -m unittest tests/test_radartrading_ops.py",
+        "tests_exit_code": 0,
+        "output_tail": ".......\n----------------------------------------------------------------------\nRan 7 tests in 6.058s\n\nOK"
+      }
+    },
+    {
+      "id": "S2",
+      "plan_section": "SESSION 2",
+      "title": "Zero-Dep Stdio MCP Server & Plugin Bundle",
+      "status": "DONE",
+      "depends_on": [
+        "S1"
+      ],
+      "required_files": [
+        "tools/radartrading_mcp.py",
+        ".agents/plugins/radartrading-ops/plugin.json",
+        ".agents/plugins/radartrading-ops/mcp_config.json",
+        "tests/test_radartrading_mcp.py"
+      ],
+      "python_scan_dirs": [],
+      "test_targets": [
+        "tests/test_radartrading_ops.py",
+        "tests/test_radartrading_mcp.py"
+      ],
+      "claimed_by": "gemini-4-carbon-543f8a21",
+      "claimed_at_utc": "2026-12-16T08:54:53+00:00",
+      "completed_at_utc": "2026-12-16T09:02:55+00:00",
+      "note": "Triển khai Zero-Dep Stdio MCP Server tools/radartrading_mcp.py (5 tools + --cli), Workspace Plugin .agents/plugins/radartrading-ops và pass 11/11 tests S1+S2 (0 comment/docstring)",
+      "last_verification": {
+        "verified_at_utc": "2026-12-16T09:02:55+00:00",
+        "checked_python_files": [
+          "tools/radartrading_mcp.py",
+          "tests/test_radartrading_mcp.py"
+        ],
+        "checked_json_files": [
+          ".agents/plugins/radartrading-ops/plugin.json",
+          ".agents/plugins/radartrading-ops/mcp_config.json"
+        ],
+        "test_command": "C:\\Users\\trung\\Desktop\\tradingAuto\\.venv\\Scripts\\python.exe -m unittest tests/test_radartrading_ops.py tests/test_radartrading_mcp.py",
+        "tests_exit_code": 0,
+        "output_tail": "...........\n----------------------------------------------------------------------\nRan 11 tests in 38.510s\n\nOK"
+      }
+    },
+    {
+      "id": "S3",
+      "plan_section": "SESSION 3",
+      "title": "Governance Lifecycle Hooks",
+      "status": "DONE",
+      "depends_on": [
+        "S1"
+      ],
+      "required_files": [
+        "tools/agent_hooks.py",
+        ".agents/hooks.json",
+        "tests/test_agent_hooks.py"
+      ],
+      "python_scan_dirs": [],
+      "test_targets": [
+        "tests/test_agent_hooks.py"
+      ],
+      "claimed_by": "Gemini-4-Carbon",
+      "claimed_at_utc": "2026-12-16T09:10:35+00:00",
+      "completed_at_utc": "2026-12-16T09:18:20+00:00",
+      "note": "Triển khai Governance Lifecycle Hooks tools/agent_hooks.py + .agents/hooks.json (3 cổng AGENTS.md) và pass 12/12 tests/test_agent_hooks.py + 23/23 S1-S3 (0 comment/docstring)",
+      "last_verification": {
+        "verified_at_utc": "2026-12-16T09:18:20+00:00",
+        "checked_python_files": [
+          "tools/agent_hooks.py",
+          "tests/test_agent_hooks.py"
+        ],
+        "checked_json_files": [
+          ".agents/hooks.json"
+        ],
+        "test_command": "C:\\Users\\trung\\Desktop\\tradingAuto\\.venv\\Scripts\\python.exe -m unittest tests/test_agent_hooks.py",
+        "tests_exit_code": 0,
+        "output_tail": "............\n----------------------------------------------------------------------\nRan 12 tests in 0.456s\n\nOK"
+      }
+    },
+    {
+      "id": "S4",
+      "plan_section": "SESSION 4",
+      "title": "Live-Backtest Parity Drift Harness",
+      "status": "DONE",
+      "depends_on": [
+        "S1"
+      ],
+      "required_files": [
+        "tools/parity_drift_audit.py",
+        ".agents/skills/parity-drift-auditor/SKILL.md",
+        "tests/test_parity_drift_audit.py"
+      ],
+      "python_scan_dirs": [],
+      "test_targets": [
+        "tests/test_parity_drift_audit.py"
+      ],
+      "claimed_by": "gemini-4-carbon",
+      "claimed_at_utc": "2026-12-16T12:33:57+00:00",
+      "completed_at_utc": "2026-12-16T12:47:10+00:00",
+      "note": "Triển khai Live-Backtest Parity Drift Harness tools/parity_drift_audit.py, skill .agents/skills/parity-drift-auditor/SKILL.md và pass 6/6 tests/test_parity_drift_audit.py + 29/29 S1-S4 (0 comment/docstring)",
+      "last_verification": {
+        "verified_at_utc": "2026-12-16T12:47:10+00:00",
+        "checked_python_files": [
+          "tools/parity_drift_audit.py",
+          "tests/test_parity_drift_audit.py"
+        ],
+        "checked_json_files": [],
+        "test_command": "C:\\Users\\trung\\Desktop\\tradingAuto\\.venv\\Scripts\\python.exe -m unittest tests/test_parity_drift_audit.py",
+        "tests_exit_code": 0,
+        "output_tail": "=== PARITY DRIFT AUDIT [PASS] | CLEAN=1 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=0 ===\n=== PARITY DRIFT AUDIT [ALERT] | CLEAN=1 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=1 ===\n=== PARITY DRIFT AUDIT [ALERT] | CLEAN=1 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=1 ===\n=== PARITY DRIFT AUDIT [PASS] | CLEAN=0 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=0 ===\n\n......\n----------------------------------------------------------------------\nRan 6 tests in 1.890s\n\nOK"
+      }
+    },
+    {
+      "id": "S5",
+      "plan_section": "SESSION 5",
+      "title": "Multi-Agent Quant Tournament Harness & E2E Full-Suite Verification",
+      "status": "DONE",
+      "depends_on": [
+        "S2",
+        "S3",
+        "S4"
+      ],
+      "required_files": [
+        "tools/quant_tournament_harness.py",
+        "tools/radartrading_mcp.py",
+        "tests/test_quant_tournament_harness.py"
+      ],
+      "python_scan_dirs": [
+        "tools/radartrading_ops"
+      ],
+      "test_targets": [
+        "discover"
+      ],
+      "claimed_by": "gemini-session-5",
+      "claimed_at_utc": "2026-12-16T13:01:50+00:00",
+      "completed_at_utc": "2026-12-16T13:23:40+00:00",
+      "note": "Triển khai Quant Tournament Harness tools/quant_tournament_harness.py (scout, run-grid RAM Windows, referee Plateau Gate 5 cổng), tích hợp MCP tool thứ 6 radartrading_run_parity_drift_audit, cập nhật SKILL.md + ARCHITECTURE.md và pass 318/318 full test suite (0 comment/docstring)",
+      "last_verification": {
+        "verified_at_utc": "2026-12-16T13:23:40+00:00",
+        "checked_python_files": [
+          "tools/quant_tournament_harness.py",
+          "tools/radartrading_mcp.py",
+          "tests/test_quant_tournament_harness.py",
+          "tools/radartrading_ops/__init__.py",
+          "tools/radartrading_ops/diagnostics.py",
+          "tools/radartrading_ops/roster_ssot.py",
+          "tools/radartrading_ops/safe_patch.py"
+        ],
+        "checked_json_files": [],
+        "test_command": "C:\\Users\\trung\\Desktop\\tradingAuto\\.venv\\Scripts\\python.exe -m unittest discover -s tests -p test_*.py",
+        "tests_exit_code": 0,
+        "output_tail": "=== PARITY DRIFT AUDIT [PASS] | CLEAN=1 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=0 ===\n=== PARITY DRIFT AUDIT [ALERT] | CLEAN=1 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=1 ===\n=== PARITY DRIFT AUDIT [ALERT] | CLEAN=1 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=1 ===\n=== PARITY DRIFT AUDIT [PASS] | CLEAN=0 | COST=0 | LIFECYCLE=0 | DATA_GATE=0 | LOGIC_ALERT=0 ===\n  [BTCUSDc:B2] build full (ema_pullback 15min/1h/4h, window=28d): 6 ứng viên (~3.33d giao dịch), 1.1s\n  [BTCUSDc:B2] build full (ema_pullback 15min/1h/4h, window=28d): 6 ứng viên (~3.33d giao dịch), 1.1s\n  [XAUUSDc:X2] build full (liq_breakout 5min/15min/1h, window=5d): 0 ứng viên (~1.39d giao dịch), 1.8s\n\n..............................................................................................................................................................................................................................................................................................................................\n----------------------------------------------------------------------\nRan 318 tests in 207.474s\n\nOK"
+      }
+    }
+  ]
+}

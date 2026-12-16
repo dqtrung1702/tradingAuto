@@ -1,0 +1,738 @@
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
+if str(WORKSPACE_ROOT) not in sys.path:
+    sys.path.insert(0, str(WORKSPACE_ROOT))
+
+from tools.parity_drift_audit import run_parity_drift_audit
+from tools.radartrading_ops import (
+    apply_verified_flow_update,
+    check_open_positions_for_flow,
+    evaluate_graduation_gates,
+    get_flows_roster_ssot,
+    inspect_trade_xray,
+    resolve_root_dir,
+)
+
+SERVER_NAME = "radartrading-ops-mcp"
+SERVER_VERSION = "1.0.0"
+SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2024-11-05", "2025-03-26")
+DEFAULT_PROTOCOL_VERSION = "2025-03-26"
+
+TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "radartrading_get_roster_ssot",
+        "description": (
+            "Đọc trạng thái hợp nhất SSOT 3 tầng (Code Default -> JSON Seed -> SQLite Override), "
+            "vị thế đang mở, hiệu suất trong ngày và chỉ số trượt SL 30 ngày (Rolling SL Drift) của 24 luồng RadarTrading."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "flow_id": {
+                    "type": "string",
+                    "description": "Mã định danh luồng cần tra cứu (ví dụ: B1, X1, X2). Bỏ trống để lấy toàn bộ 24 luồng.",
+                },
+                "only_open": {
+                    "type": "boolean",
+                    "description": "Nếu true, chỉ trả về các luồng đang có vị thế OPEN.",
+                },
+                "only_creeping_sl": {
+                    "type": "boolean",
+                    "description": "Nếu true, chỉ trả về các luồng đang phát cảnh báo trượt SL cuối kỳ (CREEPING_SL_ALERT hoặc WATCH).",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "radartrading_check_open_positions",
+        "description": (
+            "Kiểm tra toàn bộ vị thế đang mở của một luồng trên cả kho SQLite Live/chung "
+            "lẫn kho SQLite Paper cô lập trước khi thay đổi cấu hình."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "flow_id": {
+                    "type": "string",
+                    "description": "Mã định danh luồng trong 24 luồng (ví dụ: B1, X2, E1).",
+                },
+            },
+            "required": ["flow_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "radartrading_evaluate_graduation_gates",
+        "description": (
+            "Chấm điểm cổng tốt nghiệp PAPER <-> LIVE cho toàn bộ 24 luồng từ manifest backtest "
+            "(kiểm định số lệnh, Profit Factor, Net R, MaxDD, Walk-Forward H1/H2 và Tick-Exact)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "manifest_path": {
+                    "type": "string",
+                    "description": "Đường dẫn tới file manifest JSON của scripts/backtest_live_parity.py.",
+                },
+                "min_trades": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Số lệnh đóng tối thiểu để xét chuẩn LIVE (mặc định 15).",
+                },
+                "min_pf": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Profit Factor tối thiểu để xét chuẩn LIVE (mặc định 1.30).",
+                },
+                "max_dd_r": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Trần Max Drawdown tính theo R cho phép ở LIVE (mặc định 6.5).",
+                },
+            },
+            "required": ["manifest_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "radartrading_inspect_trade_xray",
+        "description": (
+            "Chụp X-Quang nhân quả (0 look-ahead) các cây nến đa khung, thiên kiến cấu trúc, "
+            "khoảng cách EMA21, Order Block ngược chiều và bệnh lý MFE/MAE quanh lệnh giao dịch."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "manifest_path": {
+                    "type": "string",
+                    "description": "Đường dẫn tới file manifest JSON của backtest.",
+                },
+                "flow_id": {
+                    "type": "string",
+                    "description": "Lọc theo mã luồng cụ thể (ví dụ: X2). Bỏ trống để quét mọi luồng.",
+                },
+                "outcome_filter": {
+                    "type": "string",
+                    "description": "Lọc theo kết quả lệnh (mặc định 'SL'; dùng 'ALL' để lấy mọi lệnh đóng).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Số lượng lệnh gần nhất cần chụp X-Quang (mặc định 5).",
+                },
+            },
+            "required": ["manifest_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "radartrading_apply_verified_update",
+        "description": (
+            "Áp dụng cập nhật cấu hình đồng bộ 2 tầng (SQLite + JSON Seed) cho một luồng "
+            "với chốt khóa vị thế đang mở (Open-Position Lock) và cổng chống overfit A/B 4 tiêu chí."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "flow_id": {
+                    "type": "string",
+                    "description": "Mã định danh luồng cần cập nhật (ví dụ: X2, B1).",
+                },
+                "updates": {
+                    "type": "object",
+                    "description": "Từ điển tham số cần cập nhật cho luồng.",
+                    "additionalProperties": True,
+                },
+                "baseline_manifest": {
+                    "type": "string",
+                    "description": "Đường dẫn manifest Baseline phục vụ kiểm định A/B bắt buộc khi đổi tham số chiến lược/rủi ro.",
+                },
+                "candidate_manifest": {
+                    "type": "string",
+                    "description": "Đường dẫn manifest Candidate phục vụ kiểm định A/B bắt buộc khi đổi tham số chiến lược/rủi ro.",
+                },
+                "require_ab_pass": {
+                    "type": "boolean",
+                    "description": "Bắt buộc vượt qua đủ 4 cổng kiểm định A/B (mặc định true).",
+                },
+            },
+            "required": ["flow_id", "updates"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "radartrading_run_parity_drift_audit",
+        "description": (
+            "Đối chiếu sai lệch khớp lệnh thực tế Live/Paper trên 25 file SQLite với manifest "
+            "Backtest True Live-Parity (5 nhóm: MATCHED_CLEAN, EXECUTION_COST_DRIFT, LIFECYCLE_DRIFT, "
+            "BT_ONLY_DATA_OR_GATE, LOGIC_PARITY_ALERT)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "manifest_path": {
+                    "type": "string",
+                    "description": "Đường dẫn tới file manifest JSON của scripts/backtest_live_parity.py.",
+                },
+                "flows": {
+                    "type": "string",
+                    "description": "Danh sách mã luồng phân tách bằng dấu phẩy (ví dụ: 'X2,B1'). Bỏ trống để kiểm toán mọi luồng.",
+                },
+                "data_dir": {
+                    "type": "string",
+                    "description": "Đường dẫn thư mục chứa các file SQLite cần đối chiếu (mặc định <root_dir>/data).",
+                },
+                "write_reports": {
+                    "type": "boolean",
+                    "description": "Nếu true, xuất báo cáo JSON và Markdown ra đĩa (mặc định false).",
+                },
+                "out_json": {
+                    "type": "string",
+                    "description": "Đường dẫn xuất báo cáo JSON tùy chọn.",
+                },
+                "out_md": {
+                    "type": "string",
+                    "description": "Đường dẫn xuất báo cáo Markdown tùy chọn.",
+                },
+            },
+            "required": ["manifest_path"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+KNOWN_TOOL_NAMES: frozenset[str] = frozenset(t["name"] for t in TOOL_DEFINITIONS)
+
+
+def _resolve_path_arg(raw_path: Any, base_root: Path, field_name: str) -> Path:
+    txt = str(raw_path or "").strip()
+    if not txt:
+        raise ValueError(f"Missing required path parameter: {field_name}")
+    p = Path(txt)
+    if p.is_absolute():
+        return p.resolve()
+    in_root = (base_root / p).resolve()
+    if in_root.exists():
+        return in_root
+    in_cwd = p.resolve()
+    if in_cwd.exists():
+        return in_cwd
+    return in_root
+
+
+def _coerce_bool(val: Any, field_name: str) -> bool:
+    if isinstance(val, bool):
+        return val
+    raise ValueError(f"Parameter '{field_name}' must be a boolean.")
+
+
+def _coerce_int(val: Any, field_name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"Parameter '{field_name}' must be an integer.")
+    return int(val)
+
+
+def _coerce_float(val: Any, field_name: str) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"Parameter '{field_name}' must be a number.")
+    return float(val)
+
+
+def _reject_unknown_keys(arguments: dict[str, Any], allowed: set[str], tool_name: str) -> None:
+    extra = sorted(set(arguments.keys()) - allowed)
+    if extra:
+        raise ValueError(f"Unsupported argument(s) for {tool_name}: {', '.join(extra)}")
+
+
+def execute_mcp_tool(
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    root_dir: Path | None = None,
+) -> dict[str, Any]:
+    name = str(tool_name or "").strip()
+    if name not in KNOWN_TOOL_NAMES:
+        raise ValueError(f"Unknown tool: {name!r}")
+    if arguments is None:
+        args: dict[str, Any] = {}
+    elif isinstance(arguments, dict):
+        args = dict(arguments)
+    else:
+        raise ValueError("Tool arguments must be a JSON object.")
+
+    base_root = resolve_root_dir(root_dir)
+
+    if name == "radartrading_get_roster_ssot":
+        _reject_unknown_keys(args, {"flow_id", "only_open", "only_creeping_sl"}, name)
+        roster = get_flows_roster_ssot(root_dir=base_root)
+        raw_fid = args.get("flow_id")
+        only_open = _coerce_bool(args["only_open"], "only_open") if ("only_open" in args and args["only_open"] is not None) else False
+        only_creep = (
+            _coerce_bool(args["only_creeping_sl"], "only_creeping_sl")
+            if ("only_creeping_sl" in args and args["only_creeping_sl"] is not None)
+            else False
+        )
+
+        flows_map: dict[str, dict[str, Any]] = dict(roster["flows"])
+        if raw_fid is not None and str(raw_fid).strip():
+            fid = str(raw_fid).strip().upper()
+            if fid not in flows_map:
+                raise ValueError(f"Unknown flow_id: {fid!r}")
+            flows_map = {fid: flows_map[fid]}
+
+        if only_open:
+            flows_map = {
+                k: v for k, v in flows_map.items() if len(v.get("open_positions") or []) > 0
+            }
+
+        if only_creep:
+            flows_map = {
+                k: v
+                for k, v in flows_map.items()
+                if bool((v.get("sl_drift_30d") or {}).get("alert"))
+                or (v.get("sl_drift_30d") or {}).get("drift_status") == "WATCH"
+            }
+
+        if (
+            len(flows_map) == len(roster["flows"])
+            and not only_open
+            and not only_creep
+            and not (raw_fid and str(raw_fid).strip())
+        ):
+            return roster
+
+        unique_open: set[tuple[str, str]] = set()
+        live_cnt = 0
+        paper_cnt = 0
+        creep_list: list[str] = []
+        watch_list: list[str] = []
+        for f_key, entry in flows_map.items():
+            if entry.get("requested_mode") == "LIVE":
+                live_cnt += 1
+            else:
+                paper_cnt += 1
+            for pos in entry.get("open_positions") or []:
+                unique_open.add((str(pos["db_file"]), str(pos["position_id"])))
+            if entry.get("enabled", True):
+                d_info = entry.get("sl_drift_30d") or {}
+                if bool(d_info.get("alert")):
+                    creep_list.append(f_key)
+                elif d_info.get("drift_status") == "WATCH":
+                    watch_list.append(f_key)
+
+        return {
+            "generated_at_utc": roster["generated_at_utc"],
+            "live_count": live_cnt,
+            "paper_count": paper_cnt,
+            "total_open_positions": len(unique_open),
+            "creeping_sl_flows": creep_list,
+            "watch_sl_flows": watch_list,
+            "flows": flows_map,
+        }
+
+    if name == "radartrading_check_open_positions":
+        _reject_unknown_keys(args, {"flow_id"}, name)
+        raw_fid = args.get("flow_id")
+        if raw_fid is None or not str(raw_fid).strip():
+            raise ValueError("Missing required parameter: 'flow_id'.")
+        fid = str(raw_fid).strip().upper()
+        positions = check_open_positions_for_flow(fid, root_dir=base_root)
+        return {
+            "flow_id": fid,
+            "has_open_positions": len(positions) > 0,
+            "open_count": len(positions),
+            "positions": positions,
+        }
+
+    if name == "radartrading_evaluate_graduation_gates":
+        _reject_unknown_keys(args, {"manifest_path", "min_trades", "min_pf", "max_dd_r"}, name)
+        mp = _resolve_path_arg(args.get("manifest_path"), base_root, "manifest_path")
+        min_trades = _coerce_int(args["min_trades"], "min_trades") if ("min_trades" in args and args["min_trades"] is not None) else 15
+        min_pf = _coerce_float(args["min_pf"], "min_pf") if ("min_pf" in args and args["min_pf"] is not None) else 1.30
+        max_dd_r = _coerce_float(args["max_dd_r"], "max_dd_r") if ("max_dd_r" in args and args["max_dd_r"] is not None) else 6.5
+        if min_trades < 1:
+            raise ValueError("min_trades must be >= 1.")
+        if min_pf < 0.0:
+            raise ValueError("min_pf must be >= 0.")
+        if max_dd_r < 0.0:
+            raise ValueError("max_dd_r must be >= 0.")
+        return evaluate_graduation_gates(
+            mp,
+            root_dir=base_root,
+            min_trades=min_trades,
+            min_pf=min_pf,
+            max_dd_r=max_dd_r,
+        )
+
+    if name == "radartrading_inspect_trade_xray":
+        _reject_unknown_keys(args, {"manifest_path", "flow_id", "outcome_filter", "limit"}, name)
+        mp = _resolve_path_arg(args.get("manifest_path"), base_root, "manifest_path")
+        raw_fid = args.get("flow_id")
+        fid_opt = str(raw_fid).strip().upper() if (raw_fid is not None and str(raw_fid).strip()) else None
+        outcome_filter = str(args["outcome_filter"]) if ("outcome_filter" in args and args["outcome_filter"] is not None) else "SL"
+        limit = _coerce_int(args["limit"], "limit") if ("limit" in args and args["limit"] is not None) else 5
+        return inspect_trade_xray(
+            mp,
+            flow_id=fid_opt,
+            outcome_filter=outcome_filter,
+            limit=limit,
+            root_dir=base_root,
+        )
+
+    if name == "radartrading_apply_verified_update":
+        _reject_unknown_keys(
+            args,
+            {"flow_id", "updates", "baseline_manifest", "candidate_manifest", "require_ab_pass"},
+            name,
+        )
+        raw_fid = args.get("flow_id")
+        if raw_fid is None or not str(raw_fid).strip():
+            raise ValueError("Missing required parameter: 'flow_id'.")
+        updates = args.get("updates")
+        if not isinstance(updates, dict) or not updates:
+            raise ValueError("Parameter 'updates' must be a non-empty JSON object.")
+        base_mp = (
+            _resolve_path_arg(args["baseline_manifest"], base_root, "baseline_manifest")
+            if args.get("baseline_manifest")
+            else None
+        )
+        cand_mp = (
+            _resolve_path_arg(args["candidate_manifest"], base_root, "candidate_manifest")
+            if args.get("candidate_manifest")
+            else None
+        )
+        req_ab = (
+            _coerce_bool(args["require_ab_pass"], "require_ab_pass")
+            if ("require_ab_pass" in args and args["require_ab_pass"] is not None)
+            else True
+        )
+        return apply_verified_flow_update(
+            str(raw_fid).strip().upper(),
+            updates,
+            baseline_manifest=base_mp,
+            candidate_manifest=cand_mp,
+            require_ab_pass=req_ab,
+            root_dir=base_root,
+        )
+
+    if name == "radartrading_run_parity_drift_audit":
+        _reject_unknown_keys(
+            args,
+            {"manifest_path", "flows", "data_dir", "write_reports", "out_json", "out_md"},
+            name,
+        )
+        mp = _resolve_path_arg(args.get("manifest_path"), base_root, "manifest_path")
+        raw_flows = args.get("flows")
+        if raw_flows is not None and not isinstance(raw_flows, str):
+            raise ValueError("Parameter 'flows' must be a comma-separated string.")
+        flows_set = (
+            {f.strip().upper() for f in str(raw_flows).split(",") if f.strip()}
+            if (raw_flows is not None and str(raw_flows).strip())
+            else None
+        )
+        eff_data_dir = (
+            _resolve_path_arg(args["data_dir"], base_root, "data_dir")
+            if args.get("data_dir")
+            else None
+        )
+        out_json_p = (
+            _resolve_path_arg(args["out_json"], base_root, "out_json")
+            if args.get("out_json")
+            else None
+        )
+        out_md_p = (
+            _resolve_path_arg(args["out_md"], base_root, "out_md")
+            if args.get("out_md")
+            else None
+        )
+        write_rep = (
+            _coerce_bool(args["write_reports"], "write_reports")
+            if ("write_reports" in args and args["write_reports"] is not None)
+            else False
+        )
+        return run_parity_drift_audit(
+            manifest_path=mp,
+            root_dir=base_root,
+            data_dir=eff_data_dir,
+            flows=flows_set,
+            out_json=out_json_p,
+            out_md=out_md_p,
+            write_reports=write_rep,
+        )
+
+    raise ValueError(f"Unhandled tool: {name!r}")
+
+
+def _jsonrpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "result": result,
+    }
+
+
+def _jsonrpc_error(req_id: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
+    err: dict[str, Any] = {
+        "code": int(code),
+        "message": str(message),
+    }
+    if data is not None:
+        err["data"] = data
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": err,
+    }
+
+
+def handle_jsonrpc_message(
+    msg: Any,
+    *,
+    root_dir: Path | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(msg, dict):
+        return _jsonrpc_error(None, -32600, "Invalid Request: expected JSON object.")
+
+    is_notification = "id" not in msg
+    req_id = msg.get("id")
+    method = msg.get("method")
+
+    if not isinstance(method, str) or not method.strip():
+        if is_notification:
+            return None
+        return _jsonrpc_error(req_id, -32600, "Invalid Request: 'method' must be a non-empty string.")
+
+    if is_notification or method.startswith("notifications/"):
+        if is_notification:
+            return None
+
+    params = msg.get("params")
+    if params is not None and not isinstance(params, dict):
+        return _jsonrpc_error(req_id, -32602, "Invalid params: 'params' must be an object.")
+    params_dict: dict[str, Any] = params or {}
+
+    if method == "initialize":
+        req_ver = str(params_dict.get("protocolVersion") or "").strip()
+        negotiated = req_ver if req_ver in SUPPORTED_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
+        return _jsonrpc_result(
+            req_id,
+            {
+                "protocolVersion": negotiated,
+                "capabilities": {
+                    "tools": {},
+                },
+                "serverInfo": {
+                    "name": SERVER_NAME,
+                    "version": SERVER_VERSION,
+                },
+            },
+        )
+
+    if method == "ping":
+        return _jsonrpc_result(req_id, {})
+
+    if method == "tools/list":
+        return _jsonrpc_result(req_id, {"tools": TOOL_DEFINITIONS})
+
+    if method == "tools/call":
+        tool_name = params_dict.get("name")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return _jsonrpc_error(req_id, -32602, "Invalid params: tool 'name' must be a non-empty string.")
+        raw_args = params_dict.get("arguments")
+        if raw_args is not None and not isinstance(raw_args, dict):
+            return _jsonrpc_error(req_id, -32602, "Invalid params: tool 'arguments' must be an object.")
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                res = execute_mcp_tool(tool_name, raw_args or {}, root_dir=root_dir)
+            return _jsonrpc_result(
+                req_id,
+                {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(res, ensure_ascii=False, indent=2),
+                        }
+                    ],
+                    "isError": False,
+                },
+            )
+        except (ValueError, RuntimeError, FileNotFoundError, OSError, KeyError, TypeError) as exc:
+            err_payload = {
+                "ok": False,
+                "tool": tool_name,
+                "error_type": type(exc).__name__,
+                "error": str(exc),
+            }
+            return _jsonrpc_result(
+                req_id,
+                {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(err_payload, ensure_ascii=False, indent=2),
+                        }
+                    ],
+                    "isError": True,
+                },
+            )
+        except Exception as exc:
+            err_payload = {
+                "ok": False,
+                "tool": tool_name,
+                "error_type": type(exc).__name__,
+                "error": str(exc),
+            }
+            return _jsonrpc_result(
+                req_id,
+                {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(err_payload, ensure_ascii=False, indent=2),
+                        }
+                    ],
+                    "isError": True,
+                },
+            )
+
+    return _jsonrpc_error(req_id, -32601, f"Method not found: {method}")
+
+
+def _configure_utf8_stdio() -> tuple[Any, Any]:
+    for stream, kwargs in (
+        (sys.stdin, {"encoding": "utf-8", "errors": "replace"}),
+        (sys.stdout, {"encoding": "utf-8", "newline": "\n"}),
+        (sys.stderr, {"encoding": "utf-8", "errors": "replace"}),
+    ):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(**kwargs)
+            except Exception:
+                pass
+    return sys.stdin, sys.stdout
+
+
+def serve_stdio(*, root_dir: Path | None = None, in_stream: io.TextIOBase | None = None, out_stream: io.TextIOBase | None = None) -> int:
+    if in_stream is None or out_stream is None:
+        std_in, std_out = _configure_utf8_stdio()
+        reader = in_stream or std_in
+        writer = out_stream or std_out
+    else:
+        reader = in_stream
+        writer = out_stream
+
+    for raw_line in reader:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError as exc:
+            err_resp = _jsonrpc_error(None, -32700, f"Parse error: {exc.msg}")
+            writer.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+            writer.flush()
+            continue
+
+        if isinstance(parsed, list):
+            if not parsed:
+                err_resp = _jsonrpc_error(None, -32600, "Invalid Request: empty batch.")
+                writer.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+                writer.flush()
+                continue
+            batch_responses = []
+            for item in parsed:
+                resp_item = handle_jsonrpc_message(item, root_dir=root_dir)
+                if resp_item is not None:
+                    batch_responses.append(resp_item)
+            if batch_responses:
+                writer.write(json.dumps(batch_responses, ensure_ascii=False) + "\n")
+                writer.flush()
+            continue
+
+        response = handle_jsonrpc_message(parsed, root_dir=root_dir)
+        if response is not None:
+            writer.write(json.dumps(response, ensure_ascii=False) + "\n")
+            writer.flush()
+
+    return 0
+
+
+def run_cli_mode(
+    tool_name: str,
+    raw_args_json: str,
+    *,
+    root_dir: Path | None = None,
+    out_stream: Any = None,
+) -> int:
+    if out_stream is None:
+        _, out_stream = _configure_utf8_stdio()
+    try:
+        parsed_args = json.loads(raw_args_json) if raw_args_json.strip() else {}
+    except json.JSONDecodeError as exc:
+        err_obj = {
+            "ok": False,
+            "tool": tool_name,
+            "error_type": "JSONDecodeError",
+            "error": f"Invalid --args JSON: {exc}",
+        }
+        out_stream.write(json.dumps(err_obj, ensure_ascii=False, indent=2) + "\n")
+        out_stream.flush()
+        return 1
+
+    if not isinstance(parsed_args, dict):
+        err_obj = {
+            "ok": False,
+            "tool": tool_name,
+            "error_type": "ValueError",
+            "error": "--args must decode to a JSON object.",
+        }
+        out_stream.write(json.dumps(err_obj, ensure_ascii=False, indent=2) + "\n")
+        out_stream.flush()
+        return 1
+
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            res = execute_mcp_tool(tool_name, parsed_args, root_dir=root_dir)
+        out_stream.write(json.dumps(res, ensure_ascii=False, indent=2) + "\n")
+        out_stream.flush()
+        return 0
+    except Exception as exc:
+        err_obj = {
+            "ok": False,
+            "tool": tool_name,
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+        }
+        out_stream.write(json.dumps(err_obj, ensure_ascii=False, indent=2) + "\n")
+        out_stream.flush()
+        return 1
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="radartrading_mcp.py")
+    parser.add_argument("--root-dir", default=None)
+    parser.add_argument("--cli", default=None, metavar="TOOL_NAME")
+    parser.add_argument("--args", default="{}", dest="tool_args")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    eff_root = Path(args.root_dir).resolve() if args.root_dir else None
+    if args.cli:
+        return run_cli_mode(str(args.cli), str(args.tool_args), root_dir=eff_root)
+    return serve_stdio(root_dir=eff_root)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

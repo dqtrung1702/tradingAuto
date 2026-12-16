@@ -150,6 +150,89 @@ class PaperTradingRuleTests(unittest.TestCase):
             (D("2002.00"), "stop_loss"),
         )
 
+    def test_paper_service_uses_risk_profile_be_offset_and_blocks_extension_at_macro_wall(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        import pandas as pd
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+
+        btc_spec = paper_trading.SymbolSpec(
+            symbol="BTCUSDc",
+            digits=2,
+            tick_size=D("0.01"),
+            volume_min=D("0.01"),
+            volume_max=D("100"),
+            volume_step=D("0.01"),
+            contract_size=D("0.01"),
+            currency_base="BTC",
+            currency_profit="USC",
+            currency_margin="USC",
+            trade_calc_mode=0,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = PaperStore(Path(tmp) / "btc_b7_paper_trading.sqlite3")
+            store.initialize(initial_balance=D("4000"), leverage=500)
+            md = MagicMock()
+            md.settings = SimpleNamespace(symbol="BTCUSDc", ohlcv_dir=str(Path(tmp) / "ohlcv"), protect_manual_positions=False)
+            svc = PaperTradingService(store, md, isolated_paper_label="B7")
+            svc._specs["btcusdc"] = btc_spec
+            svc.recovery_complete = True
+
+            pos = paper_trading.PaperPosition(
+                position_id="b7-pos-1",
+                symbol="BTCUSDc",
+                side="buy",
+                volume=D("19.42"),
+                entry_price=D("47577.15"),
+                stop_loss=D("47167.91"),
+                take_profit=D("48287.91"),
+                opened_at_msc=1_797_180_301_000,
+                margin_used=D("18.48"),
+            )
+            store.open_position(pos, cursor='{"time_msc":1797180301000}', origin="auto_smc")
+
+            q_be = paper_trading.Quote(
+                "BTCUSDc", 1_797_185_000_000, D("48080.00"), D("48086.40"), '{"time_msc":1797185000000}'
+            )
+            with patch.object(svc, "_notify_break_even"):
+                svc.process_tick(q_be)
+            updated_be = store.get_open_positions()[0]
+            self.assertEqual(updated_be.stop_loss, D("47602.15"))
+
+            rows = []
+            for i in range(16):
+                o = 47600.0 + i * 25.0
+                c, h, l = o + 30.0, o + 35.0, o - 5.0
+                if i == 15:
+                    o, c, h, l = 47980.0, 48210.0, 48215.0, 47975.0
+                rows.append({
+                    "datetime": pd.Timestamp("2026-12-13 17:00:00+00:00") + pd.Timedelta(minutes=15 * i),
+                    "open": o, "high": h, "low": l, "close": c,
+                })
+            svc._cached_15m_frames["btcusdc:15min"] = (9999999999.0, pd.DataFrame(rows))
+            pmh_pool = SimpleNamespace(price=48295.0, side="sell", kind="pmh")
+            q_near_tp = paper_trading.Quote(
+                "BTCUSDc", 1_797_190_000_000, D("48210.00"), D("48216.40"), '{"time_msc":1797190000000}'
+            )
+            with (
+                patch("app.liquidity_context.get_external_liquidity_pools", return_value=[pmh_pool]),
+                patch("app.notifier.notify_defensive_profit_lock") as mock_def_notify,
+            ):
+                svc.process_tick(q_near_tp)
+                after_wall = store.get_open_positions()[0]
+                self.assertEqual(after_wall.take_profit, D("48287.91"))
+                self.assertGreater(after_wall.stop_loss, D("47602.15"))
+                self.assertEqual(mock_def_notify.call_count, 1)
+
+                q_near_tp_2 = paper_trading.Quote(
+                    "BTCUSDc", 1_797_190_020_000, D("48215.00"), D("48221.40"), '{"time_msc":1797190020000}'
+                )
+                svc.process_tick(q_near_tp_2)
+                self.assertEqual(mock_def_notify.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

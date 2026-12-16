@@ -1,0 +1,35 @@
+=== BACKTEST TRUE LIVE-PARITY (TICK + LIFECYCLE) | FULL HISTORY ===
+
+--- XAUUSDc (ticks=3,921,133 | max_gap=12691.0s, gaps>120s=65) ---
+  [X2 ] liq_breakout (5min/15min/4h)         | n=33 (4TP/14TR/0BE/15SL/0OP) | TP%=12.1% Win%=54.5% PF=1.49 DD=4.21R | AvgSL=17.6588 AvgTP=23.2664 [28/08->04/12] | Net=+7.38R
+      ... (ẩn 27 lệnh trước đó, hiển thị 6 lệnh gần nhất)
+      BT[TICK]: 27/11 15:15->27/11 20:18 VN BUY  0.04lot @ 3669.33 -> 3650.15 (SL=3650.15, TP=3695.22) => SL (-1.00R) [liq_bo:Major EQH x2 (3666.78) | direct_sl]
+      BT[TICK]: 02/12 23:40->03/12 00:56 VN SELL 0.05lot @ 3640.25 -> 3654.91 (SL=3654.91, TP=3620.46) => SL (-1.00R) [liq_bo:D1 Swing Low (3641.28) | direct_sl]
+      BT[TICK]: 03/12 13:55->03/12 14:48 VN BUY  0.03lot @ 3684.77 -> 3660.77 (SL=3660.77, TP=3717.17) => SL (-1.00R) [liq_bo:Macro EQH x3 (3679.98) | direct_sl]
+      BT[TICK]: 03/12 18:15->03/12 20:20 VN BUY  0.03lot @ 3741.32 -> 3755.9 (SL=3717.32->3755.9, TP=3773.72->3795.32) => TRAIL (+0.80R) [liq_bo:🎯 Điểm Tựa Tuần 3H Bán (3737.17) [Hợp lưu: 3H_HIGH (3740.15)] | Part50%@3769.43 -> Ext1(sl=3755.9,tp=3795.32)]
+      BT[TICK]: 03/12 21:30->04/12 09:06 VN BUY  0.03lot @ 3751.08 -> 3725.99 (SL=3725.99, TP=3784.95) => SL (-1.00R) [liq_bo:PDH Đỉnh Ngày Trước (3747.64) [Hợp lưu: 3H_HIGH (3747.64)] | direct_sl]
+      BT[TICK]: 04/12 15:50->04/12 18:31 VN SELL 0.04lot @ 3638.13 -> 3654.78 (SL=3654.78, TP=3615.65) => SL (-1.00R) [liq_bo:D1 Swing Low (3641.28) | direct_sl]
+
+--- USOILc (ticks=548,541 | max_gap=3723.0s, gaps>120s=30) ---
+  [O2 ] liq_breakout (5min/15min/4h)         | n=52 (4TP/19TR/1BE/28SL/0OP) | TP%= 7.7% Win%=44.2% PF=1.00 DD=7.31R | AvgSL=0.698038 AvgTP=0.976346 [17/08->15/12] | Net=+0.08R
+      ... (ẩn 46 lệnh trước đó, hiển thị 6 lệnh gần nhất)
+      BT[OHLC]: 02/12 19:05->02/12 20:14 VN BUY  13.62lot @ 87.286 -> 86.699 (SL=86.699, TP=88.108) => SL (-1.00R) [liq_bo:Major EQH x2 (87.21) | direct_sl]
+      BT[OHLC]: 04/12 18:45->04/12 23:33 VN SELL 13.42lot @ 81.736 -> 82.332 (SL=82.332, TP=80.902) => SL (-1.00R) [liq_bo:Macro Swing Low (81.84) | direct_sl]
+      BT[OHLC]: 07/12 23:25->08/12 10:04 VN SELL 14.41lot @ 81.954 -> 80.622 (SL=82.509->80.622, TP=81.177->79.678) => TRAIL (+1.81R) [liq_bo:Macro Swing Low (82.10) | BE1.2R(sl=81.919) -> DefLock38%(sl=81.659) -> Part50%@81.28 -> Ext1(sl=81.604,tp=80.678) -> Ext2(sl=80.997,tp=80.178) -> Ext3(sl=80.622,tp=79.678)]
+      BT[TICK]: 10/12 17:00->10/12 20:21 VN BUY  20.20lot @ 81.634 -> 82.297 (SL=81.238->82.297, TP=82.188->82.9) => TRAIL (+1.44R) [liq_bo:Major EQH x2 (81.62) | BE1.2R(sl=81.669) -> Part50%@82.111 -> Ext1(sl=81.883,tp=82.544) -> Ext2(sl=82.297,tp=82.9)]
+      BT[TICK]: 15/12 02:30->15/12 18:26 VN SELL 13.65lot @ 76.88 -> 76.511 (SL=77.466->76.511, TP=76.06->75.533) => TRAIL (+0.91R) [liq_bo:Major EQL x3 (76.95) | Part50%@76.177 -> Ext1(sl=76.511,tp=75.533)]
+      BT[TICK]: 15/12 22:35->15/12 23:29 VN SELL 19.00lot @ 75.842 -> 75.577 (SL=76.263->75.577, TP=75.253->74.874) => TRAIL (+0.94R) [liq_bo:Major EQL x2 (75.93) | BE1.2R(sl=75.807) -> Part50%@75.311 -> Ext1(sl=75.577,tp=74.874)]
+
+=== TỔNG CỘNG (cộng từng flow độc lập, KHÔNG qua cổng danh mục; xem PORTFOLIO REPLAY bên dưới để có kết quả danh mục): 85 lệnh (8 TP | 33 TRAIL | 1 BE | 43 SL | 0 OPEN) | Net = +7.46R ===
+
+=== PORTFOLIO REPLAY (trạng thái chung: mỗi luồng 1 lệnh, ngắt mạch ngày -3R riêng từng luồng, vốn dùng chung) ===
+  Ứng viên 85 lệnh -> chấp nhận 85 | bị cổng danh mục loại 0 (không có)
+  Net chấp nhận = +7.46R | Net của các lệnh bị loại = +0.00R
+  Equity 4,000.00 -> 4,541.42 (+13.54%, lãi kép 2%/lệnh) | MaxDD theo realized equity (vốn đã chốt) = 15.30%
+  Đồng thời tối đa: 2 lệnh mở (rủi ro danh nghĩa tối đa ≈ 4% equity)
+  Nguồn giá: 19 lệnh tick thật (22%) | 66 lệnh suy từ nến OHLC (không phải tick 1:1)
+    [O2 ] ứng viên= 52 chấp nhận= 52 loại=  0 Net=+0.08R
+    [X2 ] ứng viên= 33 chấp nhận= 33 loại=  0 Net=+7.38R
+=== TÁCH NGUỒN GIÁ: TICK-EXACT n=19 (WR=63.2%, PF=2.08, Net=+7.55R) | OHLC-FALLBACK n=66 (WR=43.9%, PF=1.0, Net=-0.09R) ===
+=== MÔ HÌNH CHI PHÍ: Exness Cent Zero-Commission ($0/lot), Swap-Free; Tick dùng trực tiếp Bid/Ask, OHLC fallback cộng spread_cost + slippage_cost ===
+=== ĐÃ LƯU RUN MANIFEST BẤT BIẾN: scratch\flow_opt\lb_macro4h\run_20261216T030747Z_47f07264.json (sha256=47f072645193) ===

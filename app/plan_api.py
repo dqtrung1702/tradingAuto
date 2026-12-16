@@ -35,16 +35,27 @@ def _atomic_save_map(
     data: dict[str, Any],
     *,
     notify_source: str | None = None,
+    archive_source: str | None = None,
     changed_symbol: str | None = None,
+    skip_if_unchanged: bool = False,
 ) -> dict[str, Any]:
     data.setdefault("schema_version", 1)
-    data["updated_at"] = datetime.now(timezone.utc).isoformat()
-    if not data.get("generated_at"):
-        data["generated_at"] = data["updated_at"]
     for sym_bucket in (data.get("symbols") or {}).values():
         if isinstance(sym_bucket, dict) and isinstance(sym_bucket.get("key_levels"), list):
             sym_bucket["key_levels"].sort(key=lambda kl: float(kl.get("price") or 0.0), reverse=True)
     target = liquidity_context.DEFAULT_MAP_PATH
+    if skip_if_unchanged and target.exists():
+        try:
+            from .map_plan_archive import _compute_snapshot_id
+
+            cur_existing = liquidity_context.load_liquidity_map()
+            if cur_existing and _compute_snapshot_id(cur_existing) == _compute_snapshot_id(data):
+                return cur_existing
+        except Exception:
+            pass
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if not data.get("generated_at"):
+        data["generated_at"] = data["updated_at"]
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -54,7 +65,7 @@ def _atomic_save_map(
         try:
             from .map_plan_archive import append_map_plan_snapshot
 
-            append_map_plan_snapshot(loaded, source=notify_source or "plan_api")
+            append_map_plan_snapshot(loaded, source=archive_source or notify_source or "plan_api")
         except Exception:
             pass
     if notify_source and target.resolve() == _REAL_MAP_PATH:
@@ -375,57 +386,82 @@ async def rebuild_plan(request: Request, symbol: str = Query(default="BTCUSDc"))
     return await _do_rebuild_plan(symbol, getattr(request.app.state, "market_data", None))
 
 
+def rebuild_all_symbols_plan_sync(
+    market_data: Any = None,
+    *,
+    notify_source: str | None = "Tính lại Plan 7 mã (Web UI)",
+    archive_source: str | None = None,
+    as_of_utc: datetime | None = None,
+    refresh_calendar: bool = True,
+    skip_if_unchanged: bool = False,
+) -> dict[str, Any]:
+    from .econ_calendar import fetch_and_update_events
+    from scripts.build_daily_liquidity_map import _to_utc, extract_symbol_map, required_tf_counts_for_symbol
+
+    ref_now = as_of_utc or datetime.now(timezone.utc)
+    settings = get_settings()
+    feed = getattr(market_data, "feed", None) if market_data is not None else None
+    data_dir = liquidity_context.DEFAULT_MAP_PATH.parent
+    existing = liquidity_context.load_liquidity_map(force=True)
+    if refresh_calendar:
+        ev_info = fetch_and_update_events(data_dir)
+    else:
+        ev_info = {
+            "macro_summary": existing.get("macro_summary", ""),
+            "news_blackout_windows": existing.get("news_blackout_windows", []),
+            "thin_liquidity_windows": existing.get("thin_liquidity_windows", []),
+        }
+    live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    tuning_store = ParquetOHLCVStore(str(data_dir / "tuning" / "ohlcv"))
+    symbols_data: dict[str, Any] = {}
+    for sym in LIVE_SYMBOLS:
+        frames: dict[str, pd.DataFrame] = {}
+        key = sym.upper()
+        for tf, cnt in required_tf_counts_for_symbol(sym).items():
+            parts: list[pd.DataFrame] = []
+            dft = tuning_store.load_frame(tf, key)
+            if dft is not None and not dft.empty:
+                parts.append(_to_utc(dft))
+            dfl = live_store.load_frame(tf, key)
+            if dfl is not None and not dfl.empty:
+                parts.append(_to_utc(dfl))
+            if feed is not None and callable(getattr(feed, "fetch_rates", None)) and getattr(market_data, "connected", False):
+                try:
+                    dfm = feed.fetch_rates(sym, tf, count=cnt)
+                    if dfm is not None and not dfm.empty:
+                        parts.append(_to_utc(dfm))
+                        live_store.merge_frame(tf, key, dfm)
+                except Exception:
+                    pass
+            frames[tf] = _to_utc(pd.concat(parts, ignore_index=True)) if parts else pd.DataFrame()
+        symbols_data[sym] = extract_symbol_map(sym, frames, as_of_utc=ref_now)
+
+    fresh = {
+        "schema_version": 1,
+        "generated_at": ref_now.isoformat(),
+        "macro_summary": ev_info.get("macro_summary", ""),
+        "news_blackout_windows": ev_info.get("news_blackout_windows", []),
+        "thin_liquidity_windows": ev_info.get("thin_liquidity_windows", []),
+        "symbols": symbols_data,
+    }
+    merged = liquidity_context.merge_preserving_manual_plan(existing, fresh, now_utc=ref_now)
+    return _atomic_save_map(
+        merged,
+        notify_source=notify_source,
+        archive_source=archive_source,
+        skip_if_unchanged=skip_if_unchanged,
+    )
+
+
 async def _do_rebuild_plan(
     symbol: str,
     market_data: Any = None,
     *,
     notify_source: str = "Tính lại Plan 7 mã (Web UI)",
 ) -> dict[str, Any]:
-    from .econ_calendar import fetch_and_update_events
-    from scripts.build_daily_liquidity_map import _to_utc, extract_symbol_map, required_tf_counts_for_symbol
-
-    settings = get_settings()
-    feed = getattr(market_data, "feed", None) if market_data is not None else None
-
-    def _compute_sync() -> dict[str, Any]:
-        data_dir = liquidity_context.DEFAULT_MAP_PATH.parent
-        ev_info = fetch_and_update_events(data_dir)
-        live_store = ParquetOHLCVStore(settings.ohlcv_dir)
-        tuning_store = ParquetOHLCVStore(str(data_dir / "tuning" / "ohlcv"))
-        symbols_data: dict[str, Any] = {}
-        for sym in LIVE_SYMBOLS:
-            frames: dict[str, pd.DataFrame] = {}
-            key = sym.upper()
-            for tf, cnt in required_tf_counts_for_symbol(sym).items():
-                parts: list[pd.DataFrame] = []
-                dft = tuning_store.load_frame(tf, key)
-                if dft is not None and not dft.empty:
-                    parts.append(_to_utc(dft))
-                dfl = live_store.load_frame(tf, key)
-                if dfl is not None and not dfl.empty:
-                    parts.append(_to_utc(dfl))
-                if feed is not None and callable(getattr(feed, "fetch_rates", None)) and getattr(market_data, "connected", False):
-                    try:
-                        dfm = feed.fetch_rates(sym, tf, count=cnt)
-                        if dfm is not None and not dfm.empty:
-                            parts.append(_to_utc(dfm))
-                            live_store.save_frame(tf, key, dfm)
-                    except Exception:
-                        pass
-                frames[tf] = _to_utc(pd.concat(parts, ignore_index=True)) if parts else pd.DataFrame()
-            symbols_data[sym] = extract_symbol_map(sym, frames)
-
-        fresh = {
-            "schema_version": 1,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "macro_summary": ev_info.get("macro_summary", ""),
-            "news_blackout_windows": ev_info.get("news_blackout_windows", []),
-            "thin_liquidity_windows": ev_info.get("thin_liquidity_windows", []),
-            "symbols": symbols_data,
-        }
-        existing = liquidity_context.load_liquidity_map(force=True)
-        merged = liquidity_context.merge_preserving_manual_plan(existing, fresh)
-        return _atomic_save_map(merged, notify_source=notify_source)
-
-    await asyncio.to_thread(_compute_sync)
+    await asyncio.to_thread(
+        rebuild_all_symbols_plan_sync,
+        market_data,
+        notify_source=notify_source,
+    )
     return await get_plan(symbol)

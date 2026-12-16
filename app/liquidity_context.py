@@ -232,17 +232,19 @@ def get_external_liquidity_pools(
                 continue
             formed_dt = _to_utc_dt(item.get("formed_at"))
             formed_ts = pd.Timestamp(formed_dt) if formed_dt is not None else None
-            if not item.get("persistent_sr") and not item.get("manual"):
+            is_pers = bool(item.get("persistent_sr")) or bool(item.get("manual")) or kind == "weekly_sr_anchor"
+            if not is_pers:
                 if not _is_level_intact_on_frame(price, side, formed_ts, htf_frame):
                     continue
             score = float(item.get("base_score", 3.2))
             source_tf = str(item.get("source_tf", "1d"))
             label = str(item.get("label") or f"{kind.upper()} ({price:g})")
+            tags = (f"ext:{kind}", "persistent_sr") if is_pers else (f"ext:{kind}",)
             pools.append(
                 LiquidityPool(
                     kind=kind,
                     price=price,
-                    side=side,  # type: ignore[arg-type]
+                    side=side,
                     formed_at=formed_ts,
                     touch_count=int(item.get("touch_count", 1)),
                     tolerance=0.0,
@@ -250,7 +252,7 @@ def get_external_liquidity_pools(
                     tier="major",
                     name=label,
                     score=score,
-                    confluence_tags=(f"ext:{kind}",),
+                    confluence_tags=tags,
                     source_tf=source_tf,
                 )
             )
@@ -391,19 +393,19 @@ def adjust_tp_for_htf_barriers(
     magnet_atr_mult: float = 0.25,
     htf_frame: pd.DataFrame | None = None,
     map_path: Path | None = None,
+    external_pools: list[LiquidityPool] | None = None,
 ) -> Decimal:
-    """Tinh chỉnh TP đón đầu (front-run) trước cản thanh khoản HTF lớn (`PDH/PDL`, `PWH/PWL`, `PMH/PML`, `D1 High/Low`):
-    - Nếu trên đường từ `entry` tới `planned_tp` (hoặc nhỉnh qua `planned_tp` <= `0.25x ATR`) có cản cứng HTF đối diện,
-      tự kéo TP đặt TRƯỚC cản một khoảng đệm `0.15x ATR` để khớp chắc chắn trước khi lực cản phản ứng đảo chiều.
-    - Chỉ áp dụng nếu TP sau khi điều chỉnh vẫn bảo đảm khoảng lãi tối thiểu `min_reward` (mặc định >= 1.2R).
-    """
     if atr_val is None or atr_val <= 0:
         return planned_tp
     side_norm = str(side).strip().lower()
     if side_norm not in ("buy", "sell"):
         return planned_tp
 
-    pools = get_external_liquidity_pools(symbol, htf_frame=htf_frame, map_path=map_path)
+    pools = (
+        external_pools
+        if external_pools is not None
+        else get_external_liquidity_pools(symbol, htf_frame=htf_frame, map_path=map_path)
+    )
     if not pools:
         return planned_tp
 
@@ -462,16 +464,18 @@ def check_htf_wall_room_gate(
     min_room_rr: Decimal = Decimal("0.6"),
     htf_frame: pd.DataFrame | None = None,
     map_path: Path | None = None,
+    external_pools: list[LiquidityPool] | None = None,
 ) -> str | None:
-    """Chặn tín hiệu Luồng 1 (POI Retest) chỉ khi hướng vào lệnh đâm sát bức tường cực trị Tháng
-    (`PMH/PML` còn nguyên vẹn trong `MACRO_WALL_KINDS`) ở khoảng cách quá hẹp `< min_room_rr * risk`.
-    Các mốc `PDH/PDL`, `PWH/PWL`, `D1 High/Low` được giải phóng làm mục tiêu hút thanh khoản (Breakout).”"""
     if risk <= Decimal("0"):
         return None
     side_norm = str(side).strip().lower()
     if side_norm not in ("buy", "sell"):
         return None
-    pools = get_external_liquidity_pools(symbol, htf_frame=htf_frame, map_path=map_path)
+    pools = (
+        external_pools
+        if external_pools is not None
+        else get_external_liquidity_pools(symbol, htf_frame=htf_frame, map_path=map_path)
+    )
     if not pools:
         return None
 

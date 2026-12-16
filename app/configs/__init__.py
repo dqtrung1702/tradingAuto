@@ -100,9 +100,14 @@ from .symbol_profiles import (
     LIVE_SYMBOLS,
     SYMBOL_STRATEGY_PROFILES,
     SymbolStrategyProfile,
+    core_slot_flow_id,
+    core_slot_matching_origins,
+    core_slot_paper_db_relpath,
+    core_slot_primary_origin,
     get_symbol_profile,
     is_crypto_24_7,
     is_forex_l2_only_symbol,
+    symbol_short_prefix,
 )
 
 __all__ = [
@@ -182,6 +187,10 @@ __all__ = [
     "SymbolPlanProfile",
     "SymbolRiskProfile",
     "SymbolStrategyProfile",
+    "core_slot_flow_id",
+    "core_slot_matching_origins",
+    "core_slot_paper_db_relpath",
+    "core_slot_primary_origin",
     "get_be_trigger_rr_decimal",
     "get_plan_profile",
     "get_risk_profile",
@@ -189,4 +198,5 @@ __all__ = [
     "is_crypto_24_7",
     "is_forex_l2_only_symbol",
     "resolve_symbol_currencies",
+    "symbol_short_prefix",
 ]

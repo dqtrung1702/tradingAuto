@@ -503,9 +503,9 @@ def update_specialized_flow_params(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Cập nhật tham số SMC cho bot giao dịch RadarTrading (toàn bộ 21 luồng).")
+    parser = argparse.ArgumentParser(description="Cập nhật tham số SMC cho bot giao dịch RadarTrading (toàn bộ 24 luồng).")
     parser.add_argument("--symbol", type=str, default=None, help="Symbol cần cập nhật (bắt buộc cho luồng lõi; tùy chọn khi có --flow).")
-    parser.add_argument("--flow", type=str, default=None, help="Mã luồng chuyên biệt cần cập nhật (L8..L10, X2..X4, B3, B4, B6..B9, T1, U1).")
+    parser.add_argument("--flow", type=str, default=None, help="Mã luồng chuyên biệt cần cập nhật (X2..X4, X6..X8, B2..B7, G2, E2, E3, T1, O1, O2).")
     parser.add_argument("--trigger-tf", type=str, default=None, help="Trigger timeframe (ví dụ: 2min, 3min, 5min).")
     parser.add_argument("--setup-tf", type=str, default=None, help="Setup timeframe (ví dụ: 6min, 9min, 15min).")
     parser.add_argument("--macro-tf", type=str, default=None, help="Macro timeframe (ví dụ: 45min, 1h, 2h).")

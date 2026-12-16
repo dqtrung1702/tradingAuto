@@ -56,12 +56,28 @@ def coverage_row(df: pd.DataFrame, days: int, tf_min: int) -> dict:
     }
 
 
+def _resample_fallback_frame(base_df: pd.DataFrame | None, target_tf: str) -> pd.DataFrame | None:
+    if base_df is None or base_df.empty or "datetime" not in base_df.columns:
+        return None
+    norm = to_utc(base_df).set_index("datetime")
+    agg: dict[str, str] = {"open": "first", "high": "max", "low": "min", "close": "last"}
+    for col in ("volume", "volume_real", "tick_count"):
+        if col in norm.columns:
+            agg[col] = "sum"
+    try:
+        return norm.resample(target_tf).agg(agg).dropna(subset=["close"]).reset_index()
+    except Exception:
+        return None
+
+
 def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dict[str, dict]:
     from app.configs import get_symbol_profile
 
     params = load_live_params(symbol)
     sprof = get_symbol_profile(symbol)
     result: dict[str, dict] = {}
+    m1_cached: pd.DataFrame | None = None
+    m1_loaded = False
     roles_active: list[str] = []
     if sprof is None or bool(sprof.enable_luong_1):
         roles_active.extend(["trigger_tf", "setup_tf", "macro_tf"])
@@ -82,6 +98,8 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
                 req_tfs = [cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf]
                 if getattr(cfg, "min_opposing_htf_ob_room_r", None):
                     req_tfs.extend(["1h", "4h"])
+                if cfg.poi_kind == "liq_breakout" and getattr(cfg, "htf_bias_tf", None):
+                    req_tfs.append(str(cfg.htf_bias_tf))
                 for tf_e in req_tfs:
                     tf_e = str(tf_e).strip()
                     if tf_e:
@@ -94,7 +112,6 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
             file=sys.stderr,
         )
         raise
-    # Bảo đảm luôn có >= 26 ngày nến 15min (>= 2,400 nến) cho Rolling Median ATR_15m 25d trên cả 7 mã
     if "15min" not in tf_list:
         tf_list.append("15min")
     tf_days_map["15min"] = max(tf_days_map.get("15min", 0), max(int(days), 26))
@@ -108,15 +125,25 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
         if feed is not None:
             try:
                 fresh = feed.fetch_rates(symbol, tf, count=bars_needed(tf, eff_days))
-            except Exception as exc:  # noqa: BLE001
-                if (old is None or old.empty) and (live_df is None or live_df.empty):
+            except Exception as exc:
+                if (old is None or old.empty) and (live_df is None or live_df.empty) and live_store is None:
                     raise
                 print(f"  [i] {symbol} {tf}: bỏ qua MT5 IPC ({exc}), dùng nến từ data/ohlcv + tuning cache.")
-        parts = [to_utc(x) for x in (old, live_df, fresh) if x is not None and not x.empty]
+        synth_df = None
+        if fresh is None and live_store is not None and tf_min > 1:
+            if not m1_loaded:
+                m1_cached = live_store.load_frame("1min", key)
+                m1_loaded = True
+            synth_df = _resample_fallback_frame(m1_cached, tf)
+        parts = [to_utc(x) for x in (synth_df, old, live_df, fresh) if x is not None and not x.empty]
         if not parts:
             result[tf] = coverage_row(pd.DataFrame(), eff_days, tf_min)
             continue
         merged = to_utc(pd.concat(parts, ignore_index=True))
+        now_utc = pd.Timestamp.now(tz="UTC")
+        closed_only = merged[merged["datetime"] + pd.Timedelta(minutes=tf_min) <= now_utc]
+        if not closed_only.empty:
+            merged = closed_only.reset_index(drop=True)
         keep_from = merged["datetime"].iloc[-1] - pd.Timedelta(days=eff_days + 2) - pd.Timedelta(
             minutes=tf_min * warmup_bars_for(tf)
         )

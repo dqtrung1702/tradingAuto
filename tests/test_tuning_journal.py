@@ -137,11 +137,11 @@ class TuningJournalTests(unittest.TestCase):
                     ),
                 )
 
-            l8_db = root / "data" / "l8_paper_trading.sqlite3"
-            l8_store = PaperStore(l8_db)
-            l8_store.initialize(initial_balance=Decimal("4000"), leverage=500)
-            p_l8 = PaperPosition(
-                position_id="p-l8-1",
+            x6_db = root / "data" / "xau_x6_paper_trading.sqlite3"
+            x6_store = PaperStore(x6_db)
+            x6_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            p_x6 = PaperPosition(
+                position_id="p-x6-1",
                 symbol="XAUUSDc",
                 side="sell",
                 volume=Decimal("0.01"),
@@ -151,11 +151,11 @@ class TuningJournalTests(unittest.TestCase):
                 opened_at_msc=now_msc - 7200_000,
                 margin_used=Decimal("5"),
             )
-            l8_store.open_position(p_l8, origin="auto_smc")
-            l8_store.close_position(
-                "p-l8-1",
+            x6_store.open_position(p_x6, origin="auto_smc")
+            x6_store.close_position(
+                "p-x6-1",
                 PaperTrade(
-                    position=p_l8,
+                    position=p_x6,
                     exit_price=Decimal("2644"),
                     closed_at_msc=now_msc - 1800_000,
                     reason="take_profit",
@@ -171,7 +171,7 @@ class TuningJournalTests(unittest.TestCase):
                         "logged_at": (now - timedelta(hours=1)).isoformat(),
                         "event": "blocked",
                         "symbol": "XAUUSDc",
-                        "flow": "L8",
+                        "flow": "X6",
                         "gate": "dead_rollover",
                     }
                 )
@@ -236,7 +236,7 @@ class TuningJournalTests(unittest.TestCase):
             )
             self.assertEqual(
                 state["rolling_7d_health"]["top_blocked_gates_24h"][0]["flow"],
-                "L8",
+                "X6",
             )
             self.assertEqual(len(state["recent_param_changes_7d"]), 1)
             self.assertEqual(

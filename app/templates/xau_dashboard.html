@@ -647,7 +647,7 @@
       <span class="oriental-seal" title="Sơn Son Thiếp Vàng • Phúc Lộc Khai Xuân">福</span>
       <div class="brand">
         <span id="brandTitle">RadarTrading · XAUUSDc</span>
-        <span class="brand-tag" id="brandTag">7 Luồng Độc Lập</span>
+        <span class="brand-tag" id="brandTag">8 Luồng Độc Lập</span>
       </div>
       <div class="tu-quy-strip" title="Tứ Quý Cổ Truyền: Tùng · Cúc · Trúc · Mai">
         <span>🌲 Tùng</span>·<span>🌼 Cúc</span>·<span>🎋 Trúc</span>·<span>🌸 Mai</span>
@@ -663,35 +663,19 @@
   </header>
 
   <div class="symbol-bar" id="symbolTabs" aria-label="Nhóm theo mã giao dịch">
-    <button type="button" class="sym-tab active" data-symbol="XAUUSDc">🪙 XAUUSDc <span class="muted" style="font-weight:500;">(7 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="BTCUSDc">🟡 BTCUSDc <span class="muted" style="font-weight:500;">(7 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="GBPUSDc">💷 GBPUSDc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
-    <button type="button" class="sym-tab" data-symbol="EURUSDc">💶 EURUSDc <span class="muted" style="font-weight:500;">(3 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab active" data-symbol="XAUUSDc">🪙 XAUUSDc <span class="muted" style="font-weight:500;">(8 luồng X1–X8)</span></button>
+    <button type="button" class="sym-tab" data-symbol="BTCUSDc">🟡 BTCUSDc <span class="muted" style="font-weight:500;">(7 luồng B1–B7)</span></button>
+    <button type="button" class="sym-tab" data-symbol="GBPUSDc">💷 GBPUSDc <span class="muted" style="font-weight:500;">(2 luồng G1–G2)</span></button>
+    <button type="button" class="sym-tab" data-symbol="EURUSDc">💶 EURUSDc <span class="muted" style="font-weight:500;">(3 luồng E1–E3)</span></button>
     <button type="button" class="sym-tab" data-symbol="USDJPYc">💵 USDJPYc <span class="muted" style="font-weight:500;">(1 luồng J1)</span></button>
     <button type="button" class="sym-tab" data-symbol="USTECc">📈 USTECc <span class="muted" style="font-weight:500;">(1 luồng T1)</span></button>
-    <button type="button" class="sym-tab" data-symbol="USOILc">🛢️ USOILc <span class="muted" style="font-weight:500;">(2 luồng độc lập)</span></button>
+    <button type="button" class="sym-tab" data-symbol="USOILc">🛢️ USOILc <span class="muted" style="font-weight:500;">(2 luồng O1–O2)</span></button>
   </div>
 
   <nav class="flow-tabs" id="flowTabs" aria-label="Các Luồng Độc Lập Của Mã Đang Chọn">
     <button type="button" class="flow-tab active" data-flow="L1">
       <div class="flow-tab-top"><span id="lbl-L1">🎯 XAU X1</span><span class="flow-dot live" id="dot-L1"></span></div>
-      <div class="flow-tab-sub" id="sub-L1">Live MT5 • Composite POI</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="L2">
-      <div class="flow-tab-top"><span id="lbl-L2">🌊 XAU L2</span><span class="flow-dot live" id="dot-L2"></span></div>
-      <div class="flow-tab-sub" id="sub-L2">Live MT5 • Liquidity SFP</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="L8">
-      <div class="flow-tab-top"><span>⚡ XAU L8</span><span class="flow-dot live" id="dot-L8"></span></div>
-      <div class="flow-tab-sub" id="sub-L8">Live MT5 • SFP 3m/9m/45m</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="L9">
-      <div class="flow-tab-top"><span>📈 XAU L9</span><span class="flow-dot live" id="dot-L9"></span></div>
-      <div class="flow-tab-sub" id="sub-L9">Live MT5 • EMA21 Pullback</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="L10">
-      <div class="flow-tab-top"><span>💥 XAU L10</span><span class="flow-dot live" id="dot-L10"></span></div>
-      <div class="flow-tab-sub" id="sub-L10">Live MT5 • Breakout-20</div>
+      <div class="flow-tab-sub" id="sub-L1">Live MT5 • Strong OB</div>
     </button>
     <button type="button" class="flow-tab" data-flow="X2">
       <div class="flow-tab-top"><span>🚀 XAU X2</span><span class="flow-dot" id="dot-X2"></span></div>
@@ -705,41 +689,49 @@
       <div class="flow-tab-top"><span>🧱 XAU X4</span><span class="flow-dot" id="dot-X4"></span></div>
       <div class="flow-tab-sub" id="sub-X4">Paper • Breaker OB 5m</div>
     </button>
+    <button type="button" class="flow-tab" data-flow="L2">
+      <div class="flow-tab-top"><span id="lbl-L2">🌊 XAU X5</span><span class="flow-dot live" id="dot-L2"></span></div>
+      <div class="flow-tab-sub" id="sub-L2">Live MT5 • Liquidity SFP</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="X6">
+      <div class="flow-tab-top"><span>⚡ XAU X6</span><span class="flow-dot live" id="dot-X6"></span></div>
+      <div class="flow-tab-sub" id="sub-X6">Live MT5 • SFP 3m/9m/45m</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="X7">
+      <div class="flow-tab-top"><span>📈 XAU X7</span><span class="flow-dot live" id="dot-X7"></span></div>
+      <div class="flow-tab-sub" id="sub-X7">Live MT5 • EMA21 Pullback</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="X8">
+      <div class="flow-tab-top"><span>💥 XAU X8</span><span class="flow-dot live" id="dot-X8"></span></div>
+      <div class="flow-tab-sub" id="sub-X8">Live MT5 • Breakout-20</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B2">
+      <div class="flow-tab-top"><span>📈 BTC B2</span><span class="flow-dot live" id="dot-B2"></span></div>
+      <div class="flow-tab-sub" id="sub-B2">Live MT5 • EMA21 Pullback</div>
+    </button>
     <button type="button" class="flow-tab" data-flow="B3">
-      <div class="flow-tab-top"><span>📈 BTC B3</span><span class="flow-dot live" id="dot-B3"></span></div>
-      <div class="flow-tab-sub" id="sub-B3">Live MT5 • EMA21 Pullback</div>
+      <div class="flow-tab-top"><span>🧱 BTC B3</span><span class="flow-dot live" id="dot-B3"></span></div>
+      <div class="flow-tab-sub" id="sub-B3">Live MT5 • OB Breaker</div>
     </button>
     <button type="button" class="flow-tab" data-flow="B4">
-      <div class="flow-tab-top"><span>🧱 BTC B4</span><span class="flow-dot live" id="dot-B4"></span></div>
-      <div class="flow-tab-sub" id="sub-B4">Live MT5 • OB Breaker</div>
+      <div class="flow-tab-top"><span>⚡ BTC B4</span><span class="flow-dot" id="dot-B4"></span></div>
+      <div class="flow-tab-sub" id="sub-B4">Paper • V-Reversal</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="B5">
+      <div class="flow-tab-top"><span>🎯 BTC B5</span><span class="flow-dot live" id="dot-B5"></span></div>
+      <div class="flow-tab-sub" id="sub-B5">Live MT5 • Swing RSI Div</div>
     </button>
     <button type="button" class="flow-tab" data-flow="B6">
-      <div class="flow-tab-top"><span>⚡ BTC B6</span><span class="flow-dot" id="dot-B6"></span></div>
-      <div class="flow-tab-sub" id="sub-B6">Paper • V-Reversal</div>
+      <div class="flow-tab-top"><span>🚀 BTC B6</span><span class="flow-dot" id="dot-B6"></span></div>
+      <div class="flow-tab-sub" id="sub-B6">Paper • Liq Breakout</div>
     </button>
     <button type="button" class="flow-tab" data-flow="B7">
-      <div class="flow-tab-top"><span>🎯 BTC B7</span><span class="flow-dot live" id="dot-B7"></span></div>
-      <div class="flow-tab-sub" id="sub-B7">Live MT5 • Swing RSI Div</div>
+      <div class="flow-tab-top"><span>🔄 BTC B7</span><span class="flow-dot" id="dot-B7"></span></div>
+      <div class="flow-tab-sub" id="sub-B7">Paper • Liq S/R Flip</div>
     </button>
-    <button type="button" class="flow-tab" data-flow="B8">
-      <div class="flow-tab-top"><span>🚀 BTC B8</span><span class="flow-dot" id="dot-B8"></span></div>
-      <div class="flow-tab-sub" id="sub-B8">Paper • Liq Breakout</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="B9">
-      <div class="flow-tab-top"><span>🔄 BTC B9</span><span class="flow-dot" id="dot-B9"></span></div>
-      <div class="flow-tab-sub" id="sub-B9">Paper • Liq S/R Flip</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="T1">
-      <div class="flow-tab-top"><span>🎯 USTEC T1</span><span class="flow-dot live" id="dot-T1"></span></div>
-      <div class="flow-tab-sub" id="sub-T1">Live MT5 • Swing RSI Div</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="U1">
-      <div class="flow-tab-top"><span>⚡ USOIL U1</span><span class="flow-dot live" id="dot-U1"></span></div>
-      <div class="flow-tab-sub" id="sub-U1">Live MT5 • V-Reversal</div>
-    </button>
-    <button type="button" class="flow-tab" data-flow="U2">
-      <div class="flow-tab-top"><span>🚀 USOIL U2</span><span class="flow-dot" id="dot-U2"></span></div>
-      <div class="flow-tab-sub" id="sub-U2">Paper • Liq Breakout</div>
+    <button type="button" class="flow-tab" data-flow="G2">
+      <div class="flow-tab-top"><span>🚀 GBP G2</span><span class="flow-dot" id="dot-G2"></span></div>
+      <div class="flow-tab-sub" id="sub-G2">Paper • Liq Breakout</div>
     </button>
     <button type="button" class="flow-tab" data-flow="E2">
       <div class="flow-tab-top"><span>🚀 EUR E2</span><span class="flow-dot" id="dot-E2"></span></div>
@@ -749,9 +741,17 @@
       <div class="flow-tab-top"><span>🔄 EUR E3</span><span class="flow-dot" id="dot-E3"></span></div>
       <div class="flow-tab-sub" id="sub-E3">Paper • Liq S/R Flip</div>
     </button>
-    <button type="button" class="flow-tab" data-flow="G2">
-      <div class="flow-tab-top"><span>🚀 GBP G2</span><span class="flow-dot" id="dot-G2"></span></div>
-      <div class="flow-tab-sub" id="sub-G2">Paper • Liq Breakout</div>
+    <button type="button" class="flow-tab" data-flow="T1">
+      <div class="flow-tab-top"><span>🎯 USTEC T1</span><span class="flow-dot live" id="dot-T1"></span></div>
+      <div class="flow-tab-sub" id="sub-T1">Live MT5 • Swing RSI Div</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="O1">
+      <div class="flow-tab-top"><span>⚡ USOIL O1</span><span class="flow-dot live" id="dot-O1"></span></div>
+      <div class="flow-tab-sub" id="sub-O1">Live MT5 • V-Reversal</div>
+    </button>
+    <button type="button" class="flow-tab" data-flow="O2">
+      <div class="flow-tab-top"><span>🚀 USOIL O2</span><span class="flow-dot" id="dot-O2"></span></div>
+      <div class="flow-tab-sub" id="sub-O2">Paper • Liq Breakout</div>
     </button>
   </nav>
 

@@ -7,7 +7,7 @@ Quy tắc **bắt buộc** cho mọi trợ lý AI làm việc trong dự án (An
 1. **Trước khi sửa** logic chiến lược, bộ lọc hoặc rủi ro: thẩm định cơ sở lý thuyết SMC/học thuật và backtest chứng minh hiệu quả (mục 2).
 2. **Khi sửa:** giữ đúng kiến trúc và quy ước code (mục 1).
 3. **Sau khi sửa:** đồng bộ và rà soát end-to-end (mục 3).
-4. **Kiểm thử:** chỉ chạy targeted test của module vừa sửa (mục 4).
+4. **Kiểm thử:** viết và chạy test đầy đủ mọi ngóc ngách, bao phủ toàn bộ file test liên quan và full suite khi chạm logic dùng chung — tuyệt đối không để lọt bug hay logic sai (mục 4).
 5. **Kết thúc:** báo cáo kết quả (mục 5).
 
 ---
@@ -84,13 +84,13 @@ Không giữ bộ lọc phụ cắt nhầm lệnh thắng mà không giảm Draw
 
 **Nội dung:** tín hiệu, bộ lọc, khung thời gian, cơ chế vào lệnh, SL/TP, Break-Even, Partial Close, Defensive Lock, Trailing SL, khiên bảo vệ. Không để lệch logic giữa Live và Backtest.
 
-### 3.2. Rà soát 3 Scheduled Automations
+### 3.2. Rà soát các Routine & Scheduled Automations
 
-| Automation | Lịch chạy | File cần kiểm tra | Điểm cần đảm bảo |
+| Automation / Routine | Lịch chạy | File cần kiểm tra | Điểm cần đảm bảo |
 | :--- | :--- | :--- | :--- |
-| Tinh chỉnh tham số SMC | `04:00` hàng ngày | `prompts/smc_param_tuning_prompt.md`, `scripts/tuning_*.py` (`backfill`, `build_dataset`, `optimize`, `common`, `run`), `scripts/update_smc_params.py` | Kéo đủ khung nến, chấm điểm đúng logic hiện hành, không xóa nhầm kho dữ liệu |
-| Bản đồ Key Liquidity & Khiên Tin Đỏ | `06:30`, `13:30`, `18:30` | `prompts/daily_liquidity_map_prompt.md`, `scripts/build_daily_liquidity_map.py`, `app/liquidity_context.py` | Khớp với logic hiện hành |
-| Kiểm toán chiến lược | `09:00` ngày `01` hàng tháng | `prompts/monthly_strategy_audit_prompt.md`, `scripts/monthly_strategy_audit.py` | Bao phủ đủ `origin` của mọi luồng đang chạy |
+| Tin Đỏ `today_events`, Kiểm toán Parity 24h & Tinh chỉnh tham số SMC | `04:00` hàng ngày | `prompts/smc_param_tuning_prompt.md`, `tools/parity_drift_audit.py`, `scripts/build_daily_liquidity_map.py`, `scripts/tuning_*.py` (`backfill`, `build_dataset`, `optimize`, `common`, `run`), `scripts/update_smc_params.py` | Kéo đủ khung nến, làm mới `today_events.json` (`48–72h`), kiểm toán Parity `Backtest ↔ Live` 24h trước khi đổi tham số, chấm điểm đúng logic hiện hành, không xóa nhầm kho dữ liệu |
+| Bản đồ Key Liquidity & Khiên Tin Đỏ Nội tại | Tự động `XX:00:05 UTC` hàng giờ trong `app/main.py` | `app/main.py`, `app/plan_api.py`, `app/econ_calendar.py`, `app/liquidity_context.py`, `scripts/build_daily_liquidity_map.py` | Khớp với logic hiện hành, bảo toàn mốc ghim thủ công và các sự kiện chưa hết hạn trong `today_events.json` |
+| Kiểm toán chiến lược hàng tháng | `09:00` ngày `01` hàng tháng | `prompts/monthly_strategy_audit_prompt.md`, `scripts/monthly_strategy_audit.py` | Bao phủ đủ `origin` của mọi luồng đang chạy |
 
 ### 3.3. Dọn dẹp phần liên quan
 
@@ -110,18 +110,23 @@ Không giữ bộ lọc phụ cắt nhầm lệnh thắng mà không giảm Draw
 
 ### 4.1. Nguyên tắc
 
-- **Chỉ chạy targeted test** tương ứng với module vừa sửa.
-- **Không** quét toàn bộ test: `unittest discover`, `pytest tests/`, hoặc `python -m unittest` không chỉ định file.
-- Mỗi file test thường chạy dưới **5 giây**. Lệnh chạy quá **10 giây** phải dừng lại để kiểm tra.
-- Báo kết quả ngắn gọn, tập trung vào tính đúng đắn của phần vừa sửa.
+- **Đầy đủ, vét cạn mọi ngóc ngách — không giới hạn thời gian chạy test (không áp trần 5s/10s):** Không vì muốn test chạy nhanh mà cắt bớt kịch bản hoặc dừng test giữa chừng. Test phải phủ kín luồng chính, giá trị biên (`boundary`), trạng thái chuyển tiếp, dữ liệu rỗng/lỗi (`fail-closed`), tính đối xứng `BUY ↔ SELL`, chống `look-ahead`, cô lập đa mã/đa luồng và đồng bộ `Live ↔ Paper ↔ Backtest`. Tuyệt đối không để lọt bug hay logic sai.
+- **Bắt buộc có test khóa chặt mọi thay đổi và bug fix:** Khi thêm/sửa logic hoặc vá lỗi, phải bổ sung unit test / regression test kiểm chứng triệt để cả nhánh đúng lẫn nhánh chặn/lỗi.
+- **Phạm vi chạy test khi phát triển / sửa code:**
+  - Chạy **đầy đủ tất cả các file test liên quan** tới module vừa sửa (tra cứu bảng `4.3`).
+  - Khi sửa **logic dùng chung hoặc lõi hệ thống** (`app/configs/*`, `app/smc_strategy.py`, `app/smc_risk.py`, `app/smc_auto.py`, `app/experimental_flows.py`, `app/live_trading.py`, `app/paper_store.py`, `app/liquidity_context.py`, `scripts/backtest_live_parity.py`...) hoặc thay đổi có nguy cơ ảnh hưởng chéo, **chạy toàn bộ các file test bị ảnh hưởng hoặc quét full test suite** để đảm bảo không lọt lỗi hồi quy chéo.
+  - *(Riêng 2 Scheduled Automations vận hành định kỳ trong `prompts/`: giữ nguyên quy tắc vận hành gọn nhẹ của từng routine, không quét full test suite trong ca chạy tự động định kỳ).*
+- Báo cáo rõ các bộ test đã chạy và kết quả kiểm chứng.
 
 ### 4.2. Lệnh chạy
 
 ```powershell
-.venv\Scripts\python.exe -m unittest tests/<file_test>
+.venv\Scripts\python.exe -m unittest tests/<file_test_1> tests/<file_test_2>
+
+.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
 ```
 
-### 4.3. Bảng ánh xạ module → test
+### 4.3. Bảng ánh xạ module → test chính
 
 | Module vừa sửa | `<file_test>` |
 | :--- | :--- |

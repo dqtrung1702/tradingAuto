@@ -916,7 +916,6 @@ class PaperStore:
                 )
 
     def get_experimental_flow_configs(self) -> dict[str, dict[str, Any]]:
-        """Đọc cấu hình các luồng chuyên biệt (`L4..L10`, `B3..B7`) từ SQLite."""
         with self._connection() as connection:
             exists = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'experimental_flow_configs'"

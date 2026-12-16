@@ -338,14 +338,13 @@ class BridgeAndCalendarTests(unittest.TestCase):
             full_payload = {}
             for b in DEFAULT_EXPERIMENTAL_FLOWS:
                 ov = {"db_path": str(root_a / "data" / f"exp_{b.flow_id.lower()}.sqlite3")}
-                if b.flow_id == "L8":
+                if b.flow_id == "X6":
                     ov.update({"live_mode": False, "trigger_tf": "5min"})
                 full_payload[b.flow_id] = asdict(_merge_flow_config(b, ov))
             store_a.save_all_experimental_flow_configs(full_payload)
 
-            # JSON xung đột với DB cho L8 -> cả Read-Only Audit/Bridge lẫn Runtime đều phải ưu tiên DB
             (root_a / "configs" / "experimental_flows_config.json").write_text(
-                json.dumps({"L8": {"live_mode": True, "trigger_tf": "15min"}}),
+                json.dumps({"X6": {"live_mode": True, "trigger_tf": "15min"}}),
                 encoding="utf-8",
             )
 
@@ -372,10 +371,9 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(ro_flows_a, rt_specs_a)
             for fk, m in rt_modes_a.items():
                 self.assertEqual(bridge_modes_a[fk], m)
-            self.assertEqual(ro_flows_a["L8"]["configured_mode"], "PAPER")
-            self.assertIn("5min/", ro_flows_a["L8"]["role"])
+            self.assertEqual(ro_flows_a["X6"]["configured_mode"], "PAPER")
+            self.assertIn("5min/", ro_flows_a["X6"]["role"])
 
-        # 2) Case B: Partial DB (chỉ lưu B3) + Legacy JSON override cho flow thiếu (L8, B7, T1)
         with tempfile.TemporaryDirectory() as tmp_partial_json:
             root_b = Path(tmp_partial_json)
             (root_b / "configs").mkdir(parents=True, exist_ok=True)
@@ -384,16 +382,16 @@ class BridgeAndCalendarTests(unittest.TestCase):
             store_b = PaperStore(db_b)
             store_b.initialize()
 
-            b3_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B3")
+            b2_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B2")
             store_b.save_experimental_flow_config(
-                "B3",
+                "B2",
                 asdict(
                     _merge_flow_config(
-                        b3_base,
+                        b2_base,
                         {
                             "live_mode": False,
                             "trigger_tf": "5min",
-                            "db_path": str(root_b / "data" / "custom_b3.sqlite3"),
+                            "db_path": str(root_b / "data" / "custom_b2.sqlite3"),
                         },
                     )
                 ),
@@ -403,13 +401,18 @@ class BridgeAndCalendarTests(unittest.TestCase):
             (root_b / "configs" / "experimental_flows_config.json").write_text(
                 json.dumps(
                     {
-                        "L8": {
+                        "X6": {
                             "live_mode": False,
                             "trigger_tf": "5min",
                             "setup_tf": "30min",
                             "macro_tf": "4h",
-                            "db_path": "data/json_l8.sqlite3",
-                        }
+                            "db_path": str(root_b / "data" / "json_x6.sqlite3"),
+                        },
+                        **{
+                            b.flow_id: {"db_path": str(root_b / "data" / f"seed_{b.flow_id.lower()}.sqlite3")}
+                            for b in DEFAULT_EXPERIMENTAL_FLOWS
+                            if b.symbol == "XAUUSDc" and b.flow_id != "X6"
+                        },
                     }
                 ),
                 encoding="utf-8",
@@ -417,14 +420,28 @@ class BridgeAndCalendarTests(unittest.TestCase):
             (root_b / "configs" / "btc_flows_config.json").write_text(
                 json.dumps(
                     {
-                        "B3": {"live_mode": True, "trigger_tf": "15min"},  # Phải bị B3 trong DB ghi đè
-                        "B7": {"enabled": False, "db_path": "data/json_b7.sqlite3"},
+                        "B2": {"live_mode": True, "trigger_tf": "15min"},
+                        "B5": {"enabled": False, "db_path": str(root_b / "data" / "json_b5.sqlite3")},
+                        **{
+                            b.flow_id: {"db_path": str(root_b / "data" / f"seed_{b.flow_id.lower()}.sqlite3")}
+                            for b in DEFAULT_EXPERIMENTAL_FLOWS
+                            if b.symbol == "BTCUSDc" and b.flow_id not in ("B2", "B5")
+                        },
                     }
                 ),
                 encoding="utf-8",
             )
             (root_b / "configs" / "extra_flows_config.json").write_text(
-                json.dumps({"T1": {"live_mode": True, "trigger_tf": "5min", "db_path": "data/json_t1.sqlite3"}}),
+                json.dumps(
+                    {
+                        "T1": {"live_mode": True, "trigger_tf": "5min", "db_path": str(root_b / "data" / "json_t1.sqlite3")},
+                        **{
+                            b.flow_id: {"db_path": str(root_b / "data" / f"seed_{b.flow_id.lower()}.sqlite3")}
+                            for b in DEFAULT_EXPERIMENTAL_FLOWS
+                            if b.symbol not in ("XAUUSDc", "BTCUSDc") and b.flow_id != "T1"
+                        },
+                    }
+                ),
                 encoding="utf-8",
             )
 
@@ -438,7 +455,6 @@ class BridgeAndCalendarTests(unittest.TestCase):
                 for pf in discover_peer_flows_readonly(root_dir=root_b, live_db_path=db_b)
                 if pf["flow_id"] in expected_exp_ids
             }
-            # Read-Only Audit tuyệt đối KHÔNG được seed hay ghi thêm dòng nào vào DB!
             self.assertEqual(_count_db_flow_rows(db_b), 1)
 
             app_b = FastAPI()
@@ -453,12 +469,11 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(ro_flows_b, rt_specs_b)
             for fk, m in rt_modes_b.items():
                 self.assertEqual(bridge_modes_b[fk], m)
-            self.assertEqual(ro_flows_b["B3"]["configured_mode"], "PAPER")
-            self.assertEqual(ro_flows_b["L8"]["role"], "sfp_sweep (5min/30min/4h)")
-            self.assertEqual(ro_flows_b["B7"]["configured_mode"], "OFF")
+            self.assertEqual(ro_flows_b["B2"]["configured_mode"], "PAPER")
+            self.assertEqual(ro_flows_b["X6"]["role"], "sfp_sweep (5min/30min/4h)")
+            self.assertEqual(ro_flows_b["B5"]["configured_mode"], "OFF")
             self.assertEqual(ro_flows_b["T1"]["configured_mode"], "LIVE")
 
-        # 3) Case C: Partial DB (chỉ lưu B3) + Không có file JSON legacy -> bù từ DEFAULT_EXPERIMENTAL_FLOWS
         with tempfile.TemporaryDirectory() as tmp_partial_no_json:
             root_c = Path(tmp_partial_no_json)
             (root_c / "data").mkdir(parents=True, exist_ok=True)
@@ -466,10 +481,10 @@ class BridgeAndCalendarTests(unittest.TestCase):
             store_c = PaperStore(db_c)
             store_c.initialize()
 
-            b3_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B3")
+            b2_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B2")
             store_c.save_experimental_flow_config(
-                "B3",
-                asdict(_merge_flow_config(b3_base, {"enabled": False})),
+                "B2",
+                asdict(_merge_flow_config(b2_base, {"enabled": False, "db_path": str(root_c / "data" / "c_b2.sqlite3")})),
             )
 
             ro_flows_c = {
@@ -496,7 +511,7 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(ro_flows_c, rt_specs_c)
             for fk, m in rt_modes_c.items():
                 self.assertEqual(bridge_modes_c[fk], m)
-            self.assertEqual(ro_flows_c["B3"]["configured_mode"], "OFF")
+            self.assertEqual(ro_flows_c["B2"]["configured_mode"], "OFF")
 
 
 if __name__ == "__main__":

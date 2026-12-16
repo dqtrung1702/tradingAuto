@@ -212,7 +212,7 @@ class MapPlanArchiveIndex:
             sub = sub[sub["enabled"].fillna(True).astype(bool)]
         if sub.empty:
             return
-        sub["_ts"] = pd.to_datetime(sub["snapshot_at_utc"], utc=True, errors="coerce")
+        sub["_ts"] = pd.to_datetime(sub["snapshot_at_utc"], utc=True, format="ISO8601", errors="coerce")
         sub = sub.dropna(subset=["_ts"]).sort_values("_ts")
         for ts_val, grp in sub.groupby("_ts", sort=True):
             pools: list[LiquidityPool] = []
@@ -222,21 +222,23 @@ class MapPlanArchiveIndex:
                     continue
                 kind = str(getattr(row, "kind", "custom_key")).lower()
                 formed_raw = str(getattr(row, "formed_at_utc", "") or "")
-                formed_ts = pd.to_datetime(formed_raw, utc=True, errors="coerce") if formed_raw else pd.NaT
+                formed_ts = pd.to_datetime(formed_raw, utc=True, format="ISO8601", errors="coerce") if formed_raw else pd.NaT
                 formed_val = None if pd.isna(formed_ts) else formed_ts
                 sc = float(getattr(row, "base_score", 3.0))
                 lbl = str(getattr(row, "label", "") or kind)
+                is_pers = bool(getattr(row, "persistent_sr", False)) or bool(getattr(row, "manual", False)) or kind == "weekly_sr_anchor"
+                tags = (f"ext:{kind}", "persistent_sr") if is_pers else (f"ext:{kind}",)
                 pools.append(
                     LiquidityPool(
                         price=float(getattr(row, "price")),
-                        side=sd,  # type: ignore[arg-type]
+                        side=sd,
                         kind=kind,
                         source_tf=str(getattr(row, "source_tf", "1d")),
                         tier="major" if sc >= 2.8 else "minor",
                         priority=1 if sc >= 3.2 else 2,
                         touch_count=int(getattr(row, "touch_count", 1)),
                         score=sc,
-                        confluence_tags=(f"ext:{kind}",),
+                        confluence_tags=tags,
                         formed_at=formed_val,
                         name=lbl,
                     )
@@ -273,11 +275,81 @@ class MapPlanArchiveIndex:
 
         out: list[LiquidityPool] = []
         for p in pools:
-            if p.kind == "weekly_sr_anchor":
+            if "persistent_sr" in p.confluence_tags or p.kind == "weekly_sr_anchor":
                 out.append(p)
             elif _is_level_intact_on_frame(float(p.price), p.side, p.formed_at, htf_frame):
                 out.append(p)
         return out
+
+
+class MapPlanAvoidZoneArchiveIndex:
+    def __init__(self, symbol: str, *, archive_dir: Path | None = None) -> None:
+        self.symbol = symbol
+        self.archive_dir = Path(archive_dir) if archive_dir is not None else DEFAULT_ARCHIVE_DIR
+        self._snap_times_msc: list[int] = []
+        self._snap_zones: list[list[tuple[float, float, float]]] = []
+        self._load()
+
+    def _load(self) -> None:
+        az_path = self.archive_dir / AVOID_ZONES_FILE
+        if not az_path.exists():
+            return
+        try:
+            df = pd.read_parquet(az_path)
+        except Exception:
+            return
+        if df.empty or "symbol" not in df.columns:
+            return
+        sym_up = self.symbol.strip().upper()
+        sub = df[df["symbol"].astype(str).str.upper() == sym_up].copy()
+        if sub.empty:
+            return
+        if "enabled" in sub.columns:
+            sub = sub[sub["enabled"].fillna(True).astype(bool)]
+        if sub.empty:
+            return
+        sub["_ts"] = pd.to_datetime(sub["snapshot_at_utc"], utc=True, format="ISO8601", errors="coerce")
+        sub = sub.dropna(subset=["_ts"]).sort_values("_ts")
+        for ts_val, grp in sub.groupby("_ts", sort=True):
+            zones: list[tuple[float, float, float]] = []
+            for row in grp.itertuples(index=False):
+                try:
+                    lo = float(getattr(row, "lower"))
+                    hi = float(getattr(row, "upper"))
+                    sc = float(getattr(row, "min_pool_score", 3.5))
+                except (TypeError, ValueError):
+                    continue
+                if hi > lo > 0:
+                    zones.append((lo, hi, sc))
+            self._snap_times_msc.append(int(pd.Timestamp(ts_val).timestamp() * 1000))
+            self._snap_zones.append(zones)
+
+    @property
+    def snapshot_count(self) -> int:
+        return len(self._snap_times_msc)
+
+    def lookup_at(
+        self,
+        price: float | None,
+        at_utc: pd.Timestamp,
+        *,
+        max_age_hours: float = 36.0,
+    ) -> tuple[bool, float | None, str | None]:
+        if not self._snap_times_msc:
+            return False, None, None
+        at_ts = _to_utc_ts(at_utc)
+        at_msc = int(at_ts.timestamp() * 1000)
+        idx = bisect.bisect_right(self._snap_times_msc, at_msc) - 1
+        if idx < 0:
+            return False, None, None
+        if (at_msc - self._snap_times_msc[idx]) / 3_600_000.0 > max_age_hours:
+            return False, None, None
+        if price is None or price <= 0:
+            return True, None, None
+        for lo, hi, sc in self._snap_zones[idx]:
+            if lo <= float(price) <= hi:
+                return True, sc, f"avoid_zone:[{lo:g}-{hi:g}]"
+        return True, None, None
 
 
 def load_archived_news_windows_msc(
@@ -310,13 +382,57 @@ def load_archived_news_windows_msc(
         win_ccys = {c.strip().upper() for c in raw_c.split(",") if c.strip()}
         if win_ccys and "ALL" not in win_ccys and not (sym_ccys & win_ccys):
             continue
-        s_ts = pd.to_datetime(getattr(row, "start_utc", ""), utc=True, errors="coerce")
-        e_ts = pd.to_datetime(getattr(row, "end_utc", ""), utc=True, errors="coerce")
+        s_ts = pd.to_datetime(getattr(row, "start_utc", ""), utc=True, format="ISO8601", errors="coerce")
+        e_ts = pd.to_datetime(getattr(row, "end_utc", ""), utc=True, format="ISO8601", errors="coerce")
         if pd.isna(s_ts) or pd.isna(e_ts) or e_ts <= s_ts:
             continue
         key = (int(s_ts.timestamp() * 1000), int(e_ts.timestamp() * 1000), str(getattr(row, "title", "Red News")))
         if key not in seen:
             seen.add(key)
             out.append(key)
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def load_archived_news_windows_pit_msc(
+    symbol: str,
+    *,
+    archive_dir: Path | None = None,
+) -> list[tuple[int, int, str, int]]:
+    from .liquidity_context import resolve_symbol_currencies
+
+    out_dir = Path(archive_dir) if archive_dir is not None else DEFAULT_ARCHIVE_DIR
+    nw_path = out_dir / NEWS_WINDOWS_FILE
+    if not nw_path.exists():
+        return []
+    try:
+        df = pd.read_parquet(nw_path)
+    except Exception:
+        return []
+    if df.empty:
+        return []
+    sym_ccys = resolve_symbol_currencies(symbol)
+    by_span: dict[tuple[int, int], tuple[int, str]] = {}
+    for row in df.itertuples(index=False):
+        if str(getattr(row, "window_type", "news")) != "news":
+            continue
+        if not bool(getattr(row, "enabled", True)):
+            continue
+        raw_c = str(getattr(row, "currencies", "") or "")
+        win_ccys = {c.strip().upper() for c in raw_c.split(",") if c.strip()}
+        if win_ccys and "ALL" not in win_ccys and not (sym_ccys & win_ccys):
+            continue
+        s_ts = pd.to_datetime(getattr(row, "start_utc", ""), utc=True, format="ISO8601", errors="coerce")
+        e_ts = pd.to_datetime(getattr(row, "end_utc", ""), utc=True, format="ISO8601", errors="coerce")
+        if pd.isna(s_ts) or pd.isna(e_ts) or e_ts <= s_ts:
+            continue
+        snap_ts = pd.to_datetime(getattr(row, "snapshot_at_utc", ""), utc=True, format="ISO8601", errors="coerce")
+        known_msc = 0 if pd.isna(snap_ts) else int(snap_ts.timestamp() * 1000)
+        span = (int(s_ts.timestamp() * 1000), int(e_ts.timestamp() * 1000))
+        title = str(getattr(row, "title", "Red News"))
+        prev = by_span.get(span)
+        if prev is None or known_msc < prev[0]:
+            by_span[span] = (known_msc, title)
+    out = [(st, en, title, known) for (st, en), (known, title) in by_span.items()]
     out.sort(key=lambda x: x[0])
     return out

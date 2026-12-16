@@ -1,7 +1,7 @@
 {
-  "B3": {
-    "flow_id": "B3",
-    "name": "BTC B3: Trend EMA21 Pullback (15m/1h/4h)",
+  "B2": {
+    "flow_id": "B2",
+    "name": "BTC B2: Trend EMA21 Pullback (15m/1h/4h)",
     "poi_kind": "ema_pullback",
     "symbol": "BTCUSDc",
     "enabled": true,
@@ -13,7 +13,7 @@
     "swing_left": 3,
     "primary_rr": 1.6,
     "max_chase_atr": 3.5,
-    "max_mss_body_atr": 1.8,
+    "max_mss_body_atr": 1.6,
     "zone_ttl_bars": 48,
     "retest_window_bars": 12,
     "min_penetration_atr": 0.04,
@@ -47,13 +47,13 @@
     "max_sl_chase_atr": 4.5,
     "tp_floor": 700.0,
     "tp_ceiling": 1900.0,
-    "db_path": "data/btc_b3_paper_trading.sqlite3",
+    "db_path": "data/btc_b2_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": true
   },
-  "B4": {
-    "flow_id": "B4",
-    "name": "BTC B4: OB Breaker (9m/20m/4h)",
+  "B3": {
+    "flow_id": "B3",
+    "name": "BTC B3: OB Breaker (9m/20m/4h)",
     "poi_kind": "breaker_ob",
     "symbol": "BTCUSDc",
     "enabled": true,
@@ -99,13 +99,13 @@
     "max_sl_chase_atr": 4.8,
     "tp_floor": 700.0,
     "tp_ceiling": 1800.0,
-    "db_path": "data/btc_b4_paper_trading.sqlite3",
+    "db_path": "data/btc_b3_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": true
   },
-  "B6": {
-    "flow_id": "B6",
-    "name": "BTC B6: V-Reversal Breakout (15m/1h ngược 4h)",
+  "B4": {
+    "flow_id": "B4",
+    "name": "BTC B4: V-Reversal Breakout (15m/1h ngược 4h)",
     "poi_kind": "v_reversal_breakout",
     "symbol": "BTCUSDc",
     "enabled": true,
@@ -132,7 +132,7 @@
     "breakout_lookback": 18,
     "macro_swing_left": 3,
     "min_stretch_atr": 1.0,
-    "max_macro_e21_overshoot_atr": null,
+    "max_macro_e21_overshoot_atr": 0.55,
     "rsi_period": 14,
     "div_lookback_bars": 60,
     "min_rsi_diff": 2.0,
@@ -150,13 +150,13 @@
     "max_sl_chase_atr": 4.5,
     "tp_floor": 700.0,
     "tp_ceiling": 1900.0,
-    "db_path": "data/btc_b6_paper_trading.sqlite3",
+    "db_path": "data/btc_b4_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": false
   },
-  "B7": {
-    "flow_id": "B7",
-    "name": "BTC B7: Swing-Sweep RSI Div (15m/1h/4h)",
+  "B5": {
+    "flow_id": "B5",
+    "name": "BTC B5: Swing-Sweep RSI Div (15m/1h/4h)",
     "poi_kind": "swing_sweep_div",
     "symbol": "BTCUSDc",
     "enabled": true,
@@ -201,13 +201,13 @@
     "max_sl_chase_atr": 4.5,
     "tp_floor": 700.0,
     "tp_ceiling": 1900.0,
-    "db_path": "data/btc_b7_paper_trading.sqlite3",
+    "db_path": "data/btc_b5_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": true
   },
-  "B8": {
-    "flow_id": "B8",
-    "name": "BTC B8: Liquidity Breakout (15m/1h/4h · 24/7)",
+  "B6": {
+    "flow_id": "B6",
+    "name": "BTC B6: Liquidity Breakout (15m/1h/4h · 24/7)",
     "poi_kind": "liq_breakout",
     "symbol": "BTCUSDc",
     "enabled": true,
@@ -254,13 +254,13 @@
     "max_sl_chase_atr": 3.4,
     "tp_floor": 620.0,
     "tp_ceiling": 1850.0,
-    "db_path": "data/btc_b8_paper_trading.sqlite3",
+    "db_path": "data/btc_b6_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": false
   },
-  "B9": {
-    "flow_id": "B9",
-    "name": "BTC B9: Broken Liquidity S/R Flip (5m/15m/1h · 24/7)",
+  "B7": {
+    "flow_id": "B7",
+    "name": "BTC B7: Broken Liquidity S/R Flip (5m/15m/1h · 24/7)",
     "poi_kind": "liq_flip_retest",
     "symbol": "BTCUSDc",
     "enabled": true,
@@ -306,8 +306,8 @@
     "max_sl_chase_atr": 4.0,
     "tp_floor": 520.0,
     "tp_ceiling": 1550.0,
-    "db_path": "data/btc_b9_paper_trading.sqlite3",
+    "db_path": "data/btc_b7_paper_trading.sqlite3",
     "initial_balance": 4000.0,
-    "live_mode": false
+    "live_mode": true
   }
 }

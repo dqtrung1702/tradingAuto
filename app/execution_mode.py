@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .configs import core_slot_flow_id
+
 OFF = "OFF"
 PAPER = "PAPER"
 LIVE = "LIVE"
@@ -60,16 +62,11 @@ def collect_runtime_flow_modes(
                 getattr(eng, "_is_l1_profile_enabled", lambda: True)()
                 and not getattr(eng, "_is_forex_l2_only_symbol", lambda: False)()
             ):
-                sym_up = str(sym).upper()
-                fid1 = (
-                    "B1"
-                    if "BTC" in sym_up
-                    else ("J1" if "USDJPY" in sym_up else ("X1" if ("XAU" in sym_up or "GOLD" in sym_up) else "L1"))
-                )
+                fid1 = core_slot_flow_id(str(sym), 1)
                 l1_info = eng._l1_mode_info() if hasattr(eng, "_l1_mode_info") else {}
                 flow_modes[f"{sym}:{fid1}"] = str(l1_info.get("effective_mode") or OFF)
             if getattr(eng, "_is_l2_profile_enabled", lambda: True)():
-                fid2 = "B2" if "BTC" in str(sym).upper() else "L2"
+                fid2 = core_slot_flow_id(str(sym), 2)
                 l2_info = eng._l2_mode_info() if hasattr(eng, "_l2_mode_info") else {}
                 flow_modes[f"{sym}:{fid2}"] = str(l2_info.get("effective_mode") or OFF)
     if experimental_flows is not None and hasattr(experimental_flows, "status_all"):

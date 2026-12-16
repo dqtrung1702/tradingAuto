@@ -16,7 +16,15 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from .configs import DAILY_LOSS_FRACTION as _CFG_DAILY_LOSS_FRACTION, LIVE_SYMBOLS, MAX_QUOTE_AGE_SECONDS, TRADE_RISK_FRACTION
+from . import liquidity_context
+from .configs import (
+    DAILY_LOSS_FRACTION as _CFG_DAILY_LOSS_FRACTION,
+    LIVE_SYMBOLS,
+    MAX_QUOTE_AGE_SECONDS,
+    TRADE_RISK_FRACTION,
+    get_risk_profile,
+    get_symbol_profile,
+)
 from .market_data import HistoryUnavailableError, MarketDataError, MT5MarketDataService
 from .paper_store import PaperAutoState, PaperStore
 from .paper_trading import (
@@ -244,7 +252,157 @@ class PaperTradingService:
         self._active_symbols: set[str] = set(LIVE_SYMBOLS)
         self._specs: dict[str, SymbolSpec] = {}
         self._quotes: dict[str, Quote] = {}
+        self._paper_tp_extensions: dict[str, int] = {}
+        self._paper_tp_ext_attempts: dict[str, int] = {}
+        self._paper_partial_done: set[str] = set()
+        self._paper_defensive_locked: set[str] = set()
+        self._paper_initial_risks: dict[str, Decimal] = {}
+        self._cached_15m_frames: dict[str, tuple[float, Any]] = {}
         self._lock = threading.RLock()
+
+    def _capture_initial_risk(self, position: PaperPosition) -> Decimal | None:
+        existing = self._paper_initial_risks.get(position.position_id)
+        if existing is not None:
+            return existing
+        if position.stop_loss <= Decimal("0"):
+            return None
+        if position.side == "buy" and position.stop_loss < position.entry_price:
+            risk_val = position.entry_price - position.stop_loss
+            self._paper_initial_risks[position.position_id] = risk_val
+            return risk_val
+        if position.side == "sell" and position.stop_loss > position.entry_price:
+            risk_val = position.stop_loss - position.entry_price
+            self._paper_initial_risks[position.position_id] = risk_val
+            return risk_val
+        return None
+
+    def _clear_paper_position_tracking(self, position_id: str) -> None:
+        self._paper_initial_risks.pop(position_id, None)
+        self._paper_tp_extensions.pop(position_id, None)
+        self._paper_tp_ext_attempts.pop(position_id, None)
+        self._paper_partial_done.discard(position_id)
+        self._paper_defensive_locked.discard(position_id)
+
+    @staticmethod
+    def _paper_be_offset(symbol: str, spec: SymbolSpec) -> Decimal:
+        sym_up = symbol.strip().upper()
+        if any(
+            c in sym_up
+            for c in ("BTC", "ETH", "XAU", "GOLD", "JPY", "EUR", "GBP", "AUD", "NZD", "USD", "USTEC", "NAS100", "USOIL", "WTI")
+        ):
+            return Decimal(str(get_risk_profile(sym_up).be_offset))
+        return max(spec.tick_size * Decimal("20"), Decimal("0.00020"))
+
+    @staticmethod
+    def _paper_opposing_htf_levels(symbol: str, side: Side, htf_frame: Any = None) -> list[float]:
+        try:
+            opp_side = "sell" if side == "buy" else "buy"
+            pools = liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
+            return [
+                float(p.price)
+                for p in pools
+                if getattr(p, "side", None) == opp_side
+                and str(getattr(p, "kind", "")).lower() in liquidity_context.MACRO_WALL_KINDS
+            ]
+        except Exception:
+            return []
+
+    def _get_paper_momentum_frame(self, symbol: str, origin: str = "manual") -> Any:
+        sym_key = symbol.strip().casefold()
+        now_mono = time.monotonic()
+        direct_cached = self._cached_15m_frames.get(sym_key)
+        if direct_cached is not None and (now_mono - direct_cached[0]) < 15.0:
+            return direct_cached[1]
+
+        target_tf = "15min"
+        flow_tag = ""
+        if self.isolated_paper_label:
+            flow_tag = str(self.isolated_paper_label).split("_", 1)[0].strip().upper()
+        else:
+            orig_low = str(origin or "").strip().lower()
+            if orig_low.startswith("auto_"):
+                flow_tag = orig_low[5:].upper()
+            elif orig_low == "auto":
+                flow_tag = "SMC"
+
+        if flow_tag:
+            try:
+                if flow_tag not in ("SMC", "L1", "L2", "B1", "B2", "J1", "X1"):
+                    from .experimental_flows import resolve_effective_flow_configs
+
+                    for eff_cfg in resolve_effective_flow_configs():
+                        if eff_cfg.flow_id == flow_tag and eff_cfg.trigger_tf:
+                            target_tf = eff_cfg.trigger_tf
+                            break
+                elif flow_tag in ("L2", "B2"):
+                    cand_tf = ""
+                    state_store = self.store
+                    if not (hasattr(state_store, "has_symbol_auto_state") and state_store.has_symbol_auto_state(symbol)):
+                        from pathlib import Path
+
+                        raw_db = getattr(self.store, "db_path", None)
+                        main_db = (Path(raw_db).parent / "paper_trading.sqlite3") if raw_db else None
+                        if main_db is not None and main_db.exists():
+                            main_store = PaperStore(main_db)
+                            if main_store.has_symbol_auto_state(symbol):
+                                state_store = main_store
+                    if hasattr(state_store, "has_symbol_auto_state") and state_store.has_symbol_auto_state(symbol):
+                        st = state_store.get_auto_state(symbol)
+                        cand_tf = str(getattr(st, "l2_trigger_tf", None) or getattr(st, "trigger_tf", "") or "").strip()
+                    if not cand_tf:
+                        prof = get_symbol_profile(symbol)
+                        if prof is not None:
+                            cand_tf = str(getattr(prof, "l2_trigger_tf", None) or getattr(prof, "trigger_tf", "") or "").strip()
+                    if cand_tf:
+                        target_tf = cand_tf
+                else:
+                    cand_tf = ""
+                    state_store = self.store
+                    if not (hasattr(state_store, "has_symbol_auto_state") and state_store.has_symbol_auto_state(symbol)):
+                        from pathlib import Path
+
+                        raw_db = getattr(self.store, "db_path", None)
+                        main_db = (Path(raw_db).parent / "paper_trading.sqlite3") if raw_db else None
+                        if main_db is not None and main_db.exists():
+                            main_store = PaperStore(main_db)
+                            if main_store.has_symbol_auto_state(symbol):
+                                state_store = main_store
+                    if hasattr(state_store, "has_symbol_auto_state") and state_store.has_symbol_auto_state(symbol):
+                        st = state_store.get_auto_state(symbol)
+                        cand_tf = str(getattr(st, "trigger_tf", "") or "").strip()
+                    if not cand_tf:
+                        prof = get_symbol_profile(symbol)
+                        if prof is not None:
+                            cand_tf = str(getattr(prof, "trigger_tf", "") or "").strip()
+                    if cand_tf:
+                        target_tf = cand_tf
+            except Exception:
+                target_tf = "15min"
+
+        cache_key = f"{sym_key}:{target_tf}"
+        cached = self._cached_15m_frames.get(cache_key)
+        if cached is not None and (now_mono - cached[0]) < 15.0:
+            return cached[1]
+
+        from .ohlcv_store import ParquetOHLCVStore
+
+        ohlcv_dir = getattr(getattr(self.market_data, "settings", None), "ohlcv_dir", "data/ohlcv")
+        ohlcv_store = ParquetOHLCVStore(ohlcv_dir)
+        frame = None
+        for tf_try in ([target_tf, "15min"] if target_tf != "15min" else ["15min"]):
+            try:
+                frame = ohlcv_store.load_frame(tf_try, symbol)
+                if frame is None or getattr(frame, "empty", True) or len(frame) < 14:
+                    fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
+                    if callable(fetch_sync):
+                        frame = fetch_sync(symbol, tf_try, count=50)
+                if frame is not None and not getattr(frame, "empty", True) and len(frame) >= 14:
+                    break
+            except Exception:
+                continue
+        if frame is not None and not getattr(frame, "empty", True):
+            self._cached_15m_frames[cache_key] = (now_mono, frame)
+        return frame
 
     @property
     def selected_symbol(self) -> str:
@@ -674,6 +832,7 @@ class PaperTradingService:
                 margin_used=preview.margin_required,
             )
             self.store.open_position(position, cursor=quote.cursor, origin=origin)
+            self._capture_initial_risk(position)
             self._update_watchlist()
             if origin != "manual":
                 self._notify_position_opened(position, origin)
@@ -714,6 +873,7 @@ class PaperTradingService:
                 realized_pnl=realized,
             )
             self.store.close_position(position_id, trade)
+            self._clear_paper_position_tracking(position_id)
             self.store.set_tick_cursor(position.symbol, quote.cursor)
             self._update_watchlist()
             self._notify_position_closed(trade)
@@ -751,13 +911,20 @@ class PaperTradingService:
                             realized_pnl=pnl,
                         )
                         self.store.close_position(position.position_id, trade)
+                        self._clear_paper_position_tracking(position.position_id)
                         position_mutated = True
                         self._notify_position_closed(trade)
                         continue
 
+                    raw_origin = "manual"
+                    try:
+                        raw_origin = self.store.get_position_origin(position.position_id)
+                    except Exception:
+                        raw_origin = "manual"
+
                     if (
                         not self.isolated_paper_label
-                        and self.store.get_position_origin(position.position_id) == "manual"
+                        and raw_origin == "manual"
                         and not bool(getattr(self._resolve_settings(), "protect_manual_positions", False))
                     ):
                         continue
@@ -765,43 +932,59 @@ class PaperTradingService:
                     try:
                         spec = self._get_supported_spec(position.symbol)
                         current_price = quote.bid if position.side == "buy" else quote.ask
-                        triggered, new_sl = check_break_even_trigger(
-                            position.side,
-                            position.entry_price,
-                            position.stop_loss,
-                            current_price,
-                            offset=spec.tick_size,
-                        )
-                        if triggered and new_sl is not None:
-                            self.store.update_position_stop_loss(position.position_id, new_sl)
-                            position_mutated = True
-                            position = PaperPosition(
-                                position_id=position.position_id,
-                                symbol=position.symbol,
-                                side=position.side,
-                                volume=position.volume,
-                                entry_price=position.entry_price,
-                                stop_loss=new_sl,
-                                take_profit=position.take_profit,
-                                opened_at_msc=position.opened_at_msc,
-                                margin_used=position.margin_used,
-                            )
-                            logger.info(
-                                "Auto Break-Even: Đã dời SL vị thế %s (%s %s) về hòa vốn %s (giá hiện tại %s).",
-                                position.position_id,
+                        init_risk = self._capture_initial_risk(position)
+                        if position.stop_loss > Decimal("0"):
+                            be_offset = self._paper_be_offset(position.symbol, spec)
+                            triggered, new_sl = check_break_even_trigger(
                                 position.side,
-                                position.symbol,
-                                new_sl,
+                                position.entry_price,
+                                position.stop_loss,
                                 current_price,
+                                offset=be_offset,
                             )
-                            if self.store.get_position_origin(position.position_id) != "manual":
-                                self._notify_break_even(position, new_sl)
+                            if triggered and new_sl is not None:
+                                snapped_be_sl = _snap_price(new_sl, spec)
+                                self.store.update_position_stop_loss(position.position_id, snapped_be_sl)
+                                position_mutated = True
+                                position = PaperPosition(
+                                    position_id=position.position_id,
+                                    symbol=position.symbol,
+                                    side=position.side,
+                                    volume=position.volume,
+                                    entry_price=position.entry_price,
+                                    stop_loss=snapped_be_sl,
+                                    take_profit=position.take_profit,
+                                    opened_at_msc=position.opened_at_msc,
+                                    margin_used=position.margin_used,
+                                )
+                                logger.info(
+                                    "Auto Break-Even: Đã dời SL vị thế %s (%s %s) về hòa vốn %s (giá hiện tại %s).",
+                                    position.position_id,
+                                    position.side,
+                                    position.symbol,
+                                    snapped_be_sl,
+                                    current_price,
+                                )
+                                if self.isolated_paper_label or raw_origin != "manual":
+                                    self._notify_break_even(position, snapped_be_sl)
 
-                        # Momentum TP Extension + Profit-Lock SL khi giá tiệm cận >= 85% TP
                         tp_ext_counts = getattr(self, "_paper_tp_extensions", None)
                         if tp_ext_counts is None:
                             tp_ext_counts = {}
                             self._paper_tp_extensions = tp_ext_counts
+                        tp_ext_attempts = getattr(self, "_paper_tp_ext_attempts", None)
+                        if tp_ext_attempts is None:
+                            tp_ext_attempts = {}
+                            self._paper_tp_ext_attempts = tp_ext_attempts
+                        partial_done_set = getattr(self, "_paper_partial_done", None)
+                        if partial_done_set is None:
+                            partial_done_set = set()
+                            self._paper_partial_done = partial_done_set
+                        defensive_locked_set = getattr(self, "_paper_defensive_locked", None)
+                        if defensive_locked_set is None:
+                            defensive_locked_set = set()
+                            self._paper_defensive_locked = defensive_locked_set
+
                         ext_cnt = int(tp_ext_counts.get(position.position_id, 0) or 0)
                         if position.take_profit > Decimal("0") and ext_cnt < MAX_TP_EXTENSIONS:
                             tp_span = (
@@ -814,22 +997,16 @@ class PaperTradingService:
                                 if position.side == "buy"
                                 else position.entry_price - current_price
                             )
-                            if tp_span > Decimal("0") and fav >= tp_span * NEAR_TP_TRIGGER_FRACTION:
-                                from .ohlcv_store import ParquetOHLCVStore
-
-                                ohlcv_dir = getattr(getattr(self.market_data, "settings", None), "ohlcv_dir", "data/ohlcv")
-                                ohlcv_store = ParquetOHLCVStore(ohlcv_dir)
-                                target_tf = "15min"
-                                try:
-                                    if str(self.store.get_position_origin(position.position_id)).startswith("auto"):
-                                        cand_tf = str(getattr(self.store.get_auto_state(position.symbol), "trigger_tf", "") or "").strip()
-                                        if cand_tf:
-                                            target_tf = cand_tf
-                                except Exception:
-                                    target_tf = "15min"
-                                frame_15m = ohlcv_store.load_frame(target_tf, position.symbol)
-                                if (frame_15m is None or frame_15m.empty) and target_tf != "15min":
-                                    frame_15m = ohlcv_store.load_frame("15min", position.symbol)
+                            q_msc = int(getattr(quote, "time_msc", 0) or 0)
+                            last_try_msc = int(tp_ext_attempts.get(position.position_id, 0) or 0)
+                            throttle_ok = last_try_msc <= 0 or q_msc <= 0 or (q_msc - last_try_msc) >= 10_000
+                            if tp_span > Decimal("0") and fav >= tp_span * NEAR_TP_TRIGGER_FRACTION and throttle_ok:
+                                if q_msc > 0:
+                                    tp_ext_attempts[position.position_id] = q_msc
+                                frame_15m = self._get_paper_momentum_frame(position.symbol, origin=raw_origin)
+                                opp_levels = self._paper_opposing_htf_levels(
+                                    position.symbol, position.side, htf_frame=frame_15m
+                                )
                                 ext_ok, ext_sl, ext_tp, ext_note = check_momentum_tp_extension(
                                     side=position.side,
                                     entry=position.entry_price,
@@ -838,6 +1015,8 @@ class PaperTradingService:
                                     current_price=current_price,
                                     frame_15m=frame_15m,
                                     extension_count=ext_cnt,
+                                    initial_risk=init_risk,
+                                    opposing_levels=opp_levels,
                                 )
                                 if ext_ok and ext_sl is not None and ext_tp is not None:
                                     from .smc_risk import compute_partial_close_volume
@@ -845,11 +1024,13 @@ class PaperTradingService:
                                     part_vol = Decimal("0")
                                     rem_vol = position.volume
                                     did_partial = False
-                                    if ext_cnt == 0:
+                                    if ext_cnt == 0 and position.position_id not in partial_done_set:
                                         part_vol, rem_vol = compute_partial_close_volume(
                                             position.volume, spec.volume_min, spec.volume_step
                                         )
                                         if part_vol > Decimal("0"):
+                                            did_partial = True
+                                            partial_done_set.add(position.position_id)
                                             re_ok, re_sl, re_tp, re_note = check_momentum_tp_extension(
                                                 side=position.side,
                                                 entry=position.entry_price,
@@ -858,11 +1039,12 @@ class PaperTradingService:
                                                 current_price=current_price,
                                                 frame_15m=frame_15m,
                                                 extension_count=ext_cnt,
+                                                initial_risk=init_risk,
+                                                opposing_levels=opp_levels,
                                                 partial_closed=True,
                                             )
                                             if re_ok and re_sl is not None and re_tp is not None:
                                                 ext_sl, ext_tp, ext_note = re_sl, re_tp, re_note
-                                                did_partial = True
 
                                     snapped_sl = _snap_price(ext_sl, spec)
                                     snapped_tp = _snap_price(ext_tp, spec)
@@ -890,10 +1072,11 @@ class PaperTradingService:
                                         self.store.update_position_protection(position.position_id, snapped_sl, snapped_tp)
                                     position_mutated = True
                                     tp_ext_counts[position.position_id] = ext_cnt + 1
+                                    tp_ext_attempts.pop(position.position_id, None)
                                     pos_origin = (
                                         f"paper_{self.isolated_paper_label}"
                                         if self.isolated_paper_label
-                                        else self.store.get_position_origin(position.position_id)
+                                        else raw_origin
                                     )
                                     if pos_origin != "manual":
                                         settings_obj = self._resolve_settings()
@@ -910,7 +1093,7 @@ class PaperTradingService:
                                             remaining_vol=rem_vol if did_partial else None,
                                             origin=pos_origin,
                                         )
-                                elif ext_cnt == 0:
+                                elif ext_cnt == 0 and position.position_id not in defensive_locked_set:
                                     from .smc_risk import check_defensive_profit_lock
 
                                     def_ok, def_sl, def_note = check_defensive_profit_lock(
@@ -925,10 +1108,12 @@ class PaperTradingService:
                                         snapped_def_sl = _snap_price(def_sl, spec)
                                         self.store.update_position_stop_loss(position.position_id, snapped_def_sl)
                                         position_mutated = True
+                                        defensive_locked_set.add(position.position_id)
+                                        tp_ext_attempts.pop(position.position_id, None)
                                         pos_origin = (
                                             f"paper_{self.isolated_paper_label}"
                                             if self.isolated_paper_label
-                                            else self.store.get_position_origin(position.position_id)
+                                            else raw_origin
                                         )
                                         if pos_origin != "manual":
                                             settings_obj = self._resolve_settings()
@@ -1658,6 +1843,15 @@ class ExperimentalFlowConfigRequest(BaseModel):
     min_stretch_atr: float | None = None
     max_macro_e21_overshoot_atr: float | None = None
     clear_max_macro_e21_overshoot_atr: bool = False
+    max_macro_e21_counter_atr: float | None = None
+    clear_max_macro_e21_counter_atr: bool = False
+    max_setup_e21_stretch_atr: float | None = None
+    clear_max_setup_e21_stretch_atr: bool = False
+    failed_pool_cooldown_hours: float | None = None
+    min_opposing_htf_ob_room_r: float | None = None
+    clear_min_opposing_htf_ob_room_r: bool = False
+    htf_bias_tf: str | None = None
+    clear_htf_bias_tf: bool = False
     rsi_period: int | None = None
     div_lookback_bars: int | None = None
     min_rsi_diff: float | None = None

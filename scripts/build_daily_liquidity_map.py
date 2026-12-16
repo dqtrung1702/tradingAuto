@@ -57,7 +57,7 @@ def _to_utc(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame()
     out = df.assign(datetime=pd.to_datetime(df["datetime"], utc=True))
-    return out.sort_values("datetime").drop_duplicates("datetime").reset_index(drop=True)
+    return out.drop_duplicates("datetime", keep="last").sort_values("datetime", kind="mergesort").reset_index(drop=True)
 
 
 def _round_price(symbol: str, value: float) -> float:
@@ -240,31 +240,77 @@ def _synthesize_htf_frames(frames: dict[str, pd.DataFrame]) -> dict[str, pd.Data
         agg["volume"] = "sum"
 
     if _to_utc(out.get("3h", pd.DataFrame())).empty:
-        out["3h"] = indexed.resample("3h").agg(agg).dropna(subset=["close"]).reset_index()
+        out["3h"] = indexed.resample("3h", label="left", closed="left").agg(agg).dropna(subset=["close"]).reset_index()
     if _to_utc(out.get("4h", pd.DataFrame())).empty:
-        out["4h"] = indexed.resample("4h").agg(agg).dropna(subset=["close"]).reset_index()
+        out["4h"] = indexed.resample("4h", label="left", closed="left").agg(agg).dropna(subset=["close"]).reset_index()
     if len(_to_utc(out.get("1d", pd.DataFrame()))) < 5:
-        out["1d"] = indexed.resample("1D").agg(agg).dropna(subset=["close"]).reset_index()
+        out["1d"] = indexed.resample("1D", label="left", closed="left").agg(agg).dropna(subset=["close"]).reset_index()
     if len(_to_utc(out.get("1w", pd.DataFrame()))) < 2:
-        out["1w"] = indexed.resample("W-SUN").agg(agg).dropna(subset=["close"]).reset_index()
+        out["1w"] = indexed.resample("W-SUN", label="left", closed="left").agg(agg).dropna(subset=["close"]).reset_index()
     return out
+
+
+_MAP_TF_DELTAS: dict[str, pd.Timedelta] = {
+    "15min": pd.Timedelta(minutes=15),
+    "45min": pd.Timedelta(minutes=45),
+    "1h": pd.Timedelta(hours=1),
+    "3h": pd.Timedelta(hours=3),
+    "4h": pd.Timedelta(hours=4),
+    "1d": pd.Timedelta(days=1),
+    "1w": pd.Timedelta(days=7),
+}
+
+
+def _coerce_as_of_utc(as_of_utc: datetime | pd.Timestamp | str | None) -> pd.Timestamp | None:
+    if as_of_utc is None:
+        return None
+    ts = pd.Timestamp(as_of_utc)
+    return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+
+
+def _filter_closed_bars_at(df: pd.DataFrame, tf: str, as_of_ts: pd.Timestamp) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+    dt = df["datetime"]
+    if tf == "1M":
+        ym = dt.dt.year * 12 + dt.dt.month
+        cur_ym = as_of_ts.year * 12 + as_of_ts.month
+        return df[ym < cur_ym].reset_index(drop=True)
+    delta = _MAP_TF_DELTAS[tf]
+    return df[dt + delta <= as_of_ts].reset_index(drop=True)
 
 
 def extract_symbol_map(
     symbol: str,
     frames: dict[str, pd.DataFrame],
+    *,
+    as_of_utc: datetime | pd.Timestamp | str | None = None,
 ) -> dict[str, Any]:
-    """Trích xuất toàn bộ Key Liquidity & Dealing Range theo đúng `SymbolPlanProfile` chuyên biệt của từng mã."""
     prof = get_plan_profile(symbol)
+    as_of_ts = _coerce_as_of_utc(as_of_utc)
     frames = _synthesize_htf_frames(frames)
-    df_1d = _to_utc(frames.get("1d", pd.DataFrame()))
-    df_1w = _to_utc(frames.get("1w", pd.DataFrame()))
-    df_1m = _to_utc(frames.get("1M", pd.DataFrame()))
-    df_4h = _to_utc(frames.get("4h", pd.DataFrame()))
-    df_3h = _to_utc(frames.get("3h", pd.DataFrame()))
-    df_1h = _to_utc(frames.get("1h", pd.DataFrame()))
-    df_45m = _to_utc(frames.get("45min", pd.DataFrame()))
-    df_15m = _to_utc(frames.get("15min", pd.DataFrame()))
+    raw_1d = _to_utc(frames.get("1d", pd.DataFrame()))
+    raw_1w = _to_utc(frames.get("1w", pd.DataFrame()))
+    raw_1m = _to_utc(frames.get("1M", pd.DataFrame()))
+    raw_4h = _to_utc(frames.get("4h", pd.DataFrame()))
+    raw_3h = _to_utc(frames.get("3h", pd.DataFrame()))
+    raw_1h = _to_utc(frames.get("1h", pd.DataFrame()))
+    raw_45m = _to_utc(frames.get("45min", pd.DataFrame()))
+    raw_15m = _to_utc(frames.get("15min", pd.DataFrame()))
+
+    if as_of_ts is not None:
+        df_1d = _filter_closed_bars_at(raw_1d, "1d", as_of_ts)
+        df_1w = _filter_closed_bars_at(raw_1w, "1w", as_of_ts)
+        df_1m = _filter_closed_bars_at(raw_1m, "1M", as_of_ts)
+        df_4h = _filter_closed_bars_at(raw_4h, "4h", as_of_ts)
+        df_3h = _filter_closed_bars_at(raw_3h, "3h", as_of_ts)
+        df_1h = _filter_closed_bars_at(raw_1h, "1h", as_of_ts)
+        df_45m = _filter_closed_bars_at(raw_45m, "45min", as_of_ts)
+        df_15m = _filter_closed_bars_at(raw_15m, "15min", as_of_ts)
+    else:
+        df_1d, df_1w, df_1m = raw_1d, raw_1w, raw_1m
+        df_4h, df_3h, df_1h = raw_4h, raw_3h, raw_1h
+        df_45m, df_15m = raw_45m, raw_15m
 
     tf_lookup: dict[str, pd.DataFrame] = {
         "15min": df_15m,
@@ -279,8 +325,19 @@ def extract_symbol_map(
     if ref_df.empty:
         return {"symbol": symbol, "status": "missing_data", "key_levels": [], "avoid_zones": []}
 
-    last_price = float(ref_df["close"].iloc[-1])
-    closed_check = ref_df.iloc[:-1] if len(ref_df) > 2 else ref_df
+    if as_of_ts is not None:
+        px_candidates = [
+            f[f["datetime"] <= as_of_ts]
+            for f in (raw_15m, raw_45m, raw_1h, raw_4h, raw_1d)
+            if not f.empty
+        ]
+        px_candidates = [f for f in px_candidates if not f.empty]
+        px_df = px_candidates[0] if px_candidates else ref_df
+        last_price = float(px_df["close"].iloc[-1])
+        closed_check = ref_df
+    else:
+        last_price = float(ref_df["close"].iloc[-1])
+        closed_check = ref_df.iloc[:-1] if len(ref_df) > 2 else ref_df
 
     def intact_since(price: float, side: str, formed_at: pd.Timestamp) -> bool:
         sub = closed_check[closed_check["datetime"] > formed_at]
@@ -292,9 +349,9 @@ def extract_symbol_map(
 
     key_levels: list[dict[str, Any]] = []
 
-    # 1. Previous Completed Month High / Low (PMH / PML)
-    if len(df_1m) >= 2:
-        prev_m = df_1m.iloc[-2]
+    min_1m_len = 1 if as_of_ts is not None else 2
+    if len(df_1m) >= min_1m_len:
+        prev_m = df_1m.iloc[-1] if as_of_ts is not None else df_1m.iloc[-2]
         m_dt = pd.Timestamp(prev_m["datetime"])
         pmh, pml = float(prev_m["high"]), float(prev_m["low"])
         if intact_since(pmh, "sell", m_dt):
@@ -310,9 +367,9 @@ def extract_symbol_map(
                 "label": f"PML Đáy Tháng Trước ({_round_price(symbol, pml):g})",
             })
 
-    # 2. Previous Completed Week High / Low (PWH / PWL)
-    if len(df_1w) >= 2:
-        prev_w = df_1w.iloc[-2]
+    min_1w_len = 1 if as_of_ts is not None else 2
+    if len(df_1w) >= min_1w_len:
+        prev_w = df_1w.iloc[-1] if as_of_ts is not None else df_1w.iloc[-2]
         w_dt = pd.Timestamp(prev_w["datetime"])
         pwh, pwl = float(prev_w["high"]), float(prev_w["low"])
         if intact_since(pwh, "sell", w_dt):
@@ -328,9 +385,8 @@ def extract_symbol_map(
                 "label": f"PWL Đáy Tuần Trước ({_round_price(symbol, pwl):g})",
             })
 
-    # 3. D1 Confirmed Structural Swings & Unmitigated D1 FVG/OB Proximal Edges (60 ngày gần nhất)
     if len(df_1d) >= 10:
-        d1_closed = df_1d.iloc[:-1].tail(60).reset_index(drop=True)
+        d1_closed = (df_1d if as_of_ts is not None else df_1d.iloc[:-1]).tail(60).reset_index(drop=True)
         d1_atr_s = atr(d1_closed, 14)
         d1_atr = float(d1_atr_s.iloc[-1]) if not d1_atr_s.empty and pd.notna(d1_atr_s.iloc[-1]) else 0.0
 
@@ -394,15 +450,14 @@ def extract_symbol_map(
                         "label": f"D1 {z.kind.upper()} Edge ({_round_price(symbol, edge):g})",
                     })
 
-    # 3b. Đỉnh/Đáy Phiên Tổ Chức (Tokyo / London / US-NY-ETF) theo đúng trọng số Hồ sơ Plan của từng mã
     if len(df_1h) >= 8:
-        h1_closed = df_1h.iloc[:-1].tail(120).reset_index(drop=True)
+        h1_closed = (df_1h if as_of_ts is not None else df_1h.iloc[:-1]).tail(120).reset_index(drop=True)
         last_h1_dt = pd.Timestamp(h1_closed["datetime"].iloc[-1])
-        cur_day = last_h1_dt.floor("D")
+        last_h1_close = last_h1_dt + pd.Timedelta(hours=1)
+        cur_day = as_of_ts.floor("D") if as_of_ts is not None else last_h1_dt.floor("D")
         today_h1 = h1_closed[h1_closed["datetime"] >= cur_day]
 
-        # Phiên Á / Tokyo (00:00 - 07:00 UTC)
-        if last_h1_dt.hour >= 7 and not today_h1.empty:
+        if last_h1_close >= cur_day + pd.Timedelta(hours=7) and not today_h1.empty:
             asia_bars = today_h1[today_h1["datetime"].dt.hour < 7]
             if len(asia_bars) >= 3:
                 a_hi, a_lo = float(asia_bars["high"].max()), float(asia_bars["low"].min())
@@ -421,8 +476,7 @@ def extract_symbol_map(
                             "label": f"Asian Session Low ({_round_price(symbol, a_lo):g})",
                         })
 
-        # Phiên Âu / London (07:00 - 12:00 UTC)
-        if last_h1_dt.hour >= 11 and not today_h1.empty:
+        if last_h1_close >= cur_day + pd.Timedelta(hours=12) and not today_h1.empty:
             lon_bars = today_h1[(today_h1["datetime"].dt.hour >= 7) & (today_h1["datetime"].dt.hour < 12)]
             if len(lon_bars) >= 3:
                 l_hi, l_lo = float(lon_bars["high"].max()), float(lon_bars["low"].min())
@@ -441,12 +495,11 @@ def extract_symbol_map(
                             "label": f"London Session Low ({_round_price(symbol, l_lo):g})",
                         })
 
-        # Phiên Mỹ / COMEX / US Spot ETF gần nhất đã đóng (phục vụ săn thanh khoản Phiên Á & Phiên Âu kế tiếp)
         if prof.enable_prev_ny_session:
             ny_h0, ny_h1 = prof.prev_ny_hours_utc
             for back_days in range(0, 4):
                 d_ref = cur_day - pd.Timedelta(days=back_days)
-                if back_days == 0 and last_h1_dt.hour < ny_h1:
+                if last_h1_close < d_ref + pd.Timedelta(hours=ny_h1):
                     continue
                 ny_bars = h1_closed[
                     (h1_closed["datetime"] >= d_ref + pd.Timedelta(hours=ny_h0))
@@ -470,11 +523,10 @@ def extract_symbol_map(
                             })
                     break
 
-    # Swings trung hạn theo đúng khung chuyên biệt của từng mã (`3h` cho XAUUSDc, `1h` cho USDJPYc, `4h` cho BTC/GBP/EUR)
     mid_tf_name = prof.mid_swing_tf if len(tf_lookup.get(prof.mid_swing_tf, pd.DataFrame())) >= 16 else "4h"
     df_mid = tf_lookup.get(mid_tf_name, df_4h)
     if len(df_mid) >= 16:
-        mid_closed = df_mid.iloc[:-1].tail(45).reset_index(drop=True)
+        mid_closed = (df_mid if as_of_ts is not None else df_mid.iloc[:-1]).tail(45).reset_index(drop=True)
         mid_atr_s = atr(mid_closed, 14)
         mid_atr = float(mid_atr_s.iloc[-1]) if not mid_atr_s.empty and pd.notna(mid_atr_s.iloc[-1]) else 0.0
         for swm in confirmed_swings(mid_closed, left=2, right=2)[-6:]:
@@ -494,8 +546,7 @@ def extract_symbol_map(
                 "label": f"{mid_tf_name.upper()} Swing {'High' if swm.kind == 'high' else 'Low'} ({_round_price(symbol, swm.price):g})",
             })
 
-    # 3c. Điểm Tựa Vòng Lặp Đầu Tuần (Weekly S/R Anchor — Neo trước 00:00 UTC Thứ Hai + Lọc Cân Bằng 10 Ngày D1)
-    ref_last_dt = pd.Timestamp(ref_df["datetime"].iloc[-1])
+    ref_last_dt = as_of_ts if as_of_ts is not None else pd.Timestamp(ref_df["datetime"].iloc[-1])
     is_24_7 = is_crypto_24_7(symbol)
     if not is_24_7 and ref_last_dt.weekday() == 4 and ref_last_dt.hour >= 21:
         mon_00 = (ref_last_dt + pd.Timedelta(days=3)).floor("D")
@@ -668,11 +719,10 @@ def extract_symbol_map(
                             "label": lbl,
                         })
 
-    # 3d. Râu Thanh Lý Dây Chuyền (Climax Liquidation Cascade Wick) theo Setup TF của từng mã
     clx_tf_name = wk_setup_tf if len(wk_setup_df) >= 24 else "1h"
     clx_src_df = wk_setup_df if len(wk_setup_df) >= 24 else df_1h
     if len(clx_src_df) >= 24:
-        h1_clx_base = clx_src_df.iloc[:-1].tail(120).reset_index(drop=True)
+        h1_clx_base = (clx_src_df if as_of_ts is not None else clx_src_df.iloc[:-1]).tail(120).reset_index(drop=True)
         clx_atr_s = atr(h1_clx_base, 14)
         clx_atr = float(clx_atr_s.iloc[-1]) if not clx_atr_s.empty and pd.notna(clx_atr_s.iloc[-1]) else 0.0
         if clx_atr > 0:
@@ -714,25 +764,26 @@ def extract_symbol_map(
                         "label": f"💥 Râu Thanh Lý Đáy {clx_tf_name.upper()} ({px_lo:g})",
                     })
 
-    # Khử trùng lặp theo (kind, price) & gom cụm các mốc cùng side sát nhau theo ATR
-    cluster_atr_s = atr(ref_df.iloc[:-1].tail(60).reset_index(drop=True), 14) if len(ref_df) >= 16 else pd.Series(dtype=float)
+    ref_closed = ref_df if as_of_ts is not None else ref_df.iloc[:-1]
+    cluster_atr_s = atr(ref_closed.tail(60).reset_index(drop=True), 14) if len(ref_closed) >= 15 else pd.Series(dtype=float)
     cluster_atr = float(cluster_atr_s.iloc[-1]) if not cluster_atr_s.empty and pd.notna(cluster_atr_s.iloc[-1]) else 0.0
     cluster_tol = 0.18 * cluster_atr if cluster_atr > 0 else 0.0
     dedup_levels = _cluster_key_levels(symbol, key_levels, cluster_tol)
 
-    # 4. Dealing Range & Vùng Nhiễu Giữa Biên theo đúng bộ khung Macro/Setup gốc của từng mã
     dealing_range: dict[str, Any] = {}
     avoid_zones: list[dict[str, Any]] = []
     dr_m_tf = prof.dealing_range_macro_tf if len(tf_lookup.get(prof.dealing_range_macro_tf, pd.DataFrame())) >= 20 else "4h"
     dr_s_tf = prof.dealing_range_setup_tf if len(tf_lookup.get(prof.dealing_range_setup_tf, pd.DataFrame())) >= 12 else "1h"
     df_dr_m = tf_lookup.get(dr_m_tf, df_4h)
     df_dr_s = tf_lookup.get(dr_s_tf, df_1h)
+    dr_m_closed = df_dr_m if as_of_ts is not None else df_dr_m.iloc[:-1]
+    dr_s_closed = df_dr_s if as_of_ts is not None else df_dr_s.iloc[:-1]
 
-    bias_macro = determine_structure_bias(df_dr_m.iloc[:-1].tail(60).reset_index(drop=True), left=2) if len(df_dr_m) >= 12 else None
-    bias_setup = determine_structure_bias(df_dr_s.iloc[:-1].tail(60).reset_index(drop=True), left=2) if len(df_dr_s) >= 12 else None
+    bias_macro = determine_structure_bias(dr_m_closed.tail(60).reset_index(drop=True), left=2) if len(dr_m_closed) >= 11 else None
+    bias_setup = determine_structure_bias(dr_s_closed.tail(60).reset_index(drop=True), left=2) if len(dr_s_closed) >= 11 else None
 
-    if len(df_dr_m) >= 20:
-        dr_sub = df_dr_m.iloc[:-1].tail(30)
+    if len(dr_m_closed) >= 19:
+        dr_sub = dr_m_closed.tail(30)
         dr_hi = float(dr_sub["high"].max())
         dr_lo = float(dr_sub["low"].min())
         dr_span = max(dr_hi - dr_lo, 1e-9)
@@ -761,12 +812,13 @@ def extract_symbol_map(
 
     dedup_levels.sort(key=lambda kl: float(kl.get("price") or 0.0), reverse=True)
 
-    # 5. Rolling ATR_15m Regime Volatility (25 ngày ~ 2,400 nến 15m đã đóng) cho Dynamic SL/TP Bounds
     df_15m = tf_lookup.get("15min", pd.DataFrame())
+    df_15m_closed = df_15m if as_of_ts is not None else df_15m.iloc[:-1]
+    df_1h_closed = df_1h if as_of_ts is not None else df_1h.iloc[:-1]
     regime_vol: dict[str, Any] = {}
     rprof = get_risk_profile(symbol)
-    if len(df_15m) >= 20:
-        a15 = atr(df_15m.iloc[:-1].tail(REGIME_ATR_WINDOW_BARS_15M + 20).reset_index(drop=True), 14).dropna()
+    if len(df_15m_closed) >= 19:
+        a15 = atr(df_15m_closed.tail(REGIME_ATR_WINDOW_BARS_15M + 20).reset_index(drop=True), 14).dropna()
         a15_win = a15.tail(REGIME_ATR_WINDOW_BARS_15M)
         if not a15_win.empty:
             med_a15 = float(a15_win.median())
@@ -781,9 +833,8 @@ def extract_symbol_map(
                 "last_price": _round_price(symbol, last_price),
                 "window_bars": int(len(a15_win)),
             }
-    elif len(df_1h) >= 20:
-        # Fallback ước lượng tương đương 15m từ 1h (ATR_1h / sqrt(4) = ATR_1h * 0.5) nếu chưa có nến 15m
-        a1h = atr(df_1h.iloc[:-1].tail(620).reset_index(drop=True), 14).dropna().tail(600)
+    elif len(df_1h_closed) >= 19:
+        a1h = atr(df_1h_closed.tail(620).reset_index(drop=True), 14).dropna().tail(600)
         if not a1h.empty:
             med_a15_est = float(a1h.median()) * 0.5
             p85_a15_est = float(a1h.quantile(0.85)) * 0.5
@@ -900,6 +951,7 @@ def main() -> int:
         except Exception as exc:
             print(f"[!] Không kết nối được MT5 ({exc}) -> Dùng kho OHLCV cục bộ.")
 
+    run_now_utc = datetime.now(timezone.utc)
     symbols_data: dict[str, Any] = {}
     for sym in [s.strip() for s in args.symbols.split(",") if s.strip()]:
         frames: dict[str, pd.DataFrame] = {}
@@ -918,13 +970,13 @@ def main() -> int:
                     if df_m is not None and not df_m.empty:
                         parts.append(_to_utc(df_m))
                         try:
-                            live_store.save_frame(tf, key, df_m)
+                            live_store.merge_frame(tf, key, df_m)
                         except Exception:
                             pass
                 except Exception:
                     pass
             frames[tf] = _to_utc(pd.concat(parts, ignore_index=True)) if parts else pd.DataFrame()
-        sym_map = extract_symbol_map(sym, frames)
+        sym_map = extract_symbol_map(sym, frames, as_of_utc=run_now_utc)
         symbols_data[sym] = sym_map
         dr = sym_map.get("dealing_range_4h", {})
         m_lbl = str(dr.get("macro_tf", "4h")).upper()

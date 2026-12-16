@@ -210,6 +210,7 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         default_min_wick_body_ratio=1.20,
         default_eqh_tolerance_atr=0.12,
         telegram_route_key="gbp",
+        l1_default_max_chase_atr=1.75,
         l1_ob_only=True,                 # Cable L1 chỉ đánh Strong Order Block (6/6 Win vs FVG thua 75% sau spread)
         allow_l2_counter_setup=False,
     ),
@@ -234,6 +235,8 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         default_eqh_tolerance_atr=0.12,
         telegram_route_key="eur",
         l2_london_ny_only=True,              # Chỉ đánh phiên Âu–Mỹ (06–20 UTC) trên 30m/1h/4h (+3.65R, PF=1.33, DD=2.6R)
+        l1_live_mode=False,
+        l2_live_mode=True,
     ),
     "USDJPYc": SymbolStrategyProfile(
         symbol="USDJPYc",
@@ -256,11 +259,12 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         default_eqh_tolerance_atr=0.12,
         telegram_route_key="jpy",
         default_primary_rr=1.5,
+        l1_default_max_chase_atr=1.75,
         l1_ob_only=True,
         l1_align_setup=True,
         l1_london_ny_only=True,
         allow_l2_counter_setup=False,
-        l1_live_mode=True,
+        l1_live_mode=False,
         l2_live_mode=False,
         l1_sl_min_dist=0.14,
         l1_sl_max_dist=0.28,
@@ -301,8 +305,8 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         trigger_tf="5min",
         setup_tf="15min",
         macro_tf="1h",
-        enable_luong_1=False,                # Tắt L1 — chuyên biệt 1 luồng U1 (V-Reversal Breakout 13–20 UTC)
-        enable_luong_2=False,                # Tắt L2
+        enable_luong_1=False,
+        enable_luong_2=False,
         is_24_7=False,
         enable_fvg_inducement_shield=False,
         weekend_require_mss=False,
@@ -350,8 +354,76 @@ def is_crypto_24_7(symbol: str) -> bool:
     return any(k in (symbol or "").upper() for k in ("BTC", "ETH", "SOL", "BNB", "XRP"))
 
 
+def symbol_short_prefix(symbol: str) -> str:
+    s = (symbol or "").strip().upper()
+    if "XAU" in s or "GOLD" in s:
+        return "XAU"
+    if "BTC" in s:
+        return "BTC"
+    if "USDJPY" in s or "JPY" in s:
+        return "JPY"
+    if "GBP" in s:
+        return "GBP"
+    if "EUR" in s:
+        return "EUR"
+    if "USTEC" in s or "NAS" in s:
+        return "USTEC"
+    if "USOIL" in s or "WTI" in s or "OIL" in s:
+        return "USOIL"
+    if s.endswith("USDC") and len(s) > 4:
+        return s[:-4]
+    if s.endswith("C") and len(s) > 3:
+        return s[:-1]
+    return s or "SYM"
+
+
+def core_slot_flow_id(symbol: str, slot: int) -> str:
+    s = (symbol or "").strip().upper()
+    if slot == 1:
+        if "XAU" in s or "GOLD" in s:
+            return "X1"
+        if "BTC" in s:
+            return "B1"
+        if "USDJPY" in s:
+            return "J1"
+        if "GBPUSD" in s or s.startswith("GBP"):
+            return "G1"
+        return "L1"
+    if "XAU" in s or "GOLD" in s:
+        return "X5"
+    if "EURUSD" in s or s.startswith("EUR"):
+        return "E1"
+    return "L2"
+
+
+def core_slot_primary_origin(symbol: str, slot: int) -> str:
+    fid = core_slot_flow_id(symbol, slot)
+    if fid == "L1":
+        return "auto_smc"
+    return f"auto_{fid.lower()}"
+
+
+def core_slot_matching_origins(symbol: str, slot: int) -> tuple[str, ...]:
+    fid = core_slot_flow_id(symbol, slot)
+    if slot == 1:
+        if fid in ("B1", "J1"):
+            return (f"auto_{fid.lower()}", "auto_smc")
+        if fid in ("X1", "G1"):
+            return (f"auto_{fid.lower()}", "auto_l1", "auto_smc")
+        return ("auto_smc",)
+    if fid == "L2":
+        return ("auto_l2",)
+    return (f"auto_{fid.lower()}", "auto_l2")
+
+
+def core_slot_paper_db_relpath(symbol: str, slot: int) -> str:
+    fid = core_slot_flow_id(symbol, slot)
+    if fid in ("L1", "L2"):
+        return f"data/{fid.lower()}_{symbol.strip().lower()}_paper_trading.sqlite3"
+    return f"data/{symbol_short_prefix(symbol).lower()}_{fid.lower()}_paper_trading.sqlite3"
+
+
 def is_forex_l2_only_symbol(symbol: str) -> bool:
-    """Trả về True nếu mã giao dịch được cấu hình chuyên biệt Luồng 2 Sniper (tắt Luồng 1)."""
     s = (symbol or "").strip().upper()
     if not s:
         return False

@@ -10,7 +10,6 @@ logs/app.log
 *data*
 *logs*
 .env
-*docs*
 *reports*
 
 !app/smc_data_quality.py

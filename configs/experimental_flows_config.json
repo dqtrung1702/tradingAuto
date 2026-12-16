@@ -1,7 +1,7 @@
 {
-  "L8": {
-    "flow_id": "L8",
-    "name": "XAU L8: Liquidity SFP Scalp (3m/9m/45m)",
+  "X6": {
+    "flow_id": "X6",
+    "name": "XAU X6: Liquidity SFP Scalp (3m/9m/45m)",
     "poi_kind": "sfp_sweep",
     "symbol": "XAUUSDc",
     "enabled": true,
@@ -46,13 +46,13 @@
     "max_sl_chase_atr": 5.5,
     "tp_floor": 15.0,
     "tp_ceiling": 32.5,
-    "db_path": "data/l8_paper_trading.sqlite3",
+    "db_path": "data/xau_x6_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": true
   },
-  "L9": {
-    "flow_id": "L9",
-    "name": "XAU L9: Trend EMA21 Pullback (15m/1h/4h)",
+  "X7": {
+    "flow_id": "X7",
+    "name": "XAU X7: Trend EMA21 Pullback (15m/1h/4h)",
     "poi_kind": "ema_pullback",
     "symbol": "XAUUSDc",
     "enabled": true,
@@ -97,13 +97,13 @@
     "max_sl_chase_atr": null,
     "tp_floor": 10.5,
     "tp_ceiling": 28.0,
-    "db_path": "data/l9_paper_trading.sqlite3",
+    "db_path": "data/xau_x7_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": true
   },
-  "L10": {
-    "flow_id": "L10",
-    "name": "XAU L10: Range Breakout-20 Aligned (15m/1h/4h)",
+  "X8": {
+    "flow_id": "X8",
+    "name": "XAU X8: Range Breakout-20 Aligned (15m/1h/4h)",
     "poi_kind": "range_breakout",
     "symbol": "XAUUSDc",
     "enabled": true,
@@ -148,7 +148,7 @@
     "max_sl_chase_atr": null,
     "tp_floor": null,
     "tp_ceiling": null,
-    "db_path": "data/l10_paper_trading.sqlite3",
+    "db_path": "data/xau_x8_paper_trading.sqlite3",
     "initial_balance": 4000.0,
     "live_mode": true
   },
@@ -199,9 +199,10 @@
     "max_sl_chase_atr": 4.2,
     "tp_floor": 13.5,
     "tp_ceiling": 35.0,
+    "htf_bias_tf": "2h",
     "db_path": "data/xau_x2_paper_trading.sqlite3",
     "initial_balance": 4000.0,
-    "live_mode": false
+    "live_mode": true
   },
   "X3": {
     "flow_id": "X3",
@@ -252,7 +253,7 @@
     "tp_ceiling": 38.0,
     "db_path": "data/xau_x3_paper_trading.sqlite3",
     "initial_balance": 4000.0,
-    "live_mode": false
+    "live_mode": true
   },
   "X4": {
     "flow_id": "X4",
@@ -303,6 +304,6 @@
     "tp_ceiling": 34.0,
     "db_path": "data/xau_x4_paper_trading.sqlite3",
     "initial_balance": 4000.0,
-    "live_mode": false
+    "live_mode": true
   }
 }

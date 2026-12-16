@@ -320,13 +320,6 @@ def resolve_dynamic_sl_tp_bounds(
     regime_atr_15m: float | None = None,
     current_price: float | None = None,
 ) -> dict[str, float]:
-    """Chuẩn hóa biên sàn/trần SL–TP động (dùng chung 1:1 giữa Runtime, Tuning và Backtest Live-Parity).
-
-    Khi `regime_atr_15m` được cấp (từ Map 3 ca / Tuning 04:00 / Causal Rolling 25d trong Backtest),
-    cả biên mặc định `SymbolRiskProfile` lẫn biên override khung nhỏ (`BTC [420..1000]`, `XAU L8 [12..25]`,
-    `JPY J1 [0.14..0.28]`, `USTEC T1 [38..130]`, `USOIL U1 [0.26..0.85]`) đều được nhân đồng bộ theo
-    `regime_scale`, kèm sàn bảo vệ vi cấu trúc `current_price * min_sl_pct_floor`.
-    """
     rprof = get_risk_profile(symbol)
     scale = compute_regime_scale_factor(
         symbol,

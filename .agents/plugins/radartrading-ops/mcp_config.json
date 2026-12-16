@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "radartrading-ops-mcp": {
+      "command": "${PLUGIN_ROOT}\\..\\..\\..\\.venv\\Scripts\\python.exe",
+      "args": [
+        "${PLUGIN_ROOT}/../../../tools/radartrading_mcp.py"
+      ],
+      "cwd": "../../..",
+      "env": {
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}

@@ -13,6 +13,7 @@ from urllib import parse, request
 from zoneinfo import ZoneInfo
 
 from .config import Settings
+from .configs import core_slot_flow_id
 
 logger = logging.getLogger(__name__)
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -667,74 +668,54 @@ def dispatch_telegram_notify(
     ).start()
 
 
+def _flow_display_tag(flow_id: str) -> str:
+    fid = str(flow_id or "").strip().upper()
+    if len(fid) >= 2 and fid[1:].isdigit():
+        pfx_map = {
+            "X": "XAU",
+            "B": "BTC",
+            "J": "JPY",
+            "G": "GBP",
+            "E": "EUR",
+            "T": "USTEC",
+            "O": "USOIL",
+            "U": "USOIL",
+        }
+        if fid[0] in pfx_map:
+            return f"{pfx_map[fid[0]]} {fid}"
+    return fid
+
+
+def _resolve_flow_id_from_origin(origin: str | None, symbol: str | None = None) -> str | None:
+    orig_s = str(origin or "").strip()
+    orig_low = orig_s.lower()
+    sym_up = str(symbol or "").strip().upper()
+    if orig_low.startswith("paper_"):
+        raw_lbl = orig_s.split("_", 1)[1].strip()
+        first_tok = raw_lbl.split("_", 1)[0].strip().upper()
+        sym_ctx = sym_up or raw_lbl.upper()
+        if first_tok == "L1":
+            return core_slot_flow_id(sym_ctx, 1)
+        if first_tok == "L2":
+            return core_slot_flow_id(sym_ctx, 2)
+        return first_tok
+    if orig_low in ("auto_smc", "auto_l1"):
+        return core_slot_flow_id(sym_up, 1)
+    if orig_low == "auto_l2":
+        return core_slot_flow_id(sym_up, 2)
+    if orig_low.startswith("auto_"):
+        return orig_s.split("_", 1)[1].strip().upper()
+    return None
+
+
 def _format_origin_label(origin: str | None, symbol: str | None = None) -> str:
     orig_s = str(origin or "manual").strip()
     orig_low = orig_s.lower()
-    sym_up = str(symbol or "").upper()
-    is_btc = "BTC" in sym_up
-    is_jpy = "USDJPY" in sym_up
-    is_xau = "XAU" in sym_up or "GOLD" in sym_up
-    if orig_low.startswith("paper_"):
-        raw_lbl = orig_s.split("_", 1)[1].strip()
-        up_lbl = raw_lbl.upper()
-        if up_lbl.startswith("B1") or (up_lbl.startswith("L1") and (is_btc or "BTC" in up_lbl)):
-            flow_tag = "BTC B1"
-        elif up_lbl.startswith("J1") or (up_lbl.startswith("L1") and (is_jpy or "USDJPY" in up_lbl)):
-            flow_tag = "JPY J1"
-        elif up_lbl.startswith("X1") or (up_lbl.startswith("L1") and (is_xau or "XAU" in up_lbl or "GOLD" in up_lbl)):
-            flow_tag = "XAU X1"
-        elif up_lbl.startswith("L1"):
-            flow_tag = "L1"
-        elif up_lbl.startswith("B2") or (up_lbl.startswith("L2") and (is_btc or "BTC" in up_lbl)):
-            flow_tag = "BTC B2"
-        elif up_lbl.startswith("L2"):
-            flow_tag = "L2"
-        elif up_lbl.startswith("B") and up_lbl[1:].isdigit():
-            flow_tag = f"BTC {up_lbl}"
-        elif up_lbl.startswith("J") and up_lbl[1:].isdigit():
-            flow_tag = f"JPY {up_lbl}"
-        elif up_lbl.startswith("X") and up_lbl[1:].isdigit():
-            flow_tag = f"XAU {up_lbl}"
-        elif up_lbl.startswith("T") and up_lbl[1:].isdigit():
-            flow_tag = f"USTEC {up_lbl}"
-        elif up_lbl.startswith("U") and up_lbl[1:].isdigit():
-            flow_tag = f"USOIL {up_lbl}"
-        elif up_lbl.startswith("E") and up_lbl[1:].isdigit():
-            flow_tag = f"EUR {up_lbl}"
-        elif up_lbl.startswith("G") and up_lbl[1:].isdigit():
-            flow_tag = f"GBP {up_lbl}"
-        else:
-            flow_tag = up_lbl
-        return f"🧪 Paper Trade • {flow_tag}"
-    if orig_low == "auto_smc":
-        if is_btc:
-            return "🚀 LIVE MT5 • BTC B1 (SMC Auto Trading)"
-        if is_jpy:
-            return "🚀 LIVE MT5 • JPY J1 (SMC Auto Trading)"
-        if is_xau:
-            return "🚀 LIVE MT5 • XAU X1 (SMC Auto Trading)"
-        return "🚀 LIVE MT5 • L1 (SMC Auto Trading)"
-    if orig_low.startswith("auto_"):
-        flow_tag = orig_s.split("_", 1)[1].strip().upper()
-        if flow_tag == "L2" and is_btc:
-            return "🚀 LIVE MT5 • BTC B2 (SMC Auto Trading)"
-        if flow_tag.startswith("B") and flow_tag[1:].isdigit():
-            return f"🚀 LIVE MT5 • BTC {flow_tag} (SMC Auto Trading)"
-        if flow_tag.startswith("J") and flow_tag[1:].isdigit():
-            return f"🚀 LIVE MT5 • JPY {flow_tag} (SMC Auto Trading)"
-        if flow_tag.startswith("X") and flow_tag[1:].isdigit():
-            return f"🚀 LIVE MT5 • XAU {flow_tag} (SMC Auto Trading)"
-        if flow_tag.startswith("T") and flow_tag[1:].isdigit():
-            return f"🚀 LIVE MT5 • USTEC {flow_tag} (SMC Auto Trading)"
-        if flow_tag.startswith("U") and flow_tag[1:].isdigit():
-            return f"🚀 LIVE MT5 • USOIL {flow_tag} (SMC Auto Trading)"
-        if flow_tag.startswith("E") and flow_tag[1:].isdigit():
-            return f"🚀 LIVE MT5 • EUR {flow_tag} (SMC Auto Trading)"
-        if flow_tag.startswith("G") and flow_tag[1:].isdigit():
-            return f"🚀 LIVE MT5 • GBP {flow_tag} (SMC Auto Trading)"
-        if flow_tag.startswith("L") and flow_tag[1:].isdigit() and int(flow_tag[1:]) >= 3:
-            return f"🚀 LIVE MT5 • XAU {flow_tag} (SMC Auto Trading)"
-        return f"🚀 LIVE MT5 • {flow_tag} (SMC Auto Trading)"
+    flow_id = _resolve_flow_id_from_origin(orig_s, symbol=symbol)
+    if orig_low.startswith("paper_") and flow_id:
+        return f"🧪 Paper Trade • {_flow_display_tag(flow_id)}"
+    if flow_id and (orig_low == "auto_smc" or orig_low.startswith("auto_")):
+        return f"🚀 LIVE MT5 • {_flow_display_tag(flow_id)} (SMC Auto Trading)"
     return "👤 Thủ công (Manual)"
 
 
@@ -769,37 +750,13 @@ def _tf_to_minutes(tf: str) -> int:
 
 
 def _resolve_flow_entry_profile(origin: str | None, symbol: str | None = None) -> tuple[str, str, str] | None:
-    orig_s = str(origin or "").strip()
-    orig_low = orig_s.lower()
-    if not (orig_low.startswith("auto_") or orig_low.startswith("paper_")):
+    flow_id = _resolve_flow_id_from_origin(origin, symbol=symbol)
+    if not flow_id:
         return None
     sym_up = str(symbol or "").strip().upper()
     is_btc = "BTC" in sym_up
     is_jpy = "USDJPY" in sym_up
     is_xau = "XAU" in sym_up or "GOLD" in sym_up
-
-    if orig_low in ("auto_smc", "auto_l1"):
-        flow_id = "B1" if is_btc else ("J1" if is_jpy else ("X1" if is_xau else "L1"))
-    elif orig_low.startswith("auto_"):
-        raw_fid = orig_s.split("_", 1)[1].strip().upper()
-        flow_id = "B2" if (raw_fid == "L2" and is_btc) else raw_fid
-    else:
-        raw_part = orig_s.split("_", 1)[1].strip()
-        first_tok = raw_part.split("_", 1)[0].strip().upper()
-        up_part = raw_part.upper()
-        if first_tok == "L1":
-            if is_btc or "BTC" in up_part:
-                flow_id = "B1"
-            elif is_jpy or "USDJPY" in up_part:
-                flow_id = "J1"
-            elif is_xau or "XAU" in up_part or "GOLD" in up_part:
-                flow_id = "X1"
-            else:
-                flow_id = "L1"
-        elif first_tok == "L2" and (is_btc or "BTC" in up_part):
-            flow_id = "B2"
-        else:
-            flow_id = first_tok
 
     poi_kind: str | None = None
     trig_tf = ""
@@ -822,7 +779,7 @@ def _resolve_flow_entry_profile(origin: str | None, symbol: str | None = None) -
                     prof = v
                     break
 
-        if flow_id in ("L1", "X1", "B1", "J1") and prof is not None:
+        if flow_id in ("L1", "X1", "B1", "J1", "G1") and prof is not None:
             trig_tf, setup_tf, macro_tf = prof.trigger_tf, prof.setup_tf, prof.macro_tf
             if prof.l1_ob_only:
                 poi_kind = "strong_ob"
@@ -830,7 +787,7 @@ def _resolve_flow_entry_profile(origin: str | None, symbol: str | None = None) -
                 poi_kind = "composite_poi"
             else:
                 poi_kind = "ob_and_fvg"
-        elif flow_id in ("L2", "B2") and prof is not None:
+        elif flow_id in ("L2", "X5", "E1") and prof is not None:
             trig_tf = prof.l2_trigger_tf or prof.trigger_tf
             setup_tf = prof.l2_setup_tf or prof.setup_tf
             macro_tf = prof.l2_macro_tf or prof.macro_tf
@@ -1099,18 +1056,9 @@ def format_circuit_breaker_blocked_message(
 
     flow_up = str(flow or "").upper()
     sym_up = str(symbol or "").upper()
-    is_btc = "BTC" in sym_up
-    is_jpy = "USDJPY" in sym_up
-    is_xau = "XAU" in sym_up or "GOLD" in sym_up
-    if flow_up in ("L1", "B1", "J1", "X1"):
-        if is_btc or flow_up == "B1":
-            f_pfx = "BTC B1"
-        elif is_jpy or flow_up == "J1":
-            f_pfx = "JPY J1"
-        elif is_xau or flow_up == "X1":
-            f_pfx = "XAU X1"
-        else:
-            f_pfx = "Luồng 1"
+    if flow_up in ("L1", "B1", "J1", "X1", "G1"):
+        resolved_fid = core_slot_flow_id(sym_up, 1) if flow_up == "L1" else flow_up
+        f_pfx = "Luồng 1" if resolved_fid == "L1" else _flow_display_tag(resolved_fid)
         z_kind = str(ctx.get("zone_kind") or "OB/FVG").upper()
         z_low = ctx.get("zone_lower")
         z_high = ctx.get("zone_upper")
@@ -1121,8 +1069,9 @@ def format_circuit_breaker_blocked_message(
                 flow_label = f"{f_pfx} - POI Retest ({z_kind})"
         else:
             flow_label = f"{f_pfx} - POI Retest ({z_kind})"
-    elif flow_up in ("L2", "B2"):
-        f_pfx = "BTC B2" if (is_btc or flow_up == "B2") else "Luồng 2"
+    elif flow_up in ("L2", "X5", "E1"):
+        resolved_fid2 = core_slot_flow_id(sym_up, 2) if flow_up == "L2" else flow_up
+        f_pfx = "Luồng 2" if resolved_fid2 == "L2" else _flow_display_tag(resolved_fid2)
         p_kind = str(ctx.get("pool_kind") or "SFP").upper()
         p_score = ctx.get("pool_score")
         score_txt = f" {float(p_score):.1f}đ" if p_score is not None else ""

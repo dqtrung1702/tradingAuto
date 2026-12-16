@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 from .configs import (
     FLOW_PAPER_INITIAL_BALANCE,
     LIVE_SYMBOLS,
+    core_slot_flow_id,
+    core_slot_matching_origins,
+    core_slot_paper_db_relpath,
     get_symbol_profile,
     is_forex_l2_only_symbol,
 )
@@ -36,6 +39,7 @@ from .experimental_flows import (
     resolve_effective_flow_configs,
 )
 from .smc_risk import classify_close_outcome
+from .sl_drift import compute_rolling_sl_drift, format_sl_drift_badge
 from . import tuning_journal
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -346,7 +350,6 @@ def discover_peer_flows_readonly(
     root_dir: Path | None = None,
     live_db_path: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Liệt kê toàn bộ 26 cá thể luồng ngang hàng (`B1..B4, B6..B9`, `XAU X1..X4, L2, L8..L10`, `GBP L1/L2/G2`, `EUR L2/E2/E3`, `JPY J1`, `USTEC T1`, `USOIL U1/U2`) ở chế độ Read-Only."""
     root = Path(root_dir).resolve() if root_dir is not None else ROOT_DIR
     main_db = Path(live_db_path) if live_db_path is not None else (root / "data" / "paper_trading.sqlite3")
     flows: list[dict[str, Any]] = []
@@ -354,26 +357,25 @@ def discover_peer_flows_readonly(
     for sym in LIVE_SYMBOLS:
         sprof = get_symbol_profile(sym)
         st = load_live_params_readonly(main_db, sym)
-        is_btc = "BTC" in sym.upper()
-        is_jpy = "USDJPY" in sym.upper()
         is_xau = "XAU" in sym.upper() or "GOLD" in sym.upper()
         if (sprof is None or bool(sprof.enable_luong_1)) and not is_forex_l2_only_symbol(sym):
-            fid = "B1" if is_btc else ("J1" if is_jpy else ("X1" if is_xau else "L1"))
+            fid = core_slot_flow_id(sym, 1)
             mode = "OFF" if not st["enabled"] else ("LIVE" if st["l1_live_mode"] else "PAPER")
-            live_origs = (
-                {"auto_b1", "auto_l1", "auto_smc"}
-                if is_btc
+            live_origs = set(core_slot_matching_origins(sym, 1))
+            role_lbl = (
+                f"Strong OB ({st['trigger_tf']}/{st['setup_tf']}/{st['macro_tf']})"
+                if (sprof is not None and sprof.l1_ob_only)
                 else (
-                    {"auto_j1", "auto_l1", "auto_smc"}
-                    if is_jpy
-                    else ({"auto_x1", "auto_l1", "auto_smc"} if is_xau else {"auto_l1", "auto_smc"})
+                    f"Composite POI ({st['trigger_tf']}/{st['setup_tf']}/{st['macro_tf']})"
+                    if is_xau
+                    else f"POI Stack ({st['trigger_tf']}/{st['setup_tf']}/{st['macro_tf']})"
                 )
             )
-            role_lbl = (
-                f"Composite POI ({st['trigger_tf']}/{st['setup_tf']}/{st['macro_tf']})"
-                if is_xau
-                else f"POI Stack ({st['trigger_tf']}/{st['setup_tf']}/{st['macro_tf']})"
-            )
+            paper_db1 = root / core_slot_paper_db_relpath(sym, 1)
+            if not paper_db1.exists():
+                legacy_db1 = root / f"data/l1_{sym.lower()}_paper_trading.sqlite3"
+                if legacy_db1.exists():
+                    paper_db1 = legacy_db1
             flows.append(
                 {
                     "flow_key": f"{sym}:{fid}",
@@ -381,14 +383,19 @@ def discover_peer_flows_readonly(
                     "symbol": sym,
                     "role": role_lbl,
                     "configured_mode": mode,
-                    "paper_db_path": root / f"data/l1_{sym.lower()}_paper_trading.sqlite3",
+                    "paper_db_path": paper_db1,
                     "initial_balance_usc": float(FLOW_PAPER_INITIAL_BALANCE),
                     "live_origins": live_origs,
                 }
             )
         if sprof is None or bool(sprof.enable_luong_2):
-            fid2 = "B2" if is_btc else "L2"
+            fid2 = core_slot_flow_id(sym, 2)
             mode2 = "OFF" if not st["l2_enabled"] else ("LIVE" if st["l2_live_mode"] else "PAPER")
+            paper_db2 = root / core_slot_paper_db_relpath(sym, 2)
+            if not paper_db2.exists():
+                legacy_db2 = root / f"data/l2_{sym.lower()}_paper_trading.sqlite3"
+                if legacy_db2.exists():
+                    paper_db2 = legacy_db2
             flows.append(
                 {
                     "flow_key": f"{sym}:{fid2}",
@@ -396,9 +403,9 @@ def discover_peer_flows_readonly(
                     "symbol": sym,
                     "role": f"SFP Sweep ({st['l2_trigger_tf']}/{st['l2_setup_tf']}/{st['l2_macro_tf']})",
                     "configured_mode": mode2,
-                    "paper_db_path": root / f"data/l2_{sym.lower()}_paper_trading.sqlite3",
+                    "paper_db_path": paper_db2,
                     "initial_balance_usc": float(FLOW_PAPER_INITIAL_BALANCE),
-                    "live_origins": {"auto_b2", "auto_l2"} if is_btc else {"auto_l2"},
+                    "live_origins": set(core_slot_matching_origins(sym, 2)),
                 }
             )
 
@@ -587,10 +594,10 @@ def update_routine_context_state(
             if ev.get("event") == "filled" and ev.get("position_id") is not None:
                 raw_fl = str(ev.get("flow") or "").upper()
                 sym_ev = str(ev.get("symbol") or "").upper()
-                if "BTC" in sym_ev and raw_fl in ("L1", "L2"):
-                    raw_fl = f"B{raw_fl[1]}"
-                elif "USDJPY" in sym_ev and raw_fl == "L1":
-                    raw_fl = "J1"
+                if raw_fl == "L1":
+                    raw_fl = core_slot_flow_id(sym_ev, 1)
+                elif raw_fl == "L2":
+                    raw_fl = core_slot_flow_id(sym_ev, 2)
                 fill_flow_map[str(ev["position_id"])] = raw_fl
 
         live_raw_7d = load_closed_trades_readonly(main_db, cutoff_7d_msc, default_origin="legacy")
@@ -613,7 +620,7 @@ def update_routine_context_state(
             fid = pf["flow_id"]
             sym_up = sym.upper()
             origins = set(pf["live_origins"]) - {"auto_smc"}
-            default_smc_fid = "B1" if "BTC" in sym_up else ("J1" if "USDJPY" in sym_up else "L1")
+            default_smc_fid = core_slot_flow_id(sym_up, 1)
             fl_live_7d = [
                 t for t in live_all_7d
                 if t["symbol"].upper() == sym_up

@@ -55,6 +55,9 @@ from .configs import (
     TIMEFRAME_PRESETS,
     US_SESSION_HOURS_UTC,
     US_SESSION_MAX_SL_MULT,
+    core_slot_flow_id,
+    core_slot_matching_origins,
+    core_slot_primary_origin,
     get_plan_profile,
     get_risk_profile,
     get_symbol_profile,
@@ -82,8 +85,6 @@ from .smc_strategy import (
     allowed_l1_zone_kinds,
     check_smart_antitrap_shield,
     confirmed_swings,
-    determine_h1_bias,
-    determine_h4_bias,
     determine_structure_bias,
     find_fvgs,
     find_institutional_pois,
@@ -1856,31 +1857,21 @@ class SMCAutoEngine:
         return "XAU" in s or "GOLD" in s
 
     def _primary_origin_for_flow(self, is_l2: bool) -> str:
-        if self._is_btc_symbol():
-            return "auto_b2" if is_l2 else "auto_b1"
-        if self._is_jpy_symbol() and not is_l2:
-            return "auto_j1"
-        if self._is_xau_symbol() and not is_l2:
-            return "auto_x1"
-        return "auto_l2" if is_l2 else "auto_smc"
+        return core_slot_primary_origin(self.symbol, 2 if is_l2 else 1)
 
     def _matching_origins_for_flow(self, is_l2: bool) -> tuple[str, ...]:
-        if self._is_btc_symbol():
-            return ("auto_b2", "auto_l2") if is_l2 else ("auto_b1", "auto_smc")
-        if self._is_jpy_symbol() and not is_l2:
-            return ("auto_j1", "auto_smc")
-        if self._is_xau_symbol() and not is_l2:
-            return ("auto_x1", "auto_l1", "auto_smc")
-        return ("auto_l2",) if is_l2 else ("auto_smc",)
+        return core_slot_matching_origins(self.symbol, 2 if is_l2 else 1)
 
     def _public_flow_label(self, is_l2: bool) -> str:
-        if self._is_btc_symbol():
-            return "B2" if is_l2 else "B1"
-        if self._is_jpy_symbol() and not is_l2:
-            return "J1"
-        if self._is_xau_symbol() and not is_l2:
-            return "X1"
-        return "L2" if is_l2 else "L1"
+        return core_slot_flow_id(self.symbol, 2 if is_l2 else 1)
+
+    def _is_l2_flow_label(self, flow: object) -> bool:
+        up = str(flow or "").strip().upper()
+        return bool(up) and up in {self._public_flow_label(True), "L2"}
+
+    def _is_l1_flow_label(self, flow: object) -> bool:
+        up = str(flow or "").strip().upper()
+        return bool(up) and up in {self._public_flow_label(False), "L1"}
 
     def _executor_is_live(self) -> bool:
         """Executor chính có phải dịch vụ Live MT5 không (có API snapshot tài khoản MT5)."""
@@ -2772,7 +2763,7 @@ class SMCAutoEngine:
         self._refresh_frames()
 
     def _verify_warmup_history(self) -> None:
-        macro_tf = self._macro_tf if self._macro_tf in self._frames and not self._frames[self._macro_tf].empty else ("1h" if "1h" in self._frames and not self._frames["1h"].empty else "4h")
+        macro_tf = self._macro_tf
         required_bars = {
             self._trigger_tf: _TIMEFRAME_MIN_CLEAN.get(self._trigger_tf, 10),
             self._setup_tf: _TIMEFRAME_MIN_CLEAN.get(self._setup_tf, 5),
@@ -2789,84 +2780,22 @@ class SMCAutoEngine:
         self._history_ready = True
         self._history_error = None
 
-    def _determine_frame_bias(self, frame: pd.DataFrame) -> Bias | None:
-        if frame.empty:
-            return None
-        # 1. Thử xác định xu hướng qua cấu trúc Swing HH/HL hoặc LH/LL chuẩn SMC
-        bias = determine_structure_bias(frame, left=self._swing_left)
-        if bias is not None:
-            return bias
-        # 2. Nếu cấu trúc swing đang sideway / lưỡng lự (HH+LL hoặc LH+HL), xác định qua động lượng EMA(20, 50)
-        if len(frame) >= 20:
-            ema20 = frame["close"].ewm(span=20).mean().iloc[-1]
-            ema50 = frame["close"].ewm(span=50).mean().iloc[-1]
-            last_c = float(frame["close"].iloc[-1])
-            if last_c < ema50 and ema20 < ema50:
-                return "sell"
-            if last_c > ema50 and ema20 > ema50:
-                return "buy"
-        return None
-
     def _determine_macro_bias(
         self,
         frame: pd.DataFrame,
         timeframe: str,
         swing_left: int | None = None,
     ) -> Bias | None:
+        if frame.empty:
+            return None
         left_val = self._swing_left if swing_left is None else int(swing_left)
-        # 1. Kiểm tra qua bộ nhận diện chuyên biệt theo timeframe
-        if timeframe == "1h":
-            bias = determine_h1_bias(frame, left=left_val)
-            if bias is not None:
-                return bias
-            h4_frame = self._frames.get("4h", frame)
-            bias = determine_h4_bias(h4_frame, left=left_val)
-            if bias is not None:
-                return bias
-        elif timeframe == "4h":
-            bias = determine_h4_bias(frame, left=left_val)
-            if bias is not None:
-                return bias
-        else:
-            bias = determine_structure_bias(frame, left=left_val)
-            if bias is not None:
-                return bias
-
-        # 2. Xác định qua Swing / EMA của khung hiện tại nếu chưa rõ
-        bias = self._determine_frame_bias(frame)
-        if bias is not None:
-            return bias
-
-        # 3. Fallback sang các khung lớn khác nếu khung Macro chọn bị thiếu dữ liệu / sideway
-        fallbacks = ["1h", "4h", "1d"]
-        for fb_tf in fallbacks:
-            if fb_tf != timeframe:
-                fb_frame = self._frames.get(fb_tf)
-                if fb_frame is not None and not fb_frame.empty:
-                    if fb_tf == "1h":
-                        fb_bias = determine_h1_bias(fb_frame, left=left_val)
-                    elif fb_tf == "4h":
-                        fb_bias = determine_h4_bias(fb_frame, left=left_val)
-                    else:
-                        fb_bias = determine_structure_bias(fb_frame, left=left_val)
-                    if fb_bias is None:
-                        fb_bias = self._determine_frame_bias(fb_frame)
-                    if fb_bias is not None:
-                        return fb_bias
-
-        return None
+        return determine_structure_bias(frame.tail(80).reset_index(drop=True), left=left_val)
 
     def _determine_local_bias(self, frame: pd.DataFrame, swing_left: int | None = None) -> Bias | None:
         if frame.empty:
             return None
         left_val = self._swing_left if swing_left is None else int(swing_left)
-        bias = determine_structure_bias(frame, left=left_val)
-        if bias is not None:
-            return bias
-        bias = self._determine_frame_bias(frame)
-        if bias is not None:
-            return bias
-        return None
+        return determine_structure_bias(frame.tail(80).reset_index(drop=True), left=left_val)
 
     def _warm_up_closed_frames(self, now_msc: int) -> None:
         if not self._frames:
@@ -2875,10 +2804,10 @@ class SMCAutoEngine:
             timeframe: self._closed_frame(timeframe, now_msc)
             for timeframe in TIMEFRAMES
         }
-        macro_tf = self._macro_tf if self._macro_tf in raw_closed and not raw_closed[self._macro_tf].empty else ("1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h")
+        macro_tf = self._macro_tf
         trigger_tf = self._trigger_tf
         setup_tf = self._setup_tf
-        l2_macro_tf = self._l2_macro_tf if self._l2_macro_tf in raw_closed and not raw_closed[self._l2_macro_tf].empty else macro_tf
+        l2_macro_tf = self._l2_macro_tf or macro_tf
         quality_tfs_set: list[str] = []
         for tf in (trigger_tf, setup_tf, macro_tf, self._l2_trigger_tf, self._l2_setup_tf, l2_macro_tf):
             if tf in raw_closed and tf not in quality_tfs_set:
@@ -2915,13 +2844,10 @@ class SMCAutoEngine:
         self._advisory_h4_bias = macro_bias
         self._bias = macro_bias
         self._local_bias = self._determine_local_bias(frame_setup) if not frame_setup.empty else None
-        # Phương án 1 (SMC Chuẩn): Macro TF quyết định xu hướng chính, Setup TF tìm vùng thuận trend
-        if self._bias is None:
-            self._bias = self._local_bias
-        if self._bias is None and self._setup is not None:
-            self._bias = self._setup.zone.side
+        if self._bias is None and (self._setup is not None or self._setup_stack):
+            self._setup = None
+            self._setup_stack.clear()
 
-        # Khởi tạo bias độc lập cho Luồng 2
         if self._uses_independent_l2_timeframes():
             l2_macro_frame = self._frames.get(l2_macro_tf, pd.DataFrame())
             l2_setup_frame = self._frames.get(self._l2_setup_tf, pd.DataFrame())
@@ -2936,7 +2862,7 @@ class SMCAutoEngine:
                 if not l2_setup_frame.empty
                 else None
             )
-            self._l2_bias = self._l2_macro_bias if self._l2_macro_bias is not None else self._l2_local_bias
+            self._l2_bias = self._l2_macro_bias
             if not l2_trig_frame.empty:
                 self._l2_last_trigger_at = pd.Timestamp(l2_trig_frame.iloc[-1]["datetime"])
         else:
@@ -3012,16 +2938,8 @@ class SMCAutoEngine:
             timeframe: self._closed_frame(timeframe, quote.time_msc)
             for timeframe in needed_tfs
         }
-        macro_tf = (
-            self._macro_tf
-            if self._macro_tf in raw_closed and not raw_closed[self._macro_tf].empty
-            else ("1h" if "1h" in raw_closed and not raw_closed["1h"].empty else "4h")
-        )
-        l2_macro_tf = (
-            self._l2_macro_tf
-            if self._l2_macro_tf in raw_closed and not raw_closed[self._l2_macro_tf].empty
-            else macro_tf
-        )
+        macro_tf = self._macro_tf
+        l2_macro_tf = self._l2_macro_tf or macro_tf
         quality_timeframes: list[str] = []
         for tf in (self._trigger_tf, self._setup_tf, macro_tf, self._l2_trigger_tf, self._l2_setup_tf, l2_macro_tf, *sorted(exp_tfs)):
             if tf in raw_closed and tf not in quality_timeframes:
@@ -3070,11 +2988,11 @@ class SMCAutoEngine:
             l2_trig_frame = closed.get(self._l2_trigger_tf, pd.DataFrame())
             if not l2_macro_frame.empty:
                 self._l2_macro_bias = self._determine_macro_bias(l2_macro_frame, l2_macro_tf, swing_left=self._l2_swing_left)
+            else:
+                self._l2_macro_bias = None
             if not l2_setup_frame.empty:
                 self._l2_local_bias = self._determine_local_bias(l2_setup_frame, swing_left=self._l2_swing_left)
-            eff_l2_bias = self._l2_macro_bias if self._l2_macro_bias is not None else self._l2_local_bias
-            if eff_l2_bias is not None:
-                self._l2_bias = eff_l2_bias
+            self._l2_bias = self._l2_macro_bias
             if not l2_trig_frame.empty:
                 l2_starts = pd.to_datetime(l2_trig_frame["datetime"], utc=True, errors="coerce")
                 l2_prev = self._l2_last_trigger_at
@@ -3164,11 +3082,8 @@ class SMCAutoEngine:
             new_macro_bias = self._determine_macro_bias(macro_frame, macro_tf)
             self._advisory_h1_bias = new_macro_bias
             self._advisory_h4_bias = new_macro_bias
-            effective_bias = (
-                new_macro_bias if new_macro_bias is not None else self._local_bias
-            )
-            if effective_bias is not None and effective_bias != self._bias:
-                self._bias = effective_bias
+            if new_macro_bias != self._bias:
+                self._bias = new_macro_bias
                 self._setup = None
                 self._setup_stack.clear()
                 self._persist_state()
@@ -3185,15 +3100,8 @@ class SMCAutoEngine:
             for index in new_indexes:
                 prefix = frame9.iloc[: index + 1]
                 self._local_bias = self._determine_local_bias(prefix)
-                effective_bias = (
-                    self._advisory_h1_bias
-                    if self._advisory_h1_bias is not None
-                    else self._local_bias
-                )
-                if effective_bias is None and self._setup is not None:
-                    effective_bias = self._setup.zone.side
-                if effective_bias != self._bias:
-                    self._bias = effective_bias
+                if self._advisory_h1_bias != self._bias:
+                    self._bias = self._advisory_h1_bias
                     self._setup = None
                     self._setup_stack.clear()
                     self._persist_state()
@@ -3402,10 +3310,10 @@ class SMCAutoEngine:
             )
             return
 
-        # 2. Quét bộ vùng POI chuẩn tổ chức Luồng 1 V2 / XAU X1 Composite POI
+        frame9_win = frame9.tail(80).reset_index(drop=True)
         enriched_pois: list[EnrichedPOI] = [
             ep for ep in find_institutional_pois(
-                frame9,
+                frame9_win,
                 self._bias,
                 left=self._swing_left,
                 strong_ob_only=True,
@@ -3707,7 +3615,7 @@ class SMCAutoEngine:
         return cand_side, cand_entry, cand_stop, cand_risk, target
 
     def _flow_params_dict(self, flow: str) -> dict[str, object]:
-        if str(flow).upper() in ("L2", "B2"):
+        if self._is_l2_flow_label(flow):
             return {
                 "trigger_tf": self._l2_trigger_tf,
                 "setup_tf": self._l2_setup_tf,
@@ -3750,7 +3658,7 @@ class SMCAutoEngine:
             last = frame3.iloc[-1]
             atr_val = float(atr(frame3, period=14).iloc[-1])
             body = abs(float(last["close"]) - float(last["open"]))
-            is_l2_flow = str(flow).upper() in ("L2", "B2")
+            is_l2_flow = self._is_l2_flow_label(flow)
             pub_flow = self._public_flow_label(is_l2_flow)
             ctx: dict[str, object] = {
                 "symbol": self.symbol,
@@ -3947,7 +3855,7 @@ class SMCAutoEngine:
             self._l2_ready_stale_logged = False
             l2_ctx = self._build_signal_ctx(
                 "L2", l2_side, l2_entry, l2_stop, l2_target, l2_frame3, standalone_sfp, None,
-                confirmation_close, execution_mode="paper_b2" if self._is_btc_symbol() else "paper_l2",
+                confirmation_close, execution_mode=f"paper_{self._public_flow_label(True).lower()}",
             )
             self._l2_ready_ctx = l2_ctx
             if l2_ctx is not None:
@@ -3964,7 +3872,7 @@ class SMCAutoEngine:
                 {"side": l2_side, "entry": str(l2_entry), "target": str(l2_target), "model": "standalone_sfp"},
             )
             existing_flow = str((getattr(self, "_ready_ctx", None) or {}).get("flow") or "").upper()
-            if getattr(self, "_ready_to_open", None) is not None and existing_flow not in ("", "L2", "B2"):
+            if getattr(self, "_ready_to_open", None) is not None and existing_flow and not self._is_l2_flow_label(existing_flow):
                 self._l2_live_ready_to_open = (l2_side, l2_stop, l2_target)
                 self._l2_live_ready_deadline_mono = _time.monotonic() + QUOTE_FRESHNESS_RETRY_SECONDS
                 self._l2_live_ready_stale_logged = False
@@ -4368,7 +4276,7 @@ class SMCAutoEngine:
         prev_ready = getattr(self, "_ready_to_open", None)
         prev_ctx = getattr(self, "_ready_ctx", None)
         prev_flow = str((prev_ctx or {}).get("flow") or "").upper()
-        if prev_ready is not None and prev_flow in ("L2", "B2") and any(it[0] == "L1" for it in ready_main_items):
+        if prev_ready is not None and self._is_l2_flow_label(prev_flow) and any(it[0] == "L1" for it in ready_main_items):
             self._l2_live_ready_to_open = prev_ready
             self._l2_live_ready_deadline_mono = getattr(self, "_ready_deadline_mono", 0.0)
             self._l2_live_ready_stale_logged = getattr(self, "_ready_stale_logged", False)
@@ -4441,7 +4349,7 @@ class SMCAutoEngine:
             last = frame3.iloc[-1]
             atr_val = float(atr(frame3, period=14).iloc[-1])
             body = abs(float(last["close"]) - float(last["open"]))
-            is_l2_flow = str(flow).upper() in ("L2", "B2")
+            is_l2_flow = self._is_l2_flow_label(flow)
             pub_flow = self._public_flow_label(is_l2_flow)
             ctx: dict[str, object] = {
                 "symbol": self.symbol, "flow": pub_flow, "side": side,
@@ -4488,7 +4396,7 @@ class SMCAutoEngine:
         if prepared is None:
             return
         _ctx_gate = getattr(self, ctx_attr, None) or {}
-        slot_is_l2 = str(_ctx_gate.get("flow") or "").upper() in ("L2", "B2")
+        slot_is_l2 = self._is_l2_flow_label(_ctx_gate.get("flow"))
         pending_l1 = None
         if not slot_is_l2:
             pending_l1 = getattr(self, "_pending_l1_setup", None)
@@ -4587,7 +4495,7 @@ class SMCAutoEngine:
             if pending_l1 is not None and self._setup_stack:
                 self._setup_stack = [it for it in self._setup_stack if it is not pending_l1]
                 self._sync_primary_setup()
-            elif str(_ctx_gate.get("flow") or "").upper() in ("L1", "B1", "J1", "X1"):
+            elif self._is_l1_flow_label(_ctx_gate.get("flow")):
                 self._setup = None
                 self._setup_stack.clear()
         self._entry_block_reason = None
@@ -4632,7 +4540,7 @@ class SMCAutoEngine:
             stale_attr, ctx_attr = "_l2_ready_stale_logged", "_l2_ready_ctx"
             block_attr = "_l2_entry_block_reason"
             executor = self._l2_executor
-            paper_mode = "paper_b2" if self._is_btc_symbol() else "paper_l2"
+            paper_mode = f"paper_{self._public_flow_label(True).lower()}"
             pending_l1 = None
         else:
             uses_iso = self._uses_isolated_l1_paper()
@@ -4640,11 +4548,7 @@ class SMCAutoEngine:
             stale_attr, ctx_attr = "_l1_ready_stale_logged", "_l1_ready_ctx"
             block_attr = "_l1_entry_block_reason"
             executor = self._l1_executor
-            paper_mode = (
-                "paper_b1"
-                if self._is_btc_symbol()
-                else ("paper_j1" if self._is_jpy_symbol() else ("paper_x1" if self._is_xau_symbol() else "paper_l1"))
-            )
+            paper_mode = f"paper_{self._public_flow_label(False).lower()}"
             pending_l1 = getattr(self, "_l1_pending_setup", None)
             self._l1_pending_setup = None
 
@@ -4859,7 +4763,7 @@ class SMCAutoEngine:
             return "Quote does not match the selected symbol."
         eff_ctx = ctx_override if ctx_override is not None else (getattr(self, "_ready_ctx", None) or {})
         _gate_flow = str(eff_ctx.get("flow") or "").upper()
-        blocked_msg = self._execution_block_reason(is_l2=_gate_flow in ("L2", "B2"))
+        blocked_msg = self._execution_block_reason(is_l2=self._is_l2_flow_label(_gate_flow))
         if blocked_msg:
             return blocked_msg
         age_method = getattr(self.market_data, "get_quote_age_seconds", None)
@@ -4876,7 +4780,7 @@ class SMCAutoEngine:
             if p.symbol.casefold() == self.symbol.casefold()
         ]
         if positions:
-            want_is_l2 = _gate_flow in ("L2", "B2")
+            want_is_l2 = self._is_l2_flow_label(_gate_flow)
             want_origin = self._primary_origin_for_flow(is_l2=want_is_l2)
             matching_origins = self._matching_origins_for_flow(is_l2=want_is_l2)
             for p in positions:

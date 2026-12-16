@@ -16,7 +16,16 @@ from fastapi.encoders import jsonable_encoder
 from .analyzer import snapshot_from_store, liquidity_pools
 from .bridge_api import router as bridge_router
 from .config import get_settings
-from .configs import FLOW_PAPER_INITIAL_BALANCE, L1_PAPER_DB_PATH, L2_PAPER_DB_PATH, LIVE_SYMBOLS, get_symbol_profile
+from .configs import (
+    FLOW_PAPER_INITIAL_BALANCE,
+    L1_PAPER_DB_PATH,
+    L2_PAPER_DB_PATH,
+    LIVE_SYMBOLS,
+    core_slot_flow_id,
+    core_slot_matching_origins,
+    core_slot_paper_db_relpath,
+    get_symbol_profile,
+)
 from .execution_mode import collect_runtime_flow_modes, summarize_flow_modes
 from .live_trading import LiveMT5TradingService
 from .market_data import MT5MarketDataService
@@ -185,36 +194,24 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         saved_sym = settings.symbol
 
         async def _init_slot_paper(
-            slot_prefix: str, btc_tag: str, other_tag: str
+            slot_num: int,
         ) -> tuple[dict[str, PaperStore], dict[str, PaperTradingService], dict[str, str]]:
             stores: dict[str, PaperStore] = {}
             svcs: dict[str, PaperTradingService] = {}
             paths: dict[str, str] = {}
             for sym in active_syms:
                 prof_slot = get_symbol_profile(sym)
-                if slot_prefix == "l2" and prof_slot is not None and not prof_slot.enable_luong_2:
+                if slot_num == 2 and prof_slot is not None and not prof_slot.enable_luong_2:
                     continue
-                if (
-                    slot_prefix == "l1"
-                    and prof_slot is not None
-                    and not prof_slot.enable_luong_1
-                    and not prof_slot.enable_luong_2
-                ):
+                if slot_num == 1 and prof_slot is not None and not prof_slot.enable_luong_1:
                     continue
-                sym_db = f"data/{slot_prefix}_{sym.lower()}_paper_trading.sqlite3"
+                sym_db = core_slot_paper_db_relpath(sym, slot_num)
                 sym_store = PaperStore(Path(sym_db))
                 sym_store.initialize(
                     initial_balance=Decimal(str(FLOW_PAPER_INITIAL_BALANCE)),
                     leverage=500,
                 )
-                if "BTC" in sym.upper():
-                    iso_lbl = f"{btc_tag}_{sym.upper()}"
-                elif slot_prefix == "l1" and "USDJPY" in sym.upper():
-                    iso_lbl = f"J1_{sym.upper()}"
-                elif slot_prefix == "l1" and any(k in sym.upper() for k in ("XAU", "GOLD")):
-                    iso_lbl = f"X1_{sym.upper()}"
-                else:
-                    iso_lbl = f"{other_tag}_{sym.upper()}"
+                iso_lbl = f"{core_slot_flow_id(sym, slot_num)}_{sym.upper()}"
                 sym_svc = PaperTradingService(
                     sym_store, market_data, isolated_paper_label=iso_lbl
                 )
@@ -224,8 +221,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 paths[sym.casefold()] = sym_db
             return stores, svcs, paths
 
-        l1_stores_by_symbol, l1_services_by_symbol, l1_db_paths_by_symbol = await _init_slot_paper("l1", "B1", "L1")
-        l2_stores_by_symbol, l2_services_by_symbol, l2_db_paths_by_symbol = await _init_slot_paper("l2", "B2", "L2")
+        l1_stores_by_symbol, l1_services_by_symbol, l1_db_paths_by_symbol = await _init_slot_paper(1)
+        l2_stores_by_symbol, l2_services_by_symbol, l2_db_paths_by_symbol = await _init_slot_paper(2)
         l1_paper_store = l1_stores_by_symbol.get("xauusdc")
         l1_paper_service = l1_services_by_symbol.get("xauusdc")
         l2_paper_store = l2_stores_by_symbol.get("xauusdc")
@@ -387,51 +384,105 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
 
         async def sync_htf_ohlcv_periodically() -> None:
-            """Đồng bộ định kỳ nến HTF (1M, 1w, 1d, 4h, 1h) từ MT5 xuống data/ohlcv cho cả 7 mã,
-            giúp script build_daily_liquidity_map.py luôn có dữ liệu D1/W1/M1 mới nhất kể cả khi chạy trong sandbox."""
+            import math
+            from . import liquidity_context
+            from .configs import LIVE_SYMBOLS, get_plan_profile
+            from .ingestion import MT5Feed
             from .ohlcv_store import ParquetOHLCVStore
+            from .plan_api import rebuild_all_symbols_plan_sync
 
             await asyncio.sleep(3)
             ohlcv_store = ParquetOHLCVStore(settings.ohlcv_dir)
-            tf_counts = {"1M": 14, "1w": 30, "1d": 75, "4h": 150, "1h": 420}
+            tf_secs = {
+                "1M": 30 * 86_400,
+                "1w": 7 * 86_400,
+                "1d": 86_400,
+                "4h": 4 * 3_600,
+                "3h": 3 * 3_600,
+                "1h": 3_600,
+                "45min": 45 * 60,
+                "15min": 15 * 60,
+            }
+            is_prod_map_target = (
+                Path(settings.ohlcv_dir).resolve()
+                == (liquidity_context.DEFAULT_MAP_PATH.parent / "ohlcv").resolve()
+            )
+            last_rebuilt_hour_epoch: int | None = None
+            cur_map = liquidity_context.load_liquidity_map()
+            raw_ts = cur_map.get("updated_at") or cur_map.get("generated_at")
+            if raw_ts:
+                parsed_ts = liquidity_context._to_utc_dt(str(raw_ts))
+                if parsed_ts is not None:
+                    last_rebuilt_hour_epoch = int(parsed_ts.timestamp()) // 3600
+
             while True:
                 try:
                     feed_obj = getattr(market_data, "feed", None)
                     fetch_fn = getattr(feed_obj, "fetch_rates", None)
+                    is_live_mt5 = bool(
+                        callable(fetch_fn)
+                        and getattr(market_data, "connected", False)
+                        and isinstance(feed_obj, MT5Feed)
+                    )
                     if callable(fetch_fn) and getattr(market_data, "connected", False):
-                        def _sync_once() -> None:
-                            now_utc = pd.Timestamp.now(tz="UTC")
-                            tf_secs = {
-                                "1M": 30 * 86_400,
-                                "1w": 7 * 86_400,
-                                "1d": 86_400,
-                                "4h": 4 * 3_600,
-                                "1h": 3_600,
-                            }
-                            for sym in auto_engine.active_symbols:
+                        def _sync_and_maybe_rebuild() -> int | None:
+                            nonlocal last_rebuilt_hour_epoch
+                            now_dt = datetime.now(timezone.utc)
+                            now_utc = pd.Timestamp(now_dt)
+                            syms_to_sync = tuple(dict.fromkeys(tuple(LIVE_SYMBOLS) + tuple(auto_engine.active_symbols)))
+                            for sym in syms_to_sync:
                                 key = sym.strip().upper()
-                                for tf, cnt in tf_counts.items():
+                                req_tfs = get_plan_profile(sym).required_tf_counts()
+                                for tf, cnt in req_tfs.items():
+                                    sec = tf_secs.get(tf)
+                                    if not sec:
+                                        continue
                                     try:
                                         eff_cnt = cnt
                                         last_dt = ohlcv_store.latest_datetime(tf, key)
                                         if last_dt is not None:
                                             last_utc = pd.to_datetime(last_dt, utc=True)
                                             gap_s = max(0.0, float((now_utc - last_utc).total_seconds()))
-                                            miss = int(gap_s // tf_secs[tf]) + 10
+                                            miss = int(gap_s // sec) + 10
                                             eff_cnt = max(cnt, min(5_000, miss))
                                         df_r = fetch_fn(sym, tf, count=eff_cnt)
                                         if df_r is not None and not df_r.empty:
                                             ohlcv_store.merge_frame(tf, key, df_r)
                                     except Exception:
                                         continue
+                            cur_hour_epoch = int(now_dt.timestamp()) // 3600
+                            if is_live_mt5 and is_prod_map_target and last_rebuilt_hour_epoch != cur_hour_epoch:
+                                is_major_session_boundary = (
+                                    now_dt.hour in (0, 7, 12, 21) and now_dt.minute < 10
+                                )
+                                notify_src = (
+                                    "Tự động chốt Phiên (Runtime 1H)"
+                                    if is_major_session_boundary
+                                    else None
+                                )
+                                rebuild_all_symbols_plan_sync(
+                                    market_data,
+                                    notify_source=notify_src,
+                                    archive_source="runtime_1h_barclose",
+                                    as_of_utc=now_dt,
+                                    refresh_calendar=True,
+                                    skip_if_unchanged=True,
+                                )
+                                return cur_hour_epoch
+                            return last_rebuilt_hour_epoch
 
-                        await asyncio.to_thread(_sync_once)
+                        last_rebuilt_hour_epoch = await asyncio.to_thread(_sync_and_maybe_rebuild)
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:
                     logger.debug("Lỗi định kỳ sync HTF OHLCV cho bản đồ thanh khoản: %s", exc)
                 try:
-                    await asyncio.sleep(900)  # Cập nhật mỗi 15 phút
+                    now_ep = datetime.now(timezone.utc).timestamp()
+                    period_s = 900.0
+                    buf_s = 5.0
+                    next_ep = (math.floor((now_ep - buf_s) / period_s) + 1) * period_s + buf_s
+                    sleep_s = max(1.0, min(period_s + buf_s, next_ep - now_ep))
+                    await asyncio.sleep(sleep_s)
                 except asyncio.CancelledError:
                     break
 
@@ -688,18 +739,7 @@ async def favicon() -> Response:
 
 
 def _slot_expected_origins(slot_num: int, sym_key: str) -> tuple[str, ...]:
-    is_btc = "btc" in sym_key
-    is_jpy = "usdjpy" in sym_key
-    is_xau = "xau" in sym_key or "gold" in sym_key
-    if slot_num == 1:
-        if is_btc:
-            return ("auto_b1", "auto_smc")
-        if is_jpy:
-            return ("auto_j1", "auto_smc")
-        if is_xau:
-            return ("auto_x1", "auto_l1", "auto_smc")
-        return ("auto_smc",)
-    return ("auto_b2", "auto_l2") if is_btc else ("auto_l2",)
+    return core_slot_matching_origins(sym_key, slot_num)
 
 
 def _slot_flow_status(slot_num: int, symbol: str | None) -> dict[str, Any]:

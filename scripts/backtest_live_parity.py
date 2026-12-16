@@ -77,9 +77,13 @@ from app.configs import (
     TRADE_RISK_FRACTION,
     US_SESSION_HOURS_UTC,
     US_SESSION_MAX_SL_MULT,
+    core_slot_flow_id,
+    core_slot_matching_origins,
+    core_slot_paper_db_relpath,
     get_risk_profile,
     get_symbol_profile,
     resolve_dynamic_sl_tp_bounds,
+    symbol_short_prefix,
 )
 from app.experimental_flows import (
     DEFAULT_EXPERIMENTAL_FLOWS,
@@ -680,6 +684,8 @@ def _compute_live_sl_tp(
 
     if adjust_tp_barriers:
         try:
+            pit_at = _infer_frame_close_utc(trig_df, trig_tf)
+            pit_pools = _get_pit_external_pools(symbol, pit_at, setup_df) if pit_at is not None else None
             target_d = liquidity_context.adjust_tp_for_htf_barriers(
                 symbol,
                 side,
@@ -688,6 +694,7 @@ def _compute_live_sl_tp(
                 cur_atr,
                 min_reward=risk_d * Decimal("1.2"),
                 htf_frame=setup_df,
+                external_pools=pit_pools,
             )
         except Exception:
             pass
@@ -802,12 +809,15 @@ def _sim_forward_live_parity(
             sh_trig_px = (entry + 0.35 * risk) if is_buy else (entry - 0.35 * risk)
             t_cur_val = int(rem_t[0])
             t_end_val = int(rem_t[-1])
-            for w_st, w_en, w_title in news_windows_msc:
-                if w_en < t_cur_val:
+            for win in news_windows_msc:
+                w_st, w_en, w_title = int(win[0]), int(win[1]), str(win[2])
+                w_known = int(win[3]) if len(win) >= 4 else 0
+                eff_st = max(w_st, t_cur_val, w_known)
+                if w_en < eff_st:
                     continue
                 if w_st > t_end_val:
                     break
-                i0 = int(np.searchsorted(rem_t, max(w_st, t_cur_val), side="left"))
+                i0 = int(np.searchsorted(rem_t, eff_st, side="left"))
                 i1 = int(np.searchsorted(rem_t, w_en, side="right"))
                 if i0 >= i1:
                     continue
@@ -999,10 +1009,37 @@ def _sim_forward_live_parity(
     }
 
 
-def _opposing_macro_walls(symbol: str, side: str, htf_frame: pd.DataFrame) -> list[float]:
+def _infer_frame_close_utc(df: pd.DataFrame | None, tf: str | None = None) -> pd.Timestamp | None:
+    if df is None or df.empty or "datetime" not in df.columns:
+        return None
+    try:
+        dt_last = pd.to_datetime(df["datetime"].iloc[-1], utc=True)
+        if tf and tf in TIMEFRAMES:
+            return dt_last + TIMEFRAMES[tf]
+        if len(df) >= 2:
+            dt_prev = pd.to_datetime(df["datetime"].iloc[-2], utc=True)
+            step = dt_last - dt_prev
+            if step > pd.Timedelta(0):
+                return dt_last + step
+        return dt_last + pd.Timedelta(hours=1)
+    except Exception:
+        return None
+
+
+def _opposing_macro_walls(
+    symbol: str,
+    side: str,
+    htf_frame: pd.DataFrame,
+    at_utc: pd.Timestamp | None = None,
+) -> list[float]:
     try:
         opp_side = "sell" if side == "buy" else "buy"
-        pools = liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
+        eff_at = at_utc if at_utc is not None else _infer_frame_close_utc(htf_frame)
+        pools = (
+            _get_pit_external_pools(symbol, eff_at, htf_frame)
+            if eff_at is not None
+            else liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
+        )
         return [
             float(p.price)
             for p in pools
@@ -1013,7 +1050,20 @@ def _opposing_macro_walls(symbol: str, side: str, htf_frame: pd.DataFrame) -> li
         return []
 
 
-_MAP_ARCHIVE_CACHE: dict[str, Any] = {}
+_MAP_ARCHIVE_CACHE: dict[Any, Any] = {}
+_AVOID_ARCHIVE_CACHE: dict[Any, Any] = {}
+_ORIG_BT_GET_EXT_POOLS = liquidity_context.get_external_liquidity_pools
+_ORIG_BT_GET_EFF_MIN_SCORE = liquidity_context.get_effective_min_pool_score
+
+
+def _resolve_bt_archive_dir() -> Path | None:
+    cache_path = getattr(liquidity_context, "_CACHE_PATH", None)
+    default_path = getattr(liquidity_context, "DEFAULT_MAP_PATH", None)
+    if default_path is None:
+        return None
+    if cache_path is not None and Path(cache_path).resolve() != Path(default_path).resolve():
+        return None
+    return Path(default_path).resolve().parent / "map_plan_history"
 
 
 def _get_pit_external_pools(
@@ -1021,40 +1071,114 @@ def _get_pit_external_pools(
     at_utc: pd.Timestamp,
     htf_frame: pd.DataFrame,
 ) -> list:
-    """Ưu tiên đọc mốc Map Plan Point-In-Time từ kho Parquet `data/map_plan_history/`; fallback về `daily_liquidity_map.json` cho dữ liệu cũ trước ngày bắt đầu lưu kho."""
-    sym_up = symbol.strip().upper()
-    if sym_up not in _MAP_ARCHIVE_CACHE:
-        try:
-            from app.map_plan_archive import MapPlanArchiveIndex
+    if liquidity_context.get_external_liquidity_pools is not _ORIG_BT_GET_EXT_POOLS:
+        return liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
+    arch_dir = _resolve_bt_archive_dir()
+    if arch_dir is not None:
+        sym_up = symbol.strip().upper()
+        cache_k = (str(arch_dir), sym_up)
+        if cache_k not in _MAP_ARCHIVE_CACHE:
+            try:
+                from app.map_plan_archive import MapPlanArchiveIndex
 
-            _MAP_ARCHIVE_CACHE[sym_up] = MapPlanArchiveIndex(symbol)
-        except Exception:
-            _MAP_ARCHIVE_CACHE[sym_up] = None
-    idx = _MAP_ARCHIVE_CACHE.get(sym_up)
-    if idx is not None and idx.snapshot_count > 0:
-        pit_pools = idx.get_pools_at(at_utc, htf_frame=htf_frame)
-        if pit_pools is not None:
-            return pit_pools
+                _MAP_ARCHIVE_CACHE[cache_k] = MapPlanArchiveIndex(symbol, archive_dir=arch_dir)
+            except Exception:
+                _MAP_ARCHIVE_CACHE[cache_k] = None
+        idx = _MAP_ARCHIVE_CACHE.get(cache_k)
+        if idx is not None and idx.snapshot_count > 0:
+            pit_pools = idx.get_pools_at(at_utc, htf_frame=htf_frame)
+            if pit_pools is not None:
+                return pit_pools
     return liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
 
 
-def _merge_archived_news_windows(symbol: str, current_wins: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
-    try:
-        from app.map_plan_archive import load_archived_news_windows_msc
+def _get_pit_effective_min_pool_score(
+    symbol: str,
+    price: float | None,
+    at_utc: pd.Timestamp,
+) -> tuple[float, str | None]:
+    if liquidity_context.get_effective_min_pool_score is not _ORIG_BT_GET_EFF_MIN_SCORE:
+        return liquidity_context.get_effective_min_pool_score(symbol, price, at_utc)
+    arch_dir = _resolve_bt_archive_dir()
+    if arch_dir is not None:
+        sym_up = symbol.strip().upper()
+        cache_k = (str(arch_dir), sym_up)
+        if cache_k not in _AVOID_ARCHIVE_CACHE:
+            try:
+                from app.map_plan_archive import MapPlanAvoidZoneArchiveIndex
 
-        archived = load_archived_news_windows_msc(symbol)
+                _AVOID_ARCHIVE_CACHE[cache_k] = MapPlanAvoidZoneArchiveIndex(symbol, archive_dir=arch_dir)
+            except Exception:
+                _AVOID_ARCHIVE_CACHE[cache_k] = None
+        idx = _AVOID_ARCHIVE_CACHE.get(cache_k)
+        if idx is not None and idx.snapshot_count > 0:
+            hit_snap, az_sc, az_note = idx.lookup_at(price, at_utc)
+            if hit_snap:
+                from app.configs import get_plan_profile
+
+                plan_prof = get_plan_profile(symbol)
+                req = float(plan_prof.base_min_pool_score)
+                reasons: list[str] = []
+                ref = pd.to_datetime(at_utc, utc=True)
+                if plan_prof.weekend_min_pool_score > req and ref.weekday() >= 5:
+                    req = float(plan_prof.weekend_min_pool_score)
+                    reasons.append("weekend_thin_book")
+                if az_sc is not None and az_note is not None:
+                    if az_sc > req:
+                        req = az_sc
+                    reasons.append(az_note)
+                return req, (", ".join(reasons) if reasons else None)
+    return liquidity_context.get_effective_min_pool_score(symbol, price, at_utc)
+
+
+def _merge_archived_news_windows(
+    symbol: str,
+    current_wins: list[tuple[int, int, str]],
+) -> list[tuple[Any, ...]]:
+    try:
+        from app.map_plan_archive import load_archived_news_windows_pit_msc
+
+        archived = load_archived_news_windows_pit_msc(symbol)
     except Exception:
         archived = []
-    if not archived:
-        return current_wins
-    seen = {(s, e, t) for s, e, t in current_wins}
-    merged = list(current_wins)
-    for item in archived:
-        if item not in seen:
-            seen.add(item)
-            merged.append(item)
+    cur_known = 0
+    try:
+        mdata = liquidity_context.load_liquidity_map() or {}
+        raw_gen = mdata.get("updated_at") or mdata.get("generated_at")
+        if raw_gen:
+            gts = pd.to_datetime(raw_gen, utc=True, errors="coerce")
+            if not pd.isna(gts):
+                cur_known = int(gts.timestamp() * 1000)
+    except Exception:
+        cur_known = 0
+    by_span: dict[tuple[int, int], tuple[int, str]] = {}
+    for st, en, title, known in archived:
+        by_span[(int(st), int(en))] = (int(known), str(title))
+    for win in current_wins:
+        st, en, title = int(win[0]), int(win[1]), str(win[2])
+        known = int(win[3]) if len(win) >= 4 else cur_known
+        prev = by_span.get((st, en))
+        if prev is None or known < prev[0]:
+            by_span[(st, en)] = (known, title)
+    merged = [(st, en, title, known) for (st, en), (known, title) in by_span.items()]
     merged.sort(key=lambda x: x[0])
     return merged
+
+
+def _check_pit_news_blackout(
+    symbol: str,
+    ts_utc: pd.Timestamp,
+    news_windows_msc: list[tuple[Any, ...]],
+) -> bool:
+    ts_msc = int(ts_utc.timestamp() * 1000)
+    for win in news_windows_msc:
+        w_st, w_en = int(win[0]), int(win[1])
+        w_known = int(win[3]) if len(win) >= 4 else 0
+        if w_known <= ts_msc and w_st <= ts_msc <= w_en:
+            return True
+    if not news_windows_msc and liquidity_context.check_news_blackout(symbol, ts_utc):
+        return True
+    return False
 
 
 def _prep_f15_momentum(
@@ -1063,7 +1187,8 @@ def _prep_f15_momentum(
     t_dt: pd.Timedelta,
     t_cls_msc: np.ndarray,
 ) -> tuple[pd.DataFrame, np.ndarray]:
-    """Chuẩn bị khung `15min` cho Momentum TP Extension & Defensive Profit Lock khớp 1:1 Live/Paper runtime."""
+    if t_df is not None and not t_df.empty and len(t_df) >= 14:
+        return t_df, t_cls_msc
     f15 = frames.get("15min", pd.DataFrame())
     if f15 is None or f15.empty:
         return t_df, t_cls_msc
@@ -1130,6 +1255,7 @@ def backtest_l1_v2_flow(
     max_macro_e21_counter_atr: float | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     """Mô phỏng Luồng 1 V2 (`L1 / X1 / B1 / J1`) khớp 100% stateful `3-Zone Institutional POI Stack` của `SMCAutoEngine`."""
     t_raw = frames.get(trig_tf, pd.DataFrame())
@@ -1159,7 +1285,7 @@ def backtest_l1_v2_flow(
     i0 = max(30, int(t_cls.searchsorted(warmup_cut)))
 
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     active_stack: list[dict[str, Any]] = []
     cached_macro: tuple[int, str | None] = (-1, None)
     cached_setup_key: tuple[int, str | None] = (-1, None)
@@ -1287,7 +1413,7 @@ def backtest_l1_v2_flow(
             continue
         if not math.isfinite(cur_atr) or cur_atr <= 0 or not active_stack:
             continue
-        if liquidity_context.check_news_blackout(symbol, bar_close) or _in_rollover(bar_close):
+        if _check_pit_news_blackout(symbol, bar_close, news_windows_msc) or _in_rollover(bar_close):
             continue
         if not in_session_window(
             int(bar_close.hour),
@@ -1367,8 +1493,9 @@ def backtest_l1_v2_flow(
             continue
         sl, tp, risk = sl_tp
 
+        pit_walls_l1 = _get_pit_external_pools(symbol, bar_close, s_sub)
         if liquidity_context.check_htf_wall_room_gate(
-            symbol, z_sel.side, Decimal(str(entry)), Decimal(str(risk)), min_room_rr=Decimal("0.6"), htf_frame=s_sub
+            symbol, z_sel.side, Decimal(str(entry)), Decimal(str(risk)), min_room_rr=Decimal("0.6"), htf_frame=s_sub, external_pools=pit_walls_l1
         ):
             continue
 
@@ -1429,6 +1556,7 @@ def backtest_experimental_poi_flow(
     max_macro_e21_counter_atr: float | None = None,
     live_cent_mode: bool = False,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     """Mô phỏng L4/L5/L7 khớp `app/experimental_flows.py`."""
     t_raw = frames.get(trig_tf, pd.DataFrame())
@@ -1454,7 +1582,7 @@ def backtest_experimental_poi_flow(
 
     i0 = max(30, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     cached_m: tuple[int, str | None] = (-1, None)
     cached_s_zones: tuple[int, str | None, str | None, list[SMCZone]] = (-1, None, None, [])
 
@@ -1471,7 +1599,7 @@ def backtest_experimental_poi_flow(
             continue
         if _in_rollover(bar_close):
             continue
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bar_close):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bar_close, news_windows_msc):
             continue
 
         idx_m = bisect.bisect_right(m_cls, bar_close)
@@ -1627,6 +1755,7 @@ def backtest_sfp_flow(
     use_select_target: bool = True,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     t_raw = frames.get(trig_tf, pd.DataFrame())
     s_raw = frames.get(setup_tf, pd.DataFrame())
@@ -1661,15 +1790,12 @@ def backtest_sfp_flow(
         sw_low_mask[swing_left : n_bars - swing_left] = (l_arr[swing_left : n_bars - swing_left] <= low_win.min(axis=1))
         sw_high_mask[swing_left : n_bars - swing_left] = (h_arr[swing_left : n_bars - swing_left] >= high_win.max(axis=1))
 
-    f15 = frames.get("15min", t_df)
-    f15_sorted = f15.sort_values("datetime").reset_index(drop=True) if not f15.empty else t_df
-    f15_dt = TIMEFRAMES["15min"] if not f15.empty else t_dt
-    f15_msc = ((pd.to_datetime(f15_sorted["datetime"], utc=True) + f15_dt).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+    f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
     f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
 
     i0 = max(30, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     cached_m: tuple[int, str | None, pd.DataFrame, list[float], list[float]] = (-1, None, pd.DataFrame(), [], [])
     cached_s_ctx: tuple[int, str | None, list[Any], pd.DataFrame, list[float], list[float]] = (-1, None, [], pd.DataFrame(), [], [])
     cached_htf_key: tuple[int, int] = (-1, -1)
@@ -1790,7 +1916,7 @@ def backtest_sfp_flow(
         if not hit_cand:
             continue
 
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bar_close):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bar_close, news_windows_msc):
             continue
 
         t_sub = t_df.iloc[max(0, i - 119) : i + 1].reset_index(drop=True)
@@ -1798,9 +1924,9 @@ def backtest_sfp_flow(
             continue
 
         last_c = c_l
-        req_score, guard_note = liquidity_context.get_effective_min_pool_score(symbol, last_c, bar_close)
+        req_score, guard_note = _get_pit_effective_min_pool_score(symbol, last_c, bar_close)
         if min_pool_score > 0:
-            if flow_id in ("L2", "B2"):
+            if flow_id in ("L2", "X5", "E1"):
                 req_score = max(float(min_pool_score), float(req_score) if guard_note else 0.0)
             elif min_pool_score > req_score:
                 req_score = float(min_pool_score)
@@ -1899,6 +2025,7 @@ def backtest_ema_flow(
     max_macro_e21_counter_atr: float | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     t_raw = frames.get(trig_tf, pd.DataFrame())
     s_raw = frames.get(setup_tf, pd.DataFrame())
@@ -1925,7 +2052,7 @@ def backtest_ema_flow(
 
     i0 = max(55, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     cached_m: tuple[int, str | None] = (-1, None)
     cached_s: tuple[int, str | None] = (-1, None)
     for i in range(i0, len(t_df)):
@@ -1939,7 +2066,7 @@ def backtest_ema_flow(
             session_end_utc=session_end_utc,
         )) or _in_rollover(bc):
             continue
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bc, news_windows_msc):
             continue
         cur_atr = float(t_atr_s.iloc[i])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
@@ -2037,6 +2164,7 @@ def backtest_breakout_flow(
     align_setup: bool = True,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     t_raw = frames.get(trig_tf, pd.DataFrame())
     s_raw = frames.get(setup_tf, pd.DataFrame())
@@ -2057,7 +2185,7 @@ def backtest_breakout_flow(
 
     i0 = max(lookback + 10, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     cached_m: tuple[int, str | None] = (-1, None)
     cached_s: tuple[int, str | None] = (-1, None)
     for i in range(i0, len(t_df)):
@@ -2071,7 +2199,7 @@ def backtest_breakout_flow(
             session_end_utc=session_end_utc,
         )) or _in_rollover(bc):
             continue
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bc, news_windows_msc):
             continue
         cur_atr = float(t_atr_s.iloc[i])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
@@ -2166,6 +2294,7 @@ def backtest_v_reversal_breakout_flow(
     session_end_utc: int | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     t_raw = frames.get(trig_tf, pd.DataFrame())
     s_raw = frames.get(setup_tf, pd.DataFrame())
@@ -2194,7 +2323,7 @@ def backtest_v_reversal_breakout_flow(
 
     i0 = max(lookback + 10, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     cached_m: tuple[int, str | None] = (-1, None)
     cached_s: tuple[int, str | None] = (-1, None)
     for i in range(i0, len(t_df)):
@@ -2208,7 +2337,7 @@ def backtest_v_reversal_breakout_flow(
             session_end_utc=session_end_utc,
         )) or _in_rollover(bc):
             continue
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bc, news_windows_msc):
             continue
         cur_atr = float(t_atr_s.iloc[i])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
@@ -2327,6 +2456,7 @@ def backtest_swing_sweep_div_flow(
     session_end_utc: int | None = None,
     live_cent_mode: bool = False,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     """Mô phỏng Intact Swing-Sweep + Causal Wilder RSI-Extreme Divergence khớp 1:1 `app/experimental_flows.py`."""
     sw = max(1, int(swing_left))
@@ -2366,7 +2496,7 @@ def backtest_swing_sweep_div_flow(
 
     i0 = max(div_lb + 5, int(t_cls.searchsorted(start_utc)))
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     cached_s: tuple[int, pd.DataFrame] = (-1, pd.DataFrame())
     cached_m: tuple[int, pd.DataFrame] = (-1, pd.DataFrame())
 
@@ -2381,7 +2511,7 @@ def backtest_swing_sweep_div_flow(
             session_end_utc=session_end_utc,
         )) or _in_rollover(bc):
             continue
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bc, news_windows_msc):
             continue
         ak = float(a_a[i])
         if not math.isfinite(ak) or ak <= 0:
@@ -2686,8 +2816,10 @@ def backtest_liq_breakout_flow(
     max_setup_e21_stretch_atr: float | None = None,
     failed_pool_cooldown_hours: float = 0.0,
     min_opposing_htf_ob_room_r: float | None = None,
+    htf_bias_tf: str | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     t_raw = frames.get(trig_tf, pd.DataFrame())
     s_raw = frames.get(setup_tf, pd.DataFrame())
@@ -2707,6 +2839,15 @@ def backtest_liq_breakout_flow(
     s_atr_arr = atr(s_df, 14).to_numpy(dtype=np.float64)
     f15_sorted, f15_msc = _prep_f15_momentum(frames, t_df, t_dt, t_cls_msc)
     f15_atr_msc, f15_atr_arr = _build_f15_atr_lookup(frames)
+    htf_df = pd.DataFrame()
+    htf_cls: list[pd.Timestamp] = []
+    htf_bias_cache: dict[int, str | None] = {}
+    if htf_bias_tf:
+        htf_raw = frames.get(htf_bias_tf, pd.DataFrame())
+        if htf_raw is None or htf_raw.empty:
+            return []
+        htf_df = htf_raw.assign(datetime=pd.to_datetime(htf_raw["datetime"], utc=True)).sort_values("datetime").reset_index(drop=True)
+        htf_cls = (htf_df["datetime"] + TIMEFRAMES[htf_bias_tf]).tolist()
 
     i_start = max(40, int(t_cls.searchsorted(start_utc)))
     bar_info = _scan_broken_liq_pools_fast(
@@ -2715,7 +2856,7 @@ def backtest_liq_breakout_flow(
         min_disp_prefilter=disp_mult,
     )
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
     recent_sl_pool_exits: list[tuple[pd.Timestamp, str, float, str]] = []
     pool_cd_delta = pd.Timedelta(hours=float(failed_pool_cooldown_hours)) if failed_pool_cooldown_hours > 0 else None
 
@@ -2728,11 +2869,21 @@ def backtest_liq_breakout_flow(
             continue
         if (not in_session_window(int(bc.hour), london_ny_only=london_ny_only, session_start_utc=session_start_utc, session_end_utc=session_end_utc)) or _in_rollover(bc):
             continue
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bc, news_windows_msc):
             continue
         mb, sb = inf["mb"], inf["sb"]
         if mb is None or (align_setup and sb != mb):
             continue
+        if htf_bias_tf:
+            idx_h = bisect.bisect_right(htf_cls, bc)
+            if idx_h < 12:
+                continue
+            if idx_h not in htf_bias_cache:
+                htf_bias_cache[idx_h] = determine_structure_bias(
+                    htf_df.iloc[max(0, idx_h - 80) : idx_h].reset_index(drop=True), left=swing_left
+                )
+            if htf_bias_cache[idx_h] != mb:
+                continue
         a, body, rng = inf["atr"], inf["body"], inf["rng"]
         if body < disp_mult * a or (body / rng) < min_body_ratio:
             continue
@@ -2782,9 +2933,10 @@ def backtest_liq_breakout_flow(
         if sl_tp is None:
             continue
         sl, tp, risk = sl_tp
+        pit_walls_ext = _get_pit_external_pools(symbol, bc, s_sub)
         if liquidity_context.check_htf_wall_room_gate(
             symbol, mb, Decimal(str(round(entry, 5))), Decimal(str(round(risk, 5))),
-            min_room_rr=Decimal("0.8"), htf_frame=s_sub,
+            min_room_rr=Decimal("0.8"), htf_frame=s_sub, external_pools=pit_walls_ext,
         ):
             continue
         vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
@@ -2841,6 +2993,7 @@ def backtest_liq_flip_retest_flow(
     min_opposing_htf_ob_room_r: float | None = None,
     live_cent_mode: bool = True,
     sl_tp_overrides: dict[str, Any] | None = None,
+    carry_busy_until: pd.Timestamp | None = None,
 ) -> list[SimTrade]:
     t_raw = frames.get(trig_tf, pd.DataFrame())
     s_raw = frames.get(setup_tf, pd.DataFrame())
@@ -2886,7 +3039,7 @@ def backtest_liq_flip_retest_flow(
         min_disp_prefilter=disp_mult,
     )
     trades: list[SimTrade] = []
-    in_pos_until: pd.Timestamp | None = None
+    in_pos_until: pd.Timestamp | None = carry_busy_until
 
     def _bar_bounces_flip(k: int, b_idx: int, px: float, side_b: str) -> bool:
         ak = float(t_atr_arr[k])
@@ -2921,7 +3074,7 @@ def backtest_liq_flip_retest_flow(
             continue
         if (not in_session_window(int(bc.hour), london_ny_only=london_ny_only, session_start_utc=session_start_utc, session_end_utc=session_end_utc)) or _in_rollover(bc):
             continue
-        if live_cent_mode and liquidity_context.check_news_blackout(symbol, bc):
+        if live_cent_mode and _check_pit_news_blackout(symbol, bc, news_windows_msc):
             continue
         mb, sb = inf["mb"], inf["sb"]
         if mb is None or (align_setup and sb != mb):
@@ -2979,9 +3132,10 @@ def backtest_liq_flip_retest_flow(
         if sl_tp is None:
             continue
         sl, tp, risk = sl_tp
+        pit_walls_ext = _get_pit_external_pools(symbol, bc, s_sub)
         if liquidity_context.check_htf_wall_room_gate(
             symbol, mb, Decimal(str(round(entry, 5))), Decimal(str(round(risk, 5))),
-            min_room_rr=Decimal("0.8"), htf_frame=s_sub,
+            min_room_rr=Decimal("0.8"), htf_frame=s_sub, external_pools=pit_walls_ext,
         ):
             continue
         if need_ob_gate and risk > 0:
@@ -3057,7 +3211,7 @@ def _ensure_tf_frame(frames: dict[str, pd.DataFrame], tf: str) -> pd.DataFrame:
                 # Ưu tiên giữ nến gốc từ MT5 (`cur` đặt sau với keep='last') và chỉ bù phần đầu/cuối còn thiếu
                 cur_utc = cur.assign(datetime=pd.to_datetime(cur["datetime"], utc=True))
                 merged = pd.concat([res, cur_utc], ignore_index=True)
-                res = merged.sort_values("datetime").drop_duplicates("datetime", keep="last").reset_index(drop=True)
+                res = merged.drop_duplicates("datetime", keep="last").sort_values("datetime", kind="mergesort").reset_index(drop=True)
             frames[tf] = res
             cur = res
             cur_first = pd.to_datetime(cur["datetime"].iloc[0], utc=True)
@@ -3089,38 +3243,104 @@ def _merge_ohlcv_from_ticks(frames: dict[str, pd.DataFrame], stream: SymbolPrice
             continue
         if cur is not None and not cur.empty:
             merged = pd.concat([cur.assign(datetime=pd.to_datetime(cur["datetime"], utc=True)), ohlc], ignore_index=True)
-            frames[tf] = merged.sort_values("datetime").drop_duplicates("datetime", keep="last").reset_index(drop=True)
+            frames[tf] = merged.drop_duplicates("datetime", keep="last").sort_values("datetime", kind="mergesort").reset_index(drop=True)
         else:
             frames[tf] = ohlc.reset_index(drop=True)
 
 
-def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -> list[str]:
+def _resolve_isolated_paper_db_path(symbol: str, flow_id: str, data_dir: Path | None = None) -> Path | None:
+    base_dir = data_dir if data_dir is not None else (ROOT / "data")
+    fid = flow_id.strip().upper()
+    s1 = core_slot_flow_id(symbol, 1)
+    s2 = core_slot_flow_id(symbol, 2)
+    if fid in (s1, "L1"):
+        rel = Path(core_slot_paper_db_relpath(symbol, 1)).name
+        cand = base_dir / rel
+        if cand.exists():
+            return cand
+        legacy = base_dir / f"l1_{symbol.lower()}_paper_trading.sqlite3"
+        return legacy if legacy.exists() else cand
+    if fid in (s2, "L2"):
+        rel2 = Path(core_slot_paper_db_relpath(symbol, 2)).name
+        cand2 = base_dir / rel2
+        if cand2.exists():
+            return cand2
+        legacy2 = base_dir / f"l2_{symbol.lower()}_paper_trading.sqlite3"
+        return legacy2 if legacy2.exists() else cand2
+    for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
+        if cfg.flow_id.upper() == fid:
+            return base_dir / Path(cfg.db_path).name
+    if len(fid) >= 2 and fid[1:].isdigit():
+        return base_dir / f"{symbol_short_prefix(symbol).lower()}_{fid.lower()}_paper_trading.sqlite3"
+    return None
+
+
+def _expected_live_origins(symbol: str, flow_id: str) -> set[str | None]:
+    fid = flow_id.strip().upper()
+    s1 = core_slot_flow_id(symbol, 1)
+    s2 = core_slot_flow_id(symbol, 2)
+    if fid in (s1, "L1"):
+        return set(core_slot_matching_origins(symbol, 1))
+    if fid in (s2, "L2"):
+        return set(core_slot_matching_origins(symbol, 2))
+    return {f"auto_{fid.lower()}"}
+
+
+def _resolve_db_carry_busy_until(
+    symbol: str,
+    flow_id: str,
+    start_utc: pd.Timestamp,
+    *,
+    live_mode: bool,
+    data_dir: Path | None = None,
+) -> pd.Timestamp | None:
     cutoff_ms = int(start_utc.timestamp() * 1000)
+    base_dir = data_dir if data_dir is not None else (ROOT / "data")
+    max_close_ms: int | None = None
+    if live_mode:
+        live_db = base_dir / "paper_trading.sqlite3"
+        if not live_db.exists():
+            return None
+        st_live = PaperStore(live_db)
+        expected_origins = _expected_live_origins(symbol, flow_id)
+        for p in st_live.get_open_positions():
+            if p.symbol.upper() == symbol.upper() and p.opened_at_msc < cutoff_ms:
+                if st_live.get_position_origin(p.position_id) in expected_origins:
+                    return pd.Timestamp("2099-12-31 00:00:00+00:00")
+        for t in st_live.get_history(limit=200):
+            if (
+                t.position.symbol.upper() == symbol.upper()
+                and t.position.opened_at_msc < cutoff_ms
+                and t.closed_at_msc > cutoff_ms
+            ):
+                if st_live.get_position_origin(t.position.position_id) in expected_origins:
+                    max_close_ms = t.closed_at_msc if max_close_ms is None else max(max_close_ms, t.closed_at_msc)
+    else:
+        iso_path = _resolve_isolated_paper_db_path(symbol, flow_id, data_dir=base_dir)
+        if not iso_path or not iso_path.exists():
+            return None
+        st_iso = PaperStore(iso_path)
+        for p in st_iso.get_open_positions():
+            if p.symbol.upper() == symbol.upper() and p.opened_at_msc < cutoff_ms:
+                return pd.Timestamp("2099-12-31 00:00:00+00:00")
+        for t in st_iso.get_history(limit=200):
+            if (
+                t.position.symbol.upper() == symbol.upper()
+                and t.position.opened_at_msc < cutoff_ms
+                and t.closed_at_msc > cutoff_ms
+            ):
+                max_close_ms = t.closed_at_msc if max_close_ms is None else max(max_close_ms, t.closed_at_msc)
+    if max_close_ms is not None:
+        return pd.Timestamp(max_close_ms, unit="ms", tz="UTC")
+    return None
+
+
+def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp, data_dir: Path | None = None) -> list[str]:
+    cutoff_ms = int(start_utc.timestamp() * 1000)
+    base_dir = data_dir if data_dir is not None else (ROOT / "data")
     out: list[str] = []
 
-    iso_path: Path | None = None
-    if flow_id in ("L1", "X1", "B1", "J1"):
-        iso_path = ROOT / "data" / f"l1_{symbol.lower()}_paper_trading.sqlite3"
-    elif flow_id in ("L2", "B2"):
-        iso_path = ROOT / "data" / f"l2_{symbol.lower()}_paper_trading.sqlite3"
-    elif flow_id.startswith("B") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 3:
-        iso_path = ROOT / "data" / f"btc_{flow_id.lower()}_paper_trading.sqlite3"
-    elif flow_id.startswith("L") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 3:
-        iso_path = ROOT / "data" / f"{flow_id.lower()}_paper_trading.sqlite3"
-    elif flow_id.startswith("X") and flow_id[1:].isdigit() and int(flow_id[1:]) >= 2:
-        iso_path = ROOT / "data" / f"xau_{flow_id.lower()}_paper_trading.sqlite3"
-    elif flow_id == "T1":
-        iso_path = ROOT / "data" / "ustec_t1_paper_trading.sqlite3"
-    elif flow_id == "U1":
-        iso_path = ROOT / "data" / "usoil_u1_paper_trading.sqlite3"
-    elif flow_id == "U2":
-        iso_path = ROOT / "data" / "usoil_u2_paper_trading.sqlite3"
-    elif flow_id in ("E2", "E3"):
-        iso_path = ROOT / "data" / f"eur_{flow_id.lower()}_paper_trading.sqlite3"
-    elif flow_id == "G2":
-        iso_path = ROOT / "data" / f"gbp_{flow_id.lower()}_paper_trading.sqlite3"
-    elif flow_id.startswith(("T", "U", "E", "G")) and flow_id[1:].isdigit():
-        iso_path = ROOT / "data" / f"{flow_id.lower()}_paper_trading.sqlite3"
+    iso_path = _resolve_isolated_paper_db_path(symbol, flow_id, data_dir=base_dir)
     if iso_path and iso_path.exists():
         st_iso = PaperStore(iso_path)
         for p in st_iso.get_open_positions():
@@ -3144,24 +3364,10 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp) -
                     f"(SL={t.position.stop_loss}, TP={t.position.take_profit}) [{sem}: {float(t.realized_pnl):+.2f} USC]"
                 )
 
-    live_db = ROOT / "data" / "paper_trading.sqlite3"
+    live_db = base_dir / "paper_trading.sqlite3"
     if live_db.exists():
         st_live = PaperStore(live_db)
-        is_btc_sym = "BTC" in symbol.upper()
-        is_jpy_sym = "USDJPY" in symbol.upper()
-        is_xau_sym = "XAU" in symbol.upper() or "GOLD" in symbol.upper()
-        if flow_id == "B1" or (flow_id == "L1" and is_btc_sym):
-            expected_origins: set[str | None] = {"auto_b1", "auto_smc"}
-        elif flow_id == "J1" or (flow_id == "L1" and is_jpy_sym):
-            expected_origins = {"auto_j1", "auto_smc"}
-        elif flow_id == "X1" or (flow_id == "L1" and is_xau_sym):
-            expected_origins = {"auto_x1", "auto_l1", "auto_smc"}
-        elif flow_id == "B2" or (flow_id == "L2" and is_btc_sym):
-            expected_origins = {"auto_b2", "auto_l2"}
-        elif flow_id == "L1":
-            expected_origins = {"auto_l1", "auto_smc"}
-        else:
-            expected_origins = {f"auto_{flow_id.lower()}"}
+        expected_origins = _expected_live_origins(symbol, flow_id)
         for p in st_live.get_open_positions():
             if p.symbol.upper() == symbol.upper():
                 orig = st_live.get_position_origin(p.position_id)
@@ -3319,12 +3525,14 @@ def save_backtest_run_manifest(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Backtest Continuous-History Live-Parity (Tick + Lifecycle) cho toàn bộ 7 mã & 24 luồng.")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
-    parser.add_argument("--flows", default="X1,X2,X3,X4,L1,L2,L8,L9,L10,B1,B2,B3,B4,B6,B7,B8,B9,J1,T1,U1,U2,E2,E3,G2")
+    parser.add_argument("--flows", default="X1,X2,X3,X4,X5,X6,X7,X8,B1,B2,B3,B4,B5,B6,B7,J1,G1,G2,E1,E2,E3,T1,O1,O2")
     parser.add_argument("--since-vn", default=None, help="Mốc bắt đầu giờ VN, vd '2026-12-01 00:00'")
     parser.add_argument("--days", type=float, default=4.0, help="Số ngày lùi lại nếu không truyền --since-vn")
     parser.add_argument("--full", action="store_true", help="Chạy toàn bộ lịch sử OHLCV + Tick dài nhất sẵn có trong kho")
     parser.add_argument("--sync-mt5", action="store_true", help="Kéo nến mới nhất từ MT5 trước khi backtest")
     parser.add_argument("--compare-db", action="store_true", help="In đối chiếu với lệnh thực tế trong SQLite DB")
+    parser.add_argument("--seed-carry-from-db", action="store_true", help="Nạp mốc bận vị thế OPEN-CARRY mở trước start_utc từ DB")
+    parser.add_argument("--no-seed-carry", action="store_true", help="Tắt tự động nạp OPEN-CARRY khi dùng --compare-db")
     parser.add_argument("--no-save-manifest", action="store_true", help="Không lưu hồ sơ run bất biến vào data/backtest_runs/")
     parser.add_argument("--manifest-dir", default=None, help="Thư mục lưu hồ sơ run bất biến (tùy chọn)")
     args = parser.parse_args()
@@ -3358,6 +3566,7 @@ def main() -> int:
     data_quality_by_symbol: dict[str, Any] = {}
     db_comparison_notes: list[dict[str, Any]] = []
     live_state_store = PaperStore(ROOT / "data" / "paper_trading.sqlite3") if (ROOT / "data" / "paper_trading.sqlite3").exists() else None
+    use_carry_seed = (bool(args.compare_db) or bool(args.seed_carry_from_db)) and not bool(args.no_seed_carry) and not bool(args.full)
 
     for sym in symbols:
         prof = get_symbol_profile(sym)
@@ -3389,7 +3598,7 @@ def main() -> int:
                     ],
                     ignore_index=True,
                 )
-                frames[tf] = m_df.sort_values("datetime").drop_duplicates("datetime", keep="last").reset_index(drop=True)
+                frames[tf] = m_df.drop_duplicates("datetime", keep="last").sort_values("datetime", kind="mergesort").reset_index(drop=True)
             elif not df_main.empty:
                 frames[tf] = df_main
             else:
@@ -3407,7 +3616,7 @@ def main() -> int:
         )
         print(f"\n--- {sym} ({tk_tag} | {gap_tag}) ---", flush=True)
 
-        def _report_flow(fid: str, desc: str, trs: list[SimTrade]) -> None:
+        def _report_flow(fid: str, desc: str, trs: list[SimTrade], carry_until: pd.Timestamp | None = None) -> None:
             nonlocal grand_trades, grand_r, grand_tp, grand_trail, grand_be, grand_sl, grand_open
             net_r = sum(x.r_mult for x in trs)
             all_sim_trades.extend(trs)
@@ -3459,32 +3668,30 @@ def main() -> int:
                     f"(SL={x.sl:g}{sl_chg}, TP={x.tp:g}{tp_chg}) => {x.outcome} ({x.r_mult:+.2f}R) [{x.note} | {x.lifecycle_note}]",
                     flush=True,
                 )
+            if carry_until is not None:
+                if carry_until.year >= 2099:
+                    carry_txt = "Đang giữ vị thế OPEN-CARRY mở từ phiên trước suốt cửa sổ kiểm toán"
+                else:
+                    carry_vn = carry_until.tz_convert(VN_TZ).strftime("%d/%m %H:%M")
+                    carry_txt = f"Bận vị thế nối ca (OPEN-CARRY) tới {carry_vn} VN"
+                print(f"      Carry   : {carry_txt}", flush=True)
             if args.compare_db:
                 db_rows = _load_actual_db_trades(sym, fid, start_utc)
                 for row in db_rows:
                     print(f"      DB      : {row}", flush=True)
-                if db_rows:
+                if db_rows or carry_until is not None:
                     db_comparison_notes.append({
                         "symbol": sym,
                         "flow_id": fid,
                         "db_rows": db_rows,
-                        "caveat": "Backtest liên tục từ start_utc; lệnh DB mở trước start_utc hoặc bỏ qua khi restart warm_up(allow_open=False) cần đối chiếu theo đúng --since-vn bật ca.",
+                        "carry_busy_until_utc": carry_until.isoformat() if carry_until is not None else None,
+                        "caveat": "Backtest liên tục từ start_utc; khi bật --compare-db hệ thống tự nạp mốc bận OPEN-CARRY từ DB của luồng.",
                     })
 
-        is_btc_sym = "BTC" in sym.upper()
-        is_jpy_sym = "USDJPY" in sym.upper()
-        is_xau_sym = "XAU" in sym.upper() or "GOLD" in sym.upper()
-        if is_btc_sym:
-            want_slot1 = ("B1" in wanted_flows) or ("L1" in wanted_flows)
-        elif is_jpy_sym:
-            want_slot1 = ("J1" in wanted_flows) or ("L1" in wanted_flows)
-        elif is_xau_sym:
-            want_slot1 = ("X1" in wanted_flows) or ("L1" in wanted_flows)
-        else:
-            want_slot1 = "L1" in wanted_flows
-        want_slot2 = (("B2" in wanted_flows) or ("L2" in wanted_flows)) if is_btc_sym else ("L2" in wanted_flows)
-        slot1_id = "B1" if is_btc_sym else ("J1" if is_jpy_sym else ("X1" if is_xau_sym else "L1"))
-        slot2_id = "B2" if is_btc_sym else "L2"
+        slot1_id = core_slot_flow_id(sym, 1)
+        slot2_id = core_slot_flow_id(sym, 2)
+        want_slot1 = (slot1_id in wanted_flows) or ("L1" in wanted_flows)
+        want_slot2 = (slot2_id in wanted_flows) or ("L2" in wanted_flows)
 
         if want_slot1 and prof.enable_luong_1:
             l1_ob_only = (
@@ -3555,6 +3762,7 @@ def main() -> int:
                 "sl_tp_overrides": l1_sl_tp_ov, "live_cent_mode": l1_is_live,
             }
             l1_cnt_e21 = getattr(prof, "l1_max_macro_e21_counter_atr", None)
+            carry_s1 = _resolve_db_carry_busy_until(sym, slot1_id, start_utc, live_mode=l1_is_live) if use_carry_seed else None
             t1 = backtest_l1_v2_flow(
                 sym, l1_trig, l1_setup, l1_macro, frames, stream, news_wins, start_utc,
                 ob_only=l1_ob_only, composite_poi=l1_comp, swing_left=l1_sw, disp_mult=l1_disp,
@@ -3562,10 +3770,11 @@ def main() -> int:
                 london_ny_only=l1_lon_ny, max_chase=l1_max_chase, max_mss_body=l1_max_mss_body,
                 max_macro_e21_counter_atr=l1_cnt_e21,
                 live_cent_mode=l1_is_live, sl_tp_overrides=l1_sl_tp_ov,
+                carry_busy_until=carry_s1,
             )
             for _x in t1:
                 _x.flow_id = slot1_id
-            _report_flow(slot1_id, f"{l1_poi} ({l1_trig}/{l1_setup}/{l1_macro})", t1)
+            _report_flow(slot1_id, f"{l1_poi} ({l1_trig}/{l1_setup}/{l1_macro})", t1, carry_until=carry_s1)
 
         if want_slot2 and prof.enable_luong_2:
             l2_trig = (auto_st.l2_trigger_tf if auto_st else None) or prof.l2_trigger_tf or prof.trigger_tf
@@ -3627,6 +3836,7 @@ def main() -> int:
             for _tf in (l2_trig, l2_setup, l2_macro, "15min"):
                 _ensure_tf_frame(frames, _tf)
             l2_lon_ny = bool(getattr(prof, "l2_london_ny_only", False))
+            carry_s2 = _resolve_db_carry_busy_until(sym, slot2_id, start_utc, live_mode=l2_is_live) if use_carry_seed else None
             t2 = backtest_sfp_flow(
                 sym, slot2_id, l2_trig, l2_setup, l2_macro, frames, stream, news_wins, start_utc,
                 swing_left=l2_sw, min_pen=l2_min_pen, max_pen=l2_max_pen,
@@ -3635,14 +3845,17 @@ def main() -> int:
                 exclude_htf_swing=l2_excl_htf, london_ny_only=l2_lon_ny,
                 apply_antitrap_shield=l2_is_live, use_select_target=True, live_cent_mode=l2_is_live,
                 sl_tp_overrides=l2_sl_tp_ov,
+                carry_busy_until=carry_s2,
             )
-            _report_flow(slot2_id, f"sfp_sweep ({l2_trig}/{l2_setup}/{l2_macro})", t2)
+            _report_flow(slot2_id, f"sfp_sweep ({l2_trig}/{l2_setup}/{l2_macro})", t2, carry_until=carry_s2)
 
         for cfg in exp_configs:
             if cfg.flow_id not in wanted_flows or cfg.symbol.upper() != sym.upper() or not cfg.enabled:
                 continue
             for _tf in (cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf, "15min"):
                 _ensure_tf_frame(frames, _tf)
+            if cfg.poi_kind == "liq_breakout" and cfg.htf_bias_tf:
+                _ensure_tf_frame(frames, cfg.htf_bias_tf)
             cfg_sl_tp_ov = {
                 "buffer_cap_atr": cfg.buffer_cap_atr,
                 "sl_min_dist": cfg.sl_min_dist,
@@ -3652,6 +3865,7 @@ def main() -> int:
                 "tp_floor_override": cfg.tp_floor,
                 "tp_ceiling_override": cfg.tp_ceiling,
             }
+            carry_exp = _resolve_db_carry_busy_until(sym, cfg.flow_id, start_utc, live_mode=bool(cfg.live_mode)) if use_carry_seed else None
             if cfg.poi_kind == "sfp_sweep":
                 tx = backtest_sfp_flow(
                     sym, cfg.flow_id, cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf,
@@ -3667,6 +3881,7 @@ def main() -> int:
                     session_end_utc=cfg.session_end_utc,
                     apply_antitrap_shield=False, use_select_target=False, live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             elif cfg.poi_kind == "ema_pullback":
                 tx = backtest_ema_flow(
@@ -3680,6 +3895,7 @@ def main() -> int:
                     align_setup=cfg.align_setup_bias,
                     max_macro_e21_counter_atr=cfg.max_macro_e21_counter_atr,
                     live_cent_mode=bool(cfg.live_mode), sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             elif cfg.poi_kind == "range_breakout":
                 tx = backtest_breakout_flow(
@@ -3693,6 +3909,7 @@ def main() -> int:
                     session_end_utc=cfg.session_end_utc,
                     align_setup=cfg.align_setup_bias, live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             elif cfg.poi_kind == "v_reversal_breakout":
                 tx = backtest_v_reversal_breakout_flow(
@@ -3708,6 +3925,7 @@ def main() -> int:
                     session_end_utc=cfg.session_end_utc,
                     live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             elif cfg.poi_kind == "swing_sweep_div":
                 tx = backtest_swing_sweep_div_flow(
@@ -3731,6 +3949,7 @@ def main() -> int:
                     session_end_utc=cfg.session_end_utc,
                     live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             elif cfg.poi_kind == "liq_breakout":
                 tx = backtest_liq_breakout_flow(
@@ -3752,8 +3971,10 @@ def main() -> int:
                     session_end_utc=cfg.session_end_utc,
                     max_setup_e21_stretch_atr=cfg.max_setup_e21_stretch_atr,
                     failed_pool_cooldown_hours=cfg.failed_pool_cooldown_hours,
+                    htf_bias_tf=cfg.htf_bias_tf,
                     live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             elif cfg.poi_kind == "liq_flip_retest":
                 tx = backtest_liq_flip_retest_flow(
@@ -3778,6 +3999,7 @@ def main() -> int:
                     min_opposing_htf_ob_room_r=cfg.min_opposing_htf_ob_room_r,
                     live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             else:
                 tx = backtest_experimental_poi_flow(
@@ -3794,9 +4016,10 @@ def main() -> int:
                     max_macro_e21_counter_atr=cfg.max_macro_e21_counter_atr,
                     live_cent_mode=bool(cfg.live_mode),
                     sl_tp_overrides=cfg_sl_tp_ov,
+                    carry_busy_until=carry_exp,
                 )
             config_snapshot["experimental_flows"][cfg.flow_id] = asdict(cfg)
-            _report_flow(cfg.flow_id, f"{cfg.poi_kind} ({cfg.trigger_tf}/{cfg.setup_tf}/{cfg.macro_tf})", tx)
+            _report_flow(cfg.flow_id, f"{cfg.poi_kind} ({cfg.trigger_tf}/{cfg.setup_tf}/{cfg.macro_tf})", tx, carry_until=carry_exp)
 
     print(
         f"\n=== TỔNG CỘNG (cộng từng flow độc lập, KHÔNG qua cổng danh mục; xem PORTFOLIO REPLAY bên dưới để có kết quả danh mục): {grand_trades} lệnh "

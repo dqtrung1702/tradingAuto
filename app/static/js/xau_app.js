@@ -17,7 +17,7 @@
   const ALL_TFS = ['1min', '2min', '3min', '5min', '6min', '9min', '15min', '20min', '30min', '45min', '1h', '2h', '3h', '4h', '1d'];
 
   let activeFlow = localStorage.getItem('xau_active_flow') || 'L1';
-  if (!['L1', 'L2', 'L8', 'L9', 'L10', 'X2', 'X3', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9', 'T1', 'U1', 'U2', 'E2', 'E3', 'G2'].includes(activeFlow)) activeFlow = 'L1';
+  if (!['L1', 'L2', 'X2', 'X3', 'X4', 'X6', 'X7', 'X8', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'G2', 'E2', 'E3', 'T1', 'O1', 'O2'].includes(activeFlow)) activeFlow = 'L1';
 
   function shortSymPrefix(sym) {
     const u = String(sym || '').toUpperCase();
@@ -53,10 +53,16 @@
 
   function flowSlotCode(sym, slotNum) {
     const u = String(sym || '').toUpperCase();
-    if (u.startsWith('BTC')) return `B${slotNum}`;
-    if (u.startsWith('USDJPY') && slotNum === 1) return 'J1';
-    if (u.startsWith('XAU') && slotNum === 1) return 'X1';
-    return `L${slotNum}`;
+    if (slotNum === 1) {
+      if (u.startsWith('XAU')) return 'X1';
+      if (u.startsWith('BTC')) return 'B1';
+      if (u.startsWith('USDJPY')) return 'J1';
+      if (u.startsWith('GBP')) return 'G1';
+      return 'L1';
+    }
+    if (u.startsWith('XAU')) return 'X5';
+    if (u.startsWith('EUR')) return 'E1';
+    return 'L2';
   }
 
   function flowFullTag(sym, slotNum) {
@@ -65,13 +71,13 @@
 
   function flowsForSymbol(sym) {
     const u = String(sym).toUpperCase();
-    if (u === 'XAUUSDC') return ['L1', 'L2', 'L8', 'L9', 'L10', 'X2', 'X3'];
-    if (u === 'BTCUSDC') return ['L1', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9'];
+    if (u === 'XAUUSDC') return ['L1', 'X2', 'X3', 'X4', 'L2', 'X6', 'X7', 'X8'];
+    if (u === 'BTCUSDC') return ['L1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7'];
     if (u === 'USDJPYC') return ['L1'];
     if (u === 'EURUSDC') return ['L2', 'E2', 'E3'];
     if (u === 'GBPUSDC') return ['L1', 'G2'];
     if (u === 'USTECC') return ['T1'];
-    if (u === 'USOILC') return ['U1', 'U2'];
+    if (u === 'USOILC') return ['O1', 'O2'];
     return ['L1', 'L2'];
   }
 
@@ -347,7 +353,7 @@
     if (dotL2) dotL2.className = `flow-dot ${l2IsLive ? 'live' : (a.l2_enabled ? 'on' : '')}`;
 
     const expMap = new Map((state.expFlows || []).map(f => [f.flow_id, f]));
-    const allExpIds = new Set(['L8', 'L9', 'L10', 'X2', 'X3', 'B3', 'B4', 'B6', 'B7', 'B8', 'B9', 'T1', 'U1', 'U2', 'E2', 'E3', 'G2', ...expMap.keys()]);
+    const allExpIds = new Set(['X2', 'X3', 'X4', 'X6', 'X7', 'X8', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'G2', 'E2', 'E3', 'T1', 'O1', 'O2', ...expMap.keys()]);
     for (const fid of allExpIds) {
       const f = expMap.get(fid);
       const sub = document.getElementById(`sub-${fid}`);
@@ -628,7 +634,7 @@
           ['Khiên FVG Mồi', b1(tp.enable_fvg_inducement_shield)],
           ['Cuối tuần đòi MSS', b1(tp.weekend_require_mss)],
           ['Dead Rollover', tp.dead_rollover_utc || '21:00-00:29 UTC'],
-          ['Paper DB', l1.db_path || `data/l1_${String(activeSymbol || 'xauusdc').toLowerCase()}_paper_trading.sqlite3`],
+          ['Paper DB', l1.db_path || `data/${shortSymPrefix(activeSymbol).toLowerCase()}_${f1Code.toLowerCase()}_paper_trading.sqlite3`],
         ],
       },
     ]);
@@ -842,7 +848,7 @@
           ['News Blackout', l2IsLive ? b2(tp.live_news_blackout) : b2(tp.paper_news_blackout)],
           ['Dead Rollover', tp.dead_rollover_utc || '21:00-00:29 UTC'],
           ['US Session SL Mult', `${tp.us_session_max_sl_mult ?? 1.25}x`],
-          ['Paper DB', l2.db_path || `data/l2_${String(activeSymbol || 'xauusdc').toLowerCase()}_paper_trading.sqlite3`],
+          ['Paper DB', l2.db_path || `data/${shortSymPrefix(activeSymbol).toLowerCase()}_${f2Code.toLowerCase()}_paper_trading.sqlite3`],
         ],
       },
     ]);

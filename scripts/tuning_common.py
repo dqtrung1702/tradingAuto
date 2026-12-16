@@ -412,7 +412,7 @@ def load_live_params(symbol: str) -> dict[str, Any]:
 
 def to_utc(df: pd.DataFrame) -> pd.DataFrame:
     out = df.assign(datetime=pd.to_datetime(df["datetime"], utc=True))
-    return out.sort_values("datetime").drop_duplicates("datetime").reset_index(drop=True)
+    return out.drop_duplicates("datetime", keep="last").sort_values("datetime", kind="mergesort").reset_index(drop=True)
 
 
 def dataset_path(symbol: str) -> Path:

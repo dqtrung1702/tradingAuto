@@ -1,0 +1,11 @@
+{
+  "name": "radartrading-ops",
+  "displayName": "RadarTrading Quant & Ops",
+  "version": "1.0.0",
+  "description": "Bộ công cụ MCP chuẩn SSOT cho hệ thống AutoTrading 24 luồng: tra cứu trạng thái 3 tầng, kiểm tra vị thế mở, X-Quang lệnh thua, chấm cổng tốt nghiệp Live/Paper và đồng bộ cấu hình an toàn.",
+  "suggestedPrompts": [
+    "Kiểm tra trạng thái SSOT và vị thế mở của toàn bộ 24 luồng",
+    "Chấm điểm cổng tốt nghiệp LIVE/PAPER từ manifest backtest mới nhất",
+    "Chụp X-Quang 5 lệnh SL gần nhất của luồng đang suy yếu"
+  ]
+}

@@ -202,6 +202,41 @@ def fetch_and_update_events(
 
     if raw_events:
         payload = transform_raw_calendar_events(raw_events, now_utc=now_utc)
+        if events_path.exists():
+            try:
+                prev_ev = json.loads(events_path.read_text(encoding="utf-8"))
+            except Exception:
+                prev_ev = {}
+            if isinstance(prev_ev, dict):
+                for field in ("news_blackout_windows", "thin_liquidity_windows"):
+                    merged_w: list[dict[str, Any]] = []
+                    seen_sig: set[tuple[str, str]] = set()
+                    for w in (prev_ev.get(field) or []):
+                        if not isinstance(w, dict):
+                            continue
+                        if str(w.get("source") or "") == "auto_economic_calendar":
+                            continue
+                        end_dt = _parse_event_dt(str(w.get("end_utc") or w.get("end") or ""))
+                        if end_dt is None or end_dt < now_utc:
+                            continue
+                        ccy_sig = ",".join(sorted(str(c).strip().upper() for c in (w.get("currencies") or []) if str(c).strip()))
+                        sig = (ccy_sig, str(w.get("start_utc") or "")[:16])
+                        if sig not in seen_sig:
+                            seen_sig.add(sig)
+                            merged_w.append(w)
+                    for w in (payload.get(field) or []):
+                        if not isinstance(w, dict):
+                            continue
+                        ccy_sig = ",".join(sorted(str(c).strip().upper() for c in (w.get("currencies") or []) if str(c).strip()))
+                        sig = (ccy_sig, str(w.get("start_utc") or "")[:16])
+                        if sig not in seen_sig:
+                            seen_sig.add(sig)
+                            merged_w.append(w)
+                    merged_w.sort(key=lambda x: str(x.get("start_utc") or ""))
+                    payload[field] = merged_w
+                prev_sum = str(prev_ev.get("macro_summary") or "").strip()
+                if prev_sum and not prev_sum.startswith("Tự động quét lịch kinh tế") and payload.get("news_blackout_windows"):
+                    payload["macro_summary"] = prev_sum
         events_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         return {"ok": True, "source": "cache" if used_cache else "live_feed", **payload}
 

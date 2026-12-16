@@ -553,6 +553,475 @@ class LiquidityContextAndMapTests(unittest.TestCase):
         self.assertEqual(len(nw), 1)
         self.assertEqual(nw[0][2], "USD CPI")
 
+    def test_to_utc_keeps_latest_duplicate_timestamp_deterministically(self) -> None:
+        from scripts.build_daily_liquidity_map import _to_utc
+
+        ts_tune = pd.date_range("2026-09-22 04:00", periods=365, freq="4h", tz="UTC")
+        df_tune = pd.DataFrame({
+            "datetime": ts_tune,
+            "open": 161.321,
+            "high": 161.321,
+            "low": 161.321,
+            "close": 161.321,
+            "tick_count": 1,
+        })
+        ts_live = ts_tune[-200:]
+        df_live = pd.DataFrame({
+            "datetime": ts_live,
+            "open": 161.321,
+            "high": 161.470,
+            "low": 161.270,
+            "close": 161.408,
+            "tick_count": 1846,
+        })
+        merged = _to_utc(pd.concat([_to_utc(df_tune), _to_utc(df_live)], ignore_index=True))
+        self.assertEqual(len(merged), 365)
+        last_row = merged.iloc[-1]
+        self.assertAlmostEqual(float(last_row["close"]), 161.408)
+        self.assertEqual(int(last_row["tick_count"]), 1846)
+
+    def test_pit_archived_news_blackout_boundaries_anti_lookahead_and_currency_isolation(self) -> None:
+        from decimal import Decimal
+        from unittest.mock import patch
+        import numpy as np
+        from app.map_plan_archive import (
+            append_map_plan_snapshot,
+            load_archived_news_windows_pit_msc,
+        )
+        from scripts.backtest_live_parity import (
+            SymbolPriceStream,
+            _check_pit_news_blackout,
+            _merge_archived_news_windows,
+            _sim_forward_live_parity,
+        )
+
+        arch_dir = Path(self.tmp.name) / "pit_news_history"
+        self.assertEqual(load_archived_news_windows_pit_msc("GBPUSDc", archive_dir=arch_dir), [])
+
+        snap_1330 = {
+            "generated_at": "2026-12-15T06:32:00+00:00",
+            "news_blackout_windows": [
+                {
+                    "title": "GBP UK Claimant Count Change",
+                    "currencies": ["GBP"],
+                    "start_utc": "2026-12-15T06:40:00+00:00",
+                    "end_utc": "2026-12-15T07:25:00+00:00",
+                }
+            ],
+            "symbols": {
+                "GBPUSDc": {
+                    "last_price": 1.2840,
+                    "key_levels": [{"kind": "pdh", "side": "sell", "price": 1.2920, "base_score": 3.0}],
+                    "avoid_zones": [],
+                }
+            },
+        }
+        snap_1830 = {
+            "generated_at": "2026-12-15T11:31:00+00:00",
+            "news_blackout_windows": [
+                {
+                    "title": "GBP Retroactive Window",
+                    "currencies": ["GBP"],
+                    "start_utc": "2026-12-15T05:00:00+00:00",
+                    "end_utc": "2026-12-15T05:30:00+00:00",
+                }
+            ],
+            "symbols": {
+                "GBPUSDc": {
+                    "last_price": 1.2835,
+                    "key_levels": [{"kind": "asia_high", "side": "sell", "price": 1.2849, "base_score": 2.95}],
+                    "avoid_zones": [],
+                }
+            },
+        }
+        append_map_plan_snapshot(snap_1330, archive_dir=arch_dir, source="shift_1330")
+        append_map_plan_snapshot(snap_1830, archive_dir=arch_dir, source="shift_1830")
+
+        gbp_pit = load_archived_news_windows_pit_msc("GBPUSDc", archive_dir=arch_dir)
+        self.assertEqual(len(gbp_pit), 2)
+        self.assertEqual(load_archived_news_windows_pit_msc("XAUUSDc", archive_dir=arch_dir), [])
+        self.assertEqual(load_archived_news_windows_pit_msc("EURUSDc", archive_dir=arch_dir), [])
+
+        with patch("app.map_plan_archive.DEFAULT_ARCHIVE_DIR", arch_dir), \
+             patch("app.liquidity_context.load_liquidity_map", return_value={"generated_at": "2026-12-15T11:31:00+00:00", "news_blackout_windows": []}):
+            merged = _merge_archived_news_windows("GBPUSDc", [])
+            self.assertFalse(_check_pit_news_blackout("GBPUSDc", pd.Timestamp("2026-12-15T06:39:59.999000+00:00"), merged))
+            self.assertTrue(_check_pit_news_blackout("GBPUSDc", pd.Timestamp("2026-12-15T06:40:00+00:00"), merged))
+            self.assertTrue(_check_pit_news_blackout("GBPUSDc", pd.Timestamp("2026-12-15T07:15:00+00:00"), merged))
+            self.assertTrue(_check_pit_news_blackout("GBPUSDc", pd.Timestamp("2026-12-15T07:25:00+00:00"), merged))
+            self.assertFalse(_check_pit_news_blackout("GBPUSDc", pd.Timestamp("2026-12-15T07:25:00.001000+00:00"), merged))
+            self.assertFalse(_check_pit_news_blackout("GBPUSDc", pd.Timestamp("2026-12-15T05:15:00+00:00"), merged))
+
+        t0 = int(pd.Timestamp("2026-12-15T05:10:00+00:00").timestamp() * 1000)
+        tick_dir = Path(self.tmp.name) / "ticks"
+        (tick_dir / "GBPUSDc").mkdir(parents=True, exist_ok=True)
+        pd.DataFrame({
+            "time_msc": [t0, t0 + 10_000, t0 + 20_000],
+            "bid": [1.2800, 1.2806, 1.2785],
+            "ask": [1.2801, 1.2807, 1.2786],
+        }).to_parquet(tick_dir / "GBPUSDc" / "2026-12.parquet", index=False)
+        stream = SymbolPriceStream("GBPUSDc", {}, pd.Timestamp("2026-12-15T05:00:00+00:00"), tick_dir)
+        future_known = int(pd.Timestamp("2026-12-15T11:31:00+00:00").timestamp() * 1000)
+        sim_no_lookahead = _sim_forward_live_parity(
+            "GBPUSDc", stream, t0, "buy", 1.2801, 1.2786, 1.2831, 0.0015, Decimal("0.10"),
+            momentum_df=pd.DataFrame(), momentum_close_msc=np.empty(0, dtype=np.int64),
+            opposing_walls=[], news_windows_msc=[(t0 - 60_000, t0 + 60_000, "Retroactive", future_known)],
+        )
+        self.assertEqual(sim_no_lookahead["outcome"], "SL")
+
+    def test_causal_as_of_utc_session_boundaries_and_closed_only_store(self) -> None:
+        df_1m = pd.DataFrame({
+            "datetime": pd.to_datetime(["2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"], utc=True),
+            "open": [3450.0, 3550.0],
+            "high": [3650.0, 4148.65],
+            "low": [3380.0, 3426.35],
+            "close": [3550.0, 3700.0],
+        })
+        df_1w_closed_only = pd.DataFrame({
+            "datetime": pd.to_datetime(["2026-11-29T00:00:00Z", "2026-12-06T00:00:00Z"], utc=True),
+            "open": [3600.0, 3680.0],
+            "high": [3750.0, 3854.35],
+            "low": [3570.68, 3641.28],
+            "close": [3680.0, 3710.0],
+        })
+        df_1d_closed_only = pd.DataFrame({
+            "datetime": pd.date_range("2026-11-25", "2026-12-15", freq="1D", tz="UTC"),
+            "open": [3680.0] * 21,
+            "high": [3710.0] * 20 + [3745.50],
+            "low": [3660.0] * 20 + [3655.20],
+            "close": [3690.0] * 21,
+        })
+        h1_idx = pd.date_range("2026-12-14 00:00", "2026-12-16 21:00", freq="1h", tz="UTC")
+        h_vals = []
+        l_vals = []
+        for ts in h1_idx:
+            if ts.day == 16 and ts.hour < 7:
+                h_vals.append(3704.20)
+                l_vals.append(3682.10)
+            elif ts.day == 16 and 7 <= ts.hour < 12:
+                h_vals.append(3698.80)
+                l_vals.append(3676.40)
+            elif ts.day == 16 and 13 <= ts.hour < 21:
+                h_vals.append(3715.60)
+                l_vals.append(3670.30)
+            else:
+                h_vals.append(3695.0)
+                l_vals.append(3685.0)
+        df_1h = pd.DataFrame({
+            "datetime": h1_idx,
+            "open": [3690.0] * len(h1_idx),
+            "high": h_vals,
+            "low": l_vals,
+            "close": [3690.0] * len(h1_idx),
+        })
+        frames = {"1M": df_1m, "1w": df_1w_closed_only, "1d": df_1d_closed_only, "1h": df_1h}
+
+        res_0659 = extract_symbol_map("XAUUSDc", frames, as_of_utc="2026-12-16T06:59:59+00:00")
+        kinds_0659 = {kl["kind"]: kl for kl in res_0659["key_levels"]}
+        self.assertNotIn("asia_high", kinds_0659)
+        self.assertNotIn("asia_low", kinds_0659)
+        self.assertEqual(kinds_0659["pdh"]["price"], 3745.50)
+        self.assertEqual(kinds_0659["pdl"]["price"], 3655.20)
+        self.assertEqual(kinds_0659["pwh"]["price"], 3854.35)
+        self.assertEqual(kinds_0659["pwl"]["price"], 3641.28)
+        self.assertEqual(kinds_0659["pmh"]["price"], 4148.65)
+        self.assertEqual(kinds_0659["pml"]["price"], 3426.35)
+
+        res_0700 = extract_symbol_map("XAUUSDc", frames, as_of_utc="2026-12-16T07:00:00+00:00")
+        kinds_0700 = {kl["kind"]: kl for kl in res_0700["key_levels"]}
+        self.assertEqual(kinds_0700["asia_high"]["price"], 3704.20)
+        self.assertEqual(kinds_0700["asia_low"]["price"], 3682.10)
+        self.assertNotIn("london_high", kinds_0700)
+
+        res_1159 = extract_symbol_map("XAUUSDc", frames, as_of_utc="2026-12-16T11:59:59+00:00")
+        self.assertNotIn("london_high", {kl["kind"] for kl in res_1159["key_levels"]})
+
+        res_1200 = extract_symbol_map("XAUUSDc", frames, as_of_utc="2026-12-16T12:00:00+00:00")
+        kinds_1200 = {kl["kind"]: kl for kl in res_1200["key_levels"]}
+        self.assertEqual(kinds_1200["london_high"]["price"], 3698.80)
+        self.assertEqual(kinds_1200["london_low"]["price"], 3676.40)
+
+        res_2059 = extract_symbol_map("XAUUSDc", frames, as_of_utc="2026-12-16T20:59:59+00:00")
+        ny_2059 = [kl for kl in res_2059["key_levels"] if kl["kind"] == "ny_high"]
+        self.assertTrue(all(kl["price"] != 3715.60 for kl in ny_2059))
+
+        res_2100 = extract_symbol_map("XAUUSDc", frames, as_of_utc="2026-12-16T21:00:00+00:00")
+        kinds_2100 = {kl["kind"]: kl for kl in res_2100["key_levels"]}
+        self.assertEqual(kinds_2100["ny_high"]["price"], 3715.60)
+        self.assertEqual(kinds_2100["ny_low"]["price"], 3670.30)
+
+        df_1d_with_forming = pd.concat([
+            df_1d_closed_only,
+            pd.DataFrame({
+                "datetime": pd.to_datetime(["2026-12-16T00:00:00Z"], utc=True),
+                "open": [3690.0],
+                "high": [3999.0],
+                "low": [3300.0],
+                "close": [3690.0],
+            }),
+        ], ignore_index=True)
+        res_no_leak = extract_symbol_map(
+            "XAUUSDc",
+            {**frames, "1d": df_1d_with_forming},
+            as_of_utc="2026-12-16T12:00:00+00:00",
+        )
+        kinds_no_leak = {kl["kind"]: kl for kl in res_no_leak["key_levels"]}
+        self.assertEqual(kinds_no_leak["pdh"]["price"], 3745.50)
+        self.assertEqual(kinds_no_leak["pdl"]["price"], 3655.20)
+
+    def test_mixed_iso8601_timestamps_persistent_clusters_and_avoid_zone_pit_index(self) -> None:
+        from app.map_plan_archive import (
+            MapPlanArchiveIndex,
+            MapPlanAvoidZoneArchiveIndex,
+            append_map_plan_snapshot,
+        )
+
+        arch_dir = Path(self.tmp.name) / "mixed_iso_history"
+        snap_micro = {
+            "generated_at": "2026-12-09T11:31:44.106677+00:00",
+            "symbols": {
+                "BTCUSDc": {
+                    "last_price": 47000.0,
+                    "key_levels": [
+                        {
+                            "kind": "pdh",
+                            "side": "sell",
+                            "price": 48083.44,
+                            "base_score": 4.2,
+                            "persistent_sr": True,
+                            "formed_at": "2026-12-08T00:00:00+00:00",
+                            "label": "PDH + Weekly Anchor",
+                        }
+                    ],
+                    "avoid_zones": [
+                        {"lower": 46800.0, "upper": 47200.0, "min_pool_score": 3.05, "reason": "Chop"}
+                    ],
+                }
+            },
+        }
+        snap_no_micro = {
+            "generated_at": "2026-11-08T23:30:00+00:00",
+            "symbols": {
+                "BTCUSDc": {
+                    "last_price": 74500.0,
+                    "key_levels": [
+                        {
+                            "kind": "pdl",
+                            "side": "buy",
+                            "price": 73200.0,
+                            "base_score": 3.0,
+                            "persistent_sr": False,
+                            "formed_at": "2026-11-07T00:00:00+00:00",
+                            "label": "PDL",
+                        }
+                    ],
+                    "avoid_zones": [
+                        {"lower": 74000.0, "upper": 74800.0, "min_pool_score": 3.15, "reason": "Nov Chop"}
+                    ],
+                }
+            },
+        }
+        append_map_plan_snapshot(snap_micro, archive_dir=arch_dir, source="seed_micro")
+        append_map_plan_snapshot(snap_no_micro, archive_dir=arch_dir, source="backfill_nomicro")
+
+        kl_idx = MapPlanArchiveIndex("BTCUSDc", archive_dir=arch_dir)
+        self.assertEqual(kl_idx.snapshot_count, 2)
+        nov_pools = kl_idx.get_pools_at(pd.Timestamp("2026-11-09T02:00:00Z"))
+        self.assertIsNotNone(nov_pools)
+        self.assertEqual([p.price for p in (nov_pools or [])], [73200.0])
+
+        htf_swept = pd.DataFrame({
+            "datetime": pd.date_range("2026-12-09 08:00", periods=4, freq="1h", tz="UTC"),
+            "open": [47500.0, 48200.0, 48300.0, 47900.0],
+            "high": [48250.0, 48400.0, 48400.0, 48000.0],
+            "low": [47400.0, 48000.0, 47800.0, 47700.0],
+            "close": [48200.0, 48300.0, 47900.0, 47850.0],
+        })
+        dec_pools = kl_idx.get_pools_at(pd.Timestamp("2026-12-09T12:00:00Z"), htf_frame=htf_swept)
+        self.assertEqual([p.price for p in (dec_pools or [])], [48083.44])
+
+        az_idx = MapPlanAvoidZoneArchiveIndex("BTCUSDc", archive_dir=arch_dir)
+        self.assertEqual(az_idx.snapshot_count, 2)
+        hit_nov, sc_nov, note_nov = az_idx.lookup_at(74500.0, pd.Timestamp("2026-11-09T02:00:00Z"))
+        self.assertTrue(hit_nov)
+        self.assertEqual(sc_nov, 3.15)
+        self.assertIn("avoid_zone", note_nov or "")
+        hit_stale, sc_stale, _ = az_idx.lookup_at(74500.0, pd.Timestamp("2026-11-15T00:00:00Z"))
+        self.assertFalse(hit_stale)
+        self.assertIsNone(sc_stale)
+
+    def test_external_pools_override_and_econ_calendar_preserves_researched_events(self) -> None:
+        from datetime import datetime, timezone
+        from decimal import Decimal as D
+        from unittest.mock import patch
+        from app.econ_calendar import fetch_and_update_events
+        from app.smc_strategy import LiquidityPool
+
+        pit_pools = [
+            LiquidityPool(kind="pmh", price=3680.0, side="sell", score=3.4, tier="major", priority=1, name="PMH 3680"),
+            LiquidityPool(kind="pml", price=3420.0, side="buy", score=3.4, tier="major", priority=1, name="PML 3420"),
+        ]
+        empty_map = Path(self.tmp.name) / "empty_map.json"
+        empty_map.write_text(json.dumps({"schema_version": 1, "symbols": {}}), encoding="utf-8")
+
+        tp_b = lc.adjust_tp_for_htf_barriers(
+            "XAUUSDc", "buy", D("3650.0"), D("3685.0"), 10.0,
+            min_reward=D("12.0"), map_path=empty_map, external_pools=pit_pools,
+        )
+        tp_s = lc.adjust_tp_for_htf_barriers(
+            "XAUUSDc", "sell", D("3450.0"), D("3415.0"), 10.0,
+            min_reward=D("12.0"), map_path=empty_map, external_pools=pit_pools,
+        )
+        self.assertEqual(tp_b, D("3678.5"))
+        self.assertEqual(tp_s, D("3421.5"))
+
+        blk_b = lc.check_htf_wall_room_gate(
+            "XAUUSDc", "buy", D("3675.0"), D("10.0"), min_room_rr=D("0.6"), map_path=empty_map, external_pools=pit_pools
+        )
+        blk_s = lc.check_htf_wall_room_gate(
+            "XAUUSDc", "sell", D("3425.0"), D("10.0"), min_room_rr=D("0.6"), map_path=empty_map, external_pools=pit_pools
+        )
+        self.assertIsNotNone(blk_b)
+        self.assertIsNotNone(blk_s)
+
+        cal_dir = Path(self.tmp.name) / "cal_merge"
+        cal_dir.mkdir(parents=True, exist_ok=True)
+        now_dt = datetime.now(timezone.utc)
+        fut_start = (pd.Timestamp(now_dt) + pd.Timedelta(hours=6)).isoformat()
+        fut_end = (pd.Timestamp(now_dt) + pd.Timedelta(hours=7)).isoformat()
+        old_start = (pd.Timestamp(now_dt) - pd.Timedelta(hours=5)).isoformat()
+        old_end = (pd.Timestamp(now_dt) - pd.Timedelta(hours=4)).isoformat()
+        feed_time = (pd.Timestamp(now_dt) + pd.Timedelta(hours=10)).isoformat()
+
+        (cal_dir / "today_events.json").write_text(
+            json.dumps({
+                "macro_summary": "Lịch tra cứu search_web chuẩn",
+                "news_blackout_windows": [
+                    {"title": "JPY BoJ Press Conference", "currencies": ["JPY"], "start_utc": fut_start, "end_utc": fut_end, "source": "Bank of Japan"},
+                    {"title": "Expired Event", "currencies": ["USD"], "start_utc": old_start, "end_utc": old_end, "source": "BLS"},
+                ],
+                "thin_liquidity_windows": [],
+            }),
+            encoding="utf-8",
+        )
+        (cal_dir / "econ_calendar_cache.json").write_text(
+            json.dumps({
+                "fetched_at": now_dt.isoformat(),
+                "events": [{"title": "US Retail Sales m/m", "country": "USD", "impact": "High", "date": feed_time}],
+            }),
+            encoding="utf-8",
+        )
+        res_ev = fetch_and_update_events(cal_dir)
+        titles = [w["title"] for w in res_ev["news_blackout_windows"]]
+        self.assertIn("JPY BoJ Press Conference", titles)
+        self.assertTrue(any("Retail Sales" in t for t in titles))
+        self.assertNotIn("Expired Event", titles)
+        self.assertEqual(res_ev["macro_summary"], "Lịch tra cứu search_web chuẩn")
+
+    def test_rebuild_all_symbols_plan_sync_skip_if_unchanged_and_live_pit_flip_lookup(self) -> None:
+        from unittest.mock import patch
+        from app import experimental_flows as ef
+        from app import plan_api
+
+        custom_map = Path(self.tmp.name) / "custom_pit_map.json"
+        custom_map.write_text(
+            json.dumps({
+                "schema_version": 1,
+                "symbols": {
+                    "BTCUSDc": {
+                        "key_levels": [
+                            {
+                                "kind": "ny_low",
+                                "side": "buy",
+                                "price": 44590.06,
+                                "base_score": 3.2,
+                                "formed_at": "2026-12-15T20:00:00+00:00",
+                                "label": "US ETF Low",
+                            },
+                            {
+                                "kind": "asia_low",
+                                "side": "buy",
+                                "price": 44100.0,
+                                "base_score": 3.1,
+                                "formed_at": "2026-12-16T06:00:00+00:00",
+                                "label": "Future Asia Low",
+                            },
+                        ]
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        lc.reset_liquidity_map_cache()
+        ef._reset_live_pit_archive_cache()
+        lc.load_liquidity_map(custom_map)
+        with patch.object(lc, "DEFAULT_MAP_PATH", custom_map):
+            pools_early = ef._get_live_pit_external_pools(
+                "BTCUSDc",
+                pd.Timestamp("2026-12-16T00:40:00+00:00"),
+                pd.DataFrame(),
+            )
+            self.assertEqual([p.price for p in pools_early], [44590.06])
+
+        plan_dir = Path(self.tmp.name) / "plan_sync_dir"
+        ohlcv_dir = plan_dir / "ohlcv"
+        plan_map = plan_dir / "daily_liquidity_map.json"
+        plan_dir.mkdir(parents=True, exist_ok=True)
+        plan_map.write_text(
+            json.dumps({
+                "schema_version": 1,
+                "symbols": {
+                    "BTCUSDc": {
+                        "key_levels": [
+                            {"kind": "custom_key", "side": "sell", "price": 50000.0, "base_score": 3.8, "manual": True, "enabled": True, "label": "Manual 50k"}
+                        ],
+                        "avoid_zones": [],
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        from app.ohlcv_store import ParquetOHLCVStore
+
+        st = ParquetOHLCVStore(str(ohlcv_dir))
+        df_h1 = pd.DataFrame({
+            "datetime": pd.date_range("2026-12-01 00:00", periods=24 * 15, freq="1h", tz="UTC"),
+            "open": [45000.0] * (24 * 15),
+            "high": [45200.0] * (24 * 15),
+            "low": [44800.0] * (24 * 15),
+            "close": [45100.0] * (24 * 15),
+        })
+        st.save_frame("1h", "BTCUSDc", df_h1)
+
+        class DummySettings:
+            pass
+
+        ds = DummySettings()
+        ds.ohlcv_dir = str(ohlcv_dir)
+        lc.reset_liquidity_map_cache()
+        with patch.object(lc, "DEFAULT_MAP_PATH", plan_map), \
+             patch.object(plan_api, "_REAL_MAP_PATH", plan_map.resolve()), \
+             patch.object(plan_api, "get_settings", return_value=ds), \
+             patch.object(plan_api, "LIVE_SYMBOLS", ("BTCUSDc",)):
+            first = plan_api.rebuild_all_symbols_plan_sync(
+                None,
+                notify_source=None,
+                as_of_utc=pd.Timestamp("2026-12-15T12:00:05Z").to_pydatetime(),
+                refresh_calendar=False,
+                skip_if_unchanged=True,
+            )
+            first_ts = first.get("updated_at")
+            kls_btc = first["symbols"]["BTCUSDc"]["key_levels"]
+            self.assertTrue(any(kl.get("manual") and kl["price"] == 50000.0 for kl in kls_btc))
+            second = plan_api.rebuild_all_symbols_plan_sync(
+                None,
+                notify_source=None,
+                as_of_utc=pd.Timestamp("2026-12-15T12:00:05Z").to_pydatetime(),
+                refresh_calendar=False,
+                skip_if_unchanged=True,
+            )
+            self.assertEqual(second.get("updated_at"), first_ts)
+
 
 if __name__ == "__main__":
     unittest.main()

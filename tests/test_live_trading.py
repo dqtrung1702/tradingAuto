@@ -74,6 +74,7 @@ class TestLiveTrading(unittest.TestCase):
         self.store.initialize()
 
         self.settings = Settings(
+            _env_file=None,
             trading_mode="live",
             live_magic_number=888999,
             symbol="BTCUSDc",
@@ -1383,10 +1384,15 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(service._equivalent_origins("auto_smc", "USDJPYc"), {"auto_j1", "auto_smc"})
         self.assertEqual(service._equivalent_origins("auto_x1", "XAUUSDc"), {"auto_x1", "auto_l1", "auto_smc"})
         self.assertEqual(service._equivalent_origins("auto_smc", "XAUUSDc"), {"auto_x1", "auto_l1", "auto_smc"})
+        self.assertEqual(service._equivalent_origins("auto_x5", "XAUUSDc"), {"auto_x5", "auto_l2"})
+        self.assertEqual(service._equivalent_origins("auto_g1", "GBPUSDc"), {"auto_g1", "auto_l1", "auto_smc"})
+        self.assertEqual(service._equivalent_origins("auto_e1", "EURUSDc"), {"auto_e1", "auto_l2"})
         raw_jpy = SimpleNamespace(ticket=991100, symbol="USDJPYc", comment="", magic=service.magic)
         self.assertEqual(service._position_origin(raw_jpy), "auto_j1")
         raw_xau = SimpleNamespace(ticket=991101, symbol="XAUUSDc", comment="", magic=service.magic)
         self.assertEqual(service._position_origin(raw_xau), "auto_x1")
+        raw_gbp = SimpleNamespace(ticket=991102, symbol="GBPUSDc", comment="", magic=service.magic)
+        self.assertEqual(service._position_origin(raw_gbp), "auto_g1")
 
     @patch("app.live_trading.mt5")
     def test_equity_at_reconstructs_post_boundary_closed_losses_and_open_positions(self, mock_mt5):

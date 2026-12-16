@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 # Phiên bản cấu trúc Dataset ứng viên (tăng số này khi thay đổi logic tạo ứng viên hoặc SL/TP)
-BUILDER_VERSION: int = 29
+BUILDER_VERSION: int = 30
 
 # ============================================================================
 # 1. THAM SỐ LÕI LUỒNG 1 V2 (3-ZONE INSTITUTIONAL POI STACK + MSS/SFP)
@@ -142,8 +142,20 @@ TUNING_RULES: dict[str, Any] = {
     "half_tolerance_r": 0.05,      # cả tuần đầu lẫn tuần sau không kém live quá 0.05R
     "min_better_days": 2,          # cải thiện trên ít nhất 2 ngày khác nhau VÀ ngày tốt > ngày xấu
     "cooldown_days": 3,            # không chỉnh lại cùng (symbol, param) trong vòng 3 ngày
-    "max_changes_per_flow": 1,     # tối đa 1 tham số Luồng 1 + 1 tham số Luồng 2 / symbol / lần chạy
-    "max_changes_per_run": 2,      # trần tổng số tham số đổi trên 1 mã (1 L1 + 1 L2 song hành)
+    "max_changes_per_flow": 1,
+    "max_changes_per_run": 2,
+    "block_creeping_sl_candidates": True,
+    "enable_sl_decay_recovery": True,
+    "decay_recovery_min_delta_sum_r": 0.75,
+    "decay_recovery_min_delta_exp_r": 0.05,
+    "decay_recovery_min_delta_flow_exp_r": 0.08,
+    "decay_recovery_min_specialized_delta_exp_r": 0.06,
+    "decay_recovery_min_affected_trades": 2,
+    "decay_recovery_min_tail_sl_drop_pct": 15.0,
+    "decay_recovery_min_h2_gain_r": 0.08,
+    "decay_recovery_max_h1_drop_r": 0.15,
+    "decay_recovery_min_oos_exp_gain_r": 0.10,
+    "decay_recovery_min_oos_sum_gain_r": 0.60,
     "step_limit": {
         "displacement_mult": 0.2,
         "max_penetration_atr": 0.2,

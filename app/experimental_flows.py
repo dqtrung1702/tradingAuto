@@ -1,27 +1,3 @@
-"""Các Cá Thể Luồng Giao Dịch Độc Lập Ngang Hàng — Chỉ Gom Nhóm Theo Mã Giao Dịch:
-  1) Nhóm XAUUSDc (`L8, L9, L10, X2, X3, X4`, hoạt động ngang hàng cùng `XAU X1, L2` = 8 luồng độc lập của XAUUSDc) — cấu hình tại SQLite SSOT (`experimental_flow_configs`, seed `configs/experimental_flows_config.json`), DB Paper riêng từng luồng, nhãn `auto_l8..auto_l10, auto_x2..auto_x4`:
-     - XAU L8 : Liquidity SFP       (3min / 9min / 45min, SL [12..25]*scale, TP [15..32.5]*scale, RR=1.3, Lọc mốc cứng >= 3.0đ, bỏ HTF Swing)
-     - XAU L9 : EMA21 Pullback      (15min / 1h / 4h, RR=1.4, Sóng Trend hồi nông phiên Âu–Mỹ)
-     - XAU L10: Range Breakout      (15min / 1h / 4h, RR=1.5, Phá biên 20 nến phiên Âu–Mỹ)
-     - XAU X2 : Liq Breakout        (5min / 15min / 1h, SL [10.5..24]*scale, TP [13.5..35]*scale, RR=1.35, Nến xung lực đóng thủng mốc cứng >= 3.0đ phiên Âu–Mỹ)
-     - XAU X3 : Liq Flip Retest     (15min / 1h / 4h, SL [10..26]*scale, TP [14..38]*scale, RR=1.40, Phá mốc cứng >= 3.0đ rồi hồi retest S/R Flip phiên Âu–Mỹ)
-     - XAU X4 : Breaker OB Retest   (5min / 1h / 4h, SL [10..22], TP [15..34], RR=1.6, tách khỏi X1 Composite — Paper)
-     *(Lưu ý: X1 chỉ còn Strong OB; Breaker OB tách thành X4; IFVG & Disp FVG trên 5m đã loại bỏ do âm trên Tick).*
-
-  2) Nhóm BTCUSDc (`B3, B4, B6, B7, B8, B9`, hoạt động ngang hàng cùng `BTC B1, B2` = 8 luồng độc lập của BTCUSDc) — cấu hình tại SQLite SSOT (seed `configs/btc_flows_config.json`), DB Paper riêng từng luồng, nhãn `auto_b3,b4,b6..b9`:
-     - BTC B3 : EMA21 Pullback      (15min / 1h / 4h, SL [420..1150], TP [700..1900], RR=1.6, 24/7)
-     - BTC B4 : OB Breaker          (9min / 20min / 4h, SL [420..1050], TP [700..1800], RR=1.6, 24/7)
-     - BTC B6 : V-Reversal Breakout (15min / 1h ngược 4h, SL [420..1150], TP [700..1900], RR=1.6, 24/7)
-     - BTC B7 : Swing-Sweep RSI Div (15min / 1h / 4h, Intact Swing-Sweep + Wilder RSI<=38/>=62 Div, SL [420..1150], TP [700..1900], RR=1.6, 24/7)
-     - BTC B8 : Liq Breakout        (15min / 1h / 4h, SL [420..1150], TP [620..1850], RR=1.6, Nến xung lực đóng thủng mỏ thanh khoản >= 2.75đ, 24/7)
-     - BTC B9 : Liq Flip Retest     (5min / 15min / 1h, SL [380..950], TP [520..1550], RR=1.45, Phá mỏ thanh khoản >= 2.90đ rồi hồi retest S/R Flip đồng pha 15m==1h, 24/7)
-     *(Lưu ý: B5 FVG Displacement 5m/1h/4h đã được loại bỏ do trùng 82% tín hiệu với BTC B1).*
-
-  3) Nhóm Chỉ số Mỹ & Dầu thô (`USTECc T1`, `USOILc U1`) — lưu cấu hình tại SQLite SSOT (`experimental_flow_configs`), DB Paper `data/ustec_t1_paper_trading.sqlite3` & `data/usoil_u1_paper_trading.sqlite3`, nhãn `auto_t1` & `auto_u1`:
-     - USTEC T1: Swing-Sweep RSI Div (5min / 15min / 1h, Phiên 06:00-13:00 UTC, SL [38..130], TP [50..220], RR=1.35, Live)
-     - USOIL U1: V-Reversal Breakout (5min / 15min / 1h, Phiên 13:00-20:00 UTC, SL [0.26..0.85], TP [0.33..1.38], RR=1.30, Live)
-"""
-
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
@@ -114,6 +90,63 @@ ROOT_DIR = (
 EXPERIMENTAL_CONFIG_PATH = ROOT_DIR / "configs" / "experimental_flows_config.json"
 BTC_FLOWS_CONFIG_PATH = ROOT_DIR / "configs" / "btc_flows_config.json"
 DEFAULT_PAPER_DB_PATH = ROOT_DIR / "data" / "paper_trading.sqlite3"
+_LIVE_PIT_ARCHIVE_KEY: tuple[str, float] = ("", -1.0)
+_LIVE_PIT_ARCHIVE_BY_SYM: dict[str, Any] = {}
+_ORIG_GET_EXT_POOLS = liquidity_context.get_external_liquidity_pools
+
+
+def _reset_live_pit_archive_cache() -> None:
+    global _LIVE_PIT_ARCHIVE_KEY
+    _LIVE_PIT_ARCHIVE_KEY = ("", -1.0)
+    _LIVE_PIT_ARCHIVE_BY_SYM.clear()
+
+
+def _get_live_pit_external_pools(
+    symbol: str,
+    at_utc: pd.Timestamp,
+    htf_frame: pd.DataFrame,
+) -> list:
+    global _LIVE_PIT_ARCHIVE_KEY
+    if liquidity_context.get_external_liquidity_pools is not _ORIG_GET_EXT_POOLS:
+        raw_mock = liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
+        at_ts_m = pd.to_datetime(at_utc, utc=True)
+        return [
+            p for p in raw_mock
+            if p.formed_at is None or pd.to_datetime(p.formed_at, utc=True) < at_ts_m
+        ]
+    cache_path = getattr(liquidity_context, "_CACHE_PATH", None)
+    default_path = getattr(liquidity_context, "DEFAULT_MAP_PATH", None)
+    use_archive = (
+        default_path is not None
+        and (cache_path is None or Path(cache_path).resolve() == Path(default_path).resolve())
+    )
+    if use_archive and default_path is not None:
+        try:
+            from .map_plan_archive import KEY_LEVELS_FILE, MapPlanArchiveIndex
+
+            arch_dir = Path(default_path).resolve().parent / "map_plan_history"
+            kl_file = arch_dir / KEY_LEVELS_FILE
+            if kl_file.exists():
+                cur_key = (str(kl_file), os.path.getmtime(kl_file))
+                if cur_key != _LIVE_PIT_ARCHIVE_KEY:
+                    _LIVE_PIT_ARCHIVE_BY_SYM.clear()
+                    _LIVE_PIT_ARCHIVE_KEY = cur_key
+                sym_up = symbol.strip().upper()
+                if sym_up not in _LIVE_PIT_ARCHIVE_BY_SYM:
+                    _LIVE_PIT_ARCHIVE_BY_SYM[sym_up] = MapPlanArchiveIndex(symbol, archive_dir=arch_dir)
+                idx = _LIVE_PIT_ARCHIVE_BY_SYM.get(sym_up)
+                if idx is not None and idx.snapshot_count > 0:
+                    pit_pools = idx.get_pools_at(at_utc, htf_frame=htf_frame)
+                    if pit_pools is not None:
+                        return pit_pools
+        except Exception:
+            pass
+    raw_pools = liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
+    at_ts = pd.to_datetime(at_utc, utc=True)
+    return [
+        p for p in raw_pools
+        if p.formed_at is None or pd.to_datetime(p.formed_at, utc=True) < at_ts
+    ]
 
 
 def _load_legacy_json_flow_overrides(
@@ -283,6 +316,7 @@ class ExperimentalFlowConfig:
     max_setup_e21_stretch_atr: float | None = None
     failed_pool_cooldown_hours: float = 0.0
     min_opposing_htf_ob_room_r: float | None = None
+    htf_bias_tf: str | None = None
     rsi_period: int = 14
     div_lookback_bars: int = 60
     min_rsi_diff: float = 2.0
@@ -301,7 +335,7 @@ class ExperimentalFlowConfig:
     max_sl_chase_atr: float | None = None
     tp_floor: float | None = None
     tp_ceiling: float | None = None
-    db_path: str = "data/l8_paper_trading.sqlite3"
+    db_path: str = "data/xau_x6_paper_trading.sqlite3"
     initial_balance: float = 4000.0
     live_mode: bool = False
 
@@ -311,73 +345,6 @@ class ExperimentalFlowConfig:
 
 
 DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
-    ExperimentalFlowConfig(
-        flow_id="L8",
-        name="XAU L8: Liquidity SFP Scalp (3m/9m/45m)",
-        poi_kind="sfp_sweep",
-        symbol="XAUUSDc",
-        trigger_tf="3min",
-        setup_tf="9min",
-        macro_tf="45min",
-        buffer_atr_mult=1.15,
-        swing_left=3,
-        primary_rr=1.30,
-        min_penetration_atr=0.04,
-        max_penetration_atr=0.85,
-        min_wick_body_ratio=1.25,
-        eqh_tolerance_atr=0.12,
-        allow_counter_setup=True,
-        min_pool_score=3.0,
-        exclude_htf_swing=True,
-        buffer_cap_atr=1.35,
-        sl_min_dist=12.0,
-        sl_max_dist=25.0,
-        max_sl_atr=4.5,
-        max_sl_chase_atr=5.5,
-        tp_floor=15.0,
-        tp_ceiling=32.5,
-        db_path="data/l8_paper_trading.sqlite3",
-        live_mode=False,
-    ),
-    ExperimentalFlowConfig(
-        flow_id="L9",
-        name="XAU L9: Trend EMA21 Pullback (15m/1h/4h)",
-        poi_kind="ema_pullback",
-        symbol="XAUUSDc",
-        trigger_tf="15min",
-        setup_tf="1h",
-        macro_tf="4h",
-        displacement_mult=0.40,
-        buffer_atr_mult=0.55,
-        swing_left=2,
-        primary_rr=1.40,
-        max_mss_body_atr=3.00,
-        london_ny_only=True,
-        align_setup_bias=True,
-        tp_floor=10.5,
-        tp_ceiling=28.0,
-        db_path="data/l9_paper_trading.sqlite3",
-        live_mode=False,
-    ),
-    ExperimentalFlowConfig(
-        flow_id="L10",
-        name="XAU L10: Range Breakout-20 Aligned (15m/1h/4h)",
-        poi_kind="range_breakout",
-        symbol="XAUUSDc",
-        trigger_tf="15min",
-        setup_tf="1h",
-        macro_tf="4h",
-        displacement_mult=0.50,
-        buffer_atr_mult=0.55,
-        swing_left=3,
-        primary_rr=1.5,
-        max_chase_atr=1.00,
-        breakout_lookback=20,
-        london_ny_only=True,
-        align_setup_bias=True,
-        db_path="data/l10_paper_trading.sqlite3",
-        live_mode=False,
-    ),
     ExperimentalFlowConfig(
         flow_id="X2",
         name="XAU X2: Liquidity Breakout (5m/15m/1h · Âu–Mỹ)",
@@ -405,6 +372,7 @@ DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.2,
         tp_floor=13.5,
         tp_ceiling=35.0,
+        htf_bias_tf="2h",
         db_path="data/xau_x2_paper_trading.sqlite3",
         live_mode=False,
     ),
@@ -465,12 +433,79 @@ DEFAULT_XAU_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         db_path="data/xau_x4_paper_trading.sqlite3",
         live_mode=False,
     ),
+    ExperimentalFlowConfig(
+        flow_id="X6",
+        name="XAU X6: Liquidity SFP Scalp (3m/9m/45m)",
+        poi_kind="sfp_sweep",
+        symbol="XAUUSDc",
+        trigger_tf="3min",
+        setup_tf="9min",
+        macro_tf="45min",
+        buffer_atr_mult=1.15,
+        swing_left=3,
+        primary_rr=1.30,
+        min_penetration_atr=0.04,
+        max_penetration_atr=0.85,
+        min_wick_body_ratio=1.25,
+        eqh_tolerance_atr=0.12,
+        allow_counter_setup=True,
+        min_pool_score=3.0,
+        exclude_htf_swing=True,
+        buffer_cap_atr=1.35,
+        sl_min_dist=12.0,
+        sl_max_dist=25.0,
+        max_sl_atr=4.5,
+        max_sl_chase_atr=5.5,
+        tp_floor=15.0,
+        tp_ceiling=32.5,
+        db_path="data/xau_x6_paper_trading.sqlite3",
+        live_mode=False,
+    ),
+    ExperimentalFlowConfig(
+        flow_id="X7",
+        name="XAU X7: Trend EMA21 Pullback (15m/1h/4h)",
+        poi_kind="ema_pullback",
+        symbol="XAUUSDc",
+        trigger_tf="15min",
+        setup_tf="1h",
+        macro_tf="4h",
+        displacement_mult=0.40,
+        buffer_atr_mult=0.55,
+        swing_left=2,
+        primary_rr=1.40,
+        max_mss_body_atr=3.00,
+        london_ny_only=True,
+        align_setup_bias=True,
+        tp_floor=10.5,
+        tp_ceiling=28.0,
+        db_path="data/xau_x7_paper_trading.sqlite3",
+        live_mode=False,
+    ),
+    ExperimentalFlowConfig(
+        flow_id="X8",
+        name="XAU X8: Range Breakout-20 Aligned (15m/1h/4h)",
+        poi_kind="range_breakout",
+        symbol="XAUUSDc",
+        trigger_tf="15min",
+        setup_tf="1h",
+        macro_tf="4h",
+        displacement_mult=0.50,
+        buffer_atr_mult=0.55,
+        swing_left=3,
+        primary_rr=1.5,
+        max_chase_atr=1.00,
+        breakout_lookback=20,
+        london_ny_only=True,
+        align_setup_bias=True,
+        db_path="data/xau_x8_paper_trading.sqlite3",
+        live_mode=False,
+    ),
 )
 
 DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
     ExperimentalFlowConfig(
-        flow_id="B3",
-        name="BTC B3: Trend EMA21 Pullback (15m/1h/4h)",
+        flow_id="B2",
+        name="BTC B2: Trend EMA21 Pullback (15m/1h/4h)",
         poi_kind="ema_pullback",
         symbol="BTCUSDc",
         trigger_tf="15min",
@@ -480,7 +515,7 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         buffer_atr_mult=0.70,
         swing_left=3,
         primary_rr=1.6,
-        max_mss_body_atr=1.80,
+        max_mss_body_atr=1.60,
         london_ny_only=False,
         align_setup_bias=True,
         max_macro_e21_counter_atr=0.25,
@@ -491,12 +526,12 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.5,
         tp_floor=700.0,
         tp_ceiling=1900.0,
-        db_path="data/btc_b3_paper_trading.sqlite3",
+        db_path="data/btc_b2_paper_trading.sqlite3",
         live_mode=False,
     ),
     ExperimentalFlowConfig(
-        flow_id="B4",
-        name="BTC B4: OB Breaker (9m/20m/4h)",
+        flow_id="B3",
+        name="BTC B3: OB Breaker (9m/20m/4h)",
         poi_kind="breaker_ob",
         symbol="BTCUSDc",
         trigger_tf="9min",
@@ -516,12 +551,12 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.8,
         tp_floor=700.0,
         tp_ceiling=1800.0,
-        db_path="data/btc_b4_paper_trading.sqlite3",
+        db_path="data/btc_b3_paper_trading.sqlite3",
         live_mode=False,
     ),
     ExperimentalFlowConfig(
-        flow_id="B6",
-        name="BTC B6: V-Reversal Breakout (15m/1h ngược 4h)",
+        flow_id="B4",
+        name="BTC B4: V-Reversal Breakout (15m/1h ngược 4h)",
         poi_kind="v_reversal_breakout",
         symbol="BTCUSDc",
         trigger_tf="15min",
@@ -535,6 +570,7 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_chase_atr=1.20,
         breakout_lookback=18,
         min_stretch_atr=1.0,
+        max_macro_e21_overshoot_atr=0.55,
         london_ny_only=False,
         align_setup_bias=False,
         buffer_cap_atr=0.85,
@@ -544,12 +580,12 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.5,
         tp_floor=700.0,
         tp_ceiling=1900.0,
-        db_path="data/btc_b6_paper_trading.sqlite3",
+        db_path="data/btc_b4_paper_trading.sqlite3",
         live_mode=False,
     ),
     ExperimentalFlowConfig(
-        flow_id="B7",
-        name="BTC B7: Swing-Sweep RSI Div (15m/1h/4h)",
+        flow_id="B5",
+        name="BTC B5: Swing-Sweep RSI Div (15m/1h/4h)",
         poi_kind="swing_sweep_div",
         symbol="BTCUSDc",
         trigger_tf="15min",
@@ -577,12 +613,12 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.5,
         tp_floor=700.0,
         tp_ceiling=1900.0,
-        db_path="data/btc_b7_paper_trading.sqlite3",
+        db_path="data/btc_b5_paper_trading.sqlite3",
         live_mode=False,
     ),
     ExperimentalFlowConfig(
-        flow_id="B8",
-        name="BTC B8: Liquidity Breakout (15m/1h/4h · 24/7)",
+        flow_id="B6",
+        name="BTC B6: Liquidity Breakout (15m/1h/4h · 24/7)",
         poi_kind="liq_breakout",
         symbol="BTCUSDc",
         trigger_tf="15min",
@@ -609,12 +645,12 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=3.4,
         tp_floor=620.0,
         tp_ceiling=1850.0,
-        db_path="data/btc_b8_paper_trading.sqlite3",
+        db_path="data/btc_b6_paper_trading.sqlite3",
         live_mode=False,
     ),
     ExperimentalFlowConfig(
-        flow_id="B9",
-        name="BTC B9: Broken Liquidity S/R Flip (5m/15m/1h · 24/7)",
+        flow_id="B7",
+        name="BTC B7: Broken Liquidity S/R Flip (5m/15m/1h · 24/7)",
         poi_kind="liq_flip_retest",
         symbol="BTCUSDc",
         trigger_tf="5min",
@@ -642,7 +678,7 @@ DEFAULT_BTC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.0,
         tp_floor=520.0,
         tp_ceiling=1550.0,
-        db_path="data/btc_b9_paper_trading.sqlite3",
+        db_path="data/btc_b7_paper_trading.sqlite3",
         live_mode=False,
     ),
 )
@@ -689,8 +725,8 @@ DEFAULT_USTEC_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
 
 DEFAULT_USOIL_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
     ExperimentalFlowConfig(
-        flow_id="U1",
-        name="USOIL U1: V-Reversal Breakout (5m/15m/1h · 13–20 UTC)",
+        flow_id="O1",
+        name="USOIL O1: V-Reversal Breakout (5m/15m/1h · 13–20 UTC)",
         poi_kind="v_reversal_breakout",
         symbol="USOILc",
         trigger_tf="5min",
@@ -716,12 +752,12 @@ DEFAULT_USOIL_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=3.6,
         tp_floor=0.33,
         tp_ceiling=1.38,
-        db_path="data/usoil_u1_paper_trading.sqlite3",
-        live_mode=True,
+        db_path="data/usoil_o1_paper_trading.sqlite3",
+        live_mode=False,
     ),
     ExperimentalFlowConfig(
-        flow_id="U2",
-        name="USOIL U2: Liquidity Breakout (5m/15m/1h · Âu–Mỹ)",
+        flow_id="O2",
+        name="USOIL O2: Liquidity Breakout (5m/15m/1h · Âu–Mỹ)",
         poi_kind="liq_breakout",
         symbol="USOILc",
         trigger_tf="5min",
@@ -746,7 +782,8 @@ DEFAULT_USOIL_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.8,
         tp_floor=0.38,
         tp_ceiling=1.65,
-        db_path="data/usoil_u2_paper_trading.sqlite3",
+        htf_bias_tf="4h",
+        db_path="data/usoil_o2_paper_trading.sqlite3",
         live_mode=False,
     ),
 )
@@ -844,6 +881,7 @@ DEFAULT_GBP_FLOWS: tuple[ExperimentalFlowConfig, ...] = (
         max_sl_chase_atr=4.0,
         tp_floor=0.0020,
         tp_ceiling=0.0068,
+        htf_bias_tf="4h",
         db_path="data/gbp_g2_paper_trading.sqlite3",
         live_mode=False,
     ),
@@ -905,8 +943,6 @@ def session_window_label(
 
 
 class ExperimentalFlowRunner:
-    """Bộ chạy chiến lược Paper Trade độc lập cho 1 luồng thử nghiệm (L3..L10)."""
-
     def __init__(
         self,
         config: ExperimentalFlowConfig,
@@ -1012,6 +1048,8 @@ class ExperimentalFlowRunner:
         tfs = {self.config.trigger_tf, self.config.setup_tf, self.config.macro_tf}
         if self.config.min_opposing_htf_ob_room_r is not None and self.config.min_opposing_htf_ob_room_r > 0:
             tfs |= {"1h", "4h"}
+        if self.config.htf_bias_tf and self.config.poi_kind == "liq_breakout":
+            tfs.add(self.config.htf_bias_tf)
         return tfs
 
     def process_tick(self, quote: Quote) -> None:
@@ -1870,8 +1908,9 @@ class ExperimentalFlowRunner:
             self._latest_status = f"⏳ Chờ {self.config.setup_tf} xác nhận CHoCH đảo chiều"
             return
         if macro_bias == side:
+            peer_hint = "B1..B3" if self.config.symbol.strip().casefold() == "btcusdc" else "luồng thuận xu hướng"
             self._latest_status = (
-                f"🛡️ {self.config.setup_tf} đồng pha {self.config.macro_tf} ({side.upper()}) — nhường B1..B4"
+                f"🛡️ {self.config.setup_tf} đồng pha {self.config.macro_tf} ({side.upper()}) — nhường {peer_hint}"
             )
             return
 
@@ -2162,13 +2201,25 @@ class ExperimentalFlowRunner:
         use_live: bool,
         origin_tag: str,
     ) -> None:
-        """Liquidity Acceptance Breakout (X2, B8): Nến xung lực đóng xuyên & chấp nhận qua mỏ thanh khoản cứng."""
         if self.config.align_setup_bias and self._setup_bias != macro_bias:
             self._latest_status = (
                 f"⏳ Chờ {self.config.setup_tf} ({(self._setup_bias or '-').upper()}) "
                 f"đồng thuận {self.config.macro_tf} ({macro_bias.upper()})"
             )
             return
+        htf_tf = self.config.htf_bias_tf
+        if htf_tf:
+            htf_df = (self._latest_closed_frames or {}).get(htf_tf, pd.DataFrame())
+            if htf_df is None or len(htf_df) < 12:
+                self._latest_status = f"⏳ Chờ đủ dữ liệu {htf_tf} cho khiên xu hướng HTF"
+                return
+            htf_bias = determine_structure_bias(htf_df.tail(80).reset_index(drop=True), left=self.config.swing_left)
+            if htf_bias != macro_bias:
+                self._latest_status = (
+                    f"🧭 Khiên HTF {htf_tf}: cấu trúc ({(htf_bias or '-').upper()}) "
+                    f"chưa đồng thuận {self.config.macro_tf} ({macro_bias.upper()})"
+                )
+                return
         if len(trig_df) < 40:
             self._latest_status = f"⏳ Chờ đủ 40 nến {self.config.trigger_tf}"
             return
@@ -2324,7 +2375,6 @@ class ExperimentalFlowRunner:
         use_live: bool,
         origin_tag: str,
     ) -> None:
-        """Broken Liquidity S/R Flip Retest (X3, B9): Đóng phá mỏ thanh khoản rồi hồi retest đổi vai Cản <-> Hỗ trợ."""
         if self.config.align_setup_bias and self._setup_bias != macro_bias:
             self._latest_status = (
                 f"⏳ Chờ {self.config.setup_tf} ({(self._setup_bias or '-').upper()}) "
@@ -2404,7 +2454,8 @@ class ExperimentalFlowRunner:
             if not b_dir_ok or abs(b_c - b_o) < disp_m * b_atr:
                 continue
 
-            b_close = t_open_utc.iloc[b] + trig_delta
+            b_open = t_open_utc.iloc[b]
+            b_close = b_open + trig_delta
             idx_s_b = int(s_close_utc.searchsorted(b_close, side="right"))
             idx_m_b = int(m_close_utc.searchsorted(b_close, side="right"))
             if idx_s_b < 12 or idx_m_b < 12:
@@ -2412,7 +2463,7 @@ class ExperimentalFlowRunner:
             t_sub_b = trig_df.iloc[max(0, b - 140) : b + 1].reset_index(drop=True)
             s_sub_b = setup_df.iloc[max(0, idx_s_b - 120) : idx_s_b].reset_index(drop=True)
             m_sub_b = macro_df.iloc[max(0, idx_m_b - 80) : idx_m_b].reset_index(drop=True)
-            ext_b = liquidity_context.get_external_liquidity_pools(self.config.symbol, htf_frame=s_sub_b)
+            ext_b = _get_live_pit_external_pools(self.config.symbol, b_close, s_sub_b)
             pools_b = find_liquidity_pools(
                 t_sub_b,
                 s_sub_b,
@@ -2881,6 +2932,7 @@ class ExperimentalFlowRunner:
             "max_setup_e21_stretch_atr": self.config.max_setup_e21_stretch_atr,
             "failed_pool_cooldown_hours": self.config.failed_pool_cooldown_hours,
             "min_opposing_htf_ob_room_r": self.config.min_opposing_htf_ob_room_r,
+            "htf_bias_tf": self.config.htf_bias_tf,
             "rsi_period": self.config.rsi_period,
             "div_lookback_bars": self.config.div_lookback_bars,
             "min_rsi_diff": self.config.min_rsi_diff,
@@ -2991,8 +3043,6 @@ class ExperimentalFlowRunner:
 
 
 class ExperimentalFlowManager:
-    """Quản lý tách biệt 9 luồng chuyên biệt: XAU (L8, L9, L10), BTC (B3, B4, B6, B7), USTEC (T1) và USOIL (U1)."""
-
     def __init__(
         self,
         market_data: MT5MarketDataService,
@@ -3454,6 +3504,15 @@ class ExperimentalFlowManager:
             draft.min_opposing_htf_ob_room_r = None
         elif (v := _pos_float("min_opposing_htf_ob_room_r", 2, allow_zero=True)) is not None:
             draft.min_opposing_htf_ob_room_r = v if v > 0 else None
+        if updates.get("clear_htf_bias_tf"):
+            draft.htf_bias_tf = None
+        elif updates.get("htf_bias_tf"):
+            htf_v = str(updates["htf_bias_tf"]).strip()
+            if htf_v not in TIMEFRAMES:
+                raise ValueError(f"{fid}: Unsupported htf_bias_tf: {htf_v!r}")
+            draft.htf_bias_tf = htf_v
+        if draft.htf_bias_tf and TIMEFRAMES[draft.htf_bias_tf] < TIMEFRAMES[draft.macro_tf]:
+            raise ValueError(f"{fid}: htf_bias_tf ({draft.htf_bias_tf}) không được nhỏ hơn Macro TF ({draft.macro_tf}).")
         if updates.get("rsi_period") is not None:
             draft.rsi_period = max(5, int(updates["rsi_period"]))
         if updates.get("div_lookback_bars") is not None:
