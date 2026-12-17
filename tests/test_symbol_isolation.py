@@ -3353,6 +3353,81 @@ class SymbolIsolationTests(unittest.TestCase):
             eng_empty_4h._verify_warmup_history()
         self.assertIn("4h requires", str(ctx_err.exception))
 
+    def test_manager_per_symbol_maps_do_not_leak_fallback_and_status_day_pnl_matches_baseline_source(self) -> None:
+        settings = Settings(_env_file=None)
+        market_data = MagicMock()
+        market_data.connected = True
+        market_data.get_quote_age_seconds.return_value = 1.0
+
+        live_exec = MagicMock()
+        live_exec.selected_symbol = "BTCUSDc"
+        live_exec.live_account_snapshot.return_value = {
+            "ok": True,
+            "error": None,
+            "balance": 4460.58,
+            "equity": 4462.30,
+            "currency": "USC",
+        }
+        live_exec.current_equity.return_value = Decimal("4462.30")
+
+        xau_l1_exec = MagicMock()
+        xau_l1_exec.current_equity.return_value = Decimal("4000.00")
+        xau_l1_store = PaperStore(Path(self.temp_dir.name) / "xau_l1_iso.sqlite3")
+        xau_l1_store.initialize(initial_balance=Decimal("4000.00"), leverage=500)
+
+        xau_l2_exec = MagicMock()
+        xau_l2_exec.current_equity.return_value = Decimal("4000.00")
+        xau_l2_store = PaperStore(Path(self.temp_dir.name) / "xau_l2_iso.sqlite3")
+        xau_l2_store.initialize(initial_balance=Decimal("4000.00"), leverage=500)
+
+        eur_l2_exec = MagicMock()
+        eur_l2_exec.current_equity.return_value = Decimal("3933.41")
+        eur_l2_store = PaperStore(Path(self.temp_dir.name) / "eur_l2_iso.sqlite3")
+        eur_l2_store.initialize(initial_balance=Decimal("4000.00"), leverage=500)
+
+        mgr = SMCAutoManager(
+            self.store,
+            market_data,
+            settings,
+            live_exec,
+            active_symbols=["XAUUSDc", "BTCUSDc", "EURUSDc"],
+            l1_executor=xau_l1_exec,
+            l1_store=xau_l1_store,
+            l1_executors_by_symbol={"xauusdc": xau_l1_exec},
+            l1_stores_by_symbol={"xauusdc": xau_l1_store},
+            l2_executor=xau_l2_exec,
+            l2_store=xau_l2_store,
+            l2_executors_by_symbol={"xauusdc": xau_l2_exec, "eurusdc": eur_l2_exec},
+            l2_stores_by_symbol={"xauusdc": xau_l2_store, "eurusdc": eur_l2_store},
+        )
+
+        eur_eng = mgr.get_engine("EURUSDc")
+        btc_eng = mgr.get_engine("BTCUSDc")
+        xau_eng = mgr.get_engine("XAUUSDc")
+        assert eur_eng is not None and btc_eng is not None and xau_eng is not None
+
+        self.assertIsNone(eur_eng._l1_executor)
+        self.assertIsNone(eur_eng._l1_store)
+        self.assertIs(eur_eng._l2_executor, eur_l2_exec)
+        self.assertIsNone(btc_eng._l2_executor)
+        self.assertIsNone(btc_eng._l2_store)
+
+        eur_eng._l2_enabled = True
+        eur_eng._l2_live_mode = True
+        eur_eng._baseline_equity = Decimal("4460.58")
+        self.assertEqual(eur_eng.status().day_pnl, Decimal("1.72"))
+
+        eur_eng._l2_live_mode = False
+        eur_eng._baseline_equity = Decimal("3933.41")
+        self.assertEqual(eur_eng.status().day_pnl, Decimal("0.00"))
+
+        xau_eng._enabled = True
+        xau_eng._l1_live_mode = False
+        xau_eng._l2_enabled = True
+        xau_eng._l2_live_mode = True
+        xau_eng._baseline_equity = Decimal("4460.58")
+        self.assertEqual(xau_eng.status().day_pnl, Decimal("1.72"))
+
 
 if __name__ == "__main__":
     unittest.main()

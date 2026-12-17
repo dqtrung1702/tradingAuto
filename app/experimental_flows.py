@@ -139,8 +139,13 @@ def _get_live_pit_external_pools(
                     pit_pools = idx.get_pools_at(at_utc, htf_frame=htf_frame)
                     if pit_pools is not None:
                         return pit_pools
-        except Exception:
-            pass
+        except Exception as pit_exc:
+            _log_warn_throttled(
+                f"pit_archive_{symbol}",
+                "[PIT ARCHIVE WARN] Lỗi đọc map_plan_history cho %s (%s) — fallback live map.",
+                symbol,
+                pit_exc,
+            )
     raw_pools = liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
     at_ts = pd.to_datetime(at_utc, utc=True)
     return [
@@ -149,12 +154,15 @@ def _get_live_pit_external_pools(
     ]
 
 
+_LEGACY_JSON_LAST_GOOD: dict[str, dict[str, dict[str, Any]]] = {}
+_DB_FLOW_OVERRIDES_LAST_GOOD: dict[str, dict[str, dict[str, Any]]] = {}
+
+
 def _load_legacy_json_flow_overrides(
     root_dir: Path | None = None,
     *,
     config_paths: Sequence[Path] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Đọc các file JSON cấu hình legacy (`experimental_flows_config.json`, `btc_flows_config.json`, `extra_flows_config.json`)."""
     if config_paths is not None:
         paths = tuple(Path(p) for p in config_paths)
     else:
@@ -166,44 +174,75 @@ def _load_legacy_json_flow_overrides(
         )
     merged: dict[str, dict[str, Any]] = {}
     for path in paths:
+        path_key = str(path.resolve())
+        if not path.exists():
+            _LEGACY_JSON_LAST_GOOD.pop(path_key, None)
+            continue
         try:
-            if path.exists():
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    for k, v in raw.items():
-                        if isinstance(v, dict):
-                            merged[str(k).strip().upper()] = v
-        except Exception:
-            pass
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            file_map: dict[str, dict[str, Any]] = {}
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if isinstance(v, dict):
+                        file_map[str(k).strip().upper()] = v
+            _LEGACY_JSON_LAST_GOOD[path_key] = file_map
+            merged.update(file_map)
+        except Exception as exc:
+            logger.error(
+                "Lỗi đọc/parse cấu hình JSON %s (%s) — giữ lại bản cache hợp lệ gần nhất nếu có.",
+                path,
+                exc,
+            )
+            cached_map = _LEGACY_JSON_LAST_GOOD.get(path_key)
+            if cached_map:
+                merged.update(cached_map)
     return merged
 
 
 def read_db_flow_overrides_readonly(db_path: Path) -> dict[str, dict[str, Any]]:
-    """Đọc `experimental_flow_configs` từ SQLite ở chế độ `100% Read-Only` (`?mode=ro`, không tạo hay ghi DB)."""
+    db_key = str(db_path.resolve())
     if not db_path.exists():
+        _DB_FLOW_OVERRIDES_LAST_GOOD.pop(db_key, None)
         return {}
     uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(uri, uri=True, timeout=3.0)
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
         conn.row_factory = sqlite3.Row
         has_tbl = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experimental_flow_configs'"
         ).fetchone()
         if has_tbl is None:
+            _DB_FLOW_OVERRIDES_LAST_GOOD.pop(db_key, None)
             return {}
         rows = conn.execute("SELECT flow_id, config_json FROM experimental_flow_configs").fetchall()
+        prev_good = _DB_FLOW_OVERRIDES_LAST_GOOD.get(db_key, {})
         out: dict[str, dict[str, Any]] = {}
         for r in rows:
+            fid_key = str(r["flow_id"] or "").strip().upper()
             try:
                 parsed = json.loads(str(r["config_json"]))
-                if isinstance(parsed, dict):
-                    out[str(r["flow_id"]).strip().upper()] = parsed
-            except Exception:
-                continue
+                if isinstance(parsed, dict) and fid_key:
+                    out[fid_key] = parsed
+            except Exception as row_exc:
+                logger.error(
+                    "Lỗi parse experimental_flow_configs[%s] từ %s: %s",
+                    fid_key,
+                    db_path,
+                    row_exc,
+                )
+                if fid_key in prev_good:
+                    out[fid_key] = dict(prev_good[fid_key])
+        _DB_FLOW_OVERRIDES_LAST_GOOD[db_key] = {k: dict(v) for k, v in out.items()}
         return out
-    except Exception:
-        return {}
+    except Exception as db_exc:
+        logger.error(
+            "Lỗi đọc experimental_flow_configs từ %s (%s) — dùng bản cache hợp lệ gần nhất nếu có.",
+            db_path,
+            db_exc,
+        )
+        cached_db = _DB_FLOW_OVERRIDES_LAST_GOOD.get(db_key)
+        return {k: dict(v) for k, v in cached_db.items()} if cached_db else {}
     finally:
         if conn is not None:
             conn.close()

@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import re
 import socket
 import subprocess
@@ -14,6 +15,12 @@ import sys
 import time
 import tokenize
 from typing import Any
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 MARKER_START = "<!-- TASK_QUEUE_STATUS_START -->"
@@ -28,44 +35,123 @@ def _now_iso() -> str:
     return _now_utc().replace(microsecond=0).isoformat()
 
 
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            synchronize = 0x00100000
+            process_query_limited = 0x1000
+            handle = ctypes.windll.kernel32.OpenProcess(synchronize | process_query_limited, False, int(pid))
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong(0)
+                if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return int(exit_code.value) == 259
+                return True
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _unlink_with_retry(path: Path, retries: int = 12) -> None:
+    for attempt in range(retries):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if attempt + 1 >= retries:
+                return
+            time.sleep(0.01 + random.uniform(0.0, 0.025))
+
+
+def _replace_with_retry(src_path: Path, dst_path: Path, retries: int = 12) -> None:
+    last_err: OSError | None = None
+    for attempt in range(retries):
+        try:
+            os.replace(str(src_path), str(dst_path))
+            return
+        except OSError as exc:
+            last_err = exc
+            if attempt + 1 >= retries:
+                break
+            time.sleep(0.01 + random.uniform(0.0, 0.025))
+    _unlink_with_retry(src_path, retries=3)
+    if last_err is not None:
+        raise last_err
+
+
 class _AtomicFileLock:
-    def __init__(self, lock_path: Path, timeout_sec: float = 10.0, stale_lock_sec: float = 60.0) -> None:
+    def __init__(self, lock_path: Path, timeout_sec: float = 30.0, stale_lock_sec: float = 60.0) -> None:
         self.lock_path = lock_path
-        self.timeout_sec = timeout_sec
-        self.stale_lock_sec = stale_lock_sec
-        self._fd: int | None = None
+        self.timeout_sec = max(0.01, float(timeout_sec))
+        self.stale_lock_sec = max(0.5, float(stale_lock_sec))
+        self._owner_token = f"{os.getpid()}:{time.time_ns()}"
+
+    def _is_lock_stale_or_orphaned(self) -> bool:
+        try:
+            st = self.lock_path.stat()
+        except OSError:
+            return False
+        age = time.time() - st.st_mtime
+        if age > self.stale_lock_sec:
+            return True
+        if age >= 0.25:
+            try:
+                raw = self.lock_path.read_text(encoding="utf-8").strip()
+                if raw.startswith("{"):
+                    meta = json.loads(raw)
+                    holder_pid = int(meta.get("pid", 0) or 0)
+                else:
+                    holder_pid = int(raw.split(":", 1)[0])
+                if holder_pid > 0 and not _is_pid_alive(holder_pid):
+                    return True
+            except Exception:
+                pass
+        return False
 
     def __enter__(self) -> _AtomicFileLock:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.timeout_sec
+        payload = json.dumps(
+            {"pid": os.getpid(), "token": self._owner_token, "acquired_at_utc": _now_iso()},
+            ensure_ascii=False,
+        ).encode("utf-8")
         while True:
             try:
-                self._fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self._fd, f"{os.getpid()}:{_now_iso()}".encode("utf-8"))
-                return self
-            except FileExistsError:
+                fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 try:
-                    age = time.time() - self.lock_path.stat().st_mtime
-                    if age > self.stale_lock_sec:
-                        self.lock_path.unlink(missing_ok=True)
-                        continue
-                except OSError:
-                    pass
+                    os.write(fd, payload)
+                finally:
+                    os.close(fd)
+                return self
+            except (FileExistsError, PermissionError):
+                if self._is_lock_stale_or_orphaned():
+                    _unlink_with_retry(self.lock_path, retries=4)
+                    continue
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out waiting for lock: {self.lock_path}")
-                time.sleep(0.05)
+                remaining = deadline - time.monotonic()
+                sleep_s = min(max(0.005, remaining), 0.015 + random.uniform(0.0, 0.025))
+                time.sleep(sleep_s)
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._fd is not None:
-            try:
-                os.close(self._fd)
-            except OSError:
-                pass
-            self._fd = None
-        try:
-            self.lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        _unlink_with_retry(self.lock_path, retries=12)
 
 
 def _load_state(state_path: Path) -> dict[str, Any]:
@@ -80,7 +166,7 @@ def _save_state_atomic(state_path: Path, payload: dict[str, Any]) -> None:
     tmp_path = state_path.with_name(f"{state_path.name}.tmp.{os.getpid()}.{time.time_ns()}")
     data = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     tmp_path.write_text(data, encoding="utf-8")
-    os.replace(str(tmp_path), str(state_path))
+    _replace_with_retry(tmp_path, state_path)
 
 
 def _render_markdown_block(tasks: list[dict[str, Any]]) -> str:
@@ -120,7 +206,7 @@ def _sync_plan_markdown(plan_path: Path, tasks: list[dict[str, Any]]) -> None:
         updated = content.rstrip() + "\n\n" + block + "\n"
     tmp_path = plan_path.with_name(f"{plan_path.name}.tmp.{os.getpid()}.{time.time_ns()}")
     tmp_path.write_text(updated, encoding="utf-8")
-    os.replace(str(tmp_path), str(plan_path))
+    _replace_with_retry(tmp_path, plan_path)
 
 
 def _is_eligible(task: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> bool:
@@ -200,9 +286,14 @@ def _verify_task_outputs(root_dir: Path, task: dict[str, Any], python_exe: str) 
         return False, {"stage": "json_syntax", "errors": json_errors}
 
     style_errors: list[str] = []
+    baseline_limits = task.get("legacy_style_baseline") or {}
     for pf in py_files:
-        for err in scan_python_no_comments_or_docstrings(pf):
-            rel_txt = pf.relative_to(root_dir).as_posix()
+        rel_txt = pf.relative_to(root_dir).as_posix()
+        file_issues = scan_python_no_comments_or_docstrings(pf)
+        allowed_max = baseline_limits.get(rel_txt)
+        if isinstance(allowed_max, int) and len(file_issues) <= allowed_max:
+            continue
+        for err in file_issues:
             style_errors.append(err.replace(pf.as_posix(), rel_txt))
     if style_errors:
         return False, {"stage": "agents_md_no_comments", "errors": style_errors}
@@ -278,7 +369,7 @@ def cmd_status(args: argparse.Namespace, root_dir: Path, state_path: Path) -> in
 def cmd_claim(args: argparse.Namespace, root_dir: Path, state_path: Path, plan_path: Path) -> int:
     lock_path = state_path.with_suffix(".lock")
     agent_id = args.agent or f"{socket.gethostname()}-pid{os.getpid()}"
-    with _AtomicFileLock(lock_path):
+    with _AtomicFileLock(lock_path, timeout_sec=float(args.lock_timeout)):
         state = _load_state(state_path)
         tasks = state["tasks"]
         reclaimed = _reclaim_stale_in_place(tasks, float(args.reclaim_stale_minutes or 0.0))
@@ -363,7 +454,8 @@ def cmd_claim(args: argparse.Namespace, root_dir: Path, state_path: Path, plan_p
 def cmd_complete(args: argparse.Namespace, root_dir: Path, state_path: Path, plan_path: Path) -> int:
     want = args.task.strip().upper()
     lock_path = state_path.with_suffix(".lock")
-    with _AtomicFileLock(lock_path):
+    lock_timeout = float(args.lock_timeout)
+    with _AtomicFileLock(lock_path, timeout_sec=lock_timeout):
         state = _load_state(state_path)
         by_id = {t["id"]: t for t in state["tasks"]}
         if want not in by_id:
@@ -415,7 +507,7 @@ def cmd_complete(args: argparse.Namespace, root_dir: Path, state_path: Path, pla
         )
         return 1
 
-    with _AtomicFileLock(lock_path):
+    with _AtomicFileLock(lock_path, timeout_sec=lock_timeout):
         state = _load_state(state_path)
         tasks = state["tasks"]
         by_id = {t["id"]: t for t in tasks}
@@ -446,7 +538,7 @@ def cmd_complete(args: argparse.Namespace, root_dir: Path, state_path: Path, pla
 
 def cmd_reclaim(args: argparse.Namespace, state_path: Path, plan_path: Path) -> int:
     lock_path = state_path.with_suffix(".lock")
-    with _AtomicFileLock(lock_path):
+    with _AtomicFileLock(lock_path, timeout_sec=float(args.lock_timeout)):
         state = _load_state(state_path)
         tasks = state["tasks"]
         by_id = {t["id"]: t for t in tasks}
@@ -489,6 +581,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--root-dir", default=None)
     p.add_argument("--state-file", default=None)
     p.add_argument("--plan-file", default=None)
+    p.add_argument("--lock-timeout", type=float, default=30.0)
     sub = p.add_subparsers(dest="subcmd", required=True)
 
     p_st = sub.add_parser("status")
@@ -519,15 +612,33 @@ def main(argv: list[str] | None = None) -> int:
     state_path = Path(args.state_file).resolve() if args.state_file else (root_dir / "docs" / "harness_tasks_state.json")
     plan_path = Path(args.plan_file).resolve() if args.plan_file else (root_dir / "docs" / "HARNESS_MCP_PLAN.md")
 
-    if args.subcmd == "status":
-        return cmd_status(args, root_dir, state_path)
-    if args.subcmd == "claim":
-        return cmd_claim(args, root_dir, state_path, plan_path)
-    if args.subcmd == "complete":
-        return cmd_complete(args, root_dir, state_path, plan_path)
-    if args.subcmd == "reclaim":
-        return cmd_reclaim(args, state_path, plan_path)
-    return 1
+    try:
+        if args.subcmd == "status":
+            return cmd_status(args, root_dir, state_path)
+        if args.subcmd == "claim":
+            return cmd_claim(args, root_dir, state_path, plan_path)
+        if args.subcmd == "complete":
+            return cmd_complete(args, root_dir, state_path, plan_path)
+        if args.subcmd == "reclaim":
+            return cmd_reclaim(args, state_path, plan_path)
+        return 1
+    except TimeoutError as exc:
+        err_json = json.dumps(
+            {"status": "LOCK_TIMEOUT", "error": "TimeoutError", "message": str(exc)},
+            ensure_ascii=False,
+        )
+        print(err_json)
+        print(err_json, file=sys.stderr)
+        return 4
+    except Exception as exc:
+        err_json = json.dumps(
+            {"status": "ERROR", "error": type(exc).__name__, "message": str(exc)},
+            ensure_ascii=False,
+        )
+        if args.subcmd == "claim" or getattr(args, "json", False):
+            print(err_json)
+        print(err_json, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

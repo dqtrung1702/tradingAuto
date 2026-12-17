@@ -462,6 +462,23 @@ def check_defensive_profit_lock(
     return True, new_sl, f"Khóa lãi phòng thủ {pct}% quãng TP (Momentum suy yếu / sát cản)"
 
 
+def _infer_be_offset_cap(symbol: Any, entry_price: float) -> float:
+    sym_txt = str(symbol or "").strip()
+    if sym_txt:
+        return float(risk_profiles.get_risk_profile(sym_txt).be_offset) * 1.35
+    if entry_price >= 30000.0:
+        return 25.0 * 1.35
+    if entry_price >= 15000.0:
+        return 3.0 * 1.35
+    if entry_price >= 1500.0:
+        return 1.8 * 1.35
+    if entry_price >= 90.0:
+        return 0.025 * 1.35
+    if entry_price >= 20.0:
+        return 0.035 * 1.35
+    return 0.00020 * 1.35
+
+
 def classify_close_outcome(
     reason: Any,
     realized_pnl: Any,
@@ -469,14 +486,8 @@ def classify_close_outcome(
     side: Any = "",
     entry_price: Any = None,
     stop_loss: Any = None,
+    symbol: Any = "",
 ) -> str:
-    """Phân loại ngữ nghĩa kết quả đóng lệnh từ `reason` gốc của DB/MT5:
-    - 'take_profit': Chạm TP
-    - 'trailing_profit': Chạm SL nhưng SL đã kéo vượt xa Entry để khóa lãi dương (PnL > 0)
-    - 'break_even': Chạm SL ngay vùng hòa vốn (+offset nhỏ) hoặc PnL == 0
-    - 'manual': Đóng tay
-    - 'stop_loss': Cắt lỗ thực sự (PnL < 0)
-    """
     raw_reason = str(getattr(reason, "value", reason) or "manual").strip().lower()
     try:
         pnl_val = float(realized_pnl or 0.0)
@@ -493,15 +504,12 @@ def classify_close_outcome(
             return "stop_loss"
         if pnl_val == 0:
             return "break_even"
-        # pnl_val > 0 khi reason == 'stop_loss': phân biệt Break-Even (+offset nhỏ) với Trailing Profit Lock
         try:
             ent = float(entry_price) if entry_price is not None else 0.0
             sl = float(stop_loss) if stop_loss is not None else 0.0
             if ent > 0 and sl > 0:
-                rel_lock = abs(sl - ent) / ent
-                # BE offset trên mọi mã đều < 0.08% (BTC ~0.04%, XAU ~0.016%, FX ~0.018%),
-                # trong khi khóa lãi Trailing đều >= 0.08% (0.15% - 0.80%).
-                if rel_lock < 0.0008 and pnl_val <= 0.15:
+                abs_lock = abs(sl - ent)
+                if abs_lock <= _infer_be_offset_cap(symbol, ent):
                     return "break_even"
         except Exception:
             pass

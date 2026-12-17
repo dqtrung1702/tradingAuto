@@ -1003,6 +1003,166 @@ class ParityDriftAuditTests(unittest.TestCase):
             self.assertTrue((root / "scratch" / "parity_audits" / "latest_drift.json").exists())
             self.assertTrue((root / "reports" / "parity_drift_latest.md").exists())
 
+    def test_paper_break_even_high_dollar_pnl_and_floating_open_trade_match_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            e1_db = data_dir / "eur_e1_paper_trading.sqlite3"
+            j1_db = data_dir / "jpy_j1_paper_trading.sqlite3"
+
+            _insert_db_closed_trade(
+                e1_db,
+                position_id="e1_be_paper_4k",
+                symbol="EURUSDc",
+                side="sell",
+                entry_price=1.07402,
+                stop_loss=1.07382,
+                take_profit=1.07216,
+                exit_price=1.07383,
+                opened_utc="2026-12-15T11:00:03+00:00",
+                closed_utc="2026-12-15T14:01:04+00:00",
+                reason="stop_loss",
+                realized_pnl=14.15,
+                origin="auto_l2",
+            )
+            _insert_db_open_position(
+                j1_db,
+                position_id="j1_open_floating_drawdown",
+                symbol="USDJPYc",
+                side="sell",
+                entry_price=161.863,
+                stop_loss=162.180,
+                take_profit=161.458,
+                opened_utc="2026-12-16T15:00:06+00:00",
+                origin="auto_l1",
+            )
+
+            manifest_p = _write_manifest(
+                root / "scratch" / "run_be_and_open.json",
+                [
+                    _bt_trade(
+                        flow_id="E1",
+                        symbol="EURUSDc",
+                        side="sell",
+                        entry_utc="2026-12-15T11:00:00+00:00",
+                        exit_utc="2026-12-15T14:01:04+00:00",
+                        entry=1.07401,
+                        sl=1.07509,
+                        tp=1.07216,
+                        exit_px=1.07381,
+                        outcome="BE",
+                        r_mult=0.185,
+                    ),
+                    _bt_trade(
+                        flow_id="J1",
+                        symbol="USDJPYc",
+                        side="sell",
+                        entry_utc="2026-12-16T15:00:00+00:00",
+                        exit_utc="2026-12-16T15:30:00+00:00",
+                        entry=161.866,
+                        sl=162.180,
+                        tp=161.458,
+                        exit_px=162.0544,
+                        outcome="OPEN",
+                        r_mult=-0.60,
+                    ),
+                ],
+                start_utc="2026-12-15T00:00:00+00:00",
+            )
+            rep = run_parity_drift_audit(manifest_path=manifest_p, root_dir=root, flows={"E1", "J1"})
+            self.assertEqual(rep["status"], "PASS")
+            self.assertEqual(rep["summary"]["counts"]["MATCHED_CLEAN"], 2)
+            self.assertEqual(rep["summary"]["counts"]["LIFECYCLE_DRIFT"], 0)
+            self.assertEqual(rep["summary"]["counts"]["EXECUTION_COST_DRIFT"], 0)
+
+    def test_live_journal_operational_blocks_and_ingestion_stalls_classify_as_data_or_gate_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            tuning_dir = data_dir / "tuning"
+            logs_dir = root / "logs"
+            tuning_dir.mkdir(parents=True, exist_ok=True)
+            logs_dir.mkdir(parents=True, exist_ok=True)
+
+            journal_lines = [
+                json.dumps(
+                    {
+                        "logged_at": "2026-12-15T18:00:11+00:00",
+                        "event": "blocked",
+                        "symbol": "XAUUSDc",
+                        "flow": "X8",
+                        "gate": "risk_budget",
+                        "reason": "Risk budget cannot support the symbol's minimum volume.",
+                        "side": "buy",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "logged_at": "2026-12-15T19:00:05+00:00",
+                        "event": "blocked",
+                        "symbol": "XAUUSDc",
+                        "flow": "X4",
+                        "gate": "sl_chase_filter",
+                        "reason": "Strategy gate divergence must never be excused.",
+                        "side": "sell",
+                    }
+                ),
+            ]
+            (tuning_dir / "live_journal.jsonl").write_text("\n".join(journal_lines) + "\n", encoding="utf-8")
+            (logs_dir / "app.log").write_text(
+                "2026-12-15 22:24:45,434 [WARNING] app.ingestion: Mốc tick BTCUSDc trễ 286.6s (> 180s); trượt cửa sổ live về 180s gần nhất để tránh nghẽn batch.\n",
+                encoding="utf-8",
+            )
+
+            manifest_p = _write_manifest(
+                root / "scratch" / "run_journal_and_log.json",
+                [
+                    _bt_trade(
+                        flow_id="X8",
+                        symbol="XAUUSDc",
+                        side="buy",
+                        entry_utc="2026-12-15T18:00:00+00:00",
+                        exit_utc="2026-12-15T20:00:00+00:00",
+                        entry=3719.41,
+                        sl=3696.82,
+                        tp=3747.41,
+                        outcome="SL",
+                        r_mult=-1.0,
+                    ),
+                    _bt_trade(
+                        flow_id="B3",
+                        symbol="BTCUSDc",
+                        side="sell",
+                        entry_utc="2026-12-15T15:20:00+00:00",
+                        exit_utc="2026-12-15T18:00:00+00:00",
+                        entry=44669.61,
+                        sl=45690.34,
+                        tp=43036.44,
+                        outcome="SL",
+                        r_mult=-1.0,
+                    ),
+                    _bt_trade(
+                        flow_id="X4",
+                        symbol="XAUUSDc",
+                        side="sell",
+                        entry_utc="2026-12-15T19:00:00+00:00",
+                        exit_utc="2026-12-15T20:30:00+00:00",
+                        entry=3710.0,
+                        sl=3722.0,
+                        tp=3690.0,
+                        outcome="TP",
+                        r_mult=1.5,
+                    ),
+                ],
+                start_utc="2026-12-15T00:00:00+00:00",
+                extra={"config_sha256": "deadbeef12345678"},
+            )
+            rep = run_parity_drift_audit(manifest_path=manifest_p, root_dir=root, flows={"X8", "B3", "X4"})
+            self.assertEqual(rep["manifest_config_sha256"], "deadbeef12345678")
+            self.assertEqual(rep["summary"]["counts"]["BT_ONLY_DATA_OR_GATE"], 2)
+            self.assertEqual(rep["summary"]["counts"]["LOGIC_PARITY_ALERT"], 1)
+            self.assertEqual(rep["logic_parity_alerts"][0]["flow_id"], "X4")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-﻿"""Backtest đối chiếu Continuous-History 1:1 Signal & Tick-Lifecycle Parity cho đội hình đa mã & đa luồng.
+"""Backtest đối chiếu Continuous-History 1:1 Signal & Tick-Lifecycle Parity cho đội hình đa mã & đa luồng.
 
 Phạm vi: Mô phỏng chuỗi lịch sử liên tục với vật lý khớp lệnh & vòng đời vị thế 1:1 theo runtime
 (`app/smc_auto.py`, `app/live_trading.py`, `app/experimental_flows.py`, `app/smc_risk.py`);
@@ -98,6 +98,22 @@ from app import liquidity_context
 from app.ohlcv_store import ParquetOHLCVStore
 from app.paper_store import PaperStore
 from app.paper_trading import SymbolSpec
+from app.effective_config import resolve_effective_config_snapshot
+from app.flow_storage_identity import resolve_flow_db_path, resolve_flow_storage_identity
+from app.lifecycle_contract import (
+    ACTION_DEFENSIVE_LOCK,
+    ACTION_EXTEND,
+    EVENT_BE_ARMED,
+    EVENT_DEFENSIVE_LOCK,
+    EVENT_ENTRY,
+    EVENT_EXIT_SL,
+    EVENT_EXIT_TP,
+    EVENT_OPEN,
+    EVENT_PARTIAL_CLOSE,
+    EVENT_PRE_NEWS_BE,
+    EVENT_TP_EXTEND,
+    decide_near_tp_action,
+)
 from app.smc_risk import (
     MAX_TP_EXTENSIONS,
     NEAR_TP_TRIGGER_FRACTION,
@@ -744,6 +760,7 @@ def _sim_forward_live_parity(
     defensive_locked = False
     last_ext_try_msc = 0
     events_log: list[str] = []
+    event_kinds: list[str] = [EVENT_ENTRY]
 
     if len(t_msc) == 0:
         ts_now = pd.Timestamp(fill_msc, unit="ms", tz="UTC")
@@ -755,6 +772,7 @@ def _sim_forward_live_parity(
             "final_sl": active_sl,
             "final_tp": active_tp,
             "lifecycle_note": "no_ticks_after_entry",
+            "lifecycle_events": [EVENT_ENTRY, EVENT_OPEN],
             "tick_exact": is_tick,
         }
 
@@ -885,6 +903,7 @@ def _sim_forward_live_parity(
                 "final_sl": active_sl,
                 "final_tp": active_tp,
                 "lifecycle_note": " -> ".join(events_log) if events_log else "direct_sl",
+                "lifecycle_events": [*event_kinds, EVENT_EXIT_SL],
                 "tick_exact": is_tick,
             }
 
@@ -902,6 +921,7 @@ def _sim_forward_live_parity(
                 "final_sl": active_sl,
                 "final_tp": active_tp,
                 "lifecycle_note": " -> ".join(events_log),
+                "lifecycle_events": [*event_kinds, EVENT_EXIT_TP],
                 "tick_exact": is_tick,
             }
 
@@ -910,6 +930,7 @@ def _sim_forward_live_parity(
             active_sl = float(new_sl_d)
             be_done = True
             events_log.append(f"BE1.2R(sl={active_sl:g})")
+            event_kinds.append(EVENT_BE_ARMED)
             # Kiểm tra từ tick kế tiếp (ev_idx + 1) giống MT5 xử lý modify lệnh sau tick hiện tại
             cur_idx = ev_idx + 1
             continue
@@ -919,6 +940,7 @@ def _sim_forward_live_parity(
             active_sl = float(new_sl_d)
             be_done = True
             events_log.append(f"PreNewsBE[{news_title_hit[:18]}](sl={active_sl:g})")
+            event_kinds.append(EVENT_PRE_NEWS_BE)
             cur_idx = ev_idx + 1
             continue
 
@@ -933,8 +955,8 @@ def _sim_forward_live_parity(
             cur_sl_d = Decimal(str(round(active_sl, 6)))
             cur_tp_d = Decimal(str(round(active_tp, 6)))
 
-            ext_ok, ext_sl, ext_tp, _ = check_momentum_tp_extension(
-                side=side,  # type: ignore[arg-type]
+            decision = decide_near_tp_action(
+                side=side,
                 entry=entry_d,
                 current_sl=cur_sl_d,
                 current_tp=cur_tp_d,
@@ -943,52 +965,33 @@ def _sim_forward_live_parity(
                 extension_count=ext_count,
                 initial_risk=init_risk_d,
                 opposing_levels=opposing_walls,
+                partial_done=partial_done,
+                defensive_locked=defensive_locked,
+                current_volume=cur_vol,
+                volume_spec_provider=lambda: (spec.volume_min, spec.volume_step),
             )
-            if ext_ok and ext_sl is not None and ext_tp is not None:
-                did_part = False
-                if ext_count == 0 and not partial_done:
-                    part_vol, rem_vol = compute_partial_close_volume(cur_vol, spec.volume_min, spec.volume_step)
-                    if part_vol > 0:
-                        did_part = True
-                        partial_done = True
-                        part_r = ((ev_px - entry) / risk) if is_buy else ((entry - ev_px) / risk)
-                        realized_r_weighted += float(part_vol / init_vol) * part_r
-                        cur_vol = rem_vol
-                        re_ok, re_sl, re_tp, _ = check_momentum_tp_extension(
-                            side=side,  # type: ignore[arg-type]
-                            entry=entry_d,
-                            current_sl=cur_sl_d,
-                            current_tp=cur_tp_d,
-                            current_price=cur_px_d,
-                            frame_15m=f_mom,
-                            extension_count=ext_count,
-                            initial_risk=init_risk_d,
-                            opposing_levels=opposing_walls,
-                            partial_closed=True,
-                        )
-                        if re_ok and re_sl is not None and re_tp is not None:
-                            ext_sl, ext_tp = re_sl, re_tp
-                        events_log.append(f"Part50%@{ev_px:g}")
-
+            if decision.action == ACTION_EXTEND:
+                if decision.wants_partial:
+                    partial_done = True
+                    part_vol = decision.partial_volume
+                    part_r = ((ev_px - entry) / risk) if is_buy else ((entry - ev_px) / risk)
+                    realized_r_weighted += float(part_vol / init_vol) * part_r
+                    cur_vol = decision.remaining_volume
+                    events_log.append(f"Part50%@{ev_px:g}")
+                    event_kinds.append(EVENT_PARTIAL_CLOSE)
+                ext_sl, ext_tp, _ = decision.extension_levels(decision.wants_partial)
                 active_sl = float(_snap_dec(symbol, ext_sl))
                 active_tp = float(_snap_dec(symbol, ext_tp))
                 ext_count += 1
                 be_done = True
                 events_log.append(f"Ext{ext_count}(sl={active_sl:g},tp={active_tp:g})")
-            elif ext_count == 0 and not defensive_locked:
-                def_ok, def_sl, _ = check_defensive_profit_lock(
-                    side=side,  # type: ignore[arg-type]
-                    entry=entry_d,
-                    current_sl=cur_sl_d,
-                    current_tp=cur_tp_d,
-                    current_price=cur_px_d,
-                    frame_15m=f_mom,
-                )
-                if def_ok and def_sl is not None:
-                    active_sl = float(_snap_dec(symbol, def_sl))
-                    defensive_locked = True
-                    be_done = True
-                    events_log.append(f"DefLock38%(sl={active_sl:g})")
+                event_kinds.append(EVENT_TP_EXTEND)
+            elif decision.action == ACTION_DEFENSIVE_LOCK and decision.new_sl is not None:
+                active_sl = float(_snap_dec(symbol, decision.new_sl))
+                defensive_locked = True
+                be_done = True
+                events_log.append(f"DefLock38%(sl={active_sl:g})")
+                event_kinds.append(EVENT_DEFENSIVE_LOCK)
 
             cur_idx = ev_idx + 1
             continue
@@ -1005,6 +1008,7 @@ def _sim_forward_live_parity(
         "final_sl": active_sl,
         "final_tp": active_tp,
         "lifecycle_note": " -> ".join(events_log) if events_log else "holding",
+        "lifecycle_events": [*event_kinds, EVENT_OPEN],
         "tick_exact": is_tick,
     }
 
@@ -3250,29 +3254,7 @@ def _merge_ohlcv_from_ticks(frames: dict[str, pd.DataFrame], stream: SymbolPrice
 
 def _resolve_isolated_paper_db_path(symbol: str, flow_id: str, data_dir: Path | None = None) -> Path | None:
     base_dir = data_dir if data_dir is not None else (ROOT / "data")
-    fid = flow_id.strip().upper()
-    s1 = core_slot_flow_id(symbol, 1)
-    s2 = core_slot_flow_id(symbol, 2)
-    if fid in (s1, "L1"):
-        rel = Path(core_slot_paper_db_relpath(symbol, 1)).name
-        cand = base_dir / rel
-        if cand.exists():
-            return cand
-        legacy = base_dir / f"l1_{symbol.lower()}_paper_trading.sqlite3"
-        return legacy if legacy.exists() else cand
-    if fid in (s2, "L2"):
-        rel2 = Path(core_slot_paper_db_relpath(symbol, 2)).name
-        cand2 = base_dir / rel2
-        if cand2.exists():
-            return cand2
-        legacy2 = base_dir / f"l2_{symbol.lower()}_paper_trading.sqlite3"
-        return legacy2 if legacy2.exists() else cand2
-    for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
-        if cfg.flow_id.upper() == fid:
-            return base_dir / Path(cfg.db_path).name
-    if len(fid) >= 2 and fid[1:].isdigit():
-        return base_dir / f"{symbol_short_prefix(symbol).lower()}_{fid.lower()}_paper_trading.sqlite3"
-    return None
+    return resolve_flow_db_path(symbol, flow_id, base_dir)
 
 
 def _expected_live_origins(symbol: str, flow_id: str) -> set[str | None]:
@@ -3283,7 +3265,14 @@ def _expected_live_origins(symbol: str, flow_id: str) -> set[str | None]:
         return set(core_slot_matching_origins(symbol, 1))
     if fid in (s2, "L2"):
         return set(core_slot_matching_origins(symbol, 2))
-    return {f"auto_{fid.lower()}"}
+    aliases = {
+        "X6": {"auto_x6", "auto_l8"},
+        "X7": {"auto_x7", "auto_l9"},
+        "X8": {"auto_x8", "auto_l10"},
+        "O1": {"auto_o1", "auto_u1"},
+        "O2": {"auto_o2", "auto_u2"},
+    }
+    return set(aliases.get(fid, {f"auto_{fid.lower()}"}))
 
 
 def _resolve_db_carry_busy_until(
@@ -3297,10 +3286,9 @@ def _resolve_db_carry_busy_until(
     cutoff_ms = int(start_utc.timestamp() * 1000)
     base_dir = data_dir if data_dir is not None else (ROOT / "data")
     max_close_ms: int | None = None
-    if live_mode:
-        live_db = base_dir / "paper_trading.sqlite3"
-        if not live_db.exists():
-            return None
+
+    live_db = base_dir / "paper_trading.sqlite3"
+    if live_db.exists():
         st_live = PaperStore(live_db)
         expected_origins = _expected_live_origins(symbol, flow_id)
         for p in st_live.get_open_positions():
@@ -3315,21 +3303,25 @@ def _resolve_db_carry_busy_until(
             ):
                 if st_live.get_position_origin(t.position.position_id) in expected_origins:
                     max_close_ms = t.closed_at_msc if max_close_ms is None else max(max_close_ms, t.closed_at_msc)
-    else:
-        iso_path = _resolve_isolated_paper_db_path(symbol, flow_id, data_dir=base_dir)
-        if not iso_path or not iso_path.exists():
-            return None
+
+    iso_path = _resolve_isolated_paper_db_path(symbol, flow_id, data_dir=base_dir)
+    if iso_path and iso_path.exists() and iso_path.resolve() != live_db.resolve():
         st_iso = PaperStore(iso_path)
         for p in st_iso.get_open_positions():
             if p.symbol.upper() == symbol.upper() and p.opened_at_msc < cutoff_ms:
-                return pd.Timestamp("2099-12-31 00:00:00+00:00")
+                orig_iso = (st_iso.get_position_origin(p.position_id) or "").strip().lower()
+                if orig_iso != "manual":
+                    return pd.Timestamp("2099-12-31 00:00:00+00:00")
         for t in st_iso.get_history(limit=200):
             if (
                 t.position.symbol.upper() == symbol.upper()
                 and t.position.opened_at_msc < cutoff_ms
                 and t.closed_at_msc > cutoff_ms
             ):
-                max_close_ms = t.closed_at_msc if max_close_ms is None else max(max_close_ms, t.closed_at_msc)
+                orig_hist = (st_iso.get_position_origin(t.position.position_id) or "").strip().lower()
+                if orig_hist != "manual":
+                    max_close_ms = t.closed_at_msc if max_close_ms is None else max(max_close_ms, t.closed_at_msc)
+
     if max_close_ms is not None:
         return pd.Timestamp(max_close_ms, unit="ms", tz="UTC")
     return None
@@ -3357,7 +3349,12 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp, d
                 t_in = datetime.fromtimestamp(t.position.opened_at_msc / 1000, timezone.utc).astimezone(VN_TZ).strftime("%d/%m %H:%M")
                 t_out = datetime.fromtimestamp(t.closed_at_msc / 1000, timezone.utc).astimezone(VN_TZ).strftime("%d/%m %H:%M")
                 sem = classify_close_outcome(
-                    t.reason, t.realized_pnl, side=t.position.side, entry_price=t.position.entry_price, stop_loss=t.position.stop_loss
+                    t.reason,
+                    t.realized_pnl,
+                    side=t.position.side,
+                    entry_price=t.position.entry_price,
+                    stop_loss=t.position.stop_loss,
+                    symbol=t.position.symbol,
                 )
                 out.append(
                     f"[Paper] {t_in}->{t_out} VN {t.position.side.upper()} @ {t.position.entry_price} -> {t.exit_price} "
@@ -3386,7 +3383,12 @@ def _load_actual_db_trades(symbol: str, flow_id: str, start_utc: pd.Timestamp, d
                     t_in = datetime.fromtimestamp(t.position.opened_at_msc / 1000, timezone.utc).astimezone(VN_TZ).strftime("%d/%m %H:%M")
                     t_out = datetime.fromtimestamp(t.closed_at_msc / 1000, timezone.utc).astimezone(VN_TZ).strftime("%d/%m %H:%M")
                     sem = classify_close_outcome(
-                        t.reason, t.realized_pnl, side=t.position.side, entry_price=t.position.entry_price, stop_loss=t.position.stop_loss
+                        t.reason,
+                        t.realized_pnl,
+                        side=t.position.side,
+                        entry_price=t.position.entry_price,
+                        stop_loss=t.position.stop_loss,
+                        symbol=t.position.symbol,
                     )
                     out.append(
                         f"[Live] {t_in}->{t_out} VN {t.position.side.upper()} @ {t.position.entry_price} -> {t.exit_price} "
@@ -3453,6 +3455,8 @@ def build_backtest_run_manifest(
     portfolio_summary: dict[str, Any] | None = None,
     db_comparison_notes: list[dict[str, Any]] | None = None,
     now_utc: datetime | None = None,
+    effective_config: dict[str, Any] | None = None,
+    storage_identities: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Tạo hồ sơ chạy backtest bất biến phục vụ đối chiếu và tái lập hoàn toàn."""
     now = now_utc.astimezone(timezone.utc) if now_utc is not None else datetime.now(timezone.utc)
@@ -3472,7 +3476,8 @@ def build_backtest_run_manifest(
         "start_utc": start_utc.isoformat(),
         "config_sha256": cfg_sha,
         "config_snapshot": config_snapshot,
-        "cost_model": cost_model,
+        "effective_config": effective_config or {},
+        "storage_identities": storage_identities or [],        "cost_model": cost_model,
         "data_quality_by_symbol": data_quality_by_symbol,
         "execution_source_split": summarize_execution_source_split(trades),
         "portfolio_replay": portfolio_summary or {},
@@ -3604,7 +3609,7 @@ def main() -> int:
             else:
                 frames[tf] = df_tune
         stream = SymbolPriceStream(sym, frames, start_utc, parquet_dir)
-        _merge_ohlcv_from_ticks(frames, stream, {"3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "3h", "4h"})
+        _merge_ohlcv_from_ticks(frames, stream, {"3min", "5min", "9min", "15min", "20min", "30min", "45min", "1h", "2h", "3h", "4h"})
         news_wins = _merge_archived_news_windows(sym, _precompute_news_windows_msc(sym))
         dq = stream.data_quality_summary(start_utc, is_24_7=bool(getattr(prof, "is_24_7", False)))
         data_quality_by_symbol[sym] = dq
@@ -4047,6 +4052,15 @@ def main() -> int:
     print("=== MÔ HÌNH CHI PHÍ: Exness Cent Zero-Commission ($0/lot), Swap-Free; Tick dùng trực tiếp Bid/Ask, OHLC fallback cộng spread_cost + slippage_cost ===")
     if not args.no_save_manifest:
         cli_txt = " ".join(sys.argv)
+        eff_snapshot = resolve_effective_config_snapshot()
+        if eff_snapshot.degraded:
+            print(f"=== CẢNH BÁO CONFIG_DEGRADED: {'; '.join(eff_snapshot.degraded_reasons)} ===")
+        flow_ids_seen = sorted({(t.symbol, t.flow_id) for t in all_sim_trades})
+        storage_ids: list[dict[str, Any]] = []
+        for sym_i, fid_i in flow_ids_seen:
+            ident = resolve_flow_storage_identity(sym_i, fid_i, ROOT / "data")
+            if ident is not None:
+                storage_ids.append(ident.to_manifest())
         manifest = build_backtest_run_manifest(
             cli_args=cli_txt,
             start_utc=start_utc,
@@ -4056,6 +4070,8 @@ def main() -> int:
             trades=all_sim_trades,
             portfolio_summary=replay_summary,
             db_comparison_notes=db_comparison_notes,
+            effective_config=eff_snapshot.to_manifest(),
+            storage_identities=storage_ids,
         )
         m_dir = Path(args.manifest_dir) if args.manifest_dir else None
         saved_path = save_backtest_run_manifest(manifest, manifest_dir=m_dir)

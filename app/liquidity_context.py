@@ -193,8 +193,9 @@ def _is_level_intact_on_frame(
             ref_ts = pd.Timestamp(formed_at)
             ref_ts = ref_ts.tz_localize("UTC") if ref_ts.tzinfo is None else ref_ts.tz_convert("UTC")
             closed = closed[dt_col > ref_ts]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Lỗi chuẩn hóa formed_at=%r khi xét intact HTF: %s", formed_at, exc)
+            return True
     if closed.empty:
         return True
     closes = closed["close"].to_numpy(float)

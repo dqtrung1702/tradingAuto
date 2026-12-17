@@ -1672,6 +1672,114 @@ class TestLiveTrading(unittest.TestCase):
         with self.assertRaises(TradingUnavailableError):
             service.equity_at(next_boundary_msc)
 
+    def test_get_cached_15m_frame_closed_bars_only_and_no_pd_name_error(self):
+        import pandas as pd
+        from app.ohlcv_store import ParquetOHLCVStore
+
+        ohlcv_dir = Path(self.temp_dir.name) / "ohlcv"
+        ohlcv_store = ParquetOHLCVStore(str(ohlcv_dir))
+        rows = []
+        base_ts = pd.Timestamp("2026-12-17T10:00:00Z")
+        for idx in range(20):
+            bar_dt = base_ts + pd.Timedelta(minutes=15 * idx)
+            rows.append(
+                {
+                    "datetime": bar_dt,
+                    "open": 3680.0 + idx * 0.1,
+                    "high": 3682.0 + idx * 0.1,
+                    "low": 3678.0 + idx * 0.1,
+                    "close": 3681.0 + idx * 0.1,
+                    "volume": 100.0,
+                }
+            )
+        ohlcv_store.merge_frame("15min", "XAUUSDc", pd.DataFrame(rows))
+
+        local_settings = Settings(
+            _env_file=None,
+            trading_mode="live",
+            live_magic_number=888999,
+            symbol="XAUUSDc",
+            ohlcv_dir=str(ohlcv_dir),
+            paper_initial_capital=Decimal("1000"),
+        )
+        service = LiveMT5TradingService(self.market_data, local_settings, self.store)
+
+        last_bar_open = base_ts + pd.Timedelta(minutes=15 * 19)
+        mid_bar_msc = int((last_bar_open + pd.Timedelta(minutes=10)).timestamp() * 1000)
+        frame_mid = service._get_cached_15m_frame("XAUUSDc", origin="auto_x5", ref_time_msc=mid_bar_msc)
+        self.assertIsNotNone(frame_mid)
+        self.assertEqual(
+            pd.Timestamp(frame_mid["datetime"].iloc[-1]).tz_convert("UTC"),
+            last_bar_open - pd.Timedelta(minutes=15),
+        )
+
+        service._cached_15m_frames.clear()
+        after_close_msc = int((last_bar_open + pd.Timedelta(minutes=16)).timestamp() * 1000)
+        frame_after = service._get_cached_15m_frame("XAUUSDc", origin="auto_x5", ref_time_msc=after_close_msc)
+        self.assertIsNotNone(frame_after)
+        self.assertEqual(
+            pd.Timestamp(frame_after["datetime"].iloc[-1]).tz_convert("UTC"),
+            last_bar_open,
+        )
+
+    def test_paper_service_resolve_settings_fallback_when_market_data_settings_missing(self):
+        from app.paper_api import PaperTradingService
+
+        md_no_settings = DummyMarketData()
+        md_no_settings.settings = None
+        paper_svc = PaperTradingService(self.store, md_no_settings, isolated_paper_label="TEST_ISO")
+        resolved = paper_svc._resolve_settings()
+        self.assertIsInstance(resolved, Settings)
+
+    def test_codebase_has_zero_undefined_global_symbols_in_symtable(self):
+        import builtins
+        import symtable
+
+        repo_root = Path(__file__).resolve().parents[1]
+        builtin_names = set(dir(builtins)) | {
+            "__file__",
+            "__name__",
+            "__package__",
+            "__doc__",
+            "__all__",
+            "__annotations__",
+        }
+
+        def walk_table(st, mod_globals, missing, prefix=""):
+            for sym in st.get_symbols():
+                if (
+                    sym.is_global()
+                    and not sym.is_imported()
+                    and not sym.is_assigned()
+                    and sym.get_name() not in mod_globals
+                    and sym.get_name() not in builtin_names
+                ):
+                    missing.append((prefix or st.get_name(), sym.get_name()))
+            for child in st.get_children():
+                next_prefix = f"{prefix}.{child.get_name()}" if prefix else child.get_name()
+                walk_table(child, mod_globals, missing, next_prefix)
+
+        scan_files = (
+            sorted((repo_root / "app").glob("*.py"))
+            + sorted((repo_root / "app" / "configs").glob("*.py"))
+            + sorted((repo_root / "scripts").glob("*.py"))
+            + sorted((repo_root / "tools").glob("*.py"))
+        )
+        violations = {}
+        for py_file in scan_files:
+            src = py_file.read_text(encoding="utf-8-sig")
+            top = symtable.symtable(src, str(py_file), "exec")
+            mod_globals = {
+                s.get_name()
+                for s in top.get_symbols()
+                if s.is_imported() or s.is_assigned() or s.is_namespace()
+            }
+            missing = []
+            walk_table(top, mod_globals, missing)
+            if missing:
+                violations[str(py_file.relative_to(repo_root))] = missing
+        self.assertEqual(violations, {})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -416,6 +416,7 @@ def _compute_today_stats_for_flow(
                         side=side_s,
                         entry_price=entry_px,
                         stop_loss=sl_px,
+                        symbol=sym or flow_symbol,
                     ).upper()
 
                 if drift_cutoff_msc is None or cl_msc >= drift_cutoff_msc:

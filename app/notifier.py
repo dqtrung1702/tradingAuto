@@ -899,6 +899,7 @@ def format_position_closed_message(trade: Any, origin: str | None = None) -> str
         side=side,
         entry_price=entry_price,
         stop_loss=getattr(pos, "stop_loss", None) if pos else None,
+        symbol=getattr(pos, "symbol", "") if pos else "",
     )
     reasons = {
         "take_profit": "🎯 Chốt lời (Take Profit)",

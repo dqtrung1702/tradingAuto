@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from decimal import Decimal
 import hmac
 import json
-from decimal import Decimal
 import logging
+import os
 from pathlib import Path
+import sys
 from typing import Any, AsyncIterator
 
+import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.encoders import jsonable_encoder
@@ -91,33 +95,84 @@ def _process_market_tick(
         logger.exception("SMC auto tick processing failed: %s", exc)
 
 
-def _setup_logging() -> None:
-    log_file = "logs/app.log"
-    try:
-        import os
+def _is_test_runtime(
+    argv: list[str] | tuple[str, ...] | None = None,
+    modules: Any = None,
+    environ: Any = None,
+) -> bool:
+    env = os.environ if environ is None else environ
+    mods = sys.modules if modules is None else modules
+    eff_argv = sys.argv if argv is None else argv
 
-        os.makedirs(os.path.dirname(log_file), exist_ok=True)
-    except Exception:
-        pass
+    flag = str(env.get("RADAR_DISABLE_FILE_LOG", "")).strip().lower()
+    if flag in {"1", "true", "yes", "on"}:
+        return True
+    if flag in {"0", "false", "no", "off"}:
+        return False
+    if env.get("PYTEST_CURRENT_TEST"):
+        return True
+    if "unittest" in mods or "pytest" in mods:
+        return True
+    for arg in eff_argv[:2]:
+        arg_path = Path(str(arg))
+        parts = tuple(p.lower() for p in arg_path.parts)
+        name = arg_path.name.lower()
+        if "unittest" in parts or "pytest" in parts or name.startswith("test_"):
+            return True
+    return False
 
-    root = logging.getLogger()
+
+def _setup_logging(
+    log_file: str | None = None,
+    *,
+    root_logger: logging.Logger | None = None,
+    is_test: bool | None = None,
+) -> None:
+    default_prod_log = "logs/app.log"
+    env_file = os.environ.get("RADAR_APP_LOG_FILE", "").strip() or None
+    explicit_file = log_file if log_file is not None else env_file
+    test_mode = _is_test_runtime() if is_test is None else bool(is_test)
+    target_log_file = explicit_file if explicit_file is not None else (None if test_mode else default_prod_log)
+
+    root = root_logger if root_logger is not None else logging.getLogger()
     root.setLevel(logging.INFO)
 
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    has_file = any(
-        isinstance(h, logging.FileHandler) and "app.log" in getattr(h, "baseFilename", "")
+    if target_log_file is None:
+        default_abs = os.path.abspath(default_prod_log)
+        for h in list(root.handlers):
+            if isinstance(h, logging.FileHandler) and os.path.abspath(getattr(h, "baseFilename", "")) == default_abs:
+                root.removeHandler(h)
+                try:
+                    h.close()
+                except Exception:
+                    pass
+    else:
+        target_abs = os.path.abspath(target_log_file)
+        log_dir = os.path.dirname(target_abs)
+        if log_dir:
+            try:
+                os.makedirs(log_dir, exist_ok=True)
+            except Exception:
+                pass
+        has_file = any(
+            isinstance(h, logging.FileHandler)
+            and os.path.abspath(getattr(h, "baseFilename", "")) == target_abs
+            for h in root.handlers
+        )
+        if not has_file:
+            try:
+                fh = logging.FileHandler(target_log_file, encoding="utf-8")
+                fh.setLevel(logging.INFO)
+                fh.setFormatter(formatter)
+                root.addHandler(fh)
+            except Exception:
+                pass
+
+    has_stream = any(
+        isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
         for h in root.handlers
     )
-    if not has_file:
-        try:
-            fh = logging.FileHandler(log_file, encoding="utf-8")
-            fh.setLevel(logging.INFO)
-            fh.setFormatter(formatter)
-            root.addHandler(fh)
-        except Exception:
-            pass
-
-    has_stream = any(isinstance(h, logging.StreamHandler) for h in root.handlers)
     if not has_stream:
         sh = logging.StreamHandler()
         sh.setLevel(logging.INFO)
@@ -126,6 +181,87 @@ def _setup_logging() -> None:
     else:
         for h in root.handlers:
             h.setLevel(logging.INFO)
+
+
+def _run_htf_ohlcv_sync_cycle(
+    *,
+    now_dt: datetime,
+    syms_to_sync: tuple[str, ...],
+    tf_secs: dict[str, int],
+    ohlcv_store: Any,
+    fetch_fn: Any,
+    market_data: Any,
+    is_live_mt5: bool,
+    is_prod_map_target: bool,
+    last_rebuilt_hour_epoch: int | None,
+    last_heartbeat_hour_epoch: int | None,
+    get_plan_profile_fn: Any,
+    rebuild_plan_fn: Any,
+    load_map_fn: Any = None,
+) -> tuple[int | None, int | None]:
+    now_utc = pd.Timestamp(now_dt)
+    synced_syms = 0
+    for sym in syms_to_sync:
+        key = sym.strip().upper()
+        req_tfs = get_plan_profile_fn(sym).required_tf_counts()
+        sym_ok = False
+        for tf, cnt in req_tfs.items():
+            sec = tf_secs.get(tf)
+            if not sec:
+                continue
+            try:
+                eff_cnt = cnt
+                last_dt = ohlcv_store.latest_datetime(tf, key)
+                if last_dt is not None:
+                    last_utc = pd.to_datetime(last_dt, utc=True)
+                    gap_s = max(0.0, float((now_utc - last_utc).total_seconds()))
+                    miss = int(gap_s // sec) + 10
+                    eff_cnt = max(cnt, min(5_000, miss))
+                df_r = fetch_fn(sym, tf, count=eff_cnt)
+                if df_r is not None and not df_r.empty:
+                    ohlcv_store.merge_frame(tf, key, df_r)
+                    sym_ok = True
+            except Exception:
+                continue
+        if sym_ok:
+            synced_syms += 1
+
+    cur_hour_epoch = int(now_dt.timestamp()) // 3600
+    map_state = "skipped"
+    new_rebuilt_epoch = last_rebuilt_hour_epoch
+    if is_live_mt5 and is_prod_map_target and last_rebuilt_hour_epoch != cur_hour_epoch:
+        is_major_session_boundary = now_dt.hour in (0, 7, 12, 21) and now_dt.minute < 10
+        notify_src = "Tự động chốt Phiên (Runtime 1H)" if is_major_session_boundary else None
+        prev_upd = None
+        if callable(load_map_fn):
+            try:
+                prev_upd = (load_map_fn() or {}).get("updated_at")
+            except Exception:
+                prev_upd = None
+        rebuilt = rebuild_plan_fn(
+            market_data,
+            notify_source=notify_src,
+            archive_source="runtime_1h_barclose",
+            as_of_utc=now_dt,
+            refresh_calendar=True,
+            skip_if_unchanged=True,
+        )
+        cur_upd = rebuilt.get("updated_at") if isinstance(rebuilt, dict) else None
+        map_state = "updated" if (cur_upd and cur_upd != prev_upd) else "unchanged"
+        new_rebuilt_epoch = cur_hour_epoch
+
+    new_heartbeat_epoch = last_heartbeat_hour_epoch
+    if last_heartbeat_hour_epoch != cur_hour_epoch:
+        logger.info(
+            "💓 [HEARTBEAT 1H] Đồng bộ OHLCV HTF hoàn tất (%s/%s mã, khung %s UTC, map_plan=%s).",
+            synced_syms,
+            len(syms_to_sync),
+            now_dt.strftime("%Y-%m-%d %H:00"),
+            map_state,
+        )
+        new_heartbeat_epoch = cur_hour_epoch
+
+    return new_rebuilt_epoch, new_heartbeat_epoch
 
 
 _setup_logging()
@@ -408,6 +544,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 == (liquidity_context.DEFAULT_MAP_PATH.parent / "ohlcv").resolve()
             )
             last_rebuilt_hour_epoch: int | None = None
+            last_heartbeat_hour_epoch: int | None = None
             cur_map = liquidity_context.load_liquidity_map()
             raw_ts = cur_map.get("updated_at") or cur_map.get("generated_at")
             if raw_ts:
@@ -425,57 +562,34 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                         and isinstance(feed_obj, MT5Feed)
                     )
                     if callable(fetch_fn) and getattr(market_data, "connected", False):
-                        def _sync_and_maybe_rebuild() -> int | None:
-                            nonlocal last_rebuilt_hour_epoch
+                        def _sync_and_maybe_rebuild() -> tuple[int | None, int | None]:
                             now_dt = datetime.now(timezone.utc)
-                            now_utc = pd.Timestamp(now_dt)
-                            syms_to_sync = tuple(dict.fromkeys(tuple(LIVE_SYMBOLS) + tuple(auto_engine.active_symbols)))
-                            for sym in syms_to_sync:
-                                key = sym.strip().upper()
-                                req_tfs = get_plan_profile(sym).required_tf_counts()
-                                for tf, cnt in req_tfs.items():
-                                    sec = tf_secs.get(tf)
-                                    if not sec:
-                                        continue
-                                    try:
-                                        eff_cnt = cnt
-                                        last_dt = ohlcv_store.latest_datetime(tf, key)
-                                        if last_dt is not None:
-                                            last_utc = pd.to_datetime(last_dt, utc=True)
-                                            gap_s = max(0.0, float((now_utc - last_utc).total_seconds()))
-                                            miss = int(gap_s // sec) + 10
-                                            eff_cnt = max(cnt, min(5_000, miss))
-                                        df_r = fetch_fn(sym, tf, count=eff_cnt)
-                                        if df_r is not None and not df_r.empty:
-                                            ohlcv_store.merge_frame(tf, key, df_r)
-                                    except Exception:
-                                        continue
-                            cur_hour_epoch = int(now_dt.timestamp()) // 3600
-                            if is_live_mt5 and is_prod_map_target and last_rebuilt_hour_epoch != cur_hour_epoch:
-                                is_major_session_boundary = (
-                                    now_dt.hour in (0, 7, 12, 21) and now_dt.minute < 10
-                                )
-                                notify_src = (
-                                    "Tự động chốt Phiên (Runtime 1H)"
-                                    if is_major_session_boundary
-                                    else None
-                                )
-                                rebuild_all_symbols_plan_sync(
-                                    market_data,
-                                    notify_source=notify_src,
-                                    archive_source="runtime_1h_barclose",
-                                    as_of_utc=now_dt,
-                                    refresh_calendar=True,
-                                    skip_if_unchanged=True,
-                                )
-                                return cur_hour_epoch
-                            return last_rebuilt_hour_epoch
+                            syms_to_sync = tuple(
+                                dict.fromkeys(tuple(LIVE_SYMBOLS) + tuple(auto_engine.active_symbols))
+                            )
+                            return _run_htf_ohlcv_sync_cycle(
+                                now_dt=now_dt,
+                                syms_to_sync=syms_to_sync,
+                                tf_secs=tf_secs,
+                                ohlcv_store=ohlcv_store,
+                                fetch_fn=fetch_fn,
+                                market_data=market_data,
+                                is_live_mt5=is_live_mt5,
+                                is_prod_map_target=is_prod_map_target,
+                                last_rebuilt_hour_epoch=last_rebuilt_hour_epoch,
+                                last_heartbeat_hour_epoch=last_heartbeat_hour_epoch,
+                                get_plan_profile_fn=get_plan_profile,
+                                rebuild_plan_fn=rebuild_all_symbols_plan_sync,
+                                load_map_fn=liquidity_context.load_liquidity_map,
+                            )
 
-                        last_rebuilt_hour_epoch = await asyncio.to_thread(_sync_and_maybe_rebuild)
+                        last_rebuilt_hour_epoch, last_heartbeat_hour_epoch = await asyncio.to_thread(
+                            _sync_and_maybe_rebuild
+                        )
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:
-                    logger.debug("Lỗi định kỳ sync HTF OHLCV cho bản đồ thanh khoản: %s", exc)
+                    logger.warning("Lỗi định kỳ sync HTF OHLCV cho bản đồ thanh khoản: %s", exc)
                 try:
                     now_ep = datetime.now(timezone.utc).timestamp()
                     period_s = 900.0
@@ -490,6 +604,21 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             sync_htf_ohlcv_periodically(),
             name="htf-ohlcv-sync",
         )
+
+        def report_bg_task_failure(task: asyncio.Task[None]) -> None:
+            if task.cancelled():
+                return
+            error = task.exception()
+            if error is not None:
+                logger.error(
+                    "Background task %s stopped unexpectedly: %s",
+                    task.get_name(),
+                    error,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+
+        sync_task.add_done_callback(report_bg_task_failure)
+        htf_ohlcv_task.add_done_callback(report_bg_task_failure)
 
         def report_runtime_failure(task: asyncio.Task[None]) -> None:
             if task.cancelled():

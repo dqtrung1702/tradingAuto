@@ -855,6 +855,86 @@ class QuoteFreshnessRetryTests(unittest.TestCase):
                 self.assertAlmostEqual(float(exp_snap["constants"]["break_even_trigger_r"]), 1.45)
                 self.assertAlmostEqual(float(exp_snap["constants"]["trade_risk_pct"]), 1.5)
 
+    def test_classify_close_outcome_is_scale_invariant_for_break_even_vs_trailing_across_symbols(self) -> None:
+        from app.smc_risk import classify_close_outcome
+
+        for pnl_usd in (0.04, 7.20, 180.0):
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="sell",
+                    entry_price=1.07402,
+                    stop_loss=1.07382,
+                    symbol="EURUSDc",
+                ),
+                "break_even",
+            )
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="buy",
+                    entry_price=1.07402,
+                    stop_loss=1.07422,
+                    symbol="EURUSDc",
+                ),
+                "break_even",
+            )
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="sell",
+                    entry_price=3662.568,
+                    stop_loss=3661.968,
+                    symbol="XAUUSDc",
+                ),
+                "break_even",
+            )
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="buy",
+                    entry_price=95000.0,
+                    stop_loss=95025.0,
+                    symbol="BTCUSDc",
+                ),
+                "break_even",
+            )
+
+        self.assertEqual(
+            classify_close_outcome(
+                "stop_loss",
+                21.60,
+                side="sell",
+                entry_price=1.07157,
+                stop_loss=1.07084,
+                symbol="EURUSDc",
+            ),
+            "trailing_profit",
+        )
+        self.assertEqual(
+            classify_close_outcome(
+                "stop_loss",
+                0.08,
+                side="buy",
+                entry_price=3600.0,
+                stop_loss=3606.84,
+                symbol="XAUUSDc",
+            ),
+            "trailing_profit",
+        )
+        self.assertEqual(
+            classify_close_outcome("stop_loss", -12.5, side="buy", entry_price=3600.0, stop_loss=3590.0, symbol="XAUUSDc"),
+            "stop_loss",
+        )
+        self.assertEqual(
+            classify_close_outcome("take_profit", 60.0, side="buy", entry_price=3600.0, stop_loss=3590.0, symbol="XAUUSDc"),
+            "take_profit",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

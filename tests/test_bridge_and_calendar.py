@@ -513,6 +513,221 @@ class BridgeAndCalendarTests(unittest.TestCase):
                 self.assertEqual(bridge_modes_c[fk], m)
             self.assertEqual(ro_flows_c["B2"]["configured_mode"], "OFF")
 
+    def test_is_test_runtime_detection_and_env_overrides(self) -> None:
+        import app.main as main_mod
+
+        prod_argv = [r"C:\proj\.venv\Scripts\uvicorn\__main__.py", "app.main:app"]
+        prod_mods = {"numpy._pytesttester": object(), "fastapi": object()}
+        self.assertFalse(main_mod._is_test_runtime(argv=prod_argv, modules=prod_mods, environ={}))
+        self.assertTrue(main_mod._is_test_runtime(argv=prod_argv, modules={"unittest": object()}, environ={}))
+        self.assertTrue(main_mod._is_test_runtime(argv=prod_argv, modules={"pytest": object()}, environ={}))
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=prod_argv,
+                modules=prod_mods,
+                environ={"PYTEST_CURRENT_TEST": "tests/test_x.py::test_a"},
+            )
+        )
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=["python", "tests/test_bridge_and_calendar.py"],
+                modules=prod_mods,
+                environ={},
+            )
+        )
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=[r"C:\Python311\Lib\unittest\__main__.py", "discover"],
+                modules=prod_mods,
+                environ={},
+            )
+        )
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=prod_argv,
+                modules=prod_mods,
+                environ={"RADAR_DISABLE_FILE_LOG": "1"},
+            )
+        )
+        self.assertFalse(
+            main_mod._is_test_runtime(
+                argv=prod_argv,
+                modules={"unittest": object()},
+                environ={"RADAR_DISABLE_FILE_LOG": "0"},
+            )
+        )
+
+    def test_setup_logging_isolates_unittest_from_prod_app_log_and_deduplicates_handlers(self) -> None:
+        import logging
+        import os
+        import app.main as main_mod
+
+        prod_abs = os.path.abspath("logs/app.log")
+        root_prod_handlers = [
+            h
+            for h in logging.getLogger().handlers
+            if isinstance(h, logging.FileHandler)
+            and os.path.abspath(getattr(h, "baseFilename", "")) == prod_abs
+        ]
+        self.assertEqual(root_prod_handlers, [])
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            custom_log = tmp_path / "nested" / "custom_app.log"
+            isolated_logger = logging.Logger("radar_test_logging_isolated")
+            try:
+                main_mod._setup_logging(root_logger=isolated_logger, is_test=True)
+                file_handlers_test = [h for h in isolated_logger.handlers if isinstance(h, logging.FileHandler)]
+                stream_handlers_test = [
+                    h
+                    for h in isolated_logger.handlers
+                    if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+                ]
+                self.assertEqual(file_handlers_test, [])
+                self.assertEqual(len(stream_handlers_test), 1)
+
+                isolated_prod_logger = logging.Logger("radar_prod_logging_isolated")
+                try:
+                    main_mod._setup_logging(
+                        log_file=str(custom_log),
+                        root_logger=isolated_prod_logger,
+                        is_test=False,
+                    )
+                    main_mod._setup_logging(
+                        log_file=str(custom_log),
+                        root_logger=isolated_prod_logger,
+                        is_test=False,
+                    )
+                    f_handlers = [h for h in isolated_prod_logger.handlers if isinstance(h, logging.FileHandler)]
+                    s_handlers = [
+                        h
+                        for h in isolated_prod_logger.handlers
+                        if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+                    ]
+                    self.assertEqual(len(f_handlers), 1)
+                    self.assertEqual(len(s_handlers), 1)
+                    isolated_prod_logger.info("Kiểm tra ghi UTF-8 thành công")
+                    for h in f_handlers:
+                        h.flush()
+                    self.assertIn("Kiểm tra ghi UTF-8 thành công", custom_log.read_text(encoding="utf-8"))
+                finally:
+                    for h in list(isolated_prod_logger.handlers):
+                        isolated_prod_logger.removeHandler(h)
+                        h.close()
+            finally:
+                for h in list(isolated_logger.handlers):
+                    isolated_logger.removeHandler(h)
+                    h.close()
+
+    def test_htf_ohlcv_sync_cycle_imports_and_hourly_heartbeat_throttling(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        import pandas as pd
+        import app.main as main_mod
+
+        self.assertTrue(hasattr(main_mod, "datetime"))
+        self.assertTrue(hasattr(main_mod, "timezone"))
+        self.assertTrue(hasattr(main_mod, "pd"))
+
+        fake_df = pd.DataFrame(
+            [{"datetime": pd.Timestamp("2026-12-17T11:00:00Z"), "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}]
+        )
+        store_mock = MagicMock()
+        store_mock.latest_datetime.return_value = pd.Timestamp("2026-12-17T10:00:00Z")
+
+        def fake_fetch(sym: str, tf: str, count: int = 10) -> pd.DataFrame:
+            if sym == "BADSYMc":
+                raise RuntimeError("feed transient error")
+            return fake_df
+
+        profile_fn = lambda _sym: SimpleNamespace(required_tf_counts=lambda: {"1h": 50})
+        tf_secs = {"1h": 3600}
+        rebuild_calls: list[dict[str, object]] = []
+        map_state_holder = {"updated_at": "2026-12-17T11:00:05+00:00"}
+
+        def fake_load_map() -> dict[str, object]:
+            return dict(map_state_holder)
+
+        def fake_rebuild(market_data_obj: object, **kwargs: object) -> dict[str, object]:
+            rebuild_calls.append(dict(kwargs))
+            if len(rebuild_calls) == 1:
+                map_state_holder["updated_at"] = "2026-12-17T12:00:06+00:00"
+            return dict(map_state_holder)
+
+        t_1200 = datetime(2026, 12, 17, 12, 0, 5, tzinfo=timezone.utc)
+        t_1215 = datetime(2026, 12, 17, 12, 15, 5, tzinfo=timezone.utc)
+        t_1305 = datetime(2026, 12, 17, 13, 0, 5, tzinfo=timezone.utc)
+        prev_epoch = int(datetime(2026, 12, 17, 11, 0, 5, tzinfo=timezone.utc).timestamp()) // 3600
+
+        with self.assertLogs("app.main", level="INFO") as cm1:
+            reb1, hb1 = main_mod._run_htf_ohlcv_sync_cycle(
+                now_dt=t_1200,
+                syms_to_sync=("XAUUSDc", "BADSYMc", "BTCUSDc"),
+                tf_secs=tf_secs,
+                ohlcv_store=store_mock,
+                fetch_fn=fake_fetch,
+                market_data=object(),
+                is_live_mt5=True,
+                is_prod_map_target=True,
+                last_rebuilt_hour_epoch=prev_epoch,
+                last_heartbeat_hour_epoch=None,
+                get_plan_profile_fn=profile_fn,
+                rebuild_plan_fn=fake_rebuild,
+                load_map_fn=fake_load_map,
+            )
+        self.assertEqual(len(rebuild_calls), 1)
+        self.assertEqual(rebuild_calls[0]["notify_source"], "Tự động chốt Phiên (Runtime 1H)")
+        self.assertEqual(len(cm1.output), 1)
+        self.assertIn("[HEARTBEAT 1H]", cm1.output[0])
+        self.assertIn("2/3 mã", cm1.output[0])
+        self.assertIn("2026-12-17 12:00 UTC", cm1.output[0])
+        self.assertIn("map_plan=updated", cm1.output[0])
+
+        with patch.object(main_mod.logger, "info") as info_spy:
+            reb2, hb2 = main_mod._run_htf_ohlcv_sync_cycle(
+                now_dt=t_1215,
+                syms_to_sync=("XAUUSDc", "BTCUSDc"),
+                tf_secs=tf_secs,
+                ohlcv_store=store_mock,
+                fetch_fn=fake_fetch,
+                market_data=object(),
+                is_live_mt5=True,
+                is_prod_map_target=True,
+                last_rebuilt_hour_epoch=reb1,
+                last_heartbeat_hour_epoch=hb1,
+                get_plan_profile_fn=profile_fn,
+                rebuild_plan_fn=fake_rebuild,
+                load_map_fn=fake_load_map,
+            )
+            info_spy.assert_not_called()
+        self.assertEqual(len(rebuild_calls), 1)
+        self.assertEqual((reb2, hb2), (reb1, hb1))
+
+        with self.assertLogs("app.main", level="INFO") as cm3:
+            reb3, hb3 = main_mod._run_htf_ohlcv_sync_cycle(
+                now_dt=t_1305,
+                syms_to_sync=("XAUUSDc", "BTCUSDc"),
+                tf_secs=tf_secs,
+                ohlcv_store=store_mock,
+                fetch_fn=fake_fetch,
+                market_data=object(),
+                is_live_mt5=True,
+                is_prod_map_target=True,
+                last_rebuilt_hour_epoch=reb2,
+                last_heartbeat_hour_epoch=hb2,
+                get_plan_profile_fn=profile_fn,
+                rebuild_plan_fn=fake_rebuild,
+                load_map_fn=fake_load_map,
+            )
+        self.assertEqual(len(rebuild_calls), 2)
+        self.assertIsNone(rebuild_calls[1]["notify_source"])
+        self.assertEqual(len(cm3.output), 1)
+        self.assertIn("2/2 mã", cm3.output[0])
+        self.assertIn("2026-12-17 13:00 UTC", cm3.output[0])
+        self.assertIn("map_plan=unchanged", cm3.output[0])
+        self.assertNotEqual(hb3, hb2)
+        self.assertEqual(reb3, hb3)
+
 
 if __name__ == "__main__":
     unittest.main()

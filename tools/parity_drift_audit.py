@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -512,6 +513,7 @@ def _read_flow_trades_from_single_db(
                         side=side,
                         entry_price=entry_px,
                         stop_loss=sl_px,
+                        symbol=sym or flow_symbol,
                     )
                     outcome = _normalize_outcome_label(sem)
 
@@ -890,6 +892,95 @@ def _load_tick_gap_intervals_by_symbol(
     return gaps_by_sym
 
 
+_INGESTION_LAG_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})(?:,\d+)?\s+\[WARNING\]\s+app\.ingestion:\s+Mốc tick\s+(\S+)\s+trễ\s+([0-9.]+)s"
+)
+_OPERATIONAL_JOURNAL_GATES: frozenset[str] = frozenset(
+    {
+        "risk_budget",
+        "quote_freshness",
+        "daily_loss",
+        "news_blackout",
+        "recovery",
+        "spread_floor",
+        "data_quality",
+    }
+)
+
+
+def _augment_tick_gaps_from_app_log(
+    base_root: Path,
+    gaps_by_sym: dict[str, list[tuple[int, int, float]]],
+    start_msc: int | None,
+) -> None:
+    log_file = base_root / "logs" / "app.log"
+    if not log_file.exists() or not log_file.is_file():
+        return
+    try:
+        with log_file.open("r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if "app.ingestion:" not in line:
+                    continue
+                m = _INGESTION_LAG_RE.match(line)
+                if not m:
+                    continue
+                dt_local = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=VN_TZ)
+                logged_msc = int(dt_local.astimezone(timezone.utc).timestamp() * 1000)
+                if start_msc is not None and logged_msc < start_msc - 3_600_000:
+                    continue
+                sym_up = m.group(2).strip().upper()
+                lag_sec = float(m.group(3))
+                if lag_sec > TICK_GAP_THRESHOLD_SEC:
+                    st_ms = logged_msc - int(lag_sec * 1000) - 60_000
+                    gaps_by_sym.setdefault(sym_up, []).append((st_ms, logged_msc, round(lag_sec, 1)))
+    except OSError:
+        return
+
+
+def _load_live_journal_operational_blocks(
+    eff_data_dir: Path,
+    start_msc: int | None,
+) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    j_path = eff_data_dir / "tuning" / "live_journal.jsonl"
+    if not j_path.exists() or not j_path.is_file():
+        return out
+    legacy_flow_map = {"L8": "X6", "L9": "X7", "L10": "X8", "U1": "O1", "U2": "O2"}
+    try:
+        with j_path.open("r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if '"blocked"' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(ev, dict) or str(ev.get("event") or "").lower() != "blocked":
+                    continue
+                gate = str(ev.get("gate") or "").strip().lower()
+                if gate not in _OPERATIONAL_JOURNAL_GATES:
+                    continue
+                fid_raw = str(ev.get("flow") or "").strip().upper()
+                fid = legacy_flow_map.get(fid_raw, fid_raw)
+                ts_ev = _parse_utc_timestamp(ev.get("logged_at") or ev.get("bar_time"))
+                if not fid or ts_ev is None:
+                    continue
+                ev_msc = int(ts_ev.timestamp() * 1000)
+                if start_msc is not None and ev_msc < start_msc - 3_600_000:
+                    continue
+                out.setdefault(fid, []).append(
+                    {
+                        "time_msc": ev_msc,
+                        "side": str(ev.get("side") or "").strip().lower(),
+                        "gate": gate,
+                        "reason": str(ev.get("reason") or gate).strip(),
+                    }
+                )
+    except OSError:
+        return out
+    return out
+
+
 def _load_news_windows_for_audit(
     eff_data_dir: Path,
     manifest_payload: dict[str, Any],
@@ -1005,6 +1096,8 @@ def _detect_bt_only_gate_reasons(
     carry_busy_map: dict[str, int],
     news_windows: list[dict[str, Any]],
     tick_gaps_by_sym: dict[str, list[tuple[int, int, float]]],
+    journal_blocks_by_flow: dict[str, list[dict[str, Any]]] | None = None,
+    match_tol_ms: int = 600_000,
 ) -> list[str]:
     reasons: list[str] = []
     fid = str(bt_trade["flow_id"]).upper()
@@ -1017,6 +1110,15 @@ def _detect_bt_only_gate_reasons(
     gap_reason = _check_tick_gap_at_msc(sym, entry_msc, tick_gaps_by_sym)
     if gap_reason:
         reasons.append(gap_reason)
+
+    if journal_blocks_by_flow:
+        for blk in journal_blocks_by_flow.get(fid, ()):
+            blk_side = blk["side"]
+            if blk_side and blk_side != side:
+                continue
+            if abs(int(blk["time_msc"]) - entry_msc) <= match_tol_ms:
+                reasons.append(f"live_journal_blocked:{blk['gate']} ({blk['reason']})")
+                break
 
     news_reason = _check_news_blackout_at_msc(sym, entry_msc, news_windows)
     if news_reason:
@@ -1297,6 +1399,8 @@ def classify_parity_drift(
             symbols_involved.add(str(desc_v["symbol"]))
 
     tick_gaps_by_sym = _load_tick_gap_intervals_by_symbol(symbols_involved, eff_data_dir, manifest_payload, start_msc)
+    _augment_tick_gaps_from_app_log(base_root, tick_gaps_by_sym, start_msc)
+    journal_blocks_by_flow = _load_live_journal_operational_blocks(eff_data_dir, start_msc)
     news_windows = _load_news_windows_for_audit(eff_data_dir, manifest_payload)
     carry_busy_map = _extract_manifest_carry_busy_map(manifest_payload)
 
@@ -1373,6 +1477,37 @@ def classify_parity_drift(
         oc_bt = bt_it["outcome"]
         oc_db = db_it["outcome"]
 
+        if (
+            oc_db == "OPEN"
+            and oc_bt == "OPEN"
+            and db_it.get("exit_px") is None
+            and abs(r_db) <= 1e-9
+            and bt_it.get("exit_px") is not None
+        ):
+            mark_px = float(bt_it["exit_px"])
+            bt_risk_only = max(
+                float(bt_it.get("risk") or 0.0),
+                abs(entry_bt - float(bt_it.get("sl") or entry_bt)),
+            )
+            if bt_risk_only > 1e-9:
+                bt_implied_r = ((mark_px - entry_bt) / bt_risk_only) if side == "buy" else ((entry_bt - mark_px) / bt_risk_only)
+                if abs(bt_implied_r - r_bt) <= 0.05:
+                    db_sl_val = float(db_it.get("sl") or 0.0)
+                    db_open_risk = (
+                        abs(entry_db - db_sl_val)
+                        if _is_protective_sl(side, entry_db, db_sl_val)
+                        else ref_risk
+                    )
+                    if db_open_risk > 1e-9:
+                        r_db = round(
+                            ((mark_px - entry_db) / db_open_risk)
+                            if side == "buy"
+                            else ((entry_db - mark_px) / db_open_risk),
+                            4,
+                        )
+                        r_diff = round(r_db - r_bt, 4)
+                        abs_r_diff = abs(r_diff)
+
         if oc_db != oc_bt:
             cat = "LIFECYCLE_DRIFT"
             detail = f"exit_outcome_mismatch: db={oc_db} ({r_db:+.2f}R) vs bt={oc_bt} ({r_bt:+.2f}R)"
@@ -1442,6 +1577,8 @@ def classify_parity_drift(
         accepted_prior_bt = sorted(matched_bt_by_flow.get(fid, []), key=lambda x: int(x["entry_msc"]))
         flow_hist_db = all_db_by_flow.get(fid, [])
 
+        flow_trig_tf = _resolve_manifest_flow_trigger_tf(fid, manifest_payload, catalog, flows_meta)
+        flow_tol_ms = _flow_match_tolerance_ms(flow_trig_tf)
         for bt_it in un_bts_sorted:
             gate_reasons = _detect_bt_only_gate_reasons(
                 bt_it,
@@ -1450,6 +1587,8 @@ def classify_parity_drift(
                 carry_busy_map=carry_busy_map,
                 news_windows=news_windows,
                 tick_gaps_by_sym=tick_gaps_by_sym,
+                journal_blocks_by_flow=journal_blocks_by_flow,
+                match_tol_ms=flow_tol_ms,
             )
             if gate_reasons:
                 cat = "BT_ONLY_DATA_OR_GATE"
@@ -1562,6 +1701,7 @@ def classify_parity_drift(
     return {
         "generated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "run_id": manifest_payload.get("run_id"),
+        "manifest_config_sha256": manifest_payload.get("config_sha256"),
         "start_utc": start_ts.isoformat() if start_ts is not None else None,
         "end_utc": datetime.fromtimestamp(end_bound_msc / 1000.0, tz=timezone.utc).isoformat() if end_bound_msc is not None else None,
         "status": "PASS" if counts["LOGIC_PARITY_ALERT"] == 0 else "ALERT",
@@ -1592,6 +1732,7 @@ def render_parity_drift_markdown(report: dict[str, Any]) -> str:
         "",
         f"- **Thời điểm kiểm toán (UTC):** `{report.get('generated_at_utc')}`",
         f"- **Manifest Run ID:** `{report.get('run_id') or 'N/A'}`",
+        f"- **Config SHA-256:** `{report.get('manifest_config_sha256') or 'N/A'}`",
         f"- **Manifest Path:** `{report.get('manifest_path') or 'in-memory'}`",
         f"- **Cửa sổ đối chiếu (UTC):** `{report.get('start_utc') or 'N/A'}` -> `{report.get('end_utc') or 'open'}`",
         f"- **Tổng lệnh Backtest / DB:** `{summary['total_bt_trades']}` BT | `{summary['total_db_window_trades']}` DB | `{summary['matched_pairs']}` cặp khớp",

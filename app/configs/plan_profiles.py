@@ -273,7 +273,8 @@ def get_plan_profile(symbol: str) -> SymbolPlanProfile:
         else:
             prof = DEFAULT_PLAN_PROFILE
 
-    overrides = _load_plan_overrides().get(prof.symbol.upper()) or _load_plan_overrides().get(s)
+    all_overrides = _load_plan_overrides()
+    overrides = all_overrides.get(prof.symbol.upper()) or all_overrides.get(s)
     if not overrides:
         return prof
 

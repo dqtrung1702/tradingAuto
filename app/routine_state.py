@@ -238,6 +238,7 @@ def load_closed_trades_readonly(
                 side=side,
                 entry_price=entry_dec,
                 stop_loss=sl_dec,
+                symbol=str(r["symbol"]).strip(),
             )
             opened_msc = int(r["opened_at_msc"])
             closed_msc = int(r["closed_at_msc"])

@@ -3,10 +3,12 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -217,6 +219,7 @@ class TaskQueueUnitTests(unittest.TestCase):
 
             def _worker(idx: int) -> tuple[int, dict]:
                 res = self._run_cli(root, state_p, plan_p, "claim", "--agent", f"worker-{idx}")
+                self.assertTrue(res.stdout.strip(), f"Empty stdout (rc={res.returncode}, stderr={res.stderr})")
                 return res.returncode, json.loads(res.stdout)
 
             with ThreadPoolExecutor(max_workers=6) as pool:
@@ -265,6 +268,94 @@ class TaskQueueUnitTests(unittest.TestCase):
             r_all = self._run_cli(root, state_p, plan_p, "claim", "--agent", "late-model")
             self.assertEqual(r_all.returncode, 0)
             self.assertEqual(json.loads(r_all.stdout)["status"], "ALL_DONE")
+
+    def test_lock_timeout_json_contract_dead_pid_recovery_and_stress_rounds(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, state_p, plan_p = self._setup_workspace(td)
+            lock_p = state_p.with_suffix(".lock")
+
+            lock_p.write_text(
+                json.dumps({"pid": os.getpid(), "token": "held", "acquired_at_utc": "2026-12-17T00:00:00+00:00"}),
+                encoding="utf-8",
+            )
+            r_timeout = self._run_cli(
+                root, state_p, plan_p, "--lock-timeout", "0.08", "claim", "--agent", "blocked-worker"
+            )
+            self.assertEqual(r_timeout.returncode, 4)
+            out_err_stdout = json.loads(r_timeout.stdout)
+            out_err_stderr = json.loads(r_timeout.stderr)
+            self.assertEqual(out_err_stdout["status"], "LOCK_TIMEOUT")
+            self.assertEqual(out_err_stderr["status"], "LOCK_TIMEOUT")
+
+            lock_p.write_text(
+                json.dumps({"pid": 99999999, "token": "dead", "acquired_at_utc": "2026-12-17T00:00:00+00:00"}),
+                encoding="utf-8",
+            )
+            old_ts = time.time() - 1.0
+            os.utime(lock_p, (old_ts, old_ts))
+            t0 = time.monotonic()
+            r_recovered = self._run_cli(
+                root, state_p, plan_p, "--lock-timeout", "3.0", "claim", "--agent", "fast-recovery"
+            )
+            elapsed = time.monotonic() - t0
+            self.assertEqual(r_recovered.returncode, 0, r_recovered.stderr)
+            self.assertEqual(json.loads(r_recovered.stdout)["task_id"], "S1")
+            self.assertLess(elapsed, 15.0)
+            self.assertFalse(lock_p.exists())
+
+            for round_idx in range(12):
+                round_state = _make_sample_state()
+                round_state["tasks"][0]["status"] = "DONE"
+                round_state["tasks"][0]["completed_at_utc"] = "2026-12-16T01:00:00+00:00"
+                tq._save_state_atomic(state_p, round_state)
+
+                def _thread_claim(worker_idx: int) -> str | None:
+                    with tq._AtomicFileLock(lock_p, timeout_sec=5.0):
+                        cur = tq._load_state(state_p)
+                        tasks = cur["tasks"]
+                        by_id = {item["id"]: item for item in tasks}
+                        picked_id: str | None = None
+                        for item in tasks:
+                            if tq._is_eligible(item, by_id):
+                                item["status"] = "IN_PROGRESS"
+                                item["claimed_by"] = f"r{round_idx}-w{worker_idx}"
+                                item["claimed_at_utc"] = tq._now_iso()
+                                picked_id = item["id"]
+                                break
+                        if picked_id is not None:
+                            tq._save_state_atomic(state_p, cur)
+                            tq._sync_plan_markdown(plan_p, tasks)
+                        return picked_id
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    round_picks = [p for p in pool.map(_thread_claim, range(8)) if p is not None]
+                self.assertEqual(sorted(round_picks), ["S2", "S3", "S4"])
+                self.assertFalse(lock_p.exists())
+
+    def test_legacy_style_baseline_allows_existing_but_blocks_new_comments(self) -> None:
+        hash_ch = chr(35)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pkg").mkdir(parents=True, exist_ok=True)
+            (root / "pkg" / "legacy.py").write_text(f"X = 1  {hash_ch} legacy note\n", encoding="utf-8")
+            _write_clean_test(root / "tests" / "test_leg.py", pass_test=True)
+            task_cfg = {
+                "id": "L1",
+                "required_files": ["pkg/legacy.py", "tests/test_leg.py"],
+                "python_scan_dirs": [],
+                "test_targets": ["tests/test_leg.py"],
+                "legacy_style_baseline": {"pkg/legacy.py": 1},
+            }
+            ok1, rep1 = tq._verify_task_outputs(root, task_cfg, sys.executable)
+            self.assertTrue(ok1, str(rep1))
+
+            (root / "pkg" / "legacy.py").write_text(
+                f"X = 1  {hash_ch} legacy note\nY = 2  {hash_ch} brand new note\n",
+                encoding="utf-8",
+            )
+            ok2, rep2 = tq._verify_task_outputs(root, task_cfg, sys.executable)
+            self.assertFalse(ok2)
+            self.assertEqual(rep2["stage"], "agents_md_no_comments")
 
     def test_repo_task_queue_and_initial_ledger_are_clean_and_valid(self) -> None:
         self.assertEqual(tq.scan_python_no_comments_or_docstrings(ROOT / "tools" / "task_queue.py"), [])

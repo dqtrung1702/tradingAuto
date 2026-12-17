@@ -1022,6 +1022,91 @@ class LiquidityContextAndMapTests(unittest.TestCase):
             )
             self.assertEqual(second.get("updated_at"), first_ts)
 
+    def test_malformed_formed_at_preserves_intact_level_and_config_loaders_preserve_last_good_cache(self) -> None:
+        from decimal import Decimal
+        import sqlite3
+        from unittest.mock import patch
+        from app import experimental_flows as ef
+        from app import liquidity_context as lc
+        from app.paper_store import PaperStore
+        from app.paper_trading import PaperPosition
+        from scripts.backtest_live_parity import _resolve_db_carry_busy_until
+
+        htf_df = pd.DataFrame({
+            "datetime": pd.date_range("2026-12-10 00:00", periods=10, freq="1h", tz="UTC"),
+            "open": [3700.0] * 10,
+            "high": [3720.0] * 10,
+            "low": [3680.0] * 10,
+            "close": [3715.0] * 10,
+        })
+        with self.assertLogs("app.liquidity_context", level="WARNING") as cm_lc:
+            is_intact = lc._is_level_intact_on_frame(3705.0, "sell", "not-a-valid-timestamp", htf_df)
+        self.assertTrue(is_intact)
+        self.assertTrue(any("formed_at" in msg for msg in cm_lc.output))
+
+        cfg_json = Path(self.tmp.name) / "exp_ov.json"
+        cfg_json.write_text(json.dumps({"X2": {"primary_rr": 1.75}}), encoding="utf-8")
+        first_json = ef._load_legacy_json_flow_overrides(config_paths=(cfg_json,))
+        self.assertEqual(first_json["X2"]["primary_rr"], 1.75)
+
+        cfg_json.write_text("{corrupted_json", encoding="utf-8")
+        with self.assertLogs("app.experimental_flows", level="ERROR"):
+            second_json = ef._load_legacy_json_flow_overrides(config_paths=(cfg_json,))
+        self.assertEqual(second_json["X2"]["primary_rr"], 1.75)
+
+        db_file = Path(self.tmp.name) / "cfg_cache.sqlite3"
+        store = PaperStore(db_file)
+        store.initialize()
+        store.save_experimental_flow_config("X3", {"primary_rr": 1.85})
+        first_db = ef.read_db_flow_overrides_readonly(db_file)
+        self.assertEqual(first_db["X3"]["primary_rr"], 1.85)
+
+        conn = sqlite3.connect(str(db_file))
+        try:
+            conn.execute(
+                "UPDATE experimental_flow_configs SET config_json = ? WHERE flow_id = 'X3'",
+                ("{bad_row_json",),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        with self.assertLogs("app.experimental_flows", level="ERROR"):
+            second_db = ef.read_db_flow_overrides_readonly(db_file)
+        self.assertEqual(second_db["X3"]["primary_rr"], 1.85)
+
+        with patch("app.experimental_flows.sqlite3.connect", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertLogs("app.experimental_flows", level="ERROR"):
+                locked_db = ef.read_db_flow_overrides_readonly(db_file)
+        self.assertEqual(locked_db["X3"]["primary_rr"], 1.85)
+
+        carry_dir = Path(self.tmp.name) / "carry_data"
+        carry_dir.mkdir(parents=True, exist_ok=True)
+        iso_x2 = carry_dir / "xau_x2_paper_trading.sqlite3"
+        st_iso = PaperStore(iso_x2)
+        st_iso.initialize()
+        st_iso.open_position(
+            PaperPosition(
+                position_id="iso-carry-1",
+                symbol="XAUUSDc",
+                side="buy",
+                volume=Decimal("0.10"),
+                entry_price=Decimal("3650.0"),
+                stop_loss=Decimal("3640.0"),
+                take_profit=Decimal("3668.0"),
+                opened_at_msc=int(pd.Timestamp("2026-12-14T20:00:00Z").timestamp() * 1000),
+                margin_used=Decimal("10.0"),
+            ),
+            origin="auto_x2",
+        )
+        busy_ts = _resolve_db_carry_busy_until(
+            "XAUUSDc",
+            "X2",
+            pd.Timestamp("2026-12-14T21:00:00Z"),
+            live_mode=True,
+            data_dir=carry_dir,
+        )
+        self.assertEqual(busy_ts, pd.Timestamp("2099-12-31 00:00:00+00:00"))
+
 
 if __name__ == "__main__":
     unittest.main()

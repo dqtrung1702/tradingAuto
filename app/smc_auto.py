@@ -1922,6 +1922,31 @@ class SMCAutoEngine:
             and self._l2_store is not None
         )
 
+    def _baseline_executor_and_store(self) -> tuple[AutoPaperExecutor, PaperStore, bool]:
+        l2_live_active = self._is_l2_enabled() and not self._uses_isolated_l2_paper()
+        live_ready = (not self._executor_is_live()) or self._live_status_pair()[0]
+        use_iso_l1 = (
+            self._is_l1_profile_enabled()
+            and self._uses_isolated_l1_paper()
+            and self._l1_executor is not None
+            and self._l1_store is not None
+            and not (l2_live_active and live_ready)
+        )
+        if use_iso_l1:
+            assert self._l1_executor is not None and self._l1_store is not None
+            return self._l1_executor, self._l1_store, True
+        use_iso_l2 = (
+            (not self._is_l1_profile_enabled())
+            and self._is_l2_enabled()
+            and self._uses_isolated_l2_paper()
+            and self._l2_executor is not None
+            and self._l2_store is not None
+        )
+        if use_iso_l2:
+            assert self._l2_executor is not None and self._l2_store is not None
+            return self._l2_executor, self._l2_store, True
+        return self.executor, self.store, False
+
     def _flow_mode_info(self, *, enabled: bool, requested_live: bool, has_isolated_paper: bool) -> dict[str, object]:
         if not enabled:
             return compute_effective_mode(enabled=False, requested_live=requested_live, live_ready=False)
@@ -2000,7 +2025,7 @@ class SMCAutoEngine:
         if self._baseline_equity is not None and not baseline_blocked:
             loss_limit = self._baseline_equity * DAILY_LOSS_FRACTION
             try:
-                pnl_exec = self._l1_executor if (self._uses_isolated_l1_paper() and self._l1_executor is not None) else self.executor
+                pnl_exec, _, _ = self._baseline_executor_and_store()
                 day_pnl = pnl_exec.current_equity() - self._baseline_equity
             except Exception:
                 pass
@@ -5038,17 +5063,10 @@ class SMCAutoEngine:
         start_dt, next_dt, checkpoint_key = get_current_session_checkpoint(reference_msc)
         if self._baseline_date == checkpoint_key and self._baseline_equity is not None:
             return
-        use_iso_l1 = (
-            self._uses_isolated_l1_paper()
-            and self._l1_executor is not None
-            and self._l1_store is not None
-            and not (self._is_l2_enabled() and not self._uses_isolated_l2_paper())
-        )
-        base_store = self._l1_store if use_iso_l1 else self.store
-        base_exec = self._l1_executor if use_iso_l1 else self.executor
+        base_exec, base_store, uses_iso_paper = self._baseline_executor_and_store()
         assert base_store is not None and base_exec is not None
         boundary_msc = int(start_dt.timestamp() * 1000)
-        is_live_base = self._executor_is_live() and not use_iso_l1
+        is_live_base = self._executor_is_live() and not uses_iso_paper
         if not is_live_base:
             active_positions = base_store.get_positions_active_at(boundary_msc)
             if active_positions and not self._has_boundary_ticks(active_positions, start_dt):
@@ -5145,7 +5163,7 @@ class SMCAutoEngine:
             if self._baseline_equity is not None and missing_date:
                 _, _, checkpoint_key = get_current_session_checkpoint(ref_msc)
                 self._baseline_date = checkpoint_key
-            elif self._uses_isolated_l1_paper() or self._bypass_daily_loss:
+            elif (self._is_l1_profile_enabled() and self._uses_isolated_l1_paper()) or self._bypass_daily_loss:
                 if missing_date:
                     _, _, checkpoint_key = get_current_session_checkpoint(ref_msc)
                     self._baseline_date = checkpoint_key
@@ -5154,7 +5172,7 @@ class SMCAutoEngine:
                     try:
                         eq_exec = (
                             self._l1_executor
-                            if (self._uses_isolated_l1_paper() and self._l1_executor is not None)
+                            if (self._is_l1_profile_enabled() and self._uses_isolated_l1_paper() and self._l1_executor is not None)
                             else self.executor
                         )
                         eq_cand = eq_exec.current_equity()
@@ -5312,10 +5330,26 @@ class SMCAutoManager:
         self.engines: dict[str, SMCAutoEngine] = {}
         for sym in self.active_symbols:
             key = sym.strip()
-            sym_l1_exec = self.l1_executors_by_symbol.get(key.casefold(), l1_executor)
-            sym_l1_store = self.l1_stores_by_symbol.get(key.casefold(), l1_store)
-            sym_l2_exec = self.l2_executors_by_symbol.get(key.casefold(), l2_executor)
-            sym_l2_store = self.l2_stores_by_symbol.get(key.casefold(), l2_store)
+            sym_l1_exec = (
+                self.l1_executors_by_symbol.get(key.casefold())
+                if self.l1_executors_by_symbol
+                else l1_executor
+            )
+            sym_l1_store = (
+                self.l1_stores_by_symbol.get(key.casefold())
+                if self.l1_stores_by_symbol
+                else l1_store
+            )
+            sym_l2_exec = (
+                self.l2_executors_by_symbol.get(key.casefold())
+                if self.l2_executors_by_symbol
+                else l2_executor
+            )
+            sym_l2_store = (
+                self.l2_stores_by_symbol.get(key.casefold())
+                if self.l2_stores_by_symbol
+                else l2_store
+            )
             self.engines[key.casefold()] = SMCAutoEngine(
                 store, market_data, settings, executor, symbol=key,
                 l1_executor=sym_l1_exec, l1_store=sym_l1_store,

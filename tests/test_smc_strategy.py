@@ -776,6 +776,91 @@ class SignalZoneTests(unittest.TestCase):
         self.assertIsInstance(find_displacement_order_blocks(frame, "buy", left=2), list)
         self.assertIsInstance(detect_poi_zones_by_kind(frame, "buy", "breaker_ob"), list)
 
+    def test_price_inversion_buy_sell_symmetry_across_core_smc_primitives(self) -> None:
+        import pandas as pd
+        from app.smc_strategy import (
+            detect_poi_zones_by_kind,
+            determine_structure_bias,
+            find_fvgs,
+            find_order_blocks,
+            has_mss_displacement,
+        )
+
+        mirror_pivot = 5000.0
+        rows = []
+        pts = [
+            (2400, 2415, 2390, 2410),
+            (2410, 2430, 2405, 2425),
+            (2425, 2450, 2420, 2445),
+            (2445, 2435, 2400, 2405),
+            (2405, 2415, 2395, 2402),
+            (2402, 2435, 2400, 2430),
+            (2430, 2480, 2428, 2475),
+            (2475, 2490, 2460, 2485),
+            (2485, 2470, 2430, 2435),
+            (2435, 2440, 2415, 2420),
+            (2420, 2460, 2418, 2455),
+            (2455, 2520, 2452, 2515),
+            (2515, 2530, 2500, 2522),
+            (2522, 2505, 2470, 2475),
+            (2475, 2485, 2460, 2468),
+            (2468, 2510, 2465, 2505),
+            (2505, 2565, 2502, 2560),
+        ]
+        t0 = pd.Timestamp("2026-12-15 00:00:00+00:00")
+        for idx, (o_v, h_v, l_v, c_v) in enumerate(pts):
+            rows.append(
+                {
+                    "datetime": t0 + pd.Timedelta(minutes=15 * idx),
+                    "open": float(o_v),
+                    "high": float(h_v),
+                    "low": float(l_v),
+                    "close": float(c_v),
+                }
+            )
+        bull_df = pd.DataFrame(rows)
+        bear_df = pd.DataFrame(
+            [
+                {
+                    "datetime": r["datetime"],
+                    "open": mirror_pivot - r["open"],
+                    "high": mirror_pivot - r["low"],
+                    "low": mirror_pivot - r["high"],
+                    "close": mirror_pivot - r["close"],
+                }
+                for r in rows
+            ]
+        )
+
+        self.assertEqual(determine_structure_bias(bull_df, left=2), "buy")
+        self.assertEqual(determine_structure_bias(bear_df, left=2), "sell")
+        self.assertEqual(
+            has_mss_displacement(bull_df, "buy", displacement_atr=0.5, swing_window=2),
+            has_mss_displacement(bear_df, "sell", displacement_atr=0.5, swing_window=2),
+        )
+
+        bull_obs = find_order_blocks(bull_df, "buy", left=2)
+        bear_obs = find_order_blocks(bear_df, "sell", left=2)
+        self.assertEqual(len(bull_obs), len(bear_obs))
+        for zb, zs in zip(bull_obs, bear_obs):
+            self.assertAlmostEqual(zb.lower, mirror_pivot - zs.upper, places=6)
+            self.assertAlmostEqual(zb.upper, mirror_pivot - zs.lower, places=6)
+
+        bull_fvgs = find_fvgs(bull_df, "buy")
+        bear_fvgs = find_fvgs(bear_df, "sell")
+        self.assertEqual(len(bull_fvgs), len(bear_fvgs))
+        for zb, zs in zip(bull_fvgs, bear_fvgs):
+            self.assertAlmostEqual(zb.lower, mirror_pivot - zs.upper, places=6)
+            self.assertAlmostEqual(zb.upper, mirror_pivot - zs.lower, places=6)
+
+        for poi_kind in ("breaker_ob", "ifvg", "bpr_fvg", "displacement_fvg"):
+            z_buy = detect_poi_zones_by_kind(bull_df, "buy", poi_kind, left=2)
+            z_sell = detect_poi_zones_by_kind(bear_df, "sell", poi_kind, left=2)
+            self.assertEqual(len(z_buy), len(z_sell), poi_kind)
+            for zb, zs in zip(z_buy, z_sell):
+                self.assertAlmostEqual(zb.lower, mirror_pivot - zs.upper, places=6)
+                self.assertAlmostEqual(zb.upper, mirror_pivot - zs.lower, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

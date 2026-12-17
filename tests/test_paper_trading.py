@@ -233,6 +233,147 @@ class PaperTradingRuleTests(unittest.TestCase):
                 svc.process_tick(q_near_tp_2)
                 self.assertEqual(mock_def_notify.call_count, 1)
 
+    def test_closed_bar_momentum_filter_and_lifecycle_parity_contract_with_backtest(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        import numpy as np
+        import pandas as pd
+        from app.ohlcv_store import ParquetOHLCVStore
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+        from app.smc_risk import classify_close_outcome
+        from scripts.backtest_live_parity import SymbolPriceStream, _sim_forward_live_parity
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ohlcv_dir = tmp_path / "ohlcv"
+            ticks_dir = tmp_path / "ticks"
+            db_path = tmp_path / "e3_contract.sqlite3"
+
+            ohlcv_store = ParquetOHLCVStore(str(ohlcv_dir))
+            base_dt = pd.Timestamp("2026-12-16 08:00:00+00:00")
+            rows_15m = []
+            for idx in range(18):
+                bar_dt = base_dt + pd.Timedelta(minutes=15 * idx)
+                o_px = 1.07350 - idx * 0.00010
+                c_px = o_px - 0.00014
+                h_px = o_px + 0.00002
+                l_px = c_px - 0.00002
+                if idx == 16:
+                    o_px, c_px, h_px, l_px = 1.07060, 1.06972, 1.07062, 1.06970
+                if idx == 17:
+                    o_px, c_px, h_px, l_px = 1.06972, 1.07040, 1.07055, 1.06966
+                rows_15m.append({"datetime": bar_dt, "open": o_px, "high": h_px, "low": l_px, "close": c_px})
+            df_15m = pd.DataFrame(rows_15m)
+            ohlcv_store.save_frame("15min", "EURUSDc", df_15m)
+
+            store = PaperStore(db_path)
+            store.initialize(initial_balance=D("4000"), leverage=500)
+            spec_eur = paper_trading.SymbolSpec(
+                symbol="EURUSDc",
+                digits=5,
+                tick_size=D("0.00001"),
+                volume_min=D("0.01"),
+                volume_max=D("100.0"),
+                volume_step=D("0.01"),
+                contract_size=D("100000"),
+                currency_base="EUR",
+                currency_profit="USD",
+                currency_margin="EUR",
+                trade_calc_mode=paper_trading.TRADE_CALC_MODE_FOREX,
+            )
+            md = MagicMock()
+            md.settings = SimpleNamespace(symbol="EURUSDc", ohlcv_dir=str(ohlcv_dir), parquet_dir=str(ticks_dir))
+            md.list_symbols_sync.return_value = [spec_eur]
+            md.get_symbol_spec_sync.return_value = spec_eur
+
+            svc = PaperTradingService(store, md, isolated_paper_label="E3")
+            svc._specs = {"eurusdc": spec_eur}
+            svc._selected_symbol = "EURUSDc"
+            svc.recovery_complete = True
+
+            t_open_ms = int(pd.Timestamp("2026-12-16 10:30:02+00:00").timestamp() * 1000)
+            t_be_ms = int(pd.Timestamp("2026-12-16 11:20:00+00:00").timestamp() * 1000)
+            t_near_ms = int(pd.Timestamp("2026-12-16 12:17:05+00:00").timestamp() * 1000)
+            t_trail_ms = int(pd.Timestamp("2026-12-16 12:25:00+00:00").timestamp() * 1000)
+
+            sliced = svc._get_paper_momentum_frame("EURUSDc", origin="auto_e3", ref_time_msc=t_near_ms)
+            self.assertIsNotNone(sliced)
+            self.assertEqual(pd.Timestamp(sliced["datetime"].iloc[-1]), pd.Timestamp("2026-12-16 12:00:00+00:00"))
+
+            pos = paper_trading.PaperPosition(
+                position_id="e3-contract-pos-1",
+                symbol="EURUSDc",
+                side="sell",
+                volume=D("0.50"),
+                entry_price=D("1.07157"),
+                stop_loss=D("1.07295"),
+                take_profit=D("1.06965"),
+                opened_at_msc=t_open_ms,
+                margin_used=D("10.0"),
+            )
+            store.open_position(pos, cursor=f'{{"time_msc":{t_open_ms}}}', origin="auto_e3")
+
+            tick_seq = [
+                (t_open_ms + 1_000, D("1.07149"), D("1.07157")),
+                (t_be_ms, D("1.06982"), D("1.06990")),
+                (t_near_ms, D("1.06960"), D("1.06968")),
+                (t_trail_ms, D("1.07080"), D("1.07088")),
+            ]
+            with (
+                patch("app.liquidity_context.get_external_liquidity_pools", return_value=[]),
+                patch.object(svc, "_notify_break_even"),
+                patch("app.notifier.notify_tp_extended"),
+                patch.object(svc, "_notify_position_closed"),
+            ):
+                for ts_ms, b_px, a_px in tick_seq:
+                    svc.process_tick(paper_trading.Quote("EURUSDc", ts_ms, b_px, a_px, f'{{"t":{ts_ms}}}'))
+
+            self.assertEqual(len(store.get_open_positions()), 0)
+            closed_paper = store.get_history()[0]
+            paper_sem = classify_close_outcome(
+                closed_paper.reason,
+                closed_paper.realized_pnl,
+                side=closed_paper.position.side,
+                entry_price=closed_paper.position.entry_price,
+                stop_loss=closed_paper.position.stop_loss,
+                symbol="EURUSDc",
+            )
+            self.assertEqual(paper_sem, "trailing_profit")
+
+            sym_ticks_dir = ticks_dir / "EURUSDc"
+            sym_ticks_dir.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame(
+                [{"time_msc": ts_ms, "bid": float(b_px), "ask": float(a_px)} for ts_ms, b_px, a_px in tick_seq]
+            ).to_parquet(sym_ticks_dir / "20261216.parquet", index=False)
+
+            f15_clean = df_15m.iloc[:17].copy().reset_index(drop=True)
+            f15_msc = ((pd.to_datetime(f15_clean["datetime"], utc=True) + pd.Timedelta(minutes=15)).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+            stream = SymbolPriceStream("EURUSDc", {"15min": f15_clean}, pd.Timestamp("2026-12-16 08:00:00+00:00"), ticks_dir)
+            bt_sim = _sim_forward_live_parity(
+                "EURUSDc",
+                stream,
+                t_open_ms,
+                "sell",
+                1.07157,
+                1.07295,
+                1.06965,
+                0.00138,
+                D("0.50"),
+                momentum_df=f15_clean,
+                momentum_close_msc=f15_msc,
+                opposing_walls=[],
+                news_windows_msc=[],
+            )
+            self.assertEqual(bt_sim["outcome"], "TRAIL")
+            self.assertIn("BE1.2R", bt_sim["lifecycle_note"])
+            self.assertIn("Part50%", bt_sim["lifecycle_note"])
+            self.assertIn("Ext1", bt_sim["lifecycle_note"])
+            self.assertAlmostEqual(float(closed_paper.position.stop_loss), bt_sim["final_sl"], places=5)
+            self.assertAlmostEqual(float(closed_paper.position.take_profit), bt_sim["final_tp"], places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

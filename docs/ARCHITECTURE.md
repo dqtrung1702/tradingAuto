@@ -85,17 +85,17 @@ Mỗi khi một cây nến `Trigger_TF` đóng cửa hoàn tất, dữ liệu ph
 │    - Loa kèn HH+LL -> Bám theo hướng phá vỡ hoặc cực trị hình thành sau cùng.            │
 ├──────────────────────────────────────────────────────────────────────────────────────────┤
 │ TẦNG 3 — PHÁT HIỆN ỨNG VIÊN SONG SONG (L1 V2 & L2 V3 Độc lập — Không Nuốt Lệnh)          │
-│  ├─ [Nhánh A] LUỒNG 1 V2 (Bật trên BTC B1, XAU X1, GBP L1, JPY J1 | Khóa trên EUR, USTEC, USOIL):│
+│  ├─ [Nhánh A] LUỒNG 1 V2 (Bật trên BTC B1, XAU X1, GBP G1, JPY J1 | Khóa trên EUR, USTEC, USOIL):│
 │  │   1. Strong OB (body phá >= 1.05 ATR hoặc tạo Imbalance >= 0.10 ATR) & Fresh FVG.     │
 │  │   2. Độ tươi: max_prior_touches <= 2, chưa đóng thủng biên xa.                        │
 │  │   3. Smart Discount Pullback: nếu Setup ngược Macro, chỉ giữ POI ở <= 55% biên độ.    │
 │  │   4. 3-Zone Stack: giữ 2 vùng gần nhất + 1 vùng Extreme Origin; dung sai chạm 0.35 ATR│
 │  │   5. Chống Đu Đỉnh: hủy retest nếu giá chạy > 4.5 ATR; chặn nếu ChaseDist > 3.5 ATR.  │
 │  │   6. Xác nhận Trigger: Bắt buộc nến đóng MSS Displacement (L1_ALLOW_SFP_WITHOUT_MSS=0).│
-│  └─ [Nhánh B] LUỒNG 2 V3 (Bật trên XAU L2, EUR L2 | Khóa trên BTC, GBP, JPY, USTEC, USOIL):     │
+│  └─ [Nhánh B] LUỒNG 2 V3 (Bật trên XAU X5, EUR E1 | Khóa trên BTC, GBP, JPY, USTEC, USOIL):     │
 │      1. Live Invalidation: tự hủy mọi mỏ persistent_sr=False đã bị nến đóng xuyên thủng. │
 │      2. Chấm điểm: S_eff = S_base + 0.5(cluster) ± 1.0(setup_align) + 0.5(body) + 0.3(PD)│
-│      3. Ngưỡng động S_min: 3.0đ trên XAU L2/L8 (bỏ HTF Swing), 2.5đ cơ sở (T7-CN 3.0đ),  │
+│      3. Ngưỡng động S_min: 3.0đ trên XAU X5/X6 (bỏ HTF Swing), 2.5đ cơ sở (T7-CN 3.0đ),  │
 │         3.05–3.25đ (trong Avoid Zone lệch pha), 3.50đ (Bank Holiday).                    │
 │      4. Hình học râu quét: 0 < Pen <= max_pen * ATR VÀ (Wick/Body >= min_wick | >=35% Rng)│
 ├──────────────────────────────────────────────────────────────────────────────────────────┤
@@ -111,7 +111,7 @@ Mỗi khi một cây nến `Trigger_TF` đóng cửa hoàn tất, dữ liệu ph
 ├──────────────────────────────────────────────────────────────────────────────────────────┤
 │ TẦNG 5 — ĐỊNH HÌNH SL/TP ĐỘNG, NEO 50% CE & ĐÓN ĐẦU CẢN HTF (Clamping & Front-Run)       │
 │  • Vùng OB/FVG dày > 1.5x ATR_trig tự động neo SL qua trung điểm 50% CE thay vì biên xa. │
-│  • SL cấu trúc + min(buffer, 0.6 ATR), kẹp trần ATR động (2.2x L1 / 1.8x L2; riêng L8    │
+│  • SL cấu trúc + min(buffer, 0.6 ATR), kẹp trần ATR động (2.2x L1 / 1.8x L2; riêng X6    │
 │    3min dùng dải [12..25]), nới x1.25 trong Phiên Mỹ (14:00–21:00 UTC).                  │
 │  • TP: Opposing Pool [1.3R, 2.0R] (<= 2.5x ATR_trig) hoặc mặc định 1.6R, kẹp [tp_floor,  │
 │    tp_ceil]; kéo TP đón đầu 0.15 ATR trước cản cứng HTF trên toàn bộ các luồng (>=1.2R). │
@@ -119,7 +119,7 @@ Mỗi khi một cây nến `Trigger_TF` đóng cửa hoàn tất, dữ liệu ph
 │ TẦNG 6 — CỔNG AN TOÀN VẬN HÀNH TRƯỚC KHỚP LỆNH (_entry_gate_reason)                      │
 │  1. Báo giá tươi <= 15.0s & kết nối MT5 sẵn sàng.                                        │
 │  2. Khiên Tin Đỏ (check_news_blackout): không nằm trong cửa sổ khóa tin của đồng tiền đó.│
-│  3. Cô lập vị thế: tách biệt theo origin (auto_smc, auto_l*, auto_b*, auto_j*, auto_t*, auto_u*, manual). │
+│  3. Cô lập vị thế: tách biệt theo origin (auto_x*, auto_b*, auto_e*, auto_g*, auto_j1, auto_t1, auto_o*, manual). │
 │  4. Sức khỏe tài khoản: Session Loss 8% & Circuit Breaker: đang TẠM BYPASS.       │
 └──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -130,9 +130,9 @@ Mỗi khi một cây nến `Trigger_TF` đóng cửa hoàn tất, dữ liệu ph
 
 1. **`data/paper_trading.sqlite3` (SQLite Transactional Store — `app/paper_store.py`):**
    - `open_positions` & `closed_trades`: Vị thế đang mở và lịch sử giao dịch đã tất toán.
-   - `paper_position_owners`: Phân biệt rạch ròi nguồn gốc vị thế (`auto_smc`, `auto_l1`, `auto_l2`, `auto_l8`..`auto_l10`, `auto_x1`..`auto_x4`, `auto_b1`, `auto_b3`, `auto_b4`, `auto_b6`..`auto_b9`, `auto_j1`, `auto_t1`, `auto_u1`, `auto_u2`, `auto_e2`, `auto_e3`, `auto_g2`, `manual`; các nhãn lịch sử `auto_l4`..`auto_l7`, `auto_b2`, `auto_b5`, `auto_scalp` giữ tương thích ngược) để cô lập độc lập 100% các luồng với nhau và với lệnh `manual` (mặc định `protect_manual_positions=False`, luồng nào chỉ tự quản lý vị thế của luồng đó).
-   - `paper_symbol_auto_state`: Lưu độc lập cấu hình tham số (bao gồm cả override SL/TP, `primary_rr`, `max_chase_atr`, `max_mss_body_atr`, `l1_ob_only`, `l1_align_setup`, `l1_london_ny_only`, `l2_london_ny_only`, `l2_exclude_htf_swing`), ngăn xếp `setup_stack` và trạng thái bật/tắt của từng mã.
-   - `experimental_flow_configs`: Single Source of Truth lưu cấu hình JSON từng cá thể của 18 luồng chuyên biệt (`L8..L10, X2..X4`, `B3, B4, B6..B9`, `T1`, `U1, U2`, `E2, E3`, `G2`) kèm `updated_at_msc` đơn điệu để hot-reload tức thì qua Web UI hoặc CLI.
+   - `paper_position_owners`: Phân biệt rạch ròi nguồn gốc vị thế (`auto_x1`..`auto_x8`, `auto_b1`..`auto_b7`, `auto_e1`..`auto_e3`, `auto_g1`, `auto_g2`, `auto_j1`, `auto_t1`, `auto_o1`, `auto_o2`, `manual`; các nhãn lịch sử `auto_smc`, `auto_l1`, `auto_l2`, `auto_l4`..`auto_l10`, `auto_b8`, `auto_b9`, `auto_u1`, `auto_u2`, `auto_scalp` giữ tương thích ngược) để cô lập độc lập 100% các luồng với nhau và với lệnh `manual` (mặc định `protect_manual_positions=False`, luồng nào chỉ tự quản lý vị thế của luồng đó).
+   - `paper_symbol_auto_state`: Lưu độc lập cấu hình tham số của 6 luồng lõi (`X1, X5, B1, G1, E1, J1`, bao gồm cả override SL/TP, `primary_rr`, `max_chase_atr`, `max_mss_body_atr`, `l1_ob_only`, `l1_align_setup`, `l1_london_ny_only`, `l2_london_ny_only`, `l2_exclude_htf_swing`), ngăn xếp `setup_stack` và trạng thái bật/tắt của từng mã.
+   - `experimental_flow_configs`: Single Source of Truth lưu cấu hình JSON từng cá thể của 18 luồng chuyên biệt (`X2..X4, X6..X8`, `B2..B7`, `T1`, `O1, O2`, `E2, E3`, `G2`) theo thứ tự ưu tiên thống nhất `SQLite Override -> JSON Seed (configs/*_flows_config.json) -> Code Default (DEFAULT_EXPERIMENTAL_FLOWS)`, kèm `updated_at_msc` đơn điệu và cache last-known-good để hot-reload an toàn qua Web UI hoặc CLI.
 2. **`data/daily_liquidity_map.json` (Hot-Reload Liquidity & Macro Plan):**
    - Lưu `key_levels` (`weekly_sr_anchor`, `daily_sr_anchor`, `climax_high/low`, `pmh/pml`, `pwh/pwl`, `pdh/pdl`, `asia/london/ny_high/low`, Swings `3h/1h/4h`), `dealing_range_4h`, `avoid_zones`, `news_blackout_windows`, `thin_liquidity_windows` và bảo toàn 100% các mốc ghim thủ công (`"manual": true`) qua `merge_preserving_manual_plan()`.
 3. **`data/ohlcv/` & `data/parquet_ticks/` (Apache Parquet Columnar Store):**

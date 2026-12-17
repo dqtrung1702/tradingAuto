@@ -8,6 +8,8 @@ import threading
 import time
 from typing import Any, Literal
 
+import pandas as pd
+
 try:
     import MetaTrader5 as mt5
 except Exception:  # pragma: no cover
@@ -46,14 +48,12 @@ from .paper_trading import (
     SymbolSpec,
     unrealized_pnl,
 )
+from .lifecycle_contract import ACTION_DEFENSIVE_LOCK, ACTION_EXTEND, decide_near_tp_action
 from .parquet_store import ParquetTickStore
 from .smc_risk import (
     MAX_TP_EXTENSIONS,
     NEAR_TP_TRIGGER_FRACTION,
     check_break_even_trigger,
-    check_defensive_profit_lock,
-    check_momentum_tp_extension,
-    compute_partial_close_volume,
     get_current_session_checkpoint,
     size_volume_for_risk,
 )
@@ -121,11 +121,10 @@ class LiveMT5TradingService(PaperTradingService):
         self._initial_sync_done = False
         self._initialized = False
 
-    def _get_cached_15m_frame(self, symbol: str, origin: str = "manual") -> Any:
+    def _get_cached_15m_frame(self, symbol: str, origin: str = "manual", ref_time_msc: int | None = None) -> Any:
         sym_key = symbol.strip().casefold()
         now_mono = time.monotonic()
 
-        # Tương thích trực tiếp nếu đã có sẵn cache theo key symbol (ví dụ từ test hoặc lệnh manual 15m)
         direct_cached = self._cached_15m_frames.get(sym_key)
         if direct_cached is not None and (now_mono - direct_cached[0]) < 15.0:
             return direct_cached[1]
@@ -160,27 +159,47 @@ class LiveMT5TradingService(PaperTradingService):
                 _note_data_error("trigger_tf_lookup", exc)
                 target_tf = "15min"
 
-        cache_key = f"{sym_key}:{target_tf}"
-        cached = self._cached_15m_frames.get(cache_key)
+        plain_cache_key = f"{sym_key}:{target_tf}"
+        plain_cached = self._cached_15m_frames.get(plain_cache_key)
+        if plain_cached is not None and (now_mono - plain_cached[0]) < 15.0:
+            return plain_cached[1]
+
+        from .experimental_flows import TIMEFRAMES as _EXP_TIMEFRAMES
+
+        eff_ref_msc = int(ref_time_msc) if (ref_time_msc is not None and int(ref_time_msc) > 0) else int(time.time() * 1000)
+        tf_delta = _EXP_TIMEFRAMES.get(target_tf, pd.Timedelta(minutes=15))
+        tf_ms = max(1, int(tf_delta.total_seconds() * 1000))
+        bucket_cache_key = f"{sym_key}:{target_tf}:{eff_ref_msc // tf_ms}"
+        cached = self._cached_15m_frames.get(bucket_cache_key)
         if cached is not None and (now_mono - cached[0]) < 15.0:
             return cached[1]
 
+        ref_ts = pd.Timestamp(eff_ref_msc, unit="ms", tz="UTC")
         frame = None
         ohlcv_dir = getattr(self.settings, "ohlcv_dir", "data/ohlcv")
         store_ohlcv = ParquetOHLCVStore(ohlcv_dir)
         for tf_try in ([target_tf, "15min"] if target_tf != "15min" else ["15min"]):
             try:
-                frame = store_ohlcv.load_frame(tf_try, symbol)
-                if frame is None or frame.empty or len(frame) < 14:
+                raw_frame = store_ohlcv.load_frame(tf_try, symbol)
+                if raw_frame is None or raw_frame.empty or len(raw_frame) < 14:
                     fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
                     if callable(fetch_sync):
-                        frame = fetch_sync(symbol, tf_try, count=50)
-                if frame is not None and not getattr(frame, "empty", True) and len(frame) >= 14:
-                    break
+                        raw_frame = fetch_sync(symbol, tf_try, count=65)
+                if raw_frame is not None and not getattr(raw_frame, "empty", True):
+                    cand_frame = raw_frame
+                    if "datetime" in raw_frame.columns and tf_try in _EXP_TIMEFRAMES:
+                        dt_col = pd.to_datetime(raw_frame["datetime"], utc=True, errors="coerce")
+                        if dt_col.notna().any() and dt_col.min() <= ref_ts:
+                            closed_only = raw_frame.loc[dt_col + _EXP_TIMEFRAMES[tf_try] <= ref_ts]
+                            if len(closed_only) >= 14:
+                                cand_frame = closed_only.tail(60).reset_index(drop=True)
+                    if len(cand_frame) >= 14:
+                        frame = cand_frame
+                        break
             except Exception as exc:
                 _note_data_error("ohlcv_frame_load", f"{tf_try}/{symbol}: {exc}")
         if frame is not None and not getattr(frame, "empty", True):
-            self._cached_15m_frames[cache_key] = (now_mono, frame)
+            self._cached_15m_frames[bucket_cache_key] = (now_mono, frame)
         return frame
 
     @staticmethod
@@ -2000,8 +2019,8 @@ class LiveMT5TradingService(PaperTradingService):
                         )
                     try:
                         self.store.upsert_live_position(pos_snapshot, origin=origin)
-                    except Exception:
-                        pass
+                    except Exception as sync_err:
+                        _note_data_error("sqlite_upsert_live_position", f"#{ticket}: {sync_err}")
                 else:
                     prev_pos = self._tracked_positions[ticket].get("position")
                     if prev_pos is not None and (
@@ -2011,8 +2030,8 @@ class LiveMT5TradingService(PaperTradingService):
                         self._tracked_positions[ticket]["position"] = pos_snapshot
                         try:
                             self.store.upsert_live_position(pos_snapshot, origin=origin)
-                        except Exception:
-                            pass
+                        except Exception as sync_err:
+                            _note_data_error("sqlite_upsert_live_position", f"#{ticket}: {sync_err}")
                         notify_sltp_modified(
                             self.settings,
                             pos_snapshot,
@@ -2116,9 +2135,18 @@ class LiveMT5TradingService(PaperTradingService):
                     if tp_span > Decimal("0") and favorable >= tp_span * NEAR_TP_TRIGGER_FRACTION:
                         now_msc = int(time.time() * 1000)
                         if now_msc - self._tp_ext_attempts.get(ticket, 0) >= 10_000:
-                            frame_15m = self._get_cached_15m_frame(p.symbol, origin=origin)
+                            frame_15m = self._get_cached_15m_frame(p.symbol, origin=origin, ref_time_msc=q_msc)
                             opp_levels = self._opposing_htf_levels(p.symbol, side, htf_frame=frame_15m)
-                            ext_ok, ext_sl, ext_tp, ext_note = check_momentum_tp_extension(
+                            cur_vol = Decimal(str(p.volume))
+
+                            def _partial_volume_spec(sym: str = p.symbol) -> tuple[Decimal, Decimal]:
+                                try:
+                                    spec_part = self._get_supported_spec(sym)
+                                    return spec_part.volume_min, spec_part.volume_step
+                                except Exception:
+                                    return Decimal("0.01"), Decimal("0.01")
+
+                            decision = decide_near_tp_action(
                                 side=side,
                                 entry=entry,
                                 current_sl=current_sl,
@@ -2128,25 +2156,22 @@ class LiveMT5TradingService(PaperTradingService):
                                 extension_count=ext_count,
                                 initial_risk=tracked_meta.get("initial_risk"),
                                 opposing_levels=opp_levels,
+                                partial_done=bool(tracked_meta.get("partial_tp_done", False)),
+                                defensive_locked=bool(tracked_meta.get("defensive_locked", False)),
+                                current_volume=cur_vol,
+                                volume_spec_provider=_partial_volume_spec,
                             )
-                            if ext_ok and ext_sl is not None and ext_tp is not None:
+                            if decision.action == ACTION_EXTEND and decision.new_sl is not None and decision.new_tp is not None:
+                                ext_sl, ext_tp, ext_note = decision.new_sl, decision.new_tp, decision.note
                                 self._tp_ext_attempts[ticket] = now_msc
-                                cur_vol = Decimal(str(p.volume))
                                 part_vol = Decimal("0")
                                 rem_vol = cur_vol
                                 did_partial = False
 
                                 # Nấc 1: nếu vị thế đủ >= 2 * volume_min thì chốt 50% đút túi lãi tại TP1,
                                 # phần 50% còn lại giữ khoảng thở SL rộng hơn để ăn trọn sóng mở rộng
-                                if ext_count == 0 and not tracked_meta.get("partial_tp_done", False):
-                                    try:
-                                        spec_part = self._get_supported_spec(p.symbol)
-                                        vol_min, vol_step = spec_part.volume_min, spec_part.volume_step
-                                    except Exception:
-                                        vol_min, vol_step = Decimal("0.01"), Decimal("0.01")
-                                    part_vol, rem_vol = compute_partial_close_volume(
-                                        cur_vol, vol_min, vol_step
-                                    )
+                                if decision.wants_partial:
+                                    part_vol, rem_vol = decision.partial_volume, decision.remaining_volume
                                     if part_vol > Decimal("0"):
                                         close_type = (
                                             self._mt5_const("ORDER_TYPE_SELL", 1)
@@ -2190,20 +2215,7 @@ class LiveMT5TradingService(PaperTradingService):
                                                 )
                                             except Exception as part_db_err:
                                                 logger.warning("Không thể lưu volume sau partial vào SQLite: %s", part_db_err)
-                                            re_ok, re_sl, re_tp, re_note = check_momentum_tp_extension(
-                                                side=side,
-                                                entry=entry,
-                                                current_sl=current_sl,
-                                                current_tp=current_tp,
-                                                current_price=current_price,
-                                                frame_15m=frame_15m,
-                                                extension_count=ext_count,
-                                                initial_risk=tracked_meta.get("initial_risk"),
-                                                opposing_levels=opp_levels,
-                                                partial_closed=True,
-                                            )
-                                            if re_ok and re_sl is not None and re_tp is not None:
-                                                ext_sl, ext_tp, ext_note = re_sl, re_tp, re_note
+                                            ext_sl, ext_tp, ext_note = decision.extension_levels(True)
                                             logger.info(
                                                 "💰 [LIVE MT5] Đã chốt lời từng phần 50%% (%s lot, giữ %s lot) cho Ticket #%s (%s) tại ~%s",
                                                 part_vol, rem_vol, ticket, p.symbol, current_price,
@@ -2270,17 +2282,10 @@ class LiveMT5TradingService(PaperTradingService):
                                         remaining_vol=eff_vol if did_partial else None,
                                         origin=origin,
                                     )
-                            elif ext_count == 0 and not tracked_meta.get("defensive_locked", False):
+                            elif decision.action == ACTION_DEFENSIVE_LOCK:
                                 # Giá đã đạt >= 85% TP nhưng hụt xung lực / gặp cản cứng -> Khóa lãi phòng thủ (~38% TP)
-                                def_ok, def_sl, def_note = check_defensive_profit_lock(
-                                    side=side,
-                                    entry=entry,
-                                    current_sl=current_sl,
-                                    current_tp=current_tp,
-                                    current_price=current_price,
-                                    frame_15m=frame_15m,
-                                )
-                                if def_ok and def_sl is not None:
+                                def_sl, def_note = decision.new_sl, decision.note
+                                if def_sl is not None:
                                     snapped_def_sl = self._snap_for_symbol(p.symbol, def_sl)
                                     self._tp_ext_attempts[ticket] = now_msc
                                     req_def = {

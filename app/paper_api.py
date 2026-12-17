@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from . import liquidity_context
+from .config import Settings, get_settings
 from .configs import (
     DAILY_LOSS_FRACTION as _CFG_DAILY_LOSS_FRACTION,
     LIVE_SYMBOLS,
@@ -307,7 +308,7 @@ class PaperTradingService:
         except Exception:
             return []
 
-    def _get_paper_momentum_frame(self, symbol: str, origin: str = "manual") -> Any:
+    def _get_paper_momentum_frame(self, symbol: str, origin: str = "manual", ref_time_msc: int | None = None) -> Any:
         sym_key = symbol.strip().casefold()
         now_mono = time.monotonic()
         direct_cached = self._cached_15m_frames.get(sym_key)
@@ -327,14 +328,21 @@ class PaperTradingService:
 
         if flow_tag:
             try:
-                if flow_tag not in ("SMC", "L1", "L2", "B1", "B2", "J1", "X1"):
+                from .configs import core_slot_flow_id
+
+                s1_tag = core_slot_flow_id(symbol, 1).upper()
+                s2_tag = core_slot_flow_id(symbol, 2).upper()
+                core_s1_tags = {"SMC", "L1", s1_tag}
+                core_s2_tags = {"L2", s2_tag}
+
+                if flow_tag not in (core_s1_tags | core_s2_tags):
                     from .experimental_flows import resolve_effective_flow_configs
 
                     for eff_cfg in resolve_effective_flow_configs():
                         if eff_cfg.flow_id == flow_tag and eff_cfg.trigger_tf:
                             target_tf = eff_cfg.trigger_tf
                             break
-                elif flow_tag in ("L2", "B2"):
+                elif flow_tag in core_s2_tags:
                     cand_tf = ""
                     state_store = self.store
                     if not (hasattr(state_store, "has_symbol_auto_state") and state_store.has_symbol_auto_state(symbol)):
@@ -379,29 +387,49 @@ class PaperTradingService:
             except Exception:
                 target_tf = "15min"
 
-        cache_key = f"{sym_key}:{target_tf}"
-        cached = self._cached_15m_frames.get(cache_key)
+        plain_cache_key = f"{sym_key}:{target_tf}"
+        plain_cached = self._cached_15m_frames.get(plain_cache_key)
+        if plain_cached is not None and (now_mono - plain_cached[0]) < 15.0:
+            return plain_cached[1]
+
+        import pandas as _pd
+        from .experimental_flows import TIMEFRAMES as _EXP_TIMEFRAMES
+        from .ohlcv_store import ParquetOHLCVStore
+
+        eff_ref_msc = int(ref_time_msc) if (ref_time_msc is not None and int(ref_time_msc) > 0) else int(time.time() * 1000)
+        tf_delta = _EXP_TIMEFRAMES.get(target_tf, _pd.Timedelta(minutes=15))
+        tf_ms = max(1, int(tf_delta.total_seconds() * 1000))
+        bucket_cache_key = f"{sym_key}:{target_tf}:{eff_ref_msc // tf_ms}"
+        cached = self._cached_15m_frames.get(bucket_cache_key)
         if cached is not None and (now_mono - cached[0]) < 15.0:
             return cached[1]
 
-        from .ohlcv_store import ParquetOHLCVStore
-
+        ref_ts = _pd.Timestamp(eff_ref_msc, unit="ms", tz="UTC")
         ohlcv_dir = getattr(getattr(self.market_data, "settings", None), "ohlcv_dir", "data/ohlcv")
         ohlcv_store = ParquetOHLCVStore(ohlcv_dir)
         frame = None
         for tf_try in ([target_tf, "15min"] if target_tf != "15min" else ["15min"]):
             try:
-                frame = ohlcv_store.load_frame(tf_try, symbol)
-                if frame is None or getattr(frame, "empty", True) or len(frame) < 14:
+                raw_frame = ohlcv_store.load_frame(tf_try, symbol)
+                if raw_frame is None or getattr(raw_frame, "empty", True) or len(raw_frame) < 14:
                     fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
                     if callable(fetch_sync):
-                        frame = fetch_sync(symbol, tf_try, count=50)
-                if frame is not None and not getattr(frame, "empty", True) and len(frame) >= 14:
-                    break
+                        raw_frame = fetch_sync(symbol, tf_try, count=65)
+                if raw_frame is not None and not getattr(raw_frame, "empty", True):
+                    cand_frame = raw_frame
+                    if "datetime" in raw_frame.columns and tf_try in _EXP_TIMEFRAMES:
+                        dt_col = _pd.to_datetime(raw_frame["datetime"], utc=True, errors="coerce")
+                        if dt_col.notna().any() and dt_col.min() <= ref_ts:
+                            closed_only = raw_frame.loc[dt_col + _EXP_TIMEFRAMES[tf_try] <= ref_ts]
+                            if len(closed_only) >= 14:
+                                cand_frame = closed_only.tail(60).reset_index(drop=True)
+                    if len(cand_frame) >= 14:
+                        frame = cand_frame
+                        break
             except Exception:
                 continue
         if frame is not None and not getattr(frame, "empty", True):
-            self._cached_15m_frames[cache_key] = (now_mono, frame)
+            self._cached_15m_frames[bucket_cache_key] = (now_mono, frame)
         return frame
 
     @property
@@ -1003,7 +1031,7 @@ class PaperTradingService:
                             if tp_span > Decimal("0") and fav >= tp_span * NEAR_TP_TRIGGER_FRACTION and throttle_ok:
                                 if q_msc > 0:
                                     tp_ext_attempts[position.position_id] = q_msc
-                                frame_15m = self._get_paper_momentum_frame(position.symbol, origin=raw_origin)
+                                frame_15m = self._get_paper_momentum_frame(position.symbol, origin=raw_origin, ref_time_msc=q_msc)
                                 opp_levels = self._paper_opposing_htf_levels(
                                     position.symbol, position.side, htf_frame=frame_15m
                                 )
@@ -2094,6 +2122,7 @@ def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
                 side=t.position.side,
                 entry_price=t.position.entry_price,
                 stop_loss=t.position.stop_loss,
+                symbol=t.position.symbol,
             )
             reason_str = reasons.get(outcome, reasons.get(t.reason, t.reason))
             pnl_val = float(t.realized_pnl)
@@ -2206,6 +2235,7 @@ def _trade_data(trade: PaperTrade) -> dict[str, Any]:
         side=trade.position.side,
         entry_price=trade.position.entry_price,
         stop_loss=trade.position.stop_loss,
+        symbol=trade.position.symbol,
     )
     return {
         **_position_data(trade.position),
