@@ -111,6 +111,7 @@ def main() -> int:
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--flows", default=None)
+    parser.add_argument("--strict", action="store_true")
     args = parser.parse_args()
 
     base_p = Path(args.baseline) if Path(args.baseline).is_absolute() else (ROOT / args.baseline).resolve()
@@ -225,17 +226,29 @@ def main() -> int:
     net_gate = cm["net_r"] > bm["net_r"]
     dd_gate = cm["mdd_r"] <= bm["mdd_r"] + 0.25
     wf_gate = h1_ok and h2_ok
-    drift_ok = (not c_drift["alert"]) or (
-        b_drift["alert"] and c_drift["daily_sl_slope_pct_per_day"] <= b_drift["daily_sl_slope_pct_per_day"]
+    drift_ok = bool(
+        (not c_drift["alert"])
+        or (
+            b_drift["alert"]
+            and (
+                c_drift["daily_sl_slope_pct_per_day"] <= b_drift["daily_sl_slope_pct_per_day"]
+                or c_drift["tail_sl_pct"] <= b_drift["tail_sl_pct"] - 10.0
+            )
+        )
     )
+    start_utc_match = bool(base_meta.get("start_utc") == cand_meta.get("start_utc"))
+    all_gates_passed = bool(net_gate and dd_gate and rej_gate and wf_gate and drift_ok and start_utc_match)
 
     print("\n--- QUANT GOVERNANCE GATES ---")
     print(f"  [1] Net R Improved              : {'PASS' if net_gate else 'FAIL'} ({bm['net_r']:+.2f}R -> {cm['net_r']:+.2f}R)")
     print(f"  [2] MaxDD Not Degraded          : {'PASS' if dd_gate else 'FAIL'} ({bm['mdd_r']:.2f}R -> {cm['mdd_r']:.2f}R)")
     print(f"  [3] Rejected Expectancy < 0     : {'PASS' if rej_gate else 'FAIL'} (Exp={rej_exp_r:+.3f}R, SavedSL={saved_sl} vs ClippedWin={clipped_win})")
     print(f"  [4] Walk-Forward H1 & H2 Stable : {'PASS' if wf_gate else 'FAIL'}")
-    print(f"  [5] No New Tail SL Creep        : {'PASS' if drift_ok else 'WARN'} ({b_drift['drift_status']} -> {c_drift['drift_status']})")
+    print(f"  [5] No New Tail SL Creep        : {'PASS' if drift_ok else 'FAIL'} ({b_drift['drift_status']} -> {c_drift['drift_status']})")
+    print(f"  [6] Window start_utc Match      : {'PASS' if start_utc_match else 'FAIL'} ({base_meta.get('start_utc')} vs {cand_meta.get('start_utc')})")
 
+    if args.strict and not all_gates_passed:
+        return 2
     return 0
 
 

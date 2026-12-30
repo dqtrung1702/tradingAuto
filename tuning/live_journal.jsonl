@@ -1,0 +1,1 @@
+{"logged_at": "2026-12-30T15:33:34.445853+00:00", "event": "blocked", "symbol": "USTECc", "flow": "T1", "mode": "live_t1", "gate": "news_blackout", "reason": "News blackout active for USTECc (US CPI)", "side": "buy", "bar_time": "2026-12-08T13:25:00+00:00", "entry": "21501.50", "zone_low": 21480.0, "zone_high": 21495.0}

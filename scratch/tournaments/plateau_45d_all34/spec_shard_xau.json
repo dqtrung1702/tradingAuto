@@ -1,0 +1,753 @@
+{
+  "tournament_id": "plateau_45d_all34_shard_xau",
+  "grid_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_xau",
+  "flows": [
+    "X1",
+    "X10",
+    "X11",
+    "X2",
+    "X3",
+    "X4",
+    "X5",
+    "X6",
+    "X7",
+    "X8",
+    "X9"
+  ],
+  "symbols": [
+    "XAUUSDc"
+  ],
+  "start_utc": "2026-11-12T00:28:00+00:00",
+  "in_memory": true,
+  "skip_known_rejected": false,
+  "points": [
+    {
+      "point_id": "base_00",
+      "param_name": "point_idx",
+      "param_value": 0.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "enabled": true
+        },
+        "X10": {
+          "enabled": true
+        },
+        "X11": {
+          "enabled": true
+        },
+        "X2": {
+          "enabled": true
+        },
+        "X3": {
+          "enabled": true
+        },
+        "X4": {
+          "enabled": true
+        },
+        "X5": {
+          "enabled": true
+        },
+        "X6": {
+          "enabled": true
+        },
+        "X7": {
+          "enabled": true
+        },
+        "X8": {
+          "enabled": true
+        },
+        "X9": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_01",
+      "param_name": "point_idx",
+      "param_value": 1.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "displacement_mult": 0.31
+        },
+        "X10": {
+          "max_chase_atr": 1.0
+        },
+        "X11": {
+          "displacement_mult": 0.29
+        },
+        "X2": {
+          "displacement_mult": 0.36
+        },
+        "X3": {
+          "displacement_mult": 0.26
+        },
+        "X4": {
+          "displacement_mult": 0.31
+        },
+        "X5": {
+          "min_wick_body_ratio": 0.89
+        },
+        "X6": {
+          "min_wick_body_ratio": 0.89
+        },
+        "X7": {
+          "displacement_mult": 0.36
+        },
+        "X8": {
+          "displacement_mult": 0.26
+        },
+        "X9": {
+          "displacement_mult": 0.31
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_02",
+      "param_name": "point_idx",
+      "param_value": 2.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "displacement_mult": 0.39
+        },
+        "X10": {
+          "max_chase_atr": 1.4
+        },
+        "X11": {
+          "displacement_mult": 0.37
+        },
+        "X2": {
+          "displacement_mult": 0.44
+        },
+        "X3": {
+          "displacement_mult": 0.34
+        },
+        "X4": {
+          "displacement_mult": 0.39
+        },
+        "X5": {
+          "min_wick_body_ratio": 1.01
+        },
+        "X6": {
+          "min_wick_body_ratio": 1.01
+        },
+        "X7": {
+          "displacement_mult": 0.44
+        },
+        "X8": {
+          "displacement_mult": 0.34
+        },
+        "X9": {
+          "displacement_mult": 0.39
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_03",
+      "param_name": "point_idx",
+      "param_value": 3.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "displacement_mult": 0.47
+        },
+        "X10": {
+          "max_chase_atr": 1.8
+        },
+        "X11": {
+          "displacement_mult": 0.53
+        },
+        "X2": {
+          "displacement_mult": 0.52
+        },
+        "X3": {
+          "displacement_mult": 0.42
+        },
+        "X4": {
+          "displacement_mult": 0.47
+        },
+        "X5": {
+          "min_wick_body_ratio": 1.13
+        },
+        "X6": {
+          "min_wick_body_ratio": 1.13
+        },
+        "X7": {
+          "displacement_mult": 0.52
+        },
+        "X8": {
+          "displacement_mult": 0.42
+        },
+        "X9": {
+          "displacement_mult": 0.47
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_04",
+      "param_name": "point_idx",
+      "param_value": 4.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "displacement_mult": 0.63
+        },
+        "X10": {
+          "max_chase_atr": 2.8
+        },
+        "X11": {
+          "displacement_mult": 0.61
+        },
+        "X2": {
+          "displacement_mult": 0.68
+        },
+        "X3": {
+          "displacement_mult": 0.58
+        },
+        "X4": {
+          "displacement_mult": 0.63
+        },
+        "X5": {
+          "min_wick_body_ratio": 1.37
+        },
+        "X6": {
+          "min_wick_body_ratio": 1.37
+        },
+        "X7": {
+          "displacement_mult": 0.68
+        },
+        "X8": {
+          "displacement_mult": 0.58
+        },
+        "X9": {
+          "displacement_mult": 0.63
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_05",
+      "param_name": "point_idx",
+      "param_value": 5.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "displacement_mult": 0.71
+        },
+        "X10": {
+          "max_chase_atr": 3.1
+        },
+        "X11": {
+          "displacement_mult": 0.69
+        },
+        "X2": {
+          "displacement_mult": 0.76
+        },
+        "X3": {
+          "displacement_mult": 0.66
+        },
+        "X4": {
+          "displacement_mult": 0.71
+        },
+        "X5": {
+          "min_wick_body_ratio": 1.49
+        },
+        "X6": {
+          "min_wick_body_ratio": 1.49
+        },
+        "X7": {
+          "displacement_mult": 0.76
+        },
+        "X8": {
+          "displacement_mult": 0.66
+        },
+        "X9": {
+          "displacement_mult": 0.71
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_06",
+      "param_name": "point_idx",
+      "param_value": 6.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "displacement_mult": 0.79
+        },
+        "X10": {
+          "max_chase_atr": 3.4
+        },
+        "X11": {
+          "displacement_mult": 0.77
+        },
+        "X2": {
+          "displacement_mult": 0.84
+        },
+        "X3": {
+          "displacement_mult": 0.74
+        },
+        "X4": {
+          "displacement_mult": 0.79
+        },
+        "X5": {
+          "min_wick_body_ratio": 1.61
+        },
+        "X6": {
+          "min_wick_body_ratio": 1.61
+        },
+        "X7": {
+          "displacement_mult": 0.84
+        },
+        "X8": {
+          "displacement_mult": 0.74
+        },
+        "X9": {
+          "displacement_mult": 0.79
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_01",
+      "param_name": "point_idx",
+      "param_value": 11.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "max_chase_atr": 1.25
+        },
+        "X10": {
+          "primary_rr": 1.35
+        },
+        "X11": {
+          "max_chase_atr": 1.25
+        },
+        "X2": {
+          "max_chase_atr": 0.44
+        },
+        "X3": {
+          "max_penetration_atr": 0.3
+        },
+        "X4": {
+          "max_chase_atr": 1.3
+        },
+        "X5": {
+          "min_pool_score": 2.25
+        },
+        "X6": {
+          "min_pool_score": 2.25
+        },
+        "X7": {
+          "max_mss_body_atr": 2.25
+        },
+        "X8": {
+          "max_chase_atr": 0.64
+        },
+        "X9": {
+          "max_chase_atr": 1.3
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_02",
+      "param_name": "point_idx",
+      "param_value": 12.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "max_chase_atr": 1.5
+        },
+        "X10": {
+          "primary_rr": 1.5
+        },
+        "X11": {
+          "max_chase_atr": 1.5
+        },
+        "X2": {
+          "max_chase_atr": 0.56
+        },
+        "X3": {
+          "max_penetration_atr": 0.4
+        },
+        "X4": {
+          "max_chase_atr": 1.7
+        },
+        "X5": {
+          "min_pool_score": 2.5
+        },
+        "X6": {
+          "min_pool_score": 2.5
+        },
+        "X7": {
+          "max_mss_body_atr": 2.5
+        },
+        "X8": {
+          "max_chase_atr": 0.76
+        },
+        "X9": {
+          "max_chase_atr": 1.7
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_03",
+      "param_name": "point_idx",
+      "param_value": 13.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "max_chase_atr": 1.75
+        },
+        "X10": {
+          "primary_rr": 1.65
+        },
+        "X11": {
+          "max_chase_atr": 1.75
+        },
+        "X2": {
+          "max_chase_atr": 0.68
+        },
+        "X3": {
+          "max_penetration_atr": 0.5
+        },
+        "X4": {
+          "max_chase_atr": 2.1
+        },
+        "X5": {
+          "min_pool_score": 2.75
+        },
+        "X6": {
+          "min_pool_score": 2.75
+        },
+        "X7": {
+          "max_mss_body_atr": 2.75
+        },
+        "X8": {
+          "max_chase_atr": 0.88
+        },
+        "X9": {
+          "max_chase_atr": 2.1
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_04",
+      "param_name": "point_idx",
+      "param_value": 14.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "max_chase_atr": 2.25
+        },
+        "X10": {
+          "primary_rr": 1.95
+        },
+        "X11": {
+          "max_chase_atr": 2.25
+        },
+        "X2": {
+          "max_chase_atr": 0.92
+        },
+        "X3": {
+          "max_penetration_atr": 0.7
+        },
+        "X4": {
+          "max_chase_atr": 2.9
+        },
+        "X5": {
+          "min_pool_score": 3.25
+        },
+        "X6": {
+          "min_pool_score": 3.25
+        },
+        "X7": {
+          "max_mss_body_atr": 3.25
+        },
+        "X8": {
+          "max_chase_atr": 1.12
+        },
+        "X9": {
+          "max_chase_atr": 2.9
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_05",
+      "param_name": "point_idx",
+      "param_value": 15.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "max_chase_atr": 2.5
+        },
+        "X10": {
+          "primary_rr": 2.1
+        },
+        "X11": {
+          "max_chase_atr": 2.5
+        },
+        "X2": {
+          "max_chase_atr": 1.04
+        },
+        "X3": {
+          "max_penetration_atr": 0.8
+        },
+        "X4": {
+          "max_chase_atr": 3.3
+        },
+        "X5": {
+          "min_pool_score": 3.5
+        },
+        "X6": {
+          "min_pool_score": 3.5
+        },
+        "X7": {
+          "max_mss_body_atr": 3.5
+        },
+        "X8": {
+          "max_chase_atr": 1.24
+        },
+        "X9": {
+          "max_chase_atr": 3.3
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_06",
+      "param_name": "point_idx",
+      "param_value": 16.0,
+      "flows": [
+        "X1",
+        "X10",
+        "X11",
+        "X2",
+        "X3",
+        "X4",
+        "X5",
+        "X6",
+        "X7",
+        "X8",
+        "X9"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "overrides": {
+        "X1": {
+          "max_chase_atr": 2.75
+        },
+        "X10": {
+          "primary_rr": 2.25
+        },
+        "X11": {
+          "max_chase_atr": 2.75
+        },
+        "X2": {
+          "max_chase_atr": 1.16
+        },
+        "X3": {
+          "max_penetration_atr": 0.9
+        },
+        "X4": {
+          "max_chase_atr": 3.7
+        },
+        "X5": {
+          "min_pool_score": 3.75
+        },
+        "X6": {
+          "min_pool_score": 3.75
+        },
+        "X7": {
+          "max_mss_body_atr": 3.75
+        },
+        "X8": {
+          "max_chase_atr": 1.36
+        },
+        "X9": {
+          "max_chase_atr": 3.7
+        }
+      }
+    }
+  ]
+}

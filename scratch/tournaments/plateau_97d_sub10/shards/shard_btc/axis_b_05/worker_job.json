@@ -1,0 +1,35 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_97d_sub10\\shards\\shard_btc\\axis_b_05",
+  "point_id": "axis_b_05",
+  "param_name": "point_idx",
+  "param_value": 15.0,
+  "flows": [
+    "B1",
+    "B11",
+    "B4",
+    "B5"
+  ],
+  "symbols": [
+    "BTCUSDc"
+  ],
+  "overrides": {
+    "B1": {
+      "max_chase_atr": 4.3
+    },
+    "B11": {
+      "max_chase_atr": 3.3
+    },
+    "B4": {
+      "max_macro_e21_overshoot_atr": 0.79
+    },
+    "B5": {
+      "counter_htf_min_macro_stretch_atr": 2.0
+    }
+  },
+  "locked_start_utc": "2026-09-21T00:00:00+00:00",
+  "since_vn": "2026-09-21 07:00",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

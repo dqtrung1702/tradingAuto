@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -37,7 +38,6 @@ from . import liquidity_context
 
 logger = logging.getLogger(__name__)
 
-# Giới hạn số nến gửi ra payload; đặt rất cao để không chặn hiển thị
 PAYLOAD_CANDLE_LIMIT = 1_000_000
 
 DEFAULT_FRACTAL_WINDOW = 2
@@ -57,7 +57,7 @@ DEFAULT_TOUCH_TOLERANCE_RATIO = 0.001
 def _prepare_timeframes(df_ticks: pd.DataFrame, settings: Settings) -> Dict[str, pd.DataFrame]:
     frames: Dict[str, pd.DataFrame] = {}
     tf_set = set(getattr(settings, "resample_timeframes", DEFAULT_TIMEFRAMES))
-    tf_set.update({"1h", "4h", "1M"})  # bắt buộc để xác định bias H1/H4 + monthly trend
+    tf_set.update({"1h", "4h", "1M"})
     for tf in sorted(tf_set, key=_tf_sort_key):
         res = resample_ticks(df_ticks, tf)
         if res.empty:
@@ -76,7 +76,6 @@ def _prepare_timeframes(df_ticks: pd.DataFrame, settings: Settings) -> Dict[str,
 
 
 def _enrich_frames(raw_frames: Dict[str, pd.DataFrame], settings: Settings) -> Dict[str, pd.DataFrame]:
-    """Bổ sung ATR/EMA/RSI/MACD cho khung đã resample sẵn."""
     frames: Dict[str, pd.DataFrame] = {}
     for tf, res in raw_frames.items():
         if res is None or res.empty:
@@ -139,36 +138,46 @@ def _structure_bias(swings: List[Tuple[int, float, str]]) -> str:
     return "neutral"
 
 
-def _compute_swings(df: pd.DataFrame, settings: Settings) -> List[Tuple[int, float, str]]:
+def _compute_swings(df: pd.DataFrame, settings: Settings) -> List[Tuple[Any, float, str]]:
     if df.empty:
         return []
-    fr = fractals(df, window=getattr(settings, "fractal_window", DEFAULT_FRACTAL_WINDOW))
-    swings: List[Tuple[int, float, str]] = []
-    for idx, flag in fr[fr["fractal_high"]].iterrows():
-        price = df.loc[idx, "high"]
-        swings.append((idx, float(price), "high"))
-    for idx, flag in fr[fr["fractal_low"]].iterrows():
-        price = df.loc[idx, "low"]
-        swings.append((idx, float(price), "low"))
+    work = df.reset_index(drop=True)
+    fr = fractals(work, window=getattr(settings, "fractal_window", DEFAULT_FRACTAL_WINDOW))
+    pos_swings: List[Tuple[int, float, str]] = []
+    fh_mask = fr["fractal_high"].to_numpy(dtype=bool)
+    fl_mask = fr["fractal_low"].to_numpy(dtype=bool)
+    h_arr = work["high"].to_numpy(dtype=float)
+    l_arr = work["low"].to_numpy(dtype=float)
+    for pos in np.flatnonzero(fh_mask).tolist():
+        pos_swings.append((pos, float(h_arr[pos]), "high"))
+    for pos in np.flatnonzero(fl_mask).tolist():
+        pos_swings.append((pos, float(l_arr[pos]), "low"))
     zz = zigzag(
-        df,
+        work,
         depth=getattr(settings, "zigzag_depth", DEFAULT_ZIGZAG_DEPTH),
         deviation=getattr(settings, "zigzag_deviation", DEFAULT_ZIGZAG_DEVIATION),
     )
-    swings.extend(zz)
-    # dedup theo index, ưu tiên zigzag
-    swings = sorted(swings, key=lambda x: (x[0], 0 if x in zz else 1))
+    zz_set = set(zz)
+    pos_swings.extend(zz)
+    pos_swings = sorted(pos_swings, key=lambda x: (x[0], 0 if x in zz_set else 1))
     merged: Dict[int, Tuple[int, float, str]] = {}
-    for idx, price, side in swings:
-        merged[idx] = (idx, price, side)
-    deduped = sorted(merged.values(), key=lambda x: x[0])
-    return deduped
+    for pos, price, side in pos_swings:
+        merged[pos] = (pos, price, side)
+    deduped_pos = sorted(merged.values(), key=lambda x: x[0])
+    orig_index = df.index
+    is_int_idx = pd.api.types.is_integer_dtype(orig_index.dtype)
+    out: List[Tuple[Any, float, str]] = []
+    for pos, price, side in deduped_pos:
+        raw_idx = orig_index[pos]
+        out.append((int(raw_idx) if is_int_idx else raw_idx, price, side))
+    return out
 
 
 def _swing_zone(price: float, side: str, atr_val: float, settings: Settings, *, timeframe: str) -> Zone:
     touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
     atr_mult = getattr(settings, "atr_buffer_mult", DEFAULT_ATR_BUFFER_MULT)
-    buffer = max(atr_val, price * touch_tol) * atr_mult
+    safe_atr = atr_val if (math.isfinite(atr_val) and atr_val > 0) else 0.0
+    buffer = max(safe_atr, price * touch_tol) * atr_mult
     lower = price - buffer
     upper = price + buffer
     bias = "sell" if side == "high" else "buy"
@@ -209,7 +218,7 @@ def _accumulation_zones(df: pd.DataFrame, settings: Settings, timeframe: str) ->
         lower = float(segment["low"].min())
         upper = float(segment["high"].max())
         mid_pos = (upper - recent_low) / span
-        is_distribution = mid_pos >= 0.7  # vùng cao gần đỉnh range → phân phối
+        is_distribution = mid_pos >= 0.7
         label = "Vùng phân phối" if is_distribution else "Range tích luỹ"
         reason = (
             "Vùng giá đi ngang gần đỉnh, có thể phân phối/chốt lời"
@@ -249,14 +258,15 @@ def _mask_to_ranges(mask: pd.Series) -> List[Tuple[int, int]]:
 def _sweep_zones(swings: List[Tuple[int, float, str]], df: pd.DataFrame, settings: Settings, timeframe: str) -> List[Zone]:
     if not swings or df.empty:
         return []
-    last_atr = float(df["atr"].iloc[-1]) if "atr" in df.columns else 0.0
+    raw_last_atr = float(df["atr"].iloc[-1]) if ("atr" in df.columns and not df["atr"].empty) else 0.0
+    last_atr = raw_last_atr if (math.isfinite(raw_last_atr) and raw_last_atr > 0) else 0.0
     zones: List[Zone] = []
     high_swings = [s for s in swings if s[2] == "high"]
     low_swings = [s for s in swings if s[2] == "low"]
     touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
     sweep_mult = getattr(settings, "sweep_buffer_atr", DEFAULT_SWEEP_BUFFER_ATR)
     if high_swings:
-        idx, price, _ = high_swings[-1]
+        _, price, _ = high_swings[-1]
         buffer = max(last_atr, price * touch_tol) * sweep_mult
         zones.append(
             Zone(
@@ -272,7 +282,7 @@ def _sweep_zones(swings: List[Tuple[int, float, str]], df: pd.DataFrame, setting
             )
         )
     if low_swings:
-        idx, price, _ = low_swings[-1]
+        _, price, _ = low_swings[-1]
         buffer = max(last_atr, price * touch_tol) * sweep_mult
         zones.append(
             Zone(
@@ -326,17 +336,15 @@ def _weekly_fib_levels(
     *,
     last_price: Optional[float] = None,
 ) -> List[FibLevel]:
-    """Tính Fib từ leg tuần gần nhất (dựa trên khung 1D)."""
     df = frames.get("1d", pd.DataFrame())
     if df.empty:
         return []
-    df = df.tail(120)  # giới hạn tính toán
+    df = df.tail(120).reset_index(drop=True)
     swings = _compute_swings(df, settings)
     fibs, swing_range = _fib_levels(df, swings, settings)
     weekly: List[FibLevel] = []
     if not fibs or not swing_range:
         return weekly
-    # Chỉ giữ retracement chính; bỏ bớt extension để đỡ rối
     for f in fibs:
         if f.kind == "Mở rộng":
             continue
@@ -347,9 +355,9 @@ def _weekly_fib_levels(
 
 
 def _nearest_strong_levels(zones: List[Zone], last_price: Optional[float], ref_time: Optional[pd.Timestamp]) -> List[StrongLevel]:
-    """Chọn vùng hỗ trợ/kháng cự gần giá nhất để đánh dấu."""
     if last_price is None or not zones:
         return []
+
     def _distance(z: Zone) -> float:
         if last_price < z.lower:
             return z.lower - last_price
@@ -361,15 +369,14 @@ def _nearest_strong_levels(zones: List[Zone], last_price: Optional[float], ref_t
         if side == "support":
             pref = [z for z in zones if z.upper <= last_price and z.bias in ("buy", "neutral")]
             if not pref:
-                pref = [z for z in zones if z.upper <= last_price]  # chỉ lấy vùng phía dưới
+                pref = [z for z in zones if z.upper <= last_price]
         else:
             pref = [z for z in zones if z.lower >= last_price and z.bias in ("sell", "neutral")]
             if not pref:
-                pref = [z for z in zones if z.lower >= last_price]  # chỉ lấy vùng phía trên
+                pref = [z for z in zones if z.lower >= last_price]
         if not pref:
-            return None  # không có vùng phù hợp trên/dưới
+            return None
         best = min(pref, key=_distance)
-        # nếu giá nằm trong vùng, dùng mid; nếu không, dùng biên gần nhất
         if best.lower <= last_price <= best.upper:
             price = (best.lower + best.upper) / 2
         else:
@@ -402,29 +409,28 @@ def _reaction_flags(
     last_reversals: Optional[List[ReversalSignal]] = None,
     divergences: Optional[List[DivergenceSignal]] = None,
 ) -> Tuple[Dict[str, bool], Optional[ReactionInfo]]:
-    """Đánh dấu các tín hiệu phản ứng vùng gần giá (dùng cho gợi ý quan sát)."""
     def _tf_to_minutes(tf: Optional[str]) -> Optional[int]:
         if not tf:
             return None
-        tf = tf.strip().lower()
-        if tf.endswith("min"):
-            try:
-                return int(tf.replace("min", ""))
-            except Exception:
-                return None
-        if tf.endswith("h"):
-            try:
-                return int(tf.replace("h", "")) * 60
-            except Exception:
-                return None
-        if tf in {"1d", "1day", "d"}:
+        raw = tf.strip()
+        if raw.endswith("M") and raw[:-1].isdigit():
+            return int(raw[:-1]) * 43200
+        low = raw.lower()
+        if low in {"1month", "1mo", "1mon", "month", "monthly", "mn1"}:
+            return 43200
+        if low.endswith("min") and low[:-3].isdigit():
+            return int(low[:-3])
+        if low.endswith("m") and low[:-1].isdigit():
+            return int(low[:-1])
+        if low.endswith("h") and low[:-1].isdigit():
+            return int(low[:-1]) * 60
+        if low in {"1d", "1day", "d"}:
             return 1440
-        if tf in {"1w", "w", "1week"}:
+        if low in {"1w", "w", "1week"}:
             return 10080
         return None
 
     def _is_active_session(ts: pd.Timestamp) -> bool:
-        """Giảm tín hiệu khi ngoài giờ thanh khoản. Giả định phiên chính 06:00–20:00 UTC (có thể chỉnh)."""
         try:
             hour = ts.tz_convert("UTC").hour if ts.tzinfo else ts.hour
         except Exception:
@@ -458,14 +464,16 @@ def _reaction_flags(
     if df.empty or not zones or "close" not in df.columns:
         return flags, None
     last_close = float(df["close"].iloc[-1])
-    atr_val = float(df["atr"].iloc[-1]) if "atr" in df.columns else None
-    tol = (atr_val or 0) * 0.3
+    if not math.isfinite(last_close):
+        return flags, None
+    raw_atr_last = float(df["atr"].iloc[-1]) if ("atr" in df.columns and not df["atr"].empty) else float("nan")
+    atr_val = raw_atr_last if (math.isfinite(raw_atr_last) and raw_atr_last > 0) else None
+    tol = (atr_val if atr_val is not None else 0.0) * 0.3
     tf_minutes = _tf_to_minutes(timeframe) or 20
     window_size = 60 if tf_minutes >= 60 else 40 if tf_minutes >= 30 else 25
     ts_last = pd.to_datetime(df["datetime"].iloc[-1]) if "datetime" in df.columns else None
     session_active = _is_active_session(ts_last) if ts_last is not None else True
     flags["session_active"] = session_active
-    # chọn vùng gần giá trong 2 ATR
     near_zones = []
     for z in zones:
         dist = min(abs(z.lower - last_close), abs(z.upper - last_close))
@@ -479,7 +487,6 @@ def _reaction_flags(
     window = df.tail(window_size).reset_index(drop=True)
     price_in_zone = target.lower - tol <= last_close <= target.upper + tol
     for z in near_zones:
-        # wick touch
         for _, row in window.tail(3).iterrows():
             o, h, l, c = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
             body = max(abs(c - o), 1e-9)
@@ -488,10 +495,8 @@ def _reaction_flags(
             touch = (h >= z.lower - tol and l <= z.upper + tol)
             if touch and (upper > body * 2 or lower > body * 2):
                 flags["wick_touch"] = True
-            # sweep then close back
             if (l < z.lower - tol and c > z.lower) or (h > z.upper + tol and c < z.upper):
                 flags["sweep_reject"] = True
-            # strong close theo bias (thân >=50% range, đóng thuận bias)
             rng = max(h - l, 1e-9)
             body_ratio = abs(c - o) / rng
             if body_ratio >= 0.5:
@@ -499,37 +504,32 @@ def _reaction_flags(
                     flags["strong_close"] = True
                 if target.bias == "sell" and c <= o and c <= z.upper + tol:
                     flags["strong_close"] = True
-        # structure flip (thô): 3 close tăng dần (bull flip) hoặc giảm dần (bear flip) sau khi chạm
         closes = window["close"].tail(4).reset_index(drop=True)
         if len(closes) >= 3:
             if closes.iloc[-1] > closes.iloc[-2] > closes.iloc[-3]:
                 flags["structure_flip"] = True
             if closes.iloc[-1] < closes.iloc[-2] < closes.iloc[-3]:
                 flags["structure_flip"] = True
-        # range contraction
         rng = (window["high"] - window["low"]).fillna(0)
         if len(rng) >= 8:
             if rng.tail(4).mean() < rng.tail(10).mean() * 0.7:
                 flags["range_contraction"] = True
-        # Độ nén: ATR hiện tại thấp hơn median lịch sử, range ngắn
         if "atr" in df.columns:
             atr_now = float(df["atr"].iloc[-1]) if not df["atr"].empty else 0.0
             atr_med = float(df["atr"].tail(80).median()) if len(df["atr"]) else 0.0
-            if atr_now > 0 and atr_med > 0 and atr_now / atr_med < 0.5:
+            if math.isfinite(atr_now) and math.isfinite(atr_med) and atr_now > 0 and atr_med > 0 and atr_now / atr_med < 0.5:
                 flags["compression"] = True
             if len(rng) >= 10:
                 mean_recent = float(rng.tail(10).mean())
                 mean_base = float(rng.tail(60).mean())
                 if mean_base > 0 and mean_recent / mean_base < 0.6:
                     flags["compression"] = True
-        # Volume spike rồi hạ nhiệt (fade)
         if "tick_count" in window.columns and not window["tick_count"].empty:
             med_tick = window["tick_count"].median()
             max_recent = window["tick_count"].tail(5).max()
             last_tick = float(window["tick_count"].iloc[-1])
             if med_tick > 0 and max_recent >= med_tick * 1.5 and last_tick <= med_tick * 0.9:
                 flags["volume_fade"] = True
-        # Phá đáy/đỉnh nhịp trước (structure break vi mô)
         if len(window) >= 6:
             closes = window["close"].reset_index(drop=True)
             prev_range = closes.iloc[:-1]
@@ -540,13 +540,12 @@ def _reaction_flags(
                 flags["structure_break"] = True
             if last_close > prev_max:
                 flags["structure_break"] = True
-        # EMA trend align / counter
         if "ema_fast" in df.columns and "ema_slow" in df.columns and not df["ema_fast"].empty:
             ema_fast = float(df["ema_fast"].iloc[-1])
             ema_slow = float(df["ema_slow"].iloc[-1])
             trend = "bull" if ema_fast > ema_slow else "bear" if ema_fast < ema_slow else "neutral"
             slope = (ema_fast - ema_slow) / max(abs(last_close), 1e-6)
-            slope_ok = abs(slope) >= 0.001  # ~0.1% chênh lệch
+            slope_ok = math.isfinite(slope) and abs(slope) >= 0.001
             if trend == "bull" and target.bias == "buy":
                 flags["trend_align"] = slope_ok
             elif trend == "bear" and target.bias == "sell":
@@ -558,7 +557,6 @@ def _reaction_flags(
             med_tick = window["tick_count"].median()
             last_tick = float(window["tick_count"].iloc[-1])
             vol_ok = med_tick > 0 and last_tick >= med_tick * 1.2
-        # Volume profile đơn giản: VAH/VAL/POC từ price*volume trên cửa sổ
         if "volume" in df.columns and not df["volume"].empty:
             tail_vp = df.tail(120)
             if not tail_vp.empty:
@@ -570,10 +568,10 @@ def _reaction_flags(
                     last_tick_vp = tail_vp["tick_count"].iloc[-1]
                     vol_ok_vp = med_tick_vp > 0 and last_tick_vp >= med_tick_vp * 1.2
                 if vols.sum() > 0:
-                    def w_percentile(pct: float) -> float:
-                        order = np.argsort(prices)
-                        p_sorted = prices.iloc[order].to_numpy()
-                        v_sorted = vols.iloc[order].to_numpy()
+                    def w_percentile(pct: float, _prices: pd.Series = prices, _vols: pd.Series = vols) -> float:
+                        order = np.argsort(_prices)
+                        p_sorted = _prices.iloc[order].to_numpy()
+                        v_sorted = _vols.iloc[order].to_numpy()
                         cum = np.cumsum(v_sorted)
                         thresh = pct * cum[-1]
                         idx = np.searchsorted(cum, thresh)
@@ -585,29 +583,23 @@ def _reaction_flags(
                     last_high = float(window["high"].iloc[-1])
                     last_low = float(window["low"].iloc[-1])
                     last_close = float(window["close"].iloc[-1])
-                    # quét qua VAH/VAL rồi đóng trong value area => từ chối mạnh
                     if (last_high > vah and val <= last_close <= vah) or (last_low < val and val <= last_close <= vah):
                         flags["volume_reject"] = True
-                    # breakout khỏi value area kèm vol
                     if last_close > vah and last_high > vah and (vol_ok or vol_ok_vp):
                         flags["bos_volume"] = True
                     if last_close < val and last_low < val and (vol_ok or vol_ok_vp):
                         flags["bos_volume"] = True
-                    # POC shift (POC khác median window)
                     poc_med = float(df["close"].tail(400).median()) if len(df["close"]) >= 400 else poc
                     if abs(poc - poc_med) / max(abs(poc_med), 1e-6) >= 0.002:
                         flags["confluence"] = True
-        # volume/tick spike và lùi lại
         if "tick_count" in window.columns and not window["tick_count"].empty:
             med_tick = window["tick_count"].median()
             last_tick = float(window["tick_count"].iloc[-1])
             if med_tick > 0 and last_tick > med_tick * 1.5:
                 flags["volume_spike"] = True
-        # failed break: 2 close ngoài vùng
         closes_out = (window.tail(2)["close"] < z.lower - tol) | (window.tail(2)["close"] > z.upper + tol)
         if closes_out.all():
             flags["failed_break"] = True
-        # retest mép vùng thất bại: 2 nến gần nhất đóng cửa sát mép nhưng không vượt
         last2 = window.tail(2)
         if not last2.empty:
             close = float(last2["close"].iloc[-1])
@@ -621,7 +613,6 @@ def _reaction_flags(
                     flags["retest_fail"] = True
                 else:
                     flags["retest_success"] = True
-        # BOS + volume
         if len(window) >= 5 and "high" in window.columns and "low" in window.columns:
             local_high = float(window["high"].tail(3).max())
             local_low = float(window["low"].tail(3).min())
@@ -634,38 +625,30 @@ def _reaction_flags(
             if "atr" in window.columns and not window["atr"].empty:
                 atr_recent = float(window["atr"].iloc[-1]) if not window["atr"].empty else 0.0
                 rng_last = float(window["high"].iloc[-1] - window["low"].iloc[-1])
-                if atr_recent > 0 and rng_last >= atr_recent * 1.5:
+                if math.isfinite(atr_recent) and atr_recent > 0 and rng_last >= atr_recent * 1.5:
                     flags["displacement"] = True
-        # time in zone: >=4 bar trong vùng trong 10 bar gần nhất
         if len(window) >= 4:
             inside = ((window["close"] >= z.lower) & (window["close"] <= z.upper)).tail(10)
             if inside.sum() >= 4:
                 flags["time_in_zone"] = True
-        # confluence: Fib/Orderblock
         if z.kind in ("fib", "orderblock"):
             flags["confluence"] = True
-        # reversal/engulfing gần nhất nằm trong vùng
-        if last_reversals:
-            for rev in last_reversals:
-                try:
-                    rev_time = pd.to_datetime(rev.time)
-                except Exception:
-                    continue
-                if hasattr(window, "index") and not window.empty:
-                    # nếu reversal nằm trong 5 bar gần nhất
-                    if rev_time >= pd.to_datetime(window["datetime"].iloc[-1]) - pd.to_timedelta("2h"):
+        if last_reversals and not window.empty and "datetime" in window.columns:
+            win_last_utc = pd.to_datetime(window["datetime"].iloc[-1], utc=True, errors="coerce")
+            if pd.notna(win_last_utc):
+                cutoff_utc = win_last_utc - pd.to_timedelta("2h")
+                for rev in last_reversals:
+                    rev_utc = pd.to_datetime(getattr(rev, "time", None), utc=True, errors="coerce")
+                    if pd.notna(rev_utc) and rev_utc >= cutoff_utc:
                         flags["reversal_signal"] = True
                         break
-        # Tín hiệu phân kỳ RSI/MACD ủng hộ hướng vùng (VD: phân kỳ đỉnh cho vùng sell)
         if divergences and target.bias in ("buy", "sell"):
             for d in divergences:
                 if d.direction == target.bias:
                     flags["divergence_signal"] = True
                     break
-        # nếu đã đủ nhiều cờ, dừng sớm
         if all(flags.values()):
             break
-    # Tính điểm phản ứng: trọng số theo mức độ quan trọng, dồn về bias của vùng
     weights = {
         "wick_touch": 1.4,
         "sweep_reject": 1.6,
@@ -694,7 +677,6 @@ def _reaction_flags(
     bias = target.bias
     score_buy = score_total if bias == "buy" else (score_total if bias == "neutral" else 0.0)
     score_sell = score_total if bias == "sell" else (score_total if bias == "neutral" else 0.0)
-    # Điểm sẵn sàng vào lệnh: chỉ cộng các tiêu chí tích cực, trừ điểm nếu có tín hiệu xấu
     positive_keys = {
         "wick_touch",
         "sweep_reject",
@@ -732,7 +714,7 @@ def _reaction_flags(
         and strong_count >= strong_needed
         and score_total >= score_min
         and session_active
-    )  # cần giá trong vùng + tối thiểu 2 tín hiệu mạnh
+    )
     info = ReactionInfo(
         lower=float(target.lower),
         upper=float(target.upper),
@@ -809,7 +791,6 @@ def _detect_divergences(
     settings: Settings,
     timeframe: str,
 ) -> Tuple[List[DivergenceSignal], List[str]]:
-    """Phát hiện phân kỳ thường & phân kỳ ẩn trên RSI và MACD Histogram."""
     if df.empty or not swings:
         return [], []
 
@@ -833,12 +814,14 @@ def _detect_divergences(
         try:
             if idx in series.index:
                 val = series.loc[idx]
-                return float(val.iloc[0]) if hasattr(val, "iloc") else float(val)
+                out_v = float(val.iloc[0]) if hasattr(val, "iloc") else float(val)
+                return out_v if math.isfinite(out_v) else None
         except Exception:
             pass
         try:
             if isinstance(idx, int) and 0 <= idx < len(series):
-                return float(series.iloc[idx])
+                out_v = float(series.iloc[idx])
+                return out_v if math.isfinite(out_v) else None
         except Exception:
             pass
         return None
@@ -860,7 +843,6 @@ def _detect_divergences(
                 pass
         return datetime.now(timezone.utc)
 
-    # Kiểm tra phân kỳ đỉnh (Regular & Hidden Bearish)
     if len(highs) >= 2:
         max_pairs = min(3, len(highs) - 1)
         for offset in range(1, max_pairs + 1):
@@ -873,7 +855,6 @@ def _detect_divergences(
             r1, r2 = _get_val(osc_rsi, h1[0]), _get_val(osc_rsi, h2[0])
             m1, m2 = _get_val(osc_macd, h1[0]), _get_val(osc_macd, h2[0])
 
-            # 1. Phân kỳ thường giảm (Regular Bearish): Giá đỉnh cao hơn, chỉ báo đỉnh thấp hơn
             if p2 > p1:
                 rsi_div = r1 is not None and r2 is not None and (r1 - r2) >= 0.5
                 macd_div = m1 is not None and m2 is not None and (m1 - m2) >= 0.01
@@ -900,7 +881,6 @@ def _detect_divergences(
                     )
                     break
 
-            # 2. Phân kỳ ẩn giảm (Hidden Bearish): Giá đỉnh thấp hơn, chỉ báo đỉnh cao hơn
             elif p2 < p1:
                 rsi_div = r1 is not None and r2 is not None and (r2 - r1) >= 0.5
                 macd_div = m1 is not None and m2 is not None and (m2 - m1) >= 0.01
@@ -925,7 +905,6 @@ def _detect_divergences(
                     )
                     break
 
-    # Kiểm tra phân kỳ đáy (Regular & Hidden Bullish)
     if len(lows) >= 2:
         max_pairs = min(3, len(lows) - 1)
         for offset in range(1, max_pairs + 1):
@@ -938,7 +917,6 @@ def _detect_divergences(
             r1, r2 = _get_val(osc_rsi, l1[0]), _get_val(osc_rsi, l2[0])
             m1, m2 = _get_val(osc_macd, l1[0]), _get_val(osc_macd, l2[0])
 
-            # 3. Phân kỳ thường tăng (Regular Bullish): Giá đáy thấp hơn, chỉ báo đáy cao hơn
             if p2 < p1:
                 rsi_div = r1 is not None and r2 is not None and (r2 - r1) >= 0.5
                 macd_div = m1 is not None and m2 is not None and (m2 - m1) >= 0.01
@@ -965,7 +943,6 @@ def _detect_divergences(
                     )
                     break
 
-            # 4. Phân kỳ ẩn tăng (Hidden Bullish): Giá đáy cao hơn, chỉ báo đáy thấp hơn
             elif p2 > p1:
                 rsi_div = r1 is not None and r2 is not None and (r1 - r2) >= 0.5
                 macd_div = m1 is not None and m2 is not None and (m1 - m2) >= 0.01
@@ -999,9 +976,12 @@ def _divergence_notes(df: pd.DataFrame, swings: List[Tuple[int, float, str]], fi
 
 
 def _nearest_fib(price: float, fibs: List[FibLevel], tolerance: float = 0.002) -> Optional[str]:
-    if not fibs:
+    if not fibs or not np.isfinite(price) or price <= 0:
         return None
-    closest = min(fibs, key=lambda f: abs(f.price - price) / price)
+    valid_fibs = [f for f in fibs if f.price is not None and np.isfinite(f.price)]
+    if not valid_fibs:
+        return None
+    closest = min(valid_fibs, key=lambda f: abs(f.price - price) / price)
     if abs(closest.price - price) / price <= tolerance:
         return closest.label
     return None
@@ -1025,8 +1005,18 @@ def _detect_sweep(df: pd.DataFrame, swings: List[Tuple[int, float, str]], settin
 
 def _zones_from_swings(df: pd.DataFrame, swings: List[Tuple[int, float, str]], settings: Settings, timeframe: str) -> List[Zone]:
     zones: List[Zone] = []
+    has_atr = "atr" in df.columns
     for idx, price, side in swings[-40:]:
-        atr_val = float(df["atr"].iloc[idx]) if "atr" in df.columns else 0.0
+        atr_val = 0.0
+        if has_atr:
+            try:
+                raw_atr = df["atr"].loc[idx] if idx in df.index else (df["atr"].iloc[idx] if isinstance(idx, int) and 0 <= idx < len(df) else 0.0)
+                if hasattr(raw_atr, "iloc"):
+                    raw_atr = raw_atr.iloc[0]
+                if pd.notna(raw_atr):
+                    atr_val = float(raw_atr)
+            except Exception:
+                atr_val = 0.0
         zones.append(_swing_zone(price, side, atr_val, settings, timeframe=timeframe))
     return zones
 
@@ -1034,7 +1024,7 @@ def _zones_from_swings(df: pd.DataFrame, swings: List[Tuple[int, float, str]], s
 def _pivot_zones(swings: List[Tuple[int, float, str]], settings: Settings, timeframe: str) -> List[Zone]:
     zones: List[Zone] = []
     touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
-    for idx, price, side in swings[-30:]:
+    for _, price, side in swings[-30:]:
         buffer = price * touch_tol
         bias = "sell" if side == "high" else "buy"
         zones.append(
@@ -1072,20 +1062,18 @@ def _convert_candles(df: pd.DataFrame, limit: Optional[int] = None) -> List[Cand
 
 
 def _detect_market_regime(df: pd.DataFrame, zones: List[Zone], settings: Settings) -> str:
-    """Xác định trạng thái thị trường: Tích luỹ, Phân phối hay Sóng đẩy."""
     if df.empty or "close" not in df.columns:
         return "Chưa rõ"
     last_price = float(df["close"].iloc[-1])
-    atr_val = float(df["atr"].iloc[-1]) if ("atr" in df.columns and pd.notna(df["atr"].iloc[-1])) else 0.0
+    raw_atr_v = float(df["atr"].iloc[-1]) if ("atr" in df.columns and pd.notna(df["atr"].iloc[-1])) else 0.0
+    atr_val = raw_atr_v if (math.isfinite(raw_atr_v) and raw_atr_v > 0) else 0.0
 
-    # 1. Kiểm tra nến xung lực gần nhất (1-2 nến gần nhất có thân lớn)
     if atr_val > 0 and len(df) >= 2:
         last_row = df.iloc[-1]
         body = float(last_row["close"] - last_row["open"])
-        if abs(body) >= 1.7 * atr_val:
+        if math.isfinite(body) and abs(body) >= 1.7 * atr_val:
             return "⚡ Sóng đẩy tăng" if body > 0 else "⚡ Sóng đẩy giảm"
 
-    # 2. Kiểm tra nếu giá đang nằm trực tiếp trong vùng tích luỹ hoặc phân phối
     for z in zones:
         if z.lower <= last_price <= z.upper:
             if z.kind == "accumulation":
@@ -1093,7 +1081,6 @@ def _detect_market_regime(df: pd.DataFrame, zones: List[Zone], settings: Setting
             if z.kind == "distribution":
                 return "⚠️ Vùng Phân phối"
 
-    # 3. Kiểm tra vùng tích luỹ/phân phối gần nhất
     accum_dist_zones = [z for z in zones if z.kind in ("accumulation", "distribution")]
     if accum_dist_zones:
         nearest = min(accum_dist_zones, key=lambda z: min(abs(last_price - z.lower), abs(last_price - z.upper)))
@@ -1101,13 +1088,11 @@ def _detect_market_regime(df: pd.DataFrame, zones: List[Zone], settings: Setting
         if atr_val > 0 and dist <= 1.2 * atr_val:
             return "📦 Range Tích luỹ" if nearest.kind == "accumulation" else "⚠️ Vùng Phân phối"
 
-    # 4. Kiểm tra xung lực theo chuỗi nến gần nhất (Displacement)
     if len(df) >= 4 and atr_val > 0:
         net_move = float(df["close"].iloc[-1] - df["close"].iloc[-4])
-        if abs(net_move) >= 2.2 * atr_val:
+        if math.isfinite(net_move) and abs(net_move) >= 2.2 * atr_val:
             return "⚡ Sóng đẩy tăng" if net_move > 0 else "⚡ Sóng đẩy giảm"
 
-    # 5. Mặc định theo ATR percentile
     atr_threshold = rolling_percentile(df["atr"].dropna(), getattr(settings, "atr_percentile", DEFAULT_ATR_PERCENTILE)) if "atr" in df.columns else 0
     if atr_val > 0 and atr_val <= atr_threshold:
         return "📦 Tích luỹ (Biên hẹp)"
@@ -1123,6 +1108,8 @@ def build_snapshot(
     frames_override: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> AnalysisSnapshot:
     frames = _enrich_frames(frames_override, settings) if frames_override else _prepare_timeframes(df_ticks, settings)
+    if not frames:
+        frames = {"9min": pd.DataFrame()}
     tf_main = "9min" if "9min" in frames else next(iter(frames.keys()))
     df_main = frames.get(tf_main, pd.DataFrame())
 
@@ -1145,7 +1132,6 @@ def build_snapshot(
         ref_time_tf = pd.to_datetime(frame["datetime"].iloc[-1]) if (not frame.empty and "datetime" in frame.columns) else None
         strong_by_tf[tf] = _nearest_strong_levels(zones_tf, last_price_tf, ref_time_tf)
         last_rev_by_tf[tf] = _detect_last_reversals(frame, tf)
-        # Order block dựa trên breakout khung này
         br_tf = _detect_breakouts(frame, zones_tf, tf)
         breakouts_by_tf[tf] = br_tf
         ob_tf = _detect_order_blocks(frame, br_tf, settings, timeframe=tf)
@@ -1200,25 +1186,33 @@ def build_snapshot(
     target_sym = symbol or settings.symbol
     lmap = liquidity_context.load_liquidity_map()
     sym_map_entry = liquidity_context._find_symbol_entry(lmap, target_sym)
-    raw_kls = [
-        kl for kl in (sym_map_entry.get("key_levels") or [])
-        if isinstance(kl, dict) and kl.get("enabled", True) is not False and "price" in kl
-    ]
-    plan_keys = [
-        PlanKey(
-            level=float(kl["price"]),
-            note=str(kl.get("label") or kl.get("kind", "key")),
-            kind=str(kl.get("side") or "neutral"),
+    plan_keys: List[PlanKey] = []
+    for kl in (sym_map_entry.get("key_levels") or []):
+        if not isinstance(kl, dict) or kl.get("enabled", True) is False or "price" not in kl:
+            continue
+        raw_p = kl.get("price")
+        if raw_p is None or isinstance(raw_p, bool):
+            continue
+        try:
+            lvl_f = float(raw_p)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(lvl_f):
+            continue
+        plan_keys.append(
+            PlanKey(
+                level=lvl_f,
+                note=str(kl.get("label") or kl.get("kind", "key")),
+                kind=str(kl.get("side") or "neutral"),
+            )
         )
-        for kl in raw_kls
-    ]
     plan_alerts_all = [f"{pk.kind.upper() if pk.kind else 'KEY'} @ {pk.level:g}: {pk.note}" for pk in plan_keys[:12]]
     tol_px = 120.0 if "BTC" in target_sym.upper() else (2.5 if "XAU" in target_sym.upper() else (0.08 if "JPY" in target_sym.upper() else 0.0008))
     plan_alerts = (
         [
             f"Chạm mốc Plan {pk.level:g} ({pk.note})"
             for pk in plan_keys
-            if abs(float(last_price) - pk.level) <= tol_px
+            if math.isfinite(float(last_price)) and abs(float(last_price) - pk.level) <= tol_px
         ]
         if last_price is not None
         else []
@@ -1329,20 +1323,24 @@ def _to_vi_bias_text(bias: str) -> str:
 
 
 def _impulse_zones(df: pd.DataFrame, timeframe: str, lookback: int = 150, atr_mult: float = 2.2) -> List[Zone]:
-    """Vùng tăng/giảm mạnh: thân nến lớn hơn ngưỡng ATR."""
     if df.empty or "atr" not in df.columns:
         return []
     tail = df.tail(lookback)
     zones: List[Zone] = []
     for _, row in tail.iterrows():
-        atr_val = float(row.get("atr") or 0.0)
-        if atr_val <= 0:
+        raw_atr = row.get("atr")
+        if raw_atr is None or pd.isna(raw_atr):
             continue
-        body = float(row["close"] - row["open"])
-        if abs(body) < atr_val * atr_mult:
+        atr_val = float(raw_atr)
+        if not math.isfinite(atr_val) or atr_val <= 0:
             continue
-        lower = float(min(row["open"], row["close"]))
-        upper = float(max(row["open"], row["close"]))
+        open_v = float(row["open"])
+        close_v = float(row["close"])
+        body = close_v - open_v
+        if not math.isfinite(body) or abs(body) < atr_val * atr_mult:
+            continue
+        lower = min(open_v, close_v)
+        upper = max(open_v, close_v)
         if body > 0:
             zones.append(
                 Zone(
@@ -1382,7 +1380,6 @@ def _fib_reason(kind: str, price: float, direction: str) -> str:
         if direction == "down":
             return f"Hồi quy: nếu đang GIỮ lệnh BÁN, có thể bổ sung khi hồi lên {price_txt}; nếu chưa có vị thế, chờ tín hiệu bán quanh {price_txt}."
         return f"Hồi quy: vùng chờ pullback quanh {price_txt}."
-    # Mở rộng
     if direction == "up":
         return f"Mở rộng: nếu đang MUA, chốt lời một phần quanh {price_txt}; nếu chưa có vị thế, tránh đuổi, chờ hồi."
     if direction == "down":
@@ -1391,12 +1388,10 @@ def _fib_reason(kind: str, price: float, direction: str) -> str:
 
 
 def _detect_last_reversals(df: pd.DataFrame, timeframe: str, lookback: int = 120, max_count: int = 2) -> List[ReversalSignal]:
-    """Phát hiện tối đa max_count nến đảo chiều gần nhất (engulfing / hammer / shooting star)."""
     results: List[ReversalSignal] = []
     if df.empty or len(df) < 2:
         return results
     window = df.tail(lookback).reset_index(drop=True)
-    # Bỏ nến đang chạy để chỉ xét nến đã đóng
     if len(window) <= 1:
         return results
     window = window.iloc[:-1]
@@ -1415,7 +1410,6 @@ def _detect_last_reversals(df: pd.DataFrame, timeframe: str, lookback: int = 120
         def _ts(val: object) -> object:
             return val.to_pydatetime() if hasattr(val, "to_pydatetime") else val
 
-        # Nhấn chìm tăng
         if c > o and c2 < o2 and c >= o2 and o <= c2 and body >= body_prev * 1.05:
             results.append(
                 ReversalSignal(
@@ -1427,7 +1421,6 @@ def _detect_last_reversals(df: pd.DataFrame, timeframe: str, lookback: int = 120
                     note=f"Nến đảo chiều (nhấn chìm tăng) tại {c:.2f}",
                 )
             )
-        # Nhấn chìm giảm
         elif c < o and c2 > o2 and o >= c2 and c <= o2 and body >= body_prev * 1.05:
             results.append(
                 ReversalSignal(
@@ -1439,7 +1432,6 @@ def _detect_last_reversals(df: pd.DataFrame, timeframe: str, lookback: int = 120
                     note=f"Nến đảo chiều (nhấn chìm giảm) tại {c:.2f}",
                 )
             )
-        # Hammer
         elif body > 0 and lower >= body * 2 and upper <= body:
             results.append(
                 ReversalSignal(
@@ -1451,7 +1443,6 @@ def _detect_last_reversals(df: pd.DataFrame, timeframe: str, lookback: int = 120
                     note=f"Nến búa (khả năng bật lên) tại {c:.2f}",
                 )
             )
-        # Shooting star
         elif body > 0 and upper >= body * 2 and lower <= body:
             results.append(
                 ReversalSignal(
@@ -1469,7 +1460,6 @@ def _detect_last_reversals(df: pd.DataFrame, timeframe: str, lookback: int = 120
 
 
 def _detect_breakouts(df: pd.DataFrame, zones: List[Zone], timeframe: str, atr_buffer_mult: float = 0.2, lookback: int = 200) -> List[BreakoutSignal]:
-    """Phát hiện breakout (ưu tiên nến mới nhất, nếu không có thì trả về breakout gần nhất trong lookback)."""
     if df.empty or "close" not in df.columns or not zones:
         return []
     window = df.tail(lookback).reset_index(drop=True)
@@ -1500,7 +1490,8 @@ def _detect_breakouts(df: pd.DataFrame, zones: List[Zone], timeframe: str, atr_b
     for i in range(len(window) - 1, 0, -1):
         cur = window.iloc[i]
         prev = window.iloc[i - 1]
-        atr_val = float(cur["atr"]) if "atr" in window.columns and not pd.isna(cur.get("atr")) else 0.0
+        raw_atr_b = float(cur["atr"]) if "atr" in window.columns and not pd.isna(cur.get("atr")) else 0.0
+        atr_val = raw_atr_b if (math.isfinite(raw_atr_b) and raw_atr_b > 0) else 0.0
         buffer = atr_val * atr_buffer_mult
         close = float(cur["close"])
         prev_close = float(prev["close"]) if "close" in window.columns else close
@@ -1514,7 +1505,7 @@ def _detect_breakouts(df: pd.DataFrame, zones: List[Zone], timeframe: str, atr_b
                 _append_break(i, z, "down", close, atr_val)
                 break
         if results:
-            break  # chỉ lấy breakout gần nhất
+            break
 
     return results
 
@@ -1528,17 +1519,19 @@ def _detect_order_blocks(
     lookback: int = 80,
     atr_mult: float = 0.15,
 ) -> List[Zone]:
-    """Tìm Order Block dựa trên breakout gần nhất: nến ngược chiều cuối trước cú break."""
     if df.empty or not breakouts:
         return []
     bo = breakouts[0]
-    ts = pd.to_datetime(bo.time)
-    if "datetime" not in df.columns:
+    ts = pd.to_datetime(bo.time, utc=True, errors="coerce")
+    if pd.isna(ts) or "datetime" not in df.columns:
         return []
-    df = df.copy()
-    df["datetime"] = pd.to_datetime(df["datetime"])
+    df = df.copy().reset_index(drop=True)
+    df["datetime"] = pd.to_datetime(df["datetime"], utc=True, errors="coerce")
+    valid_dt = (df["datetime"] - ts).abs().dropna()
+    if valid_dt.empty:
+        return []
     try:
-        idx_near = (df["datetime"] - ts).abs().idxmin()
+        idx_near = int(valid_dt.idxmin())
     except Exception:
         return []
     start_idx = max(0, idx_near - lookback)
@@ -1560,7 +1553,8 @@ def _detect_order_blocks(
     if ob_rows.empty:
         return []
     candle = ob_rows.iloc[-1]
-    atr_val = float(candle["atr"]) if "atr" in window.columns and not pd.isna(candle.get("atr")) else 0.0
+    raw_atr_ob = float(candle["atr"]) if "atr" in window.columns and not pd.isna(candle.get("atr")) else 0.0
+    atr_val = raw_atr_ob if (math.isfinite(raw_atr_ob) and raw_atr_ob > 0) else 0.0
     buffer = atr_val * atr_mult
     lower = float(candle["low"]) - buffer
     upper = float(candle["high"]) + buffer
@@ -1581,7 +1575,6 @@ def _detect_order_blocks(
 
 
 def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str) -> Tuple[List[LiquidityPool], LiquidityState]:
-    """Tóm tắt pool thanh khoản + trạng thái biến động cho một khung."""
     pools: List[LiquidityPool] = []
     if df is None:
         df = pd.DataFrame()
@@ -1592,8 +1585,10 @@ def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str
         if (has_enough_bars if has_atr_col else (not df.empty and "close" in df.columns))
         else None
     )
+    if last_price is not None and not math.isfinite(last_price):
+        last_price = None
     raw_atr = float(df["atr"].iloc[-1]) if has_enough_bars and has_atr_col and pd.notna(df["atr"].iloc[-1]) else None
-    atr_curr = raw_atr if raw_atr is not None and raw_atr > 0 else None
+    atr_curr = raw_atr if (raw_atr is not None and math.isfinite(raw_atr) and raw_atr > 0) else None
     tick_vs_avg = None
     if has_enough_bars and "tick_count" in df.columns and len(df) >= 20:
         tick_series = pd.to_numeric(df["tick_count"], errors="coerce").dropna()
@@ -1606,7 +1601,7 @@ def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str
     if atr_curr is not None and "atr" in df.columns:
         try:
             val = float(rolling_percentile(df["atr"].dropna(), 0.5))
-            if pd.notna(val) and val > 0:
+            if pd.notna(val) and math.isfinite(val) and val > 0:
                 atr_pct = val
         except Exception:
             atr_pct = None
@@ -1622,7 +1617,6 @@ def build_pools_for_frame(df: pd.DataFrame, zones: List[Zone], *, timeframe: str
     if zones and (not has_atr_col or (has_enough_bars and atr_curr is not None)):
         for z in zones:
             if z.kind == "fib":
-                # Loại bỏ mức Fibonacci toán học khỏi danh sách pool thanh khoản
                 continue
             if last_price is None:
                 dist_abs = 0.0

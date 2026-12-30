@@ -1,22 +1,10 @@
-"""Script xây dựng & kiểm định Bản đồ Key Liquidity Chuyên Biệt Từng Mã (`data/daily_liquidity_map.json`) cho 7 mã.
-
-Nguyên tắc "KHÔNG ĐOÁN — KHÔNG CẢM TÍNH — CHUYÊN BIỆT HỒ SƠ TỪNG MÃ (`SymbolPlanProfile`)":
-  1. Mọi quy tắc khung thời gian, phiên thanh khoản tổ chức, Điểm Tựa Ngày/Tuần và ngưỡng lọc của từng mã được đọc
-     trực tiếp từ `app/configs/plan_profiles.py` (`get_plan_profile(symbol)`).
-  2. Toàn bộ các mốc Key Liquidity (`PMH/PML`, `PWH/PWL`, `PDH/PDL`, `D1 Swings & OB/FVG`, `Tokyo/London/NY/ETF Session H-L`,
-     `Mid-TF Swings` theo khung riêng `3h/1h/4h`, `Weekly S/R Flip Anchor`, `Daily Intact S/R Anchor`, `Climax Wick H1`
-     & `Dealing Range / Avoid Zone` theo bộ khung bản địa từng mã) được trích xuất THUẦN TOÁN HỌC từ nến MT5 / Parquet.
-
-Ví dụ chạy hàng ngày:
-    .venv\\Scripts\\python.exe scripts/build_daily_liquidity_map.py
-    .venv\\Scripts\\python.exe scripts/build_daily_liquidity_map.py --events-json data/today_events.json
-"""
 
 from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,8 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.config import get_settings  # noqa: E402
-from app.configs import (  # noqa: E402
+from app.config import get_settings
+from app.configs import (
     LIVE_SYMBOLS,
     REGIME_ATR_WINDOW_BARS_15M,
     compute_regime_scale_factor,
@@ -36,9 +24,9 @@ from app.configs import (  # noqa: E402
     get_risk_profile,
     is_crypto_24_7,
 )
-from app.indicators import atr  # noqa: E402
-from app.ohlcv_store import ParquetOHLCVStore  # noqa: E402
-from app.smc_strategy import (  # noqa: E402
+from app.indicators import atr
+from app.ohlcv_store import ParquetOHLCVStore
+from app.smc_strategy import (
     confirmed_swings,
     determine_structure_bias,
     find_fvgs,
@@ -49,14 +37,17 @@ MAP_PATH = ROOT / "data" / "daily_liquidity_map.json"
 
 
 def required_tf_counts_for_symbol(symbol: str) -> dict[str, int]:
-    """Danh sách khung thời gian và số lượng nến cần nạp theo đúng Hồ sơ Plan riêng của từng mã."""
     return get_plan_profile(symbol).required_tf_counts()
 
 
 def _to_utc(df: pd.DataFrame) -> pd.DataFrame:
-    if df is None or df.empty:
+    if df is None or df.empty or "datetime" not in df.columns:
         return pd.DataFrame()
-    out = df.assign(datetime=pd.to_datetime(df["datetime"], utc=True))
+    dt_ser = pd.to_datetime(df["datetime"], utc=True, errors="coerce")
+    valid = dt_ser.notna()
+    if not bool(valid.any()):
+        return pd.DataFrame()
+    out = df.loc[valid].assign(datetime=dt_ser.loc[valid])
     return out.drop_duplicates("datetime", keep="last").sort_values("datetime", kind="mergesort").reset_index(drop=True)
 
 
@@ -115,11 +106,25 @@ def _cluster_key_levels(
     levels: list[dict[str, Any]],
     cluster_tol: float,
 ) -> list[dict[str, Any]]:
-    """Khử trùng lặp chính xác và gom cụm các mốc cùng `side` nằm sát nhau trong bán kính `cluster_tol`."""
+    def _valid_px(item: dict[str, Any]) -> float | None:
+        raw_p = item.get("price")
+        if raw_p is None or isinstance(raw_p, bool):
+            return None
+        try:
+            v = float(raw_p)
+        except (TypeError, ValueError):
+            return None
+        return v if math.isfinite(v) else None
+
     deduped: list[dict[str, Any]] = []
-    seen: set[tuple[str, Any]] = set()
+    seen: set[tuple[str, float]] = set()
     for kl in levels:
-        k = (str(kl.get("kind", "")), kl.get("price"))
+        if not isinstance(kl, dict):
+            continue
+        px_v = _valid_px(kl)
+        if px_v is None:
+            continue
+        k = (str(kl.get("kind", "")), px_v)
         if k not in seen:
             seen.add(k)
             deduped.append(kl)
@@ -225,8 +230,6 @@ def _validate_windows(items: list[dict[str, Any]], *, is_thin: bool = False) -> 
 
 
 def _synthesize_htf_frames(frames: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    """Dự phòng thuần toán học: nếu thiếu nến 3h / 4h / 1d / 1w (ví dụ chạy offline/unit test),
-    tự tổng hợp chuẩn xác từ nến 1h hoặc 4h sẵn có."""
     out = dict(frames)
     base = _to_utc(out.get("1h", pd.DataFrame()))
     if base.empty:
@@ -288,29 +291,26 @@ def extract_symbol_map(
 ) -> dict[str, Any]:
     prof = get_plan_profile(symbol)
     as_of_ts = _coerce_as_of_utc(as_of_utc)
-    frames = _synthesize_htf_frames(frames)
-    raw_1d = _to_utc(frames.get("1d", pd.DataFrame()))
-    raw_1w = _to_utc(frames.get("1w", pd.DataFrame()))
-    raw_1m = _to_utc(frames.get("1M", pd.DataFrame()))
-    raw_4h = _to_utc(frames.get("4h", pd.DataFrame()))
-    raw_3h = _to_utc(frames.get("3h", pd.DataFrame()))
-    raw_1h = _to_utc(frames.get("1h", pd.DataFrame()))
-    raw_45m = _to_utc(frames.get("45min", pd.DataFrame()))
-    raw_15m = _to_utc(frames.get("15min", pd.DataFrame()))
-
+    eff_frames: dict[str, pd.DataFrame] = {}
+    for tf_k in ("15min", "45min", "1h", "3h", "4h", "1d", "1w", "1M"):
+        raw_f = _to_utc(frames.get(tf_k, pd.DataFrame()))
+        if as_of_ts is not None and not raw_f.empty:
+            raw_f = _filter_closed_bars_at(raw_f, tf_k, as_of_ts)
+        eff_frames[tf_k] = raw_f
+    eff_frames = _synthesize_htf_frames(eff_frames)
     if as_of_ts is not None:
-        df_1d = _filter_closed_bars_at(raw_1d, "1d", as_of_ts)
-        df_1w = _filter_closed_bars_at(raw_1w, "1w", as_of_ts)
-        df_1m = _filter_closed_bars_at(raw_1m, "1M", as_of_ts)
-        df_4h = _filter_closed_bars_at(raw_4h, "4h", as_of_ts)
-        df_3h = _filter_closed_bars_at(raw_3h, "3h", as_of_ts)
-        df_1h = _filter_closed_bars_at(raw_1h, "1h", as_of_ts)
-        df_45m = _filter_closed_bars_at(raw_45m, "45min", as_of_ts)
-        df_15m = _filter_closed_bars_at(raw_15m, "15min", as_of_ts)
-    else:
-        df_1d, df_1w, df_1m = raw_1d, raw_1w, raw_1m
-        df_4h, df_3h, df_1h = raw_4h, raw_3h, raw_1h
-        df_45m, df_15m = raw_45m, raw_15m
+        for tf_k in ("3h", "4h", "1d", "1w"):
+            if not eff_frames.get(tf_k, pd.DataFrame()).empty:
+                eff_frames[tf_k] = _filter_closed_bars_at(_to_utc(eff_frames[tf_k]), tf_k, as_of_ts)
+
+    df_1d = _to_utc(eff_frames.get("1d", pd.DataFrame()))
+    df_1w = _to_utc(eff_frames.get("1w", pd.DataFrame()))
+    df_1m = _to_utc(eff_frames.get("1M", pd.DataFrame()))
+    df_4h = _to_utc(eff_frames.get("4h", pd.DataFrame()))
+    df_3h = _to_utc(eff_frames.get("3h", pd.DataFrame()))
+    df_1h = _to_utc(eff_frames.get("1h", pd.DataFrame()))
+    df_45m = _to_utc(eff_frames.get("45min", pd.DataFrame()))
+    df_15m = _to_utc(eff_frames.get("15min", pd.DataFrame()))
 
     tf_lookup: dict[str, pd.DataFrame] = {
         "15min": df_15m,
@@ -327,11 +327,10 @@ def extract_symbol_map(
 
     if as_of_ts is not None:
         px_candidates = [
-            f[f["datetime"] <= as_of_ts]
-            for f in (raw_15m, raw_45m, raw_1h, raw_4h, raw_1d)
+            f
+            for f in (df_15m, df_45m, df_1h, df_4h, df_1d)
             if not f.empty
         ]
-        px_candidates = [f for f in px_candidates if not f.empty]
         px_df = px_candidates[0] if px_candidates else ref_df
         last_price = float(px_df["close"].iloc[-1])
         closed_check = ref_df
@@ -634,7 +633,6 @@ def extract_symbol_map(
                         "label": lbl,
                     })
 
-    # 3c-bis. Điểm Tựa Ngày Tự Hủy (Daily Intact S/R Anchor — điều khiển bởi `prof.enable_daily_anchor`)
     if prof.enable_daily_anchor and not df_1h.empty:
         if not is_24_7 and ref_last_dt.weekday() == 4 and ref_last_dt.hour >= 21:
             day_00 = (ref_last_dt + pd.Timedelta(days=3)).floor("D")
@@ -864,7 +862,6 @@ def refresh_regime_volatility_in_map(
     symbols: tuple[str, ...] | list[str] = LIVE_SYMBOLS,
     map_path: Path = MAP_PATH,
 ) -> dict[str, float]:
-    """Làm mới nhanh nhánh `regime_volatility` trong `daily_liquidity_map.json` từ kho OHLCV cục bộ (dùng ở ca 04:00)."""
     settings = get_settings()
     live_store = ParquetOHLCVStore(settings.ohlcv_dir)
     tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
@@ -916,15 +913,14 @@ def refresh_regime_volatility_in_map(
             "window_bars": int(len(a15_win)),
         }
     if scales:
-        map_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_p = map_path.with_suffix(".tmp")
-        tmp_p.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp_p.replace(map_path)
+        from app.liquidity_context import atomic_write_json
+
+        atomic_write_json(map_path, existing)
     return scales
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Xây dựng bản đồ Key Liquidity HTF & Lịch tin đỏ chuyên biệt cho 5 mã.")
+    parser = argparse.ArgumentParser(description=f"Xây dựng bản đồ Key Liquidity HTF & Lịch tin đỏ chuyên biệt cho {len(LIVE_SYMBOLS)} mã.")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
     parser.add_argument("--output", default=str(MAP_PATH))
     parser.add_argument("--events-json", default=None, help="File JSON chứa news_blackout_windows & thin_liquidity_windows.")
@@ -1009,12 +1005,9 @@ def main() -> int:
         "thin_liquidity_windows": thin_clean,
         "symbols": symbols_data,
     }
-    from app.liquidity_context import merge_preserving_manual_plan
+    from app.liquidity_context import atomic_write_json, merge_preserving_manual_plan
     payload = merge_preserving_manual_plan(existing, payload)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp_path.replace(out_path)
+    atomic_write_json(out_path, payload)
     if out_path.resolve() == MAP_PATH.resolve():
         try:
             from app.routine_state import update_routine_context_state

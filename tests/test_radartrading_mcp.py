@@ -468,6 +468,15 @@ class RadarTradingMcpServerTests(unittest.TestCase):
                         "radartrading_inspect_trade_xray",
                         "radartrading_apply_verified_update",
                         "radartrading_run_parity_drift_audit",
+                        "radartrading_compare_manifests",
+                        "radartrading_run_backtest",
+                        "radartrading_bus_digest",
+                        "radartrading_bus_flow_cards",
+                        "radartrading_bus_detail",
+                        "radartrading_bus_tasks",
+                        "radartrading_boss_audit",
+                        "radartrading_boss_pit_payload",
+                        "radartrading_boss_replay",
                     ],
                 )
                 for t_def in tools_list:
@@ -484,7 +493,7 @@ class RadarTradingMcpServerTests(unittest.TestCase):
                 )
                 self.assertFalse(roster_all_resp["result"]["isError"])
                 roster_all = json.loads(roster_all_resp["result"]["content"][0]["text"])
-                self.assertEqual(len(roster_all["flows"]), 24)
+                self.assertEqual(len(roster_all["flows"]), 34)
                 self.assertEqual(roster_all["total_open_positions"], 1)
 
                 roster_open_resp = client.request(
@@ -633,7 +642,7 @@ class RadarTradingMcpServerTests(unittest.TestCase):
                 ok_exp_payload = json.loads(ok_exp_update["result"]["content"][0]["text"])
                 self.assertTrue(ok_exp_payload["ok"])
                 self.assertAlmostEqual(ok_exp_payload["flow_ssot"]["key_params"]["displacement_mult"], 0.68)
-                self.assertTrue((root / "configs" / "experimental_flows_config.json").exists())
+                self.assertTrue((root / "configs" / "flows_seed.json").exists())
                 self.assertTrue((root / "data" / "paper_trading.sqlite3").exists())
 
                 ok_core_update = client.request(
@@ -961,6 +970,350 @@ class RadarTradingMcpServerTests(unittest.TestCase):
             finally:
                 rc, _ = client.close()
             self.assertEqual(rc, 0)
+
+    def test_compare_manifests_and_roster_effective_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir(parents=True, exist_ok=True)
+            (root / "configs").mkdir(parents=True, exist_ok=True)
+
+            roster = radartrading_mcp.execute_mcp_tool(
+                "radartrading_get_roster_ssot",
+                {"flow_id": "X2"},
+                root_dir=root,
+            )
+            self.assertIn("effective_config", roster)
+            self.assertFalse(roster["effective_config"]["degraded"])
+            self.assertTrue(roster["effective_config"]["config_hash"])
+            self.assertEqual(roster["storage_collisions"], {})
+
+            base_p = root / "base.json"
+            cand_p = root / "cand.json"
+            t_win = _make_trade(
+                flow_id="X2",
+                symbol="XAUUSDc",
+                side="buy",
+                entry_utc="2026-12-01T10:00:00+00:00",
+                exit_utc="2026-12-01T11:00:00+00:00",
+                entry=2650.0,
+                sl=2640.0,
+                tp=2665.0,
+                outcome="TP",
+                r_mult=1.5,
+            )
+            t_loss = _make_trade(
+                flow_id="X2",
+                symbol="XAUUSDc",
+                side="sell",
+                entry_utc="2026-12-02T10:00:00+00:00",
+                exit_utc="2026-12-02T11:00:00+00:00",
+                entry=2660.0,
+                sl=2670.0,
+                tp=2645.0,
+                outcome="SL",
+                r_mult=-1.0,
+            )
+            base_p.write_text(json.dumps({"trades": [t_win, t_loss]}), encoding="utf-8")
+            cand_p.write_text(json.dumps({"trades": [t_win]}), encoding="utf-8")
+
+            cmp_res = radartrading_mcp.execute_mcp_tool(
+                "radartrading_compare_manifests",
+                {
+                    "baseline_manifest": str(base_p),
+                    "candidate_manifest": str(cand_p),
+                    "flows": "X2",
+                },
+                root_dir=root,
+            )
+            self.assertTrue(cmp_res["net_r_improved"])
+            self.assertTrue(cmp_res["rejected_expectancy_negative"])
+            self.assertEqual(cmp_res["baseline"]["n"], 2)
+            self.assertEqual(cmp_res["candidate"]["n"], 1)
+
+            with self.assertRaises(ValueError):
+                radartrading_mcp.execute_mcp_tool(
+                    "radartrading_compare_manifests",
+                    {
+                        "baseline_manifest": str(base_p),
+                        "candidate_manifest": str(cand_p),
+                        "unknown_param": 1,
+                    },
+                    root_dir=root,
+                )
+
+    def test_run_backtest_tool_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts_dir = root / "scripts"
+            scripts_dir.mkdir(parents=True, exist_ok=True)
+            bt_script = scripts_dir / "backtest_live_parity.py"
+            bt_script.write_text("print('stub')\n", encoding="utf-8")
+            out_dir = root / "bt_out"
+
+            def _fake_run(cmd, **kwargs):
+                out_dir.mkdir(parents=True, exist_ok=True)
+                manifest = {
+                    "run_id": "run_20261220T000000Z_abc12345",
+                    "generated_at_utc": "2026-12-20T00:00:00+00:00",
+                    "start_utc": "2026-12-16T00:00:00+00:00",
+                    "config_sha256": "abc12345",
+                    "effective_config": {"config_hash": "eff123", "degraded": False},
+                    "execution_source_split": {"tick_exact": {"n": 1}, "ohlc_fallback": {"n": 0}},
+                    "portfolio_replay": {"net_r": 1.5},
+                    "trades": [{"flow_id": "X2", "outcome": "TP"}],
+                }
+                (out_dir / "run_20261220T000000Z_abc12345.json").write_text(
+                    json.dumps(manifest), encoding="utf-8"
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+            with patch.object(radartrading_mcp.subprocess, "run", side_effect=_fake_run) as mocked:
+                res = radartrading_mcp.execute_mcp_tool(
+                    "radartrading_run_backtest",
+                    {
+                        "flows": "X2,X3",
+                        "days": 3.5,
+                        "full": True,
+                        "manifest_dir": str(out_dir),
+                        "timeout_sec": 60,
+                    },
+                    root_dir=root,
+                )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["run_id"], "run_20261220T000000Z_abc12345")
+            self.assertEqual(res["trade_count"], 1)
+            called_cmd = mocked.call_args[0][0]
+            self.assertIn("--flows", called_cmd)
+            self.assertIn("X2,X3", called_cmd)
+            self.assertIn("--days", called_cmd)
+            self.assertIn("--full", called_cmd)
+
+            def _fail_run(cmd, **kwargs):
+                return subprocess.CompletedProcess(cmd, 2, stdout="", stderr="boom")
+
+            with patch.object(radartrading_mcp.subprocess, "run", side_effect=_fail_run):
+                with self.assertRaises(RuntimeError):
+                    radartrading_mcp.execute_mcp_tool(
+                        "radartrading_run_backtest",
+                        {"manifest_dir": str(out_dir)},
+                        root_dir=root,
+                    )
+
+            with self.assertRaises(ValueError):
+                radartrading_mcp.execute_mcp_tool(
+                    "radartrading_run_backtest",
+                    {"days": 0},
+                    root_dir=root,
+                )
+
+    def test_apply_verified_update_supports_new_strategy_keys(self) -> None:
+        from tools.radartrading_ops.safe_patch import EXPERIMENTAL_API_KEYS, _validate_and_draft_experimental_config
+        from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS
+
+        for key in (
+            "bb_period",
+            "bb_std",
+            "counter_htf_min_macro_stretch_atr",
+            "d1_trend_align_adx",
+            "max_macro_adx",
+            "max_setup_adx",
+            "min_setup_e21_stretch_atr",
+        ):
+            self.assertIn(key, EXPERIMENTAL_API_KEYS)
+
+        base_cfg = DEFAULT_EXPERIMENTAL_FLOWS[0]
+        draft = _validate_and_draft_experimental_config(
+            base_cfg,
+            {
+                "bb_period": 24,
+                "bb_std": 2.25,
+                "max_macro_adx": 32.0,
+                "min_setup_e21_stretch_atr": 1.5,
+            },
+        )
+        self.assertEqual(draft.bb_period, 24)
+        self.assertEqual(draft.bb_std, 2.25)
+        self.assertEqual(draft.max_macro_adx, 32.0)
+        self.assertEqual(draft.min_setup_e21_stretch_atr, 1.5)
+
+        cleared = _validate_and_draft_experimental_config(draft, {"clear_max_macro_adx": True})
+        self.assertIsNone(cleared.max_macro_adx)
+
+    def test_run_backtest_reuses_cached_manifest_when_matching_hash_and_flows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir(parents=True, exist_ok=True)
+            (root / "scripts" / "backtest_live_parity.py").write_text("x = 1\n", encoding="utf-8")
+            bt_dir = root / "data" / "backtest_runs"
+            bt_dir.mkdir(parents=True, exist_ok=True)
+            manifest = {
+                "run_id": "run_cached_001",
+                "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+                "start_utc": "2026-12-20T00:00:00+00:00",
+                "config_sha256": "sha_1",
+                "effective_config": {"config_hash": "eff_hash_match"},
+                "cli_args": "scripts/backtest_live_parity.py --flows X5",
+                "trades": [{"flow_id": "X5", "outcome": "TP"}],
+            }
+            (bt_dir / "run_20261225T000000Z_cached.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            with patch.object(
+                radartrading_mcp,
+                "get_flows_roster_ssot",
+                return_value={"effective_config": {"config_hash": "eff_hash_match"}},
+            ), patch.object(radartrading_mcp.subprocess, "run") as mock_sub:
+                res = radartrading_mcp.execute_mcp_tool(
+                    "radartrading_run_backtest",
+                    {"flows": "X5", "reuse_cached_manifest": True, "max_cache_age_hours": 24.0},
+                    root_dir=root,
+                )
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["cached"])
+            self.assertEqual(res["run_id"], "run_cached_001")
+            mock_sub.assert_not_called()
+
+    def test_boss_mcp_tools_audit_pit_payload_and_replay_harness(self) -> None:
+        from tools import boss_review_harness
+        from tools.radartrading_ops.boss_ops import run_boss_replay_harness
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            ohlcv_dir = data_dir / "ohlcv"
+            prompts_dir = root / "prompts"
+            prompts_dir.mkdir(parents=True, exist_ok=True)
+            (prompts_dir / "AI_Signal_Review.md").write_text("# Boss Prompt", encoding="utf-8")
+
+            ohlcv_store = ParquetOHLCVStore(str(ohlcv_dir))
+            for sym, base_px in (("XAUUSDc", 2500.0), ("EURUSDc", 1.08), ("GBPUSDc", 1.27)):
+                for tf, freq, cnt in (
+                    ("4h", "4h", 60),
+                    ("1h", "1h", 90),
+                    ("15min", "15min", 120),
+                    ("5min", "5min", 220),
+                ):
+                    times = pd.date_range("2026-12-15T00:00:00Z", periods=cnt, freq=freq, tz="UTC")
+                    rows = []
+                    for i, ts in enumerate(times):
+                        o = base_px + (i % 6) * (0.8 if base_px > 100 else 0.001)
+                        step = 1.5 if base_px > 100 else 0.002
+                        rows.append(
+                            {
+                                "datetime": ts,
+                                "open": o,
+                                "high": o + step,
+                                "low": o - step,
+                                "close": o + (step * 0.4 if i % 2 == 0 else -step * 0.3),
+                                "tick_volume": 120 + (i * 5),
+                            }
+                        )
+                    ohlcv_store.save_frame(tf, sym, pd.DataFrame(rows))
+
+            rev_record = {
+                "reviewed_at": datetime.now(timezone.utc).isoformat(),
+                "status": "ok",
+                "signal_id": "X5:pos-loss-1",
+                "flow_id": "X5",
+                "mode": "paper",
+                "symbol": "XAUUSDc",
+                "watch_plan": {"expected_side": "long", "ideal_entry_zone": [2498.0, 2500.0]},
+                "review": {
+                    "signal_id": "X5:pos-loss-1",
+                    "archetype": "TREND_PULLBACK",
+                    "decision": "WAIT_SETUP",
+                    "total_score": 68,
+                    "scores": {
+                        "structure": {"subtotal": 22},
+                        "location": {"subtotal": 14},
+                        "momentum": {"subtotal": 10},
+                        "psychology": {"subtotal": 12, "positioning": 4},
+                        "risk": {"subtotal": 10},
+                    },
+                    "missing_data": ["positioning"],
+                    "strongest_reason_against": "Chờ hồi về OB",
+                },
+            }
+            data_dir.mkdir(parents=True, exist_ok=True)
+            (data_dir / "boss_reviews.jsonl").write_text(json.dumps(rev_record) + "\n", encoding="utf-8")
+
+            audit_res = radartrading_mcp.execute_mcp_tool(
+                "radartrading_boss_audit",
+                {"days": 30},
+                root_dir=root,
+            )
+            self.assertTrue(audit_res["ok"])
+            self.assertEqual(audit_res["review_telemetry"]["valid_reviews"], 1)
+            self.assertEqual(audit_res["review_telemetry"]["watch_plan_count"], 1)
+            self.assertEqual(audit_res["review_telemetry"]["subscore_averages"]["positioning"], 4.0)
+
+            with self.assertRaises(ValueError):
+                radartrading_mcp.execute_mcp_tool("radartrading_boss_pit_payload", {}, root_dir=root)
+
+            pit_res = radartrading_mcp.execute_mcp_tool(
+                "radartrading_boss_pit_payload",
+                {
+                    "symbol": "XAUUSDc",
+                    "as_of": "2026-12-16T10:17:00Z",
+                    "include_candles": False,
+                },
+                root_dir=root,
+            )
+            self.assertTrue(pit_res["ok"])
+            self.assertEqual(pit_res["payload"]["timeframes"]["ltf"]["candles"], [])
+            self.assertGreater(pit_res["payload"]["timeframes"]["ltf"]["candle_count"], 10)
+            self.assertTrue(pit_res["context_completeness"]["has_micro_tf"])
+
+            manifest_p = _write_manifest(
+                data_dir / "backtest_runs" / "run_boss_test.json",
+                [
+                    _make_trade(
+                        flow_id="X5",
+                        symbol="XAUUSDc",
+                        side="buy",
+                        entry_utc="2026-12-16T08:15:00+00:00",
+                        exit_utc="2026-12-16T10:00:00+00:00",
+                        entry=2501.0,
+                        sl=2497.0,
+                        tp=2509.0,
+                        outcome="TP",
+                        r_mult=2.0,
+                    )
+                ],
+            )
+            rep_mcp = radartrading_mcp.execute_mcp_tool(
+                "radartrading_boss_replay",
+                {"source": "manifest", "manifest_path": str(manifest_p), "limit": 5},
+                root_dir=root,
+            )
+            self.assertTrue(rep_mcp["ok"])
+            self.assertEqual(rep_mcp["evaluated_count"], 1)
+            self.assertEqual(rep_mcp["valid_payload_count"], 1)
+
+            sim_rep = run_boss_replay_harness(
+                root_dir=root,
+                source="manifest",
+                manifest_path=manifest_p,
+                limit=1,
+                horizon_hours=4.0,
+                runner=lambda p, **_kw: {
+                    "signal_id": p["signal_id"],
+                    "archetype": "TREND_PULLBACK",
+                    "decision": "ENTER_NOW",
+                    "total_score": 84,
+                    "setup": {
+                        "side": "long",
+                        "entry": float(p["current_price"]["ask"]),
+                        "stop_loss": float(p["current_price"]["ask"]) - 1.0,
+                        "take_profit": float(p["current_price"]["ask"]) + 1.5,
+                        "net_rr": 1.5,
+                    },
+                },
+            )
+            self.assertEqual(sim_rep["summary"]["simulated_enter_count"], 1)
+            self.assertIsNotNone(sim_rep["items"][0]["forward_simulation"])
+
+            exit_code = boss_review_harness.main(["--root-dir", str(root), "audit", "--days", "7", "--format", "md"])
+            self.assertEqual(exit_code, 0)
 
 
 if __name__ == "__main__":

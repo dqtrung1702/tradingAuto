@@ -4,21 +4,31 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import logging
-import threading
+import math
+from pathlib import Path
 import time
-from typing import Any, Literal
+from typing import Any
 
 import pandas as pd
 
 try:
     import MetaTrader5 as mt5
-except Exception:  # pragma: no cover
+except Exception:
     mt5 = None
 
 from . import liquidity_context
 from .config import Settings
-from .configs import FLOW_DAILY_STOP_R as _CFG_FLOW_DAILY_STOP_R, TRADE_RISK_FRACTION, is_crypto_24_7
+from .configs import (
+    CENT_ACCOUNT_CURRENCIES,
+    FLOW_DAILY_STOP_R as _CFG_FLOW_DAILY_STOP_R,
+    MAX_QUOTE_AGE_SECONDS,
+    TRADE_RISK_FRACTION,
+    is_crypto_24_7,
+    normalize_closed_trade_pnl,
+)
+from .effective_config import resolve_effective_config_snapshot
 from .indicators import atr
+from .ingestion import MT5_IPC_LOCK
 from .market_data import MT5MarketDataService
 from .notifier import (
     notify_auto_sltp_attached,
@@ -32,7 +42,6 @@ from .notifier import (
 from .ohlcv_store import ParquetOHLCVStore
 from .paper_api import (
     PaperTradingService,
-    PositionAlreadyClosedError,
     PositionNotFoundError,
     TradingUnavailableError,
     export_trade_history_md,
@@ -46,7 +55,6 @@ from .paper_trading import (
     Quote,
     Side,
     SymbolSpec,
-    unrealized_pnl,
 )
 from .lifecycle_contract import ACTION_DEFENSIVE_LOCK, ACTION_EXTEND, decide_near_tp_action
 from .parquet_store import ParquetTickStore
@@ -54,6 +62,7 @@ from .smc_risk import (
     MAX_TP_EXTENSIONS,
     NEAR_TP_TRIGGER_FRACTION,
     check_break_even_trigger,
+    classify_close_outcome,
     get_current_session_checkpoint,
     size_volume_for_risk,
 )
@@ -63,7 +72,9 @@ logger = logging.getLogger(__name__)
 
 def _snap_price(value: Decimal, spec: SymbolSpec) -> Decimal:
     steps = (value / spec.tick_size).quantize(Decimal("1"))
-    return (steps * spec.tick_size).quantize(spec.tick_size)
+    snapped = steps * spec.tick_size
+    quantum = Decimal(1).scaleb(-spec.digits)
+    return snapped.quantize(quantum)
 
 
 _DATA_ERROR_COUNTS: dict[str, int] = {}
@@ -72,10 +83,6 @@ _DATA_ERROR_WARN_INTERVAL_SECONDS = 300.0
 
 
 def _note_data_error(kind: str, detail: object) -> None:
-    """Ghi nhận lỗi ở nhóm dữ liệu quyết định (khung nến, ATR, cản HTF...) vốn được nuốt để bot không sập.
-
-    Luôn đếm; cảnh báo mức WARNING tối đa 1 lần / 5 phút cho mỗi loại để không im lặng nhưng cũng không spam log.
-    """
     _DATA_ERROR_COUNTS[kind] = _DATA_ERROR_COUNTS.get(kind, 0) + 1
     now = time.monotonic()
     if now - _DATA_ERROR_LAST_WARN.get(kind, -1e9) >= _DATA_ERROR_WARN_INTERVAL_SECONDS:
@@ -91,25 +98,22 @@ def get_data_error_counts() -> dict[str, int]:
 
 
 class LiveMT5TradingService(PaperTradingService):
-    """Dịch vụ thực thi và quản lý giao dịch THẬT trên MetaTrader 5 (Live Trading).
-
-    Kế thừa PaperTradingService để tương thích 100% với Web UI, đồng thời gửi lệnh thật
-    vào sàn qua MT5 API và thiết lập SL/TP trực tiếp trên máy chủ broker (Exness).
-    """
 
     def __init__(
         self,
         market_data: MT5MarketDataService,
         settings: Settings,
         store: PaperStore,
+        effective_config_snapshot: Any | None = None,
     ) -> None:
-        super().__init__(store, market_data)
+        super().__init__(store, market_data, effective_config_snapshot=effective_config_snapshot)
         self.settings = settings
         self.magic: int = getattr(settings, "live_magic_number", 888999)
         self.bypass_daily_loss: bool = False
-        self._lock = threading.RLock()
+        self._lock = MT5_IPC_LOCK
         self._tracked_positions: dict[int, dict[str, Any]] = {}
         self._sltp_guard_attempts: dict[int, int] = {}
+        self._be_attempts: dict[int, int] = {}
         self._tp_ext_attempts: dict[int, int] = {}
         self._pending_close_reconcile: dict[int, dict[str, Any]] = {}
         self._cached_15m_frames: dict[str, tuple[float, Any]] = {}
@@ -121,6 +125,18 @@ class LiveMT5TradingService(PaperTradingService):
         self._initial_sync_done = False
         self._initialized = False
 
+    def _get_ohlcv_store_cached(self, ohlcv_dir: str) -> ParquetOHLCVStore:
+        cache = getattr(self, "_ohlcv_store_cache", None)
+        if cache is None:
+            cache = {}
+            self._ohlcv_store_cache = cache
+        key = str(ohlcv_dir)
+        store_obj = cache.get(key)
+        if store_obj is None:
+            store_obj = ParquetOHLCVStore(ohlcv_dir)
+            cache[key] = store_obj
+        return store_obj
+
     def _get_cached_15m_frame(self, symbol: str, origin: str = "manual", ref_time_msc: int | None = None) -> Any:
         sym_key = symbol.strip().casefold()
         now_mono = time.monotonic()
@@ -131,45 +147,95 @@ class LiveMT5TradingService(PaperTradingService):
 
         target_tf = "15min"
         orig_low = str(origin or "").strip().lower()
+        tf_cache = getattr(self, "_target_tf_cache", None)
+        if tf_cache is None:
+            tf_cache = {}
+            self._target_tf_cache = tf_cache
+        tf_cache_key = f"{sym_key}:{orig_low}"
         if orig_low.startswith("auto"):
             try:
-                from .configs import core_slot_matching_origins
+                from .configs import core_slot_flow_id, core_slot_matching_origins, get_symbol_profile
+                from .experimental_flows import read_db_flow_overrides_readonly
 
                 s1_origs = set(core_slot_matching_origins(symbol, 1))
                 s2_origs = set(core_slot_matching_origins(symbol, 2))
-                if orig_low in s2_origs:
-                    st = self.store.get_auto_state(symbol)
-                    cand_tf = str(getattr(st, "l2_trigger_tf", None) or getattr(st, "trigger_tf", "") or "").strip()
-                    if cand_tf:
-                        target_tf = cand_tf
-                elif orig_low.startswith("auto_") and orig_low not in s1_origs:
-                    from .experimental_flows import resolve_effective_flow_configs
-
-                    fid_up = orig_low[5:].upper()
-                    for eff_cfg in resolve_effective_flow_configs(db_path=self.store.db_path):
-                        if eff_cfg.flow_id == fid_up and eff_cfg.trigger_tf:
-                            target_tf = eff_cfg.trigger_tf
-                            break
+                s1_fid = core_slot_flow_id(symbol, 1).upper()
+                s2_fid = core_slot_flow_id(symbol, 2).upper()
+                if orig_low.startswith("auto_") and orig_low not in ("auto_smc", "auto_l1", "auto_l2"):
+                    eff_fid = orig_low[5:].upper()
+                elif orig_low in s2_origs:
+                    eff_fid = s2_fid
                 else:
-                    st = self.store.get_auto_state(symbol)
-                    cand_tf = str(getattr(st, "trigger_tf", "") or "").strip()
-                    if cand_tf:
-                        target_tf = cand_tf
+                    eff_fid = s1_fid
+
+                exp_mgr = getattr(self, "experimental_flows", None) or getattr(self, "_experimental_flows", None)
+                runners = getattr(exp_mgr, "runners", None) if exp_mgr is not None else None
+                runner_obj = runners.get(eff_fid) if isinstance(runners, dict) else None
+                runner_tf = str(getattr(getattr(runner_obj, "config", None), "trigger_tf", "") or "").strip()
+
+                if runner_tf:
+                    target_tf = runner_tf
+                    tf_cache[tf_cache_key] = (now_mono, target_tf)
+                else:
+                    cached_tf_entry = tf_cache.get(tf_cache_key)
+                    if cached_tf_entry is not None and (now_mono - cached_tf_entry[0]) < 15.0:
+                        target_tf = cached_tf_entry[1]
+                    else:
+                        has_sym_state = hasattr(self.store, "has_symbol_auto_state") and self.store.has_symbol_auto_state(symbol)
+                        db_exp_tf = ""
+                        raw_db = getattr(self.store, "db_path", None)
+                        if raw_db is not None and str(raw_db) != ":memory:" and Path(raw_db).exists():
+                            ov_map = read_db_flow_overrides_readonly(Path(raw_db))
+                            ov_row = ov_map.get(eff_fid)
+                            if isinstance(ov_row, dict) and ov_row.get("trigger_tf"):
+                                db_exp_tf = str(ov_row["trigger_tf"]).strip()
+
+                        eff_entry = self.effective_config_snapshot.get(eff_fid) if eff_fid else None
+
+                        if orig_low not in (s1_origs | s2_origs):
+                            cand_tf = db_exp_tf or (
+                                eff_entry.config.trigger_tf if (eff_entry is not None and eff_entry.config.trigger_tf) else ""
+                            )
+                            if cand_tf:
+                                target_tf = cand_tf
+                        elif orig_low in s2_origs:
+                            cand_tf = db_exp_tf
+                            if not cand_tf and has_sym_state:
+                                st = self.store.get_auto_state(symbol)
+                                cand_tf = str(getattr(st, "l2_trigger_tf", None) or getattr(st, "trigger_tf", "") or "").strip()
+                            if not cand_tf and eff_entry is not None and eff_entry.config.trigger_tf:
+                                cand_tf = eff_entry.config.trigger_tf
+                            if not cand_tf:
+                                prof = get_symbol_profile(symbol)
+                                if prof is not None:
+                                    cand_tf = str(getattr(prof, "l2_trigger_tf", None) or getattr(prof, "trigger_tf", "") or "").strip()
+                            if cand_tf:
+                                target_tf = cand_tf
+                        else:
+                            cand_tf = db_exp_tf
+                            if not cand_tf and has_sym_state:
+                                st = self.store.get_auto_state(symbol)
+                                cand_tf = str(getattr(st, "trigger_tf", "") or "").strip()
+                            if not cand_tf and eff_entry is not None and eff_entry.config.trigger_tf:
+                                cand_tf = eff_entry.config.trigger_tf
+                            if not cand_tf:
+                                prof = get_symbol_profile(symbol)
+                                if prof is not None:
+                                    cand_tf = str(getattr(prof, "trigger_tf", "") or "").strip()
+                            if cand_tf:
+                                target_tf = cand_tf
+                        tf_cache[tf_cache_key] = (now_mono, target_tf)
             except Exception as exc:
                 _note_data_error("trigger_tf_lookup", exc)
                 target_tf = "15min"
-
-        plain_cache_key = f"{sym_key}:{target_tf}"
-        plain_cached = self._cached_15m_frames.get(plain_cache_key)
-        if plain_cached is not None and (now_mono - plain_cached[0]) < 15.0:
-            return plain_cached[1]
 
         from .experimental_flows import TIMEFRAMES as _EXP_TIMEFRAMES
 
         eff_ref_msc = int(ref_time_msc) if (ref_time_msc is not None and int(ref_time_msc) > 0) else int(time.time() * 1000)
         tf_delta = _EXP_TIMEFRAMES.get(target_tf, pd.Timedelta(minutes=15))
         tf_ms = max(1, int(tf_delta.total_seconds() * 1000))
-        bucket_cache_key = f"{sym_key}:{target_tf}:{eff_ref_msc // tf_ms}"
+        key_prefix = f"{sym_key}:{target_tf}:"
+        bucket_cache_key = f"{key_prefix}{eff_ref_msc // tf_ms}"
         cached = self._cached_15m_frames.get(bucket_cache_key)
         if cached is not None and (now_mono - cached[0]) < 15.0:
             return cached[1]
@@ -177,28 +243,45 @@ class LiveMT5TradingService(PaperTradingService):
         ref_ts = pd.Timestamp(eff_ref_msc, unit="ms", tz="UTC")
         frame = None
         ohlcv_dir = getattr(self.settings, "ohlcv_dir", "data/ohlcv")
-        store_ohlcv = ParquetOHLCVStore(ohlcv_dir)
+        store_ohlcv = self._get_ohlcv_store_cached(ohlcv_dir)
         for tf_try in ([target_tf, "15min"] if target_tf != "15min" else ["15min"]):
             try:
                 raw_frame = store_ohlcv.load_frame(tf_try, symbol)
-                if raw_frame is None or raw_frame.empty or len(raw_frame) < 14:
+                tf_try_delta = _EXP_TIMEFRAMES.get(tf_try, pd.Timedelta(minutes=15))
+                needs_fetch = raw_frame is None or raw_frame.empty or len(raw_frame) < 14
+                if not needs_fetch and "datetime" in raw_frame.columns and tf_try in _EXP_TIMEFRAMES:
+                    dt_probe = pd.to_datetime(raw_frame["datetime"], utc=True, errors="coerce")
+                    closed_probe = raw_frame.loc[dt_probe + tf_try_delta <= ref_ts]
+                    if len(closed_probe) < 14:
+                        needs_fetch = True
+                    else:
+                        latest_closed_end = dt_probe.loc[closed_probe.index].max() + tf_try_delta
+                        if (ref_ts - latest_closed_end) > tf_try_delta:
+                            needs_fetch = True
+                if needs_fetch:
                     fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
                     if callable(fetch_sync):
-                        raw_frame = fetch_sync(symbol, tf_try, count=65)
+                        fetched = fetch_sync(symbol, tf_try, count=65)
+                        if fetched is not None and not getattr(fetched, "empty", True):
+                            raw_frame = fetched
                 if raw_frame is not None and not getattr(raw_frame, "empty", True):
-                    cand_frame = raw_frame
+                    cand_frame = None
                     if "datetime" in raw_frame.columns and tf_try in _EXP_TIMEFRAMES:
                         dt_col = pd.to_datetime(raw_frame["datetime"], utc=True, errors="coerce")
                         if dt_col.notna().any() and dt_col.min() <= ref_ts:
-                            closed_only = raw_frame.loc[dt_col + _EXP_TIMEFRAMES[tf_try] <= ref_ts]
+                            closed_only = raw_frame.loc[dt_col + tf_try_delta <= ref_ts]
                             if len(closed_only) >= 14:
                                 cand_frame = closed_only.tail(60).reset_index(drop=True)
-                    if len(cand_frame) >= 14:
+                    elif len(raw_frame) >= 14:
+                        cand_frame = raw_frame.tail(60).reset_index(drop=True)
+                    if cand_frame is not None and len(cand_frame) >= 14:
                         frame = cand_frame
                         break
             except Exception as exc:
                 _note_data_error("ohlcv_frame_load", f"{tf_try}/{symbol}: {exc}")
         if frame is not None and not getattr(frame, "empty", True):
+            for stale_k in [k for k in self._cached_15m_frames if k.startswith(key_prefix)]:
+                self._cached_15m_frames.pop(stale_k, None)
             self._cached_15m_frames[bucket_cache_key] = (now_mono, frame)
         return frame
 
@@ -214,19 +297,69 @@ class LiveMT5TradingService(PaperTradingService):
 
     @staticmethod
     def _clean_volume(val: float | Decimal | str) -> Decimal:
-        return Decimal(str(round(float(val), 4))).normalize()
+        d = Decimal(str(val)).quantize(Decimal("0.0001")).normalize()
+        return Decimal("0") if d == 0 else Decimal(format(d, "f"))
+
+    def _hydrate_tracked_meta(
+        self,
+        ticket: int,
+        side: Side,
+        entry: Decimal,
+        current_sl: Decimal,
+        origin: str,
+        pos_obj: PaperPosition,
+    ) -> dict[str, Any]:
+        lc = None
+        try:
+            lc = self.store.get_position_lifecycle(str(ticket))
+        except Exception:
+            lc = None
+        lc_risk = lc.get("initial_risk") if lc else None
+        init_risk = lc_risk if (lc_risk is not None and lc_risk > Decimal("0")) else self._initial_risk_if_protective(side, entry, current_sl)
+        if init_risk is not None and lc_risk is None:
+            try:
+                self.store.save_position_lifecycle(str(ticket), initial_risk=init_risk)
+            except Exception:
+                pass
+        tp_ext_val = int(lc.get("tp_extensions", 0) or 0) if lc else 0
+        def_locked_val = bool(lc.get("defensive_locked", False)) if lc else False
+        sl_at_or_past_entry = (
+            (side == "buy" and entry > Decimal("0") and current_sl >= entry)
+            or (side == "sell" and current_sl > Decimal("0") and current_sl <= entry)
+        )
+        return {
+            "position": pos_obj,
+            "be_done": bool(sl_at_or_past_entry or tp_ext_val > 0 or def_locked_val),
+            "origin": origin,
+            "initial_risk": init_risk,
+            "tp_extensions": tp_ext_val,
+            "partial_tp_done": bool(lc.get("partial_tp_done", False)) if lc else False,
+            "defensive_locked": def_locked_val,
+        }
 
     @staticmethod
-    def _opposing_htf_levels(symbol: str, side: Side, htf_frame: Any = None) -> list[float]:
+    def _opposing_htf_levels(symbol: str, side: Side, htf_frame: Any = None, at_utc: Any = None) -> list[float]:
         try:
             opp_side = "sell" if side == "buy" else "buy"
             pools = liquidity_context.get_external_liquidity_pools(symbol, htf_frame=htf_frame)
-            return [
-                float(p.price)
-                for p in pools
-                if getattr(p, "side", None) == opp_side
-                and str(getattr(p, "kind", "")).lower() in liquidity_context.MACRO_WALL_KINDS
-            ]
+            at_ts = pd.to_datetime(at_utc, utc=True, errors="coerce") if at_utc is not None else None
+            if at_ts is not None and pd.isna(at_ts):
+                at_ts = None
+            out: list[float] = []
+            for p in pools:
+                if getattr(p, "side", None) != opp_side:
+                    continue
+                if str(getattr(p, "kind", "")).lower() not in liquidity_context.MACRO_WALL_KINDS:
+                    continue
+                f_at = getattr(p, "formed_at", None)
+                if at_ts is not None and f_at is not None:
+                    f_ts = pd.to_datetime(f_at, utc=True, errors="coerce")
+                    if not pd.isna(f_ts) and f_ts >= at_ts:
+                        continue
+                px = float(p.price)
+                if math.isfinite(px) and px > 0.0:
+                    out.append(px)
+            return out
         except Exception as exc:
             _note_data_error("htf_opposing_levels", f"{symbol}: {exc}")
             return []
@@ -235,6 +368,8 @@ class LiveMT5TradingService(PaperTradingService):
         p_comment = str(getattr(p, "comment", "") or "").strip()
         if p_comment == "SMC_manual":
             return "manual"
+        if p_comment == "SMC_flow_BOSS":
+            return "flow_BOSS"
         if p_comment.startswith("SMC_auto_") and len(p_comment) > len("SMC_auto_"):
             return p_comment[4:]
         ticket = getattr(p, "ticket", None)
@@ -243,7 +378,7 @@ class LiveMT5TradingService(PaperTradingService):
             if stored and stored not in ("legacy", "unknown"):
                 return stored
         p_magic = getattr(p, "magic", None)
-        if p_magic is None or int(p_magic) == int(self.magic):
+        if p_magic is not None and not isinstance(p_magic, bool) and isinstance(p_magic, (int, float)) and int(p_magic) == int(self.magic):
             from .configs import core_slot_primary_origin, is_forex_l2_only_symbol
 
             sym_up = str(getattr(p, "symbol", "") or "").strip().upper()
@@ -257,28 +392,40 @@ class LiveMT5TradingService(PaperTradingService):
             return _snap_price(value, spec)
         except Exception:
             if mt5 is not None:
-                info = mt5.symbol_info(symbol)
+                with self._lock:
+                    info = mt5.symbol_info(symbol)
                 if info is not None and getattr(info, "trade_tick_size", 0):
                     tick_sz = Decimal(str(info.trade_tick_size))
                     if tick_sz > 0:
+                        eff_digits = int(getattr(info, "digits", fallback_digits) or fallback_digits)
                         steps = (value / tick_sz).quantize(Decimal("1"))
-                        return (steps * tick_sz).quantize(tick_sz)
+                        return (steps * tick_sz).quantize(Decimal(1).scaleb(-eff_digits))
             quantum = Decimal(1).scaleb(-fallback_digits)
             return value.quantize(quantum)
 
-    def _get_atr_15m(self, symbol: str) -> float | None:
+    def _get_atr_15m(self, symbol: str, ref_time_msc: int | None = None) -> float | None:
         try:
-            ohlcv_dir = getattr(self.settings, "ohlcv_dir", "data/ohlcv")
-            frame = ParquetOHLCVStore(ohlcv_dir).load_frame("15min", symbol)
-            if frame is None or frame.empty or len(frame) < 14:
-                fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
-                if callable(fetch_sync):
-                    frame = fetch_sync(symbol, "15min", count=50)
-            if frame is not None and not frame.empty and len(frame) >= 14:
-                series = atr(frame, period=14)
+            eval_frame = self._get_cached_15m_frame(symbol, origin="manual", ref_time_msc=ref_time_msc)
+            if eval_frame is None or getattr(eval_frame, "empty", True) or len(eval_frame) < 14:
+                eff_ref_msc = int(ref_time_msc) if (ref_time_msc is not None and int(ref_time_msc) > 0) else int(time.time() * 1000)
+                ref_ts = pd.Timestamp(eff_ref_msc, unit="ms", tz="UTC")
+                ohlcv_dir = getattr(self.settings, "ohlcv_dir", "data/ohlcv")
+                frame = self._get_ohlcv_store_cached(ohlcv_dir).load_frame("15min", symbol)
+                if frame is None or frame.empty or len(frame) < 14:
+                    fetch_sync = getattr(self.market_data, "fetch_rates_sync", None)
+                    if callable(fetch_sync):
+                        frame = fetch_sync(symbol, "15min", count=55)
+                if frame is not None and not frame.empty:
+                    eval_frame = frame
+                    if "datetime" in frame.columns:
+                        dt_col = pd.to_datetime(frame["datetime"], utc=True, errors="coerce")
+                        if dt_col.notna().any() and dt_col.min() <= ref_ts:
+                            eval_frame = frame.loc[dt_col + pd.Timedelta(minutes=15) <= ref_ts]
+            if eval_frame is not None and not eval_frame.empty and len(eval_frame) >= 14:
+                series = atr(eval_frame, period=14)
                 if not series.empty:
                     val = float(series.iloc[-1])
-                    if val > 0:
+                    if math.isfinite(val) and val > 0:
                         return val
         except Exception as exc:
             _note_data_error("atr_15m", f"{symbol}: {exc}")
@@ -293,9 +440,6 @@ class LiveMT5TradingService(PaperTradingService):
         current_tp: Decimal,
         quote: Quote | None = None,
     ) -> tuple[Decimal, Decimal, bool, bool]:
-        """Tính toán SL/TP chuẩn ATR Swing Intraday cho lệnh mở tay chưa đặt SL hoặc TP.
-        Đảm bảo luôn nằm đúng phía hợp lệ so với cả Entry lẫn giá thị trường hiện tại (tránh lỗi Invalid stops 10016).
-        """
         need_sl = current_sl <= Decimal("0")
         need_tp = current_tp <= Decimal("0")
         if not need_sl and not need_tp:
@@ -327,14 +471,15 @@ class LiveMT5TradingService(PaperTradingService):
             sl_min = sl_min * US_SESSION_MAX_SL_MULT
             sl_max = sl_max * US_SESSION_MAX_SL_MULT
 
-        atr_val = self._get_atr_15m(p.symbol)
+        q = quote or self.market_data.get_latest_quote(p.symbol)
+        q_ref_msc = int(getattr(q, "time_msc", 0) or 0) if q is not None else None
+        atr_val = self._get_atr_15m(p.symbol, ref_time_msc=q_ref_msc)
         if atr_val is not None and atr_val > 0:
             raw_sl_dist = Decimal(str(round(atr_val, 5))) * Decimal("1.2")
         else:
             raw_sl_dist = sl_min * Decimal("1.5")
         sl_dist = max(sl_min, min(sl_max, raw_sl_dist))
 
-        q = quote or self.market_data.get_latest_quote(p.symbol)
         curr_px_raw = getattr(p, "price_current", None)
         fallback_px = Decimal(str(curr_px_raw)) if curr_px_raw else entry
         bid = q.bid if q is not None else fallback_px
@@ -369,7 +514,6 @@ class LiveMT5TradingService(PaperTradingService):
         side: Side,
         quote: Quote | None = None,
     ) -> tuple[Decimal, Decimal, bool, bool]:
-        """Tự động gắn SL/TP chuẩn ATR Swing lên MT5 nếu vị thế đang để trống SL hoặc TP."""
         entry = Decimal(str(p.price_open))
         current_sl = Decimal(str(p.sl))
         current_tp = Decimal(str(p.tp))
@@ -401,6 +545,7 @@ class LiveMT5TradingService(PaperTradingService):
             "tp": float(new_tp),
         }
         res_mod = mt5.order_send(req_modify)
+        self._cached_live_pos_burst = None
         if res_mod is not None and getattr(res_mod, "retcode", -1) == getattr(mt5, "TRADE_RETCODE_DONE", 10009):
             logger.info(
                 "🛡️ [LIVE MT5] Đã tự động gắn bảo vệ ATR Swing cho Ticket #%s (%s %s): SL=%s, TP=%s",
@@ -419,7 +564,8 @@ class LiveMT5TradingService(PaperTradingService):
 
     def _account_currency(self) -> str:
         if mt5 is not None:
-            account = mt5.account_info()
+            with self._lock:
+                account = mt5.account_info()
             if account is not None:
                 return str(getattr(account, "currency", "USD") or "USD").strip().upper()
         return "USD"
@@ -431,6 +577,30 @@ class LiveMT5TradingService(PaperTradingService):
         return val
 
     @staticmethod
+    def _log_order_send_failure(
+        action_label: str,
+        ticket: int,
+        symbol: str,
+        res: Any,
+        req: dict[str, Any],
+    ) -> None:
+        retcode = getattr(res, "retcode", -1) if res is not None else -1
+        comment = getattr(res, "comment", "Unknown") if res is not None else "None"
+        last_err = mt5.last_error() if mt5 is not None and hasattr(mt5, "last_error") else None
+        logger.warning(
+            "[LIVE MT5] %s thất bại cho Ticket #%s (%s): retcode=%s, comment=%s, last_error=%s, sl=%s, tp=%s, price=%s",
+            action_label,
+            ticket,
+            symbol,
+            retcode,
+            comment,
+            last_err,
+            req.get("sl"),
+            req.get("tp"),
+            req.get("price"),
+        )
+
+    @staticmethod
     def _mt5_const(name: str, default: int) -> int:
         if mt5 is None:
             return default
@@ -438,13 +608,119 @@ class LiveMT5TradingService(PaperTradingService):
         return val if isinstance(val, int) else default
 
     @staticmethod
+    def _count_out_deals(deals: Any) -> int:
+        if not deals or len(deals) < 2:
+            return 0
+        ordered = sorted(
+            list(deals),
+            key=lambda d: int(getattr(d, "time_msc", 0) or (getattr(d, "time", 0) or 0) * 1000),
+        )
+        if any(isinstance(getattr(d, "entry", None), int) for d in ordered):
+            out_deals = [d for d in ordered if getattr(d, "entry", None) in (1, 2, 3)]
+            return len(out_deals) if out_deals else max(0, len(ordered) - 1)
+        return max(0, len(ordered) - 1)
+
+    def _resolve_live_runner_close_meta(
+        self,
+        ticket: int,
+        deals: Any,
+        reason: str,
+        realized_pnl: Decimal,
+        tracked_meta: dict[str, Any] | None = None,
+        *,
+        explicit_note: str | None = None,
+        explicit_meta: dict[str, Any] | None = None,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        if explicit_note is not None or explicit_meta is not None:
+            return explicit_note, explicit_meta
+        if reason != "stop_loss" or realized_pnl <= Decimal("0"):
+            return None, None
+        had_partial = self._count_out_deals(deals) >= 2
+        if not had_partial and isinstance(tracked_meta, dict) and tracked_meta.get("partial_tp_done"):
+            had_partial = True
+        if not had_partial and hasattr(self.store, "get_position_lifecycle"):
+            try:
+                lc = self.store.get_position_lifecycle(str(ticket))
+                if isinstance(lc, dict) and lc.get("partial_tp_done"):
+                    had_partial = True
+            except Exception:
+                pass
+        if not had_partial:
+            return None, None
+        note = "partial_tp_runner_sl"
+        return note, {
+            "close_source": "auto",
+            "close_reason_code": note,
+            "close_note": note,
+        }
+
+    def _store_live_closed_position(
+        self,
+        position_id: str,
+        trade: PaperTrade,
+        *,
+        close_note: str | None = None,
+        close_meta: dict[str, Any] | None = None,
+    ) -> None:
+        try:
+            self.store.close_position(
+                position_id,
+                trade,
+                aggregate_partial=False,
+                close_note=close_note,
+                close_meta=close_meta,
+                pnl_currency="USD",
+            )
+            return
+        except TypeError:
+            pass
+        self.store.close_position(
+            position_id,
+            trade,
+            aggregate_partial=False,
+            close_note=close_note,
+            close_meta=close_meta,
+        )
+
+    def _require_fresh_quote(self, symbol: str) -> Quote:
+        if getattr(self.market_data, "connected", False) is not True:
+            raise TradingUnavailableError("MT5 chưa kết nối; tạm khóa mở lệnh Live để an toàn.")
+        quote = self.market_data.get_latest_quote(symbol)
+        if quote is None:
+            raise PaperTradingError(f"Không có báo giá cho symbol {symbol}.")
+        try:
+            bid = Decimal(str(quote.bid))
+            ask = Decimal(str(quote.ask))
+        except Exception as exc:
+            raise TradingUnavailableError(f"Báo giá {symbol} không hợp lệ: {exc}") from exc
+        if not (bid.is_finite() and ask.is_finite() and bid > Decimal("0") and ask >= bid):
+            raise TradingUnavailableError(
+                f"Báo giá {symbol} không hợp lệ (bid={quote.bid}, ask={quote.ask})."
+            )
+        age_fn = getattr(self.market_data, "get_quote_age_seconds", None)
+        if callable(age_fn):
+            age = age_fn(symbol)
+            if age is None:
+                raise TradingUnavailableError(
+                    f"Không xác định được độ tươi báo giá {symbol}; chặn mở lệnh Live."
+                )
+            if self._is_real_number(age):
+                age_f = float(age)
+                if not math.isfinite(age_f) or age_f < 0.0 or age_f > float(MAX_QUOTE_AGE_SECONDS):
+                    raise TradingUnavailableError(
+                        f"Báo giá {symbol} đã cũ ({age_f:.1f}s > {MAX_QUOTE_AGE_SECONDS}s); chặn mở lệnh Live."
+                    )
+        return quote
+    @staticmethod
     def _has_closing_deal(deals: Any) -> bool:
-        """Kiểm tra `history_deals_get` đã có tối thiểu 1 cặp mở + thoát lệnh thực sự hay chưa."""
         if not deals or len(deals) < 2:
             return False
-        tail = list(deals[1:])
-        if any(isinstance(getattr(d, "entry", None), int) for d in tail):
-            return any(getattr(d, "entry", None) in (1, 2, 3) for d in tail)
+        ordered = sorted(
+            list(deals),
+            key=lambda d: int(getattr(d, "time_msc", 0) or (getattr(d, "time", 0) or 0) * 1000),
+        )
+        if any(isinstance(getattr(d, "entry", None), int) for d in ordered):
+            return any(getattr(d, "entry", None) in (1, 2, 3) for d in ordered)
         return True
 
     def _mark_pending_close_reconcile(self, ticket: int, symbol: str, deals: Any) -> None:
@@ -468,9 +744,6 @@ class LiveMT5TradingService(PaperTradingService):
         deals: Any,
         pos: PaperPosition,
     ) -> tuple[Decimal, Decimal, int, str, Decimal]:
-        """Tổng hợp toàn bộ các deal đóng của một vị thế (bao gồm cả chốt lời từng phần 50% trước đó):
-        Trả về `(exit_price, realized_pnl_usd, closed_at_msc, reason, total_closed_volume)`.
-        """
         exit_price = pos.entry_price
         realized_pnl = Decimal("0")
         reason = "manual"
@@ -480,18 +753,29 @@ class LiveMT5TradingService(PaperTradingService):
         if not deals or len(deals) < 2:
             return exit_price, realized_pnl, closed_at_msc, reason, total_vol
 
-        tail_deals = list(deals[1:])
-        has_entry_tags = any(isinstance(getattr(d, "entry", None), int) for d in tail_deals)
+        ordered_deals = sorted(
+            list(deals),
+            key=lambda d: int(getattr(d, "time_msc", 0) or (getattr(d, "time", 0) or 0) * 1000),
+        )
+        has_entry_tags = any(isinstance(getattr(d, "entry", None), int) for d in ordered_deals)
         if has_entry_tags:
-            out_deals = [d for d in tail_deals if getattr(d, "entry", None) in (1, 2, 3)]
+            out_deals = [d for d in ordered_deals if getattr(d, "entry", None) in (1, 2, 3)]
+            in_deals = [d for d in ordered_deals if getattr(d, "entry", None) == 0]
             if not out_deals:
-                out_deals = tail_deals
+                out_deals = ordered_deals[1:]
+                in_deals = ordered_deals[:1]
         else:
-            out_deals = tail_deals
+            in_deals = ordered_deals[:1]
+            out_deals = ordered_deals[1:]
 
         raw_profit_sum = Decimal("0")
         weighted_px_sum = Decimal("0")
         vol_sum = Decimal("0")
+        for d in in_deals:
+            for extra_attr in ("swap", "commission", "fee"):
+                ex_val = getattr(d, extra_attr, 0.0)
+                if isinstance(ex_val, (int, float, Decimal)):
+                    raw_profit_sum += Decimal(str(ex_val))
         for d in out_deals:
             p_val = getattr(d, "profit", 0.0)
             if isinstance(p_val, (int, float, Decimal)):
@@ -576,7 +860,6 @@ class LiveMT5TradingService(PaperTradingService):
                 self.magic,
             )
 
-            # Khôi phục các vị thế đang chạy trên MT5 với Magic Number của bot
             try:
                 self.sync_positions_with_mt5()
                 logger.info("🛡️ [LIVE MT5] Đã phục hồi %s vị thế đang mở từ MT5.", len(self._tracked_positions))
@@ -586,12 +869,22 @@ class LiveMT5TradingService(PaperTradingService):
             self._initialized = True
 
     def ensure_ready(self) -> tuple[bool, str | None]:
-        """Kiểm tra / khởi tạo lại kết nối MT5 Live khi cần (không làm sập startup nếu MT5 đang tắt)."""
         with self._lock:
+            if self.effective_config_snapshot.degraded:
+                try:
+                    self.effective_config_snapshot = resolve_effective_config_snapshot(
+                        db_path=self.store.db_path
+                    )
+                except Exception:
+                    pass
+            if self.effective_config_snapshot.degraded:
+                return False, "CONFIG_DEGRADED: " + "; ".join(
+                    self.effective_config_snapshot.degraded_reasons
+                )
             if not self._initialized:
                 try:
                     self.initialize()
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     return False, str(exc)
             snap = self.live_account_snapshot()
             if snap.get("ok"):
@@ -599,7 +892,6 @@ class LiveMT5TradingService(PaperTradingService):
             return False, str(snap.get("error") or "Không đọc được tài khoản MT5.")
 
     async def recover(self) -> None:
-        """Phục hồi metadata & vị thế thật từ MT5 (tuyệt đối không replay/đóng giả theo Paper trên DB Live)."""
         self.store.initialize()
         auto_state = self.store.get_auto_state()
         self.bypass_daily_loss = getattr(auto_state, "bypass_daily_loss", False)
@@ -626,11 +918,6 @@ class LiveMT5TradingService(PaperTradingService):
         self.recovery_error = None
 
     def sync_positions_with_mt5(self, *, min_interval_sec: float = 0.0) -> None:
-        """Đồng bộ hai chiều TOÀN BỘ vị thế trên MT5 (cả Auto và Manual) với SQLite DB:
-        - Khôi phục & nhận diện mọi vị thế mới mở trên MT5 (điện thoại / máy tính / bot).
-        - Tự động gắn SL/TP chuẩn ATR Swing nếu vị thế chưa đặt SL hoặc TP.
-        - Phát hiện và đóng ngay các vị thế trong SQLite mà MT5 đã đóng.
-        """
         if mt5 is None:
             return
         if (
@@ -650,8 +937,6 @@ class LiveMT5TradingService(PaperTradingService):
                 is_initial_boot = not self._initial_sync_done
                 open_deals = mt5.positions_get()
                 if open_deals is None:
-                    # None nghĩa là lỗi kết nối IPC tạm thời tới MT5 (khác với tuple rỗng () khi 0 vị thế).
-                    # Tuyệt đối không coi None là đóng hết vị thế.
                     return
 
                 live_tickets: dict[int, Any] = {}
@@ -678,20 +963,20 @@ class LiveMT5TradingService(PaperTradingService):
                     )
                     was_tracked = ticket in self._tracked_positions
                     if not was_tracked:
-                        self._tracked_positions[ticket] = {
-                            "position": pos_obj,
-                            "be_done": False,
-                            "origin": origin,
-                            "initial_risk": self._initial_risk_if_protective(side, pos_obj.entry_price, eff_sl),
-                            "tp_extensions": 0,
-                        }
+                        self._tracked_positions[ticket] = self._hydrate_tracked_meta(
+                            ticket, side, pos_obj.entry_price, eff_sl, origin, pos_obj
+                        )
                     else:
                         self._tracked_positions[ticket]["position"] = pos_obj
                         self._tracked_positions[ticket]["origin"] = origin
                         if self._tracked_positions[ticket].get("initial_risk") is None:
-                            self._tracked_positions[ticket]["initial_risk"] = self._initial_risk_if_protective(
-                                side, pos_obj.entry_price, eff_sl
-                            )
+                            init_r = self._initial_risk_if_protective(side, pos_obj.entry_price, eff_sl)
+                            self._tracked_positions[ticket]["initial_risk"] = init_r
+                            if init_r is not None:
+                                try:
+                                    self.store.save_position_lifecycle(str(ticket), initial_risk=init_r)
+                                except Exception:
+                                    pass
 
                     is_new_in_db = False
                     try:
@@ -708,7 +993,6 @@ class LiveMT5TradingService(PaperTradingService):
                             self.settings, pos_obj, auto_sl=auto_sl, auto_tp=auto_tp
                         )
 
-                # Đồng bộ đóng các vị thế trong SQLite mà MT5 không còn mở
                 open_in_store = self.store.get_open_positions()
                 for pos in open_in_store:
                     ticket_id = int(pos.position_id) if pos.position_id.isdigit() else None
@@ -718,21 +1002,42 @@ class LiveMT5TradingService(PaperTradingService):
                             self._mark_pending_close_reconcile(ticket_id, pos.symbol, deals)
                             continue
                         self._pending_close_reconcile.pop(ticket_id, None)
-                        exit_price, realized_pnl, closed_at_msc, reason, _ = (
+                        exit_price, realized_pnl, closed_at_msc, reason, total_vol = (
                             self._summarize_closed_deals(deals, pos)
                         )
+                        from dataclasses import replace as _dc_replace
+
+                        recorded_pos = _dc_replace(pos, volume=total_vol) if total_vol > pos.volume else pos
                         trade = PaperTrade(
-                            position=pos,
+                            position=recorded_pos,
                             exit_price=exit_price,
                             closed_at_msc=closed_at_msc,
                             reason=reason,
                             realized_pnl=realized_pnl,
                         )
-                        popped_meta = self._tracked_positions.pop(ticket_id, None) or {}
+                        tracked_meta = self._tracked_positions.get(ticket_id) or {}
+                        closed_origin = self._safe_position_origin(pos.position_id, tracked_meta.get("origin"))
+                        auto_note, auto_meta = self._resolve_live_runner_close_meta(
+                            ticket_id,
+                            deals,
+                            reason,
+                            realized_pnl,
+                            tracked_meta,
+                        )
+                        self._store_live_closed_position(
+                            pos.position_id,
+                            trade,
+                            close_note=auto_note,
+                            close_meta=auto_meta,
+                        )
+                        self._tracked_positions.pop(ticket_id, None)
                         self._sltp_guard_attempts.pop(ticket_id, None)
-                        closed_origin = self._safe_position_origin(pos.position_id, popped_meta.get("origin"))
-                        self.store.close_position(pos.position_id, trade)
-                        notify_position_closed(self.settings, trade, origin=closed_origin)
+                        self._be_attempts.pop(ticket_id, None)
+                        self._tp_ext_attempts.pop(ticket_id, None)
+                        sync_notify_kw: dict[str, Any] = {}
+                        if auto_note:
+                            sync_notify_kw["close_note"] = auto_note
+                        notify_position_closed(self.settings, trade, origin=closed_origin, **sync_notify_kw)
                         try:
                             export_trade_history_md(self.store)
                         except Exception:
@@ -745,6 +1050,18 @@ class LiveMT5TradingService(PaperTradingService):
                             realized_pnl,
                             reason,
                         )
+
+                still_open_tickets = {
+                    int(pos.position_id)
+                    for pos in self.store.get_open_positions()
+                    if pos.position_id.isdigit()
+                }
+                active_keep = set(live_tickets.keys()) | set(self._pending_close_reconcile.keys()) | still_open_tickets
+                for stale_t in [t for t in list(self._tracked_positions.keys()) if t not in active_keep]:
+                    self._tracked_positions.pop(stale_t, None)
+                for attempt_map in (self._sltp_guard_attempts, self._be_attempts, self._tp_ext_attempts):
+                    for stale_t in [t for t in list(attempt_map.keys()) if t not in active_keep]:
+                        attempt_map.pop(stale_t, None)
 
                 self._initial_sync_done = True
                 self._last_mt5_sync_mono = time.monotonic()
@@ -801,7 +1118,7 @@ class LiveMT5TradingService(PaperTradingService):
     def _max_live_boundary_quote_age_ms(symbol: str, timestamp_msc: int) -> int:
         if not is_crypto_24_7(symbol):
             dt_utc = datetime.fromtimestamp(timestamp_msc / 1000, timezone.utc)
-            wd = dt_utc.weekday()  # Mon=0 .. Sun=6
+            wd = dt_utc.weekday()
             is_weekend_closed = (
                 (wd == 4 and (dt_utc.hour > 21 or (dt_utc.hour == 21 and dt_utc.minute >= 55)))
                 or wd == 5
@@ -809,7 +1126,7 @@ class LiveMT5TradingService(PaperTradingService):
             )
             if is_weekend_closed:
                 return 72 * 3600 * 1000
-        return 300_000  # 5 phút cho phiên giao dịch đang mở
+        return 300_000
 
     def _live_historical_quote(self, symbol: str, timestamp_msc: int) -> Quote:
         flush_fn = getattr(self.market_data, "_flush_pending_parquet_sync", None)
@@ -1186,21 +1503,25 @@ class LiveMT5TradingService(PaperTradingService):
     def _maybe_capture_realtime_session_checkpoint(self, prev_tick_msc: int | None, quote_time_msc: int) -> None:
         if quote_time_msc <= 0 or mt5 is None:
             return
+        start_dt, _, checkpoint_key = get_current_session_checkpoint(quote_time_msc)
+        boundary_msc = int(start_dt.timestamp() * 1000)
+        needs_boundary_check = (
+            prev_tick_msc is not None
+            and prev_tick_msc <= boundary_msc <= quote_time_msc
+            and (quote_time_msc - boundary_msc) <= 15_000
+        )
+        last_s = self._last_live_equity_sample
+        needs_sample = last_s is None or (quote_time_msc - int(last_s.get("time_msc", 0))) >= 1_000
+        if not needs_boundary_check and not needs_sample:
+            return
         try:
             account, acc_login, acc_ccy, cur_bal, cur_eq = self._authoritative_mt5_account()
         except Exception:
             return
 
-        start_dt, _, checkpoint_key = get_current_session_checkpoint(quote_time_msc)
-        boundary_msc = int(start_dt.timestamp() * 1000)
         cap_id = (boundary_msc, acc_login)
 
-        if (
-            prev_tick_msc is not None
-            and prev_tick_msc <= boundary_msc <= quote_time_msc
-            and (quote_time_msc - boundary_msc) <= 15_000
-            and cap_id not in self._captured_checkpoint_keys
-        ):
+        if needs_boundary_check and cap_id not in self._captured_checkpoint_keys:
             existing = self.store.get_live_session_checkpoint(boundary_msc, account_login=acc_login)
             if existing is not None:
                 self._captured_checkpoint_keys.add(cap_id)
@@ -1266,19 +1587,14 @@ class LiveMT5TradingService(PaperTradingService):
 
     def current_equity(self, quote_override: Quote | None = None) -> Decimal:
         if mt5 is None:
-            return Decimal("0")
-        account = mt5.account_info()
-        if account is not None and self._is_real_number(getattr(account, "equity", None)):
-            return Decimal(str(account.equity))
-        return Decimal("0")
+            raise TradingUnavailableError("MetaTrader5 không khả dụng.")
+        with self._lock:
+            account = mt5.account_info()
+        if account is None or not self._is_real_number(getattr(account, "equity", None)):
+            raise TradingUnavailableError("Không đọc được equity tài khoản MT5.")
+        return Decimal(str(account.equity))
 
     def equity_at(self, timestamp_msc: int) -> Decimal:
-        """Lấy mốc equity thực tế tại thời điểm `timestamp_msc` (checkpoint đầu phiên):
-        1. Ưu tiên đọc snapshot Live đã lưu đúng thời điểm chuyển phiên (`live_session_checkpoints`).
-        2. Nếu cần dựng lại sau restart, tái dựng chính xác từ `account.balance` hiện tại trừ ngược các deal MT5
-           sau `timestamp_msc` cộng floating PnL của các vị thế mở tại `timestamp_msc` theo báo giá tick lịch sử.
-        3. Fail-closed (`TradingUnavailableError`): tuyệt đối KHÔNG dùng `current_equity()` thay thế khi thiếu dữ liệu.
-        """
         if isinstance(timestamp_msc, bool) or not isinstance(timestamp_msc, int) or timestamp_msc < 0:
             raise TradingUnavailableError("Historical equity timestamp is invalid.")
 
@@ -1309,15 +1625,12 @@ class LiveMT5TradingService(PaperTradingService):
             return hist_eq
 
     def live_account_snapshot(self) -> dict[str, Any]:
-        """Snapshot tài khoản MT5 có thẩm quyền (balance, equity, currency) từ MỘT lần gọi `mt5.account_info()`.
-
-        Không bao giờ trả số Paper/0 giả dạng dữ liệu Live: khi không đọc được tài khoản trả `ok=False` kèm `error`.
-        """
         if mt5 is None:
             return {"ok": False, "error": "MetaTrader5 không khả dụng", "balance": None, "equity": None, "currency": None}
         try:
-            account = mt5.account_info()
-        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                account = mt5.account_info()
+        except Exception as exc:
             _note_data_error("mt5_account_info", exc)
             return {"ok": False, "error": f"mt5.account_info() lỗi: {exc}", "balance": None, "equity": None, "currency": None}
         if account is None:
@@ -1332,27 +1645,32 @@ class LiveMT5TradingService(PaperTradingService):
         }
 
     def account_summary(self) -> PaperAccountSummary:
-        if mt5 is not None:
+        if mt5 is None:
+            raise TradingUnavailableError("MetaTrader5 không khả dụng.")
+        with self._lock:
             account = mt5.account_info()
-            if account is not None:
-                balance = Decimal(str(account.balance))
-                equity = Decimal(str(account.equity))
-                margin = Decimal(str(account.margin))
-                free_margin = Decimal(str(account.margin_free))
-                leverage = Decimal(str(getattr(account, "leverage", 100)))
-                return PaperAccountSummary(
-                    balance=balance,
-                    equity=equity,
-                    margin_used=margin,
-                    margin_available=free_margin,
-                    leverage=leverage,
-                )
-        return super().account_summary()
+        if account is None:
+            raise TradingUnavailableError("Không đọc được thông tin tài khoản MT5.")
+        balance = Decimal(str(account.balance))
+        equity = Decimal(str(account.equity))
+        margin = Decimal(str(account.margin))
+        free_margin = Decimal(str(account.margin_free))
+        leverage = Decimal(str(getattr(account, "leverage", 100)))
+        return PaperAccountSummary(
+            balance=balance,
+            equity=equity,
+            margin_used=margin,
+            margin_available=free_margin,
+            leverage=leverage,
+        )
 
     def status(self) -> dict[str, Any]:
-        base = super().status()
         snap = self.live_account_snapshot()
         live_ok = bool(snap.get("ok"))
+        try:
+            base = super().status()
+        except TradingUnavailableError:
+            base = {}
         base["trading_mode"] = "live" if live_ok else "blocked"
         base["live_ready"] = live_ok
         base["live_error"] = snap.get("error")
@@ -1375,7 +1693,8 @@ class LiveMT5TradingService(PaperTradingService):
         except Exception:
             pass
         if live_ok and mt5 is not None:
-            account = mt5.account_info()
+            with self._lock:
+                account = mt5.account_info()
             if account is not None:
                 base["account_login"] = account.login
                 base["account_company"] = account.company
@@ -1397,17 +1716,15 @@ class LiveMT5TradingService(PaperTradingService):
             return self._mt5_const("ORDER_FILLING_IOC", 1)
         raw_modes = getattr(info, "filling_mode", 0)
         modes = raw_modes if isinstance(raw_modes, int) else 0
-        if modes & 2:  # ORDER_FILLING_IOC
+        if modes & 2:
             return self._mt5_const("ORDER_FILLING_IOC", 1)
-        elif modes & 1:  # ORDER_FILLING_FOK
+        elif modes & 1:
             return self._mt5_const("ORDER_FILLING_FOK", 0)
-        elif modes & 4:  # ORDER_FILLING_RETURN
+        elif modes & 4:
             return self._mt5_const("ORDER_FILLING_RETURN", 2)
         return self._mt5_const("ORDER_FILLING_IOC", 1)
 
-    # Chính sách danh mục: MỖI LUỒNG (origin) chỉ giữ tối đa 1 lệnh trên mã của mình; các luồng HOÀN TOÀN ĐỘC LẬP
-    # (không có trần tổng, không có trần cùng chiều, không khóa chống nhồi giữa các luồng).
-    FLOW_DAILY_STOP_R = _CFG_FLOW_DAILY_STOP_R  # ngắt mạch ngày RIÊNG từng luồng (lỗ đã chốt của chính luồng đó)
+    FLOW_DAILY_STOP_R = _CFG_FLOW_DAILY_STOP_R
 
     @staticmethod
     def _equivalent_origins(origin: str, symbol: str) -> set[str]:
@@ -1420,6 +1737,197 @@ class LiveMT5TradingService(PaperTradingService):
         if origin in s2:
             return s2
         return {origin}
+
+    def _read_isolated_paper_guard_stats_readonly(
+        self,
+        *,
+        symbol: str,
+        origin: str,
+        equiv_origins: set[str],
+        day_start_msc: int,
+        btc_cd_since_msc: int | None,
+        side: Side,
+    ) -> tuple[Decimal, int | None]:
+        raw_db = getattr(self.store, "db_path", None)
+        if raw_db is None or str(raw_db) == ":memory:":
+            return Decimal("0"), None
+        live_db_path = Path(raw_db).resolve()
+        data_dir = live_db_path.parent
+        if not data_dir.exists():
+            return Decimal("0"), None
+
+        import sqlite3
+        from .configs import core_slot_flow_id, core_slot_matching_origins
+        from .flow_storage_identity import resolve_flow_db_path
+
+        cand_paths: list[Path] = []
+        if origin == "flow_BOSS":
+            boss_db = (data_dir / "boss_paper.db").resolve()
+            if boss_db.exists() and boss_db != live_db_path:
+                cand_paths.append(boss_db)
+        else:
+            s1_origs = set(core_slot_matching_origins(symbol, 1))
+            s2_origs = set(core_slot_matching_origins(symbol, 2))
+            flow_ids: set[str] = set()
+            for eq in equiv_origins:
+                eq_low = str(eq or "").strip().lower()
+                if eq_low in s1_origs:
+                    flow_ids.add(core_slot_flow_id(symbol, 1).upper())
+                elif eq_low in s2_origs:
+                    flow_ids.add(core_slot_flow_id(symbol, 2).upper())
+                elif eq_low.startswith("auto_") and len(eq_low) >= 7:
+                    flow_ids.add(eq_low[5:].upper())
+            eff_cfgs = self.effective_config_snapshot.configs if self.effective_config_snapshot is not None else None
+            seen_p: set[Path] = set()
+            for fid in sorted(flow_ids):
+                try:
+                    p = resolve_flow_db_path(symbol, fid, data_dir, effective_configs=eff_cfgs)
+                except Exception:
+                    p = None
+                if p is not None and p.exists():
+                    rp = p.resolve()
+                    if rp != live_db_path and rp not in seen_p:
+                        seen_p.add(rp)
+                        cand_paths.append(rp)
+
+        if not cand_paths:
+            return Decimal("0"), None
+
+        sym_cf = symbol.strip().casefold()
+        min_since_msc = min(day_start_msc, btc_cd_since_msc) if btc_cd_since_msc is not None else day_start_msc
+        total_iso_r = Decimal("0")
+        latest_btc_sl_msc: int | None = None
+
+        for iso_db in cand_paths:
+            conn: sqlite3.Connection | None = None
+            try:
+                uri = f"file:{iso_db.as_posix()}?mode=ro"
+                conn = sqlite3.connect(uri, uri=True, timeout=1.5)
+                conn.row_factory = sqlite3.Row
+                tables = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "closed_trades" not in tables:
+                    continue
+                owners: dict[str, str] = {}
+                if "paper_position_owners" in tables:
+                    for r in conn.execute("SELECT position_id, origin FROM paper_position_owners").fetchall():
+                        owners[str(r["position_id"])] = str(r["origin"] or "").strip().lower()
+                init_risks: dict[str, Decimal] = {}
+                partial_done_map: dict[str, bool] = {}
+                if "paper_position_lifecycle" in tables:
+                    lc_cols = {
+                        str(c[1])
+                        for c in conn.execute("PRAGMA table_info(paper_position_lifecycle)").fetchall()
+                    }
+                    sel_lc = "SELECT position_id, initial_risk" + (
+                        ", partial_tp_done" if "partial_tp_done" in lc_cols else ""
+                    ) + " FROM paper_position_lifecycle"
+                    for r in conn.execute(sel_lc).fetchall():
+                        pid_lc = str(r["position_id"])
+                        if r["initial_risk"]:
+                            try:
+                                ir = Decimal(str(r["initial_risk"]))
+                                if ir.is_finite() and ir > Decimal("0"):
+                                    init_risks[pid_lc] = ir
+                            except Exception:
+                                pass
+                        if "partial_tp_done" in lc_cols and r["partial_tp_done"]:
+                            partial_done_map[pid_lc] = True
+                close_notes_map: dict[str, str] = {}
+                if "paper_trade_close_notes" in tables:
+                    for r in conn.execute("SELECT position_id, close_note FROM paper_trade_close_notes").fetchall():
+                        if r["close_note"]:
+                            close_notes_map[str(r["position_id"])] = str(r["close_note"])
+                acct_one_r = Decimal("0")
+                acct_ccy = "USD"
+                if "paper_account" in tables:
+                    pa_cols = {
+                        str(c[1])
+                        for c in conn.execute("PRAGMA table_info(paper_account)").fetchall()
+                    }
+                    sel_pa = "SELECT balance" + (", currency" if "currency" in pa_cols else "") + " FROM paper_account WHERE id = 1"
+                    acc_row = conn.execute(sel_pa).fetchone()
+                    if acc_row is not None and acc_row["balance"] is not None:
+                        try:
+                            bal = Decimal(str(acc_row["balance"]))
+                            if "currency" in pa_cols and acc_row["currency"]:
+                                acct_ccy = str(acc_row["currency"]).strip().upper()
+                            elif bal >= Decimal("500"):
+                                acct_ccy = "USC"
+                            bal_usd = (bal / Decimal("100")) if acct_ccy in CENT_ACCOUNT_CURRENCIES else bal
+                            if bal_usd.is_finite() and bal_usd > Decimal("0"):
+                                acct_one_r = bal_usd * TRADE_RISK_FRACTION
+                        except Exception:
+                            acct_one_r = Decimal("0")
+
+                rows = conn.execute(
+                    "SELECT * FROM closed_trades WHERE closed_at_msc >= ? ORDER BY closed_at_msc DESC",
+                    (int(min_since_msc),),
+                ).fetchall()
+                for r in rows:
+                    if str(r["symbol"] or "").strip().casefold() != sym_cf:
+                        continue
+                    pid = str(r["position_id"] or "")
+                    if owners.get(pid) == "manual":
+                        continue
+                    rk = set(r.keys())
+                    cl_msc = int(r["closed_at_msc"] or 0)
+                    ent_dec = Decimal(str(r["entry_price"] or "0"))
+                    sl_dec = Decimal(str(r["stop_loss"] or "0"))
+                    ex_dec = Decimal(str(r["exit_price"] or "0"))
+                    vol_dec = Decimal(str(r["volume"] or "0")) if "volume" in rk else Decimal("0")
+                    raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
+                    pnl_usd, _, _ = normalize_closed_trade_pnl(
+                        r["realized_pnl"] or "0",
+                        pnl_currency=raw_pnl_ccy,
+                        symbol=str(r["symbol"] or ""),
+                        entry_price=ent_dec,
+                        exit_price=ex_dec,
+                        volume=vol_dec,
+                        is_isolated_paper=True,
+                        account_currency_hint=acct_ccy,
+                    )
+                    r_side = str(r["side"] or "").strip().lower()
+                    rsn_low = str(r["reason"] or "").strip().lower()
+                    outcome = classify_close_outcome(
+                        rsn_low,
+                        pnl_usd,
+                        side=r_side,
+                        entry_price=ent_dec,
+                        stop_loss=sl_dec,
+                        symbol=str(r["symbol"] or ""),
+                        exit_price=ex_dec,
+                        partial_tp_done=partial_done_map.get(pid, False),
+                        close_note=close_notes_map.get(pid),
+                    )
+
+                    if (
+                        btc_cd_since_msc is not None
+                        and cl_msc >= btc_cd_since_msc
+                        and r_side == side
+                        and outcome == "stop_loss"
+                    ):
+                        if latest_btc_sl_msc is None or cl_msc > latest_btc_sl_msc:
+                            latest_btc_sl_msc = cl_msc
+
+                    if cl_msc >= day_start_msc:
+                        ir_dec = init_risks.get(pid)
+                        if ir_dec is None and ent_dec > Decimal("0") and sl_dec > Decimal("0"):
+                            if (r_side == "buy" and sl_dec < ent_dec) or (r_side == "sell" and sl_dec > ent_dec):
+                                ir_dec = abs(ent_dec - sl_dec)
+                        if ir_dec is not None and ir_dec > Decimal("0") and ent_dec > Decimal("0") and ex_dec > Decimal("0") and not partial_done_map.get(pid, False):
+                            diff_dec = (ex_dec - ent_dec) if r_side == "buy" else (ent_dec - ex_dec)
+                            total_iso_r += diff_dec / ir_dec
+                        elif acct_one_r > Decimal("0"):
+                            total_iso_r += pnl_usd / acct_one_r
+            except Exception:
+                continue
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+        return total_iso_r, latest_btc_sl_msc
 
     def _enforce_live_portfolio_guard(
         self,
@@ -1455,8 +1963,30 @@ class LiveMT5TradingService(PaperTradingService):
                     f"Luồng {origin} đã có vị thế đang mở cho {symbol} trên MT5."
                 )
 
+        day_start_msc = (now_ref_msc // 86_400_000) * 86_400_000
+        btc_cd_hours = 0.0
+        btc_cd_since_msc: int | None = None
+        if "BTC" in sym_up:
+            from app.configs.strategy_constants import BTC_SAME_SIDE_SL_COOLDOWN_HOURS
+
+            btc_cd_hours = float(BTC_SAME_SIDE_SL_COOLDOWN_HOURS)
+            if btc_cd_hours > 0:
+                btc_cd_since_msc = max(0, int(now_ref_msc) - int(btc_cd_hours * 3_600_000))
+
+        iso_today_r, iso_btc_sl_msc = (
+            self._read_isolated_paper_guard_stats_readonly(
+                symbol=symbol,
+                origin=origin,
+                equiv_origins=equiv_origins,
+                day_start_msc=day_start_msc,
+                btc_cd_since_msc=btc_cd_since_msc,
+                side=side,
+            )
+            if (is_multi_pillar or btc_cd_since_msc is not None)
+            else (Decimal("0"), None)
+        )
+
         if is_multi_pillar:
-            day_start_msc = (now_ref_msc // 86_400_000) * 86_400_000
             today_flow_pnl = Decimal("0")
             for t in self.store.get_history_closed_since(day_start_msc):
                 if t.position.symbol.strip().casefold() != sym_cf:
@@ -1466,33 +1996,48 @@ class LiveMT5TradingService(PaperTradingService):
                     continue
                 today_flow_pnl += t.realized_pnl
             one_r_usd = risk_equity * TRADE_RISK_FRACTION
-            if one_r_usd > Decimal("0") and today_flow_pnl <= (self.FLOW_DAILY_STOP_R * one_r_usd):
-                raise PaperTradingError(
-                    f"🛡️ Ngắt mạch ngày luồng {origin} ({symbol}): Lỗ đã chốt hôm nay ({today_flow_pnl:.2f} USD) "
-                    f"chạm ngưỡng {self.FLOW_DAILY_STOP_R}R."
+            iso_loss_carry_r = min(Decimal("0"), iso_today_r)
+            if one_r_usd > Decimal("0"):
+                live_today_r = today_flow_pnl / one_r_usd
+                eff_today_r = live_today_r + iso_loss_carry_r
+                if today_flow_pnl <= (self.FLOW_DAILY_STOP_R * one_r_usd) or eff_today_r <= self.FLOW_DAILY_STOP_R:
+                    raise PaperTradingError(
+                        f"🛡️ Ngắt mạch ngày luồng {origin} ({symbol}): Lỗ đã chốt hôm nay ({today_flow_pnl:.2f} USD, {eff_today_r:.2f}R) "
+                        f"chạm ngưỡng {self.FLOW_DAILY_STOP_R}R."
+                    )
+
+        if btc_cd_since_msc is not None:
+            for t in self.store.get_history_closed_since(btc_cd_since_msc):
+                if t.position.symbol.strip().casefold() != sym_cf:
+                    continue
+                if t.position.side != side:
+                    continue
+                t_orig = self._safe_position_origin(t.position.position_id, None)
+                if t_orig not in equiv_origins:
+                    continue
+                t_outcome = classify_close_outcome(
+                    t.reason,
+                    t.realized_pnl,
+                    side=t.position.side,
+                    entry_price=t.position.entry_price,
+                    stop_loss=t.position.stop_loss,
+                    symbol=t.position.symbol,
+                    exit_price=t.exit_price,
                 )
-
-        if "BTC" in sym_up:
-            from app.configs.strategy_constants import BTC_SAME_SIDE_SL_COOLDOWN_HOURS
-
-            if BTC_SAME_SIDE_SL_COOLDOWN_HOURS > 0:
-                cd_window_msc = int(BTC_SAME_SIDE_SL_COOLDOWN_HOURS * 3_600_000)
-                since_cd_msc = max(0, int(now_ref_msc) - cd_window_msc)
-                for t in self.store.get_history_closed_since(since_cd_msc):
-                    if t.position.symbol.strip().casefold() != sym_cf:
-                        continue
-                    if t.position.side != side:
-                        continue
-                    t_orig = self._safe_position_origin(t.position.position_id, None)
-                    if t_orig not in equiv_origins:
-                        continue
-                    if t.realized_pnl < Decimal("0") and "stop_loss" in str(t.reason or "").lower():
-                        elapsed_min = max(0, (int(now_ref_msc) - int(t.closed_at_msc)) // 60_000)
-                        raise PaperTradingError(
-                            f"🛡️ Cooldown {BTC_SAME_SIDE_SL_COOLDOWN_HOURS:g}h cùng chiều BTC ({origin}): "
-                            f"Luồng {t_orig} vừa dính SL chiều {side.upper()} ({elapsed_min}p trước); "
-                            f"tạm khóa mở mới {side.upper()} cho luồng này."
-                        )
+                if t_outcome == "stop_loss":
+                    elapsed_min = max(0, (int(now_ref_msc) - int(t.closed_at_msc)) // 60_000)
+                    raise PaperTradingError(
+                        f"🛡️ Cooldown {btc_cd_hours:g}h cùng chiều BTC ({origin}): "
+                        f"Luồng {t_orig} vừa dính SL chiều {side.upper()} ({elapsed_min}p trước); "
+                        f"tạm khóa mở mới {side.upper()} cho luồng này."
+                    )
+            if iso_btc_sl_msc is not None:
+                elapsed_min = max(0, (int(now_ref_msc) - int(iso_btc_sl_msc)) // 60_000)
+                raise PaperTradingError(
+                    f"🛡️ Cooldown {btc_cd_hours:g}h cùng chiều BTC ({origin}): "
+                    f"Luồng {origin} vừa dính SL Paper chiều {side.upper()} ({elapsed_min}p trước khi chuyển mode); "
+                    f"tạm khóa mở mới {side.upper()} cho luồng này."
+                )
 
     def open_position_with_risk(
         self,
@@ -1505,20 +2050,20 @@ class LiveMT5TradingService(PaperTradingService):
         with self._lock:
             self.initialize()
             spec = self._get_supported_spec(symbol)
-            quote = self.market_data.get_latest_quote(symbol)
-            if quote is None:
-                raise PaperTradingError(f"Không có báo giá cho symbol {symbol}.")
+            quote = self._require_fresh_quote(symbol)
 
             snapped_sl = _snap_price(stop_loss, spec)
             snapped_tp = _snap_price(take_profit, spec)
             price = quote.ask if side == "buy" else quote.bid
             entry = _snap_price(price, spec)
+            if not snapped_tp.is_finite() or snapped_tp <= Decimal("0"):
+                raise PaperTradingError("Take Profit phải lớn hơn 0.")
+            if (side == "buy" and snapped_tp <= entry) or (side == "sell" and snapped_tp >= entry):
+                raise PaperTradingError("Take Profit phải nằm đúng phía bảo vệ so với giá khớp.")
 
             equity = self.current_equity()
             acc_currency = self._account_currency()
 
-            # Với tài khoản Cent (USC/EUC), số dư equity tính bằng cents (1 USD = 100 USC).
-            # Cần quy đổi equity sang USD để tính volume chuẩn xác, tránh bị phóng đại 100 lần.
             risk_equity = equity
             if acc_currency in ("USC", "CENT", "CENTS", "EUC"):
                 risk_equity = equity / Decimal("100")
@@ -1532,16 +2077,15 @@ class LiveMT5TradingService(PaperTradingService):
                 risk_equity=risk_equity,
             )
 
-            profit_to_usd = Decimal("1.0")
+            profit_to_usd: Decimal | None = Decimal("1.0")
             prof_ccy = str(spec.currency_profit or "USD").strip().upper()
-            if prof_ccy not in ("USD", "USC", "CENT", "CENTS"):
-                converted = False
+            if prof_ccy not in ("USD", "USC", "CENT", "CENTS", "EUC"):
+                profit_to_usd = None
                 try:
                     profit_to_usd = self._currency_to_usd(prof_ccy, quote.time_msc, live=True)
-                    converted = True
                 except Exception:
-                    converted = False
-                if not converted:
+                    profit_to_usd = None
+                if profit_to_usd is None:
                     if prof_ccy in ("JPY", "JPC") or "JPY" in symbol.upper():
                         if str(spec.currency_base or "").strip().upper() == "USD" and quote.ask > 0:
                             profit_to_usd = Decimal("1") / quote.ask
@@ -1551,6 +2095,8 @@ class LiveMT5TradingService(PaperTradingService):
                                 profit_to_usd = Decimal("1") / uj_q.ask
                     elif hasattr(self.market_data, "_currency_to_usd"):
                         profit_to_usd = self.market_data._currency_to_usd(spec.currency_profit, quote.time_msc)
+                if profit_to_usd is None or not profit_to_usd.is_finite() or profit_to_usd <= Decimal("0"):
+                    raise TradingUnavailableError(f"Không thể quy đổi đồng tiền lợi nhuận {prof_ccy} sang USD.")
 
             volume = size_volume_for_risk(
                 side=side,
@@ -1570,6 +2116,7 @@ class LiveMT5TradingService(PaperTradingService):
                 snapped_sl=snapped_sl,
                 snapped_tp=snapped_tp,
                 origin=origin,
+                now_msc_override=now_ref_msc,
             )
 
     def _send_mt5_market_order(
@@ -1582,6 +2129,7 @@ class LiveMT5TradingService(PaperTradingService):
         snapped_sl: Decimal,
         snapped_tp: Decimal,
         origin: str,
+        now_msc_override: int | None = None,
     ) -> PaperPosition:
         order_type = getattr(mt5, "ORDER_TYPE_BUY", 0) if side == "buy" else getattr(mt5, "ORDER_TYPE_SELL", 1)
         filling = self._get_filling_mode(symbol)
@@ -1616,26 +2164,84 @@ class LiveMT5TradingService(PaperTradingService):
             snapped_tp,
         )
 
-        result = mt5.order_send(request)
-        self._cached_live_pos_burst = None
-        if result is None or getattr(result, "retcode", -1) != getattr(mt5, "TRADE_RETCODE_DONE", 10009):
+        done_code = getattr(mt5, "TRADE_RETCODE_DONE", 10009)
+        done_partial_code = getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", 10010)
+        accepted_codes = {done_code, done_partial_code}
+        transient_codes = {10004, 10020}
+        result = None
+        for attempt in range(3):
+            result = mt5.order_send(request)
+            self._cached_live_pos_burst = None
+            retcode = getattr(result, "retcode", -1) if result is not None else -1
+            if retcode in accepted_codes:
+                break
+            if retcode not in transient_codes or attempt == 2:
+                break
+            time.sleep(0.05)
+            tick_fn = getattr(mt5, "symbol_info_tick", None)
+            if callable(tick_fn):
+                try:
+                    fresh_tick = tick_fn(symbol)
+                    if fresh_tick is not None:
+                        px = getattr(fresh_tick, "ask" if side == "buy" else "bid", None)
+                        if isinstance(px, (int, float)) and px > 0:
+                            old_px = Decimal(str(request["price"]))
+                            new_px = Decimal(str(px))
+                            delta_px = new_px - old_px
+                            spec_retry = self._get_supported_spec(symbol)
+                            new_entry_snap = _snap_price(new_px, spec_retry)
+                            cand_sl = (
+                                _snap_price(Decimal(str(request["sl"])) + delta_px, spec_retry)
+                                if request.get("sl")
+                                else Decimal("0")
+                            )
+                            cand_tp = (
+                                _snap_price(Decimal(str(request["tp"])) + delta_px, spec_retry)
+                                if request.get("tp")
+                                else Decimal("0")
+                            )
+                            sl_ok = (not request.get("sl")) or (
+                                cand_sl > Decimal("0")
+                                and (cand_sl < new_entry_snap if side == "buy" else cand_sl > new_entry_snap)
+                            )
+                            tp_ok = (not request.get("tp")) or (
+                                cand_tp > Decimal("0")
+                                and (cand_tp > new_entry_snap if side == "buy" else cand_tp < new_entry_snap)
+                            )
+                            if sl_ok and tp_ok:
+                                request["price"] = float(new_entry_snap)
+                                if request.get("sl"):
+                                    request["sl"] = float(cand_sl)
+                                if request.get("tp"):
+                                    request["tp"] = float(cand_tp)
+                except Exception:
+                    pass
+        if result is None or getattr(result, "retcode", -1) not in accepted_codes:
             retcode = getattr(result, "retcode", -1) if result else -1
             comment = getattr(result, "comment", "Unknown MT5 error") if result else "mt5.order_send trả về None"
             logger.error("❌ [LIVE MT5] Gửi lệnh thất bại: Retcode=%s, Lỗi: %s", retcode, comment)
             raise PaperTradingError(f"Gửi lệnh MT5 thất bại: {comment} (mã {retcode})")
 
         ticket = int(result.order)
+        raw_res_vol = getattr(result, "volume", None)
+        filled_volume = (
+            self._clean_volume(raw_res_vol)
+            if isinstance(raw_res_vol, (int, float, Decimal)) and float(raw_res_vol) > 0
+            else volume
+        )
         fill_price = Decimal(str(result.price)) if getattr(result, "price", None) else entry
-        now_msc = int(time.time() * 1000)
+        effective_sl = Decimal(str(request["sl"])) if request.get("sl") else snapped_sl
+        effective_tp = Decimal(str(request["tp"])) if request.get("tp") else snapped_tp
+        now_msc = int(now_msc_override) if (now_msc_override is not None and now_msc_override > 0) else int(time.time() * 1000)
 
         position = PaperPosition(
             position_id=str(ticket),
             symbol=symbol,
             side=side,
-            volume=volume,
+            volume=filled_volume,
             entry_price=fill_price,
-            stop_loss=snapped_sl,
-            take_profit=snapped_tp,
+            stop_loss=effective_sl,
+            take_profit=effective_tp,
             opened_at_msc=now_msc,
             margin_used=Decimal("0"),
         )
@@ -1645,12 +2251,20 @@ class LiveMT5TradingService(PaperTradingService):
         except Exception as store_err:
             logger.warning("Không thể lưu vị thế Live vào SQLite: %s", store_err)
 
+        init_risk = abs(fill_price - effective_sl) if effective_sl > Decimal("0") else None
+        if init_risk is not None:
+            try:
+                self.store.save_position_lifecycle(str(ticket), initial_risk=init_risk)
+            except Exception:
+                pass
         self._tracked_positions[ticket] = {
             "position": position,
             "be_done": False,
             "origin": origin,
-            "initial_risk": abs(fill_price - snapped_sl) if snapped_sl > Decimal("0") else None,
+            "initial_risk": init_risk,
             "tp_extensions": 0,
+            "partial_tp_done": False,
+            "defensive_locked": False,
         }
 
         logger.info("✅ [LIVE MT5] Khớp lệnh thật thành công! Ticket #%s, Giá: %s", ticket, fill_price)
@@ -1667,13 +2281,22 @@ class LiveMT5TradingService(PaperTradingService):
         take_profit: Decimal | None = None,
         origin: str = "manual",
     ) -> PaperPosition:
-        """Gửi lệnh thật trực tiếp lên MT5 (không rơi xuống Paper UUID trong DB Live)."""
         with self._lock:
             self.initialize()
             spec = self._get_supported_spec(symbol)
-            quote = self.market_data.get_latest_quote(spec.symbol)
-            if quote is None:
-                raise PaperTradingError(f"Không có báo giá cho symbol {spec.symbol}.")
+            quote = self._require_fresh_quote(spec.symbol)
+            cleaned_vol = self._clean_volume(volume)
+            if not cleaned_vol.is_finite() or cleaned_vol <= Decimal("0"):
+                raise PaperTradingError("Khối lượng lệnh phải lớn hơn 0.")
+            if spec.volume_min > Decimal("0") and cleaned_vol < spec.volume_min:
+                raise PaperTradingError(f"Khối lượng {cleaned_vol} nhỏ hơn mức tối thiểu {spec.volume_min}.")
+            if spec.volume_max > Decimal("0") and cleaned_vol > spec.volume_max:
+                raise PaperTradingError(f"Khối lượng {cleaned_vol} vượt quá mức tối đa {spec.volume_max}.")
+            if spec.volume_step > Decimal("0"):
+                base_v = spec.volume_min if spec.volume_min > Decimal("0") else Decimal("0")
+                rem_step = ((cleaned_vol - base_v) % spec.volume_step).copy_abs()
+                if rem_step > Decimal("1e-9") and (spec.volume_step - rem_step).copy_abs() > Decimal("1e-9"):
+                    raise PaperTradingError(f"Khối lượng {cleaned_vol} không khớp bước nhảy {spec.volume_step}.")
             price = quote.ask if side == "buy" else quote.bid
             entry = _snap_price(price, spec)
             if stop_loss is not None and take_profit is not None:
@@ -1684,10 +2307,16 @@ class LiveMT5TradingService(PaperTradingService):
                 def_sl, def_tp = _default_manual_sl_tp(side, entry, spec)
                 snapped_sl = _snap_price(stop_loss, spec) if stop_loss is not None else def_sl
                 snapped_tp = _snap_price(take_profit, spec) if take_profit is not None else def_tp
+            if not snapped_sl.is_finite() or not snapped_tp.is_finite() or snapped_sl <= Decimal("0") or snapped_tp <= Decimal("0"):
+                raise PaperTradingError("Stop Loss và Take Profit phải lớn hơn 0.")
+            if side == "buy" and not (snapped_sl < entry < snapped_tp):
+                raise PaperTradingError("Stop Loss và Take Profit phải nằm đúng phía bảo vệ của lệnh BUY.")
+            if side == "sell" and not (snapped_tp < entry < snapped_sl):
+                raise PaperTradingError("Stop Loss và Take Profit phải nằm đúng phía bảo vệ của lệnh SELL.")
             return self._send_mt5_market_order(
                 symbol=spec.symbol,
                 side=side,
-                volume=self._clean_volume(volume),
+                volume=cleaned_vol,
                 entry=entry,
                 snapped_sl=snapped_sl,
                 snapped_tp=snapped_tp,
@@ -1700,22 +2329,26 @@ class LiveMT5TradingService(PaperTradingService):
         if mt5 is None:
             return rows
         try:
-            mt5_map = {int(p.ticket): p for p in (mt5.positions_get() or ())}
+            with self._lock:
+                raw_positions = mt5.positions_get() or ()
+            mt5_map = {int(p.ticket): p for p in raw_positions}
         except Exception:
             mt5_map = {}
+        acc_ccy = self._account_currency() if mt5_map else "USD"
+        is_cent = acc_ccy in ("USC", "CENT", "CENTS", "EUC")
         for row in rows:
             pid = str(row.get("position_id", ""))
             if pid.isdigit() and int(pid) in mt5_map:
                 mp = mt5_map[int(pid)]
                 if hasattr(mp, "profit") and mp.profit is not None:
-                    pnl_usd = self._convert_deal_profit_to_usd(mp.profit)
+                    raw_p = Decimal(str(mp.profit))
+                    pnl_usd = (raw_p / Decimal("100")) if is_cent else raw_p
                     row["unrealized_pnl"] = f"{pnl_usd:.2f}"
                     row["quote_error"] = None
                 row["origin"] = self._position_origin(mp)
         return rows
 
     def pending_orders(self) -> list[dict[str, Any]]:
-        """Lấy toàn bộ lệnh chờ (Limit / Stop) đang hoạt động trên MT5."""
         if mt5 is None:
             return []
         with self._lock:
@@ -1754,11 +2387,17 @@ class LiveMT5TradingService(PaperTradingService):
             return result
 
     def cancel_pending_order(self, order_id: str) -> dict[str, Any]:
-        """Hủy lệnh chờ (Limit / Stop) trực tiếp trên MT5."""
         if mt5 is None:
             raise PaperTradingError("MetaTrader5 không khả dụng.")
         with self._lock:
-            ticket = int(order_id)
+            if isinstance(order_id, (bool, float)):
+                raise PaperTradingError(f"Mã lệnh chờ không hợp lệ: {order_id!r}")
+            try:
+                ticket = int(order_id)
+            except (TypeError, ValueError) as exc:
+                raise PaperTradingError(f"Mã lệnh chờ không hợp lệ: {order_id!r}") from exc
+            if ticket <= 0:
+                raise PaperTradingError(f"Mã lệnh chờ không hợp lệ: {order_id!r}")
             orders = mt5.orders_get(ticket=ticket) if hasattr(mt5, "orders_get") else None
             symbol = str(orders[0].symbol) if orders else ""
             req: dict[str, Any] = {
@@ -1775,21 +2414,35 @@ class LiveMT5TradingService(PaperTradingService):
             logger.info("🗑️ [LIVE MT5] Đã hủy lệnh chờ #%s (%s) thành công!", ticket, symbol)
             return {"ok": True, "order_id": str(ticket), "symbol": symbol}
 
-    def close_position(self, position_id: str) -> PaperTrade:
+    def close_position(
+        self,
+        position_id: str,
+        *,
+        close_note: str | None = None,
+        close_meta: dict[str, Any] | None = None,
+    ) -> PaperTrade:
         with self._lock:
-            ticket = int(position_id)
+            if isinstance(position_id, (bool, float)):
+                raise PaperTradingError(f"Mã vị thế không hợp lệ: {position_id!r}")
+            try:
+                ticket = int(position_id)
+            except (TypeError, ValueError) as exc:
+                raise PaperTradingError(f"Mã vị thế không hợp lệ: {position_id!r}") from exc
+            if ticket <= 0:
+                raise PaperTradingError(f"Mã vị thế không hợp lệ: {position_id!r}")
             if mt5 is None:
                 raise PaperTradingError("MetaTrader5 không khả dụng.")
 
+            eff_note = str(close_note or (close_meta or {}).get("close_note") or "").strip() or None
+            eff_src = str((close_meta or {}).get("close_source") or "").strip() or None
+
             positions = mt5.positions_get(ticket=ticket)
             if positions is None:
-                # Lỗi truy vấn MT5 (khác với tuple rỗng): không được ghi nhận đóng giả, giữ nguyên DB.
                 last_err = mt5.last_error() if hasattr(mt5, "last_error") else None
                 raise PaperTradingError(
                     f"Không truy vấn được vị thế #{ticket} trên MT5 (last_error={last_err}); chưa thể xác nhận trạng thái đóng."
                 )
             if not positions:
-                # 1. Kiểm tra xem vị thế đã đóng trên sàn MT5 (bằng điện thoại hoặc click trực tiếp MT5) chưa
                 deals = mt5.history_deals_get(position=ticket)
                 if self._has_closing_deal(deals):
                     open_in_db = {p.position_id: p for p in self.store.get_open_positions()}
@@ -1799,20 +2452,61 @@ class LiveMT5TradingService(PaperTradingService):
 
                     if pos is not None:
                         self._pending_close_reconcile.pop(ticket, None)
-                        exit_price, realized_pnl, closed_at_msc, reason, _ = self._summarize_closed_deals(deals, pos)
+                        exit_price, realized_pnl, closed_at_msc, reason, total_vol = self._summarize_closed_deals(deals, pos)
+                        from dataclasses import replace as _dc_replace
+
+                        recorded_pos = _dc_replace(pos, volume=total_vol) if total_vol > pos.volume else pos
                         trade = PaperTrade(
-                            position=pos,
+                            position=recorded_pos,
                             exit_price=exit_price,
                             closed_at_msc=closed_at_msc,
                             reason=reason,
                             realized_pnl=realized_pnl,
                         )
-                        popped_meta = self._tracked_positions.pop(ticket, None) or {}
-                        self._sltp_guard_attempts.pop(ticket, None)
-                        closed_origin = self._safe_position_origin(str(ticket), popped_meta.get("origin"))
+                        tracked_meta = self._tracked_positions.get(ticket) or {}
+                        closed_origin = self._safe_position_origin(str(ticket), tracked_meta.get("origin"))
+                        res_note, res_meta = self._resolve_live_runner_close_meta(
+                            ticket,
+                            deals,
+                            reason,
+                            realized_pnl,
+                            tracked_meta,
+                            explicit_note=eff_note,
+                            explicit_meta=close_meta,
+                        )
                         if str(ticket) in open_in_db:
-                            self.store.close_position(str(ticket), trade)
-                        notify_position_closed(self.settings, trade, origin=closed_origin)
+                            self._store_live_closed_position(
+                                str(ticket),
+                                trade,
+                                close_note=res_note,
+                                close_meta=res_meta,
+                            )
+                        elif res_note and hasattr(self.store, "save_close_note"):
+                            self.store.save_close_note(
+                                str(ticket),
+                                close_note=res_note,
+                                close_source=eff_src or (res_meta or {}).get("close_source") or "manual",
+                                close_reason_code=(res_meta or {}).get("close_reason_code"),
+                                ai_score=(res_meta or {}).get("ai_score"),
+                                review_id=(res_meta or {}).get("review_id"),
+                                model=(res_meta or {}).get("model"),
+                                closed_at_msc=closed_at_msc,
+                            )
+                        self._tracked_positions.pop(ticket, None)
+                        self._sltp_guard_attempts.pop(ticket, None)
+                        self._be_attempts.pop(ticket, None)
+                        self._tp_ext_attempts.pop(ticket, None)
+                        extra_notify_kw: dict[str, Any] = {}
+                        if res_note:
+                            extra_notify_kw["close_note"] = res_note
+                        if eff_src:
+                            extra_notify_kw["close_source"] = eff_src
+                        notify_position_closed(
+                            self.settings,
+                            trade,
+                            origin=closed_origin,
+                            **extra_notify_kw,
+                        )
                         try:
                             export_trade_history_md(self.store)
                         except Exception:
@@ -1822,11 +2516,20 @@ class LiveMT5TradingService(PaperTradingService):
 
                 closed = self.store.get_history()
                 for c in closed:
-                    if c.position.position_id == position_id:
+                    if c.position.position_id == str(ticket):
+                        if eff_note and hasattr(self.store, "save_close_note"):
+                            self.store.save_close_note(
+                                str(ticket),
+                                close_note=eff_note,
+                                close_source=eff_src or "manual",
+                                close_reason_code=(close_meta or {}).get("close_reason_code"),
+                                ai_score=(close_meta or {}).get("ai_score"),
+                                review_id=(close_meta or {}).get("review_id"),
+                                model=(close_meta or {}).get("model"),
+                                closed_at_msc=c.closed_at_msc,
+                            )
                         return c
 
-                # Không ghi trade giả: MT5 không còn vị thế nhưng chưa đủ deal để xác nhận giá thoát/PnL.
-                # Giữ nguyên vị thế trong SQLite để đồng bộ nền (sync_positions_with_mt5) đối soát khi có deal.
                 open_in_db = {p.position_id: p for p in self.store.get_open_positions()}
                 if str(ticket) in open_in_db:
                     self._mark_pending_close_reconcile(ticket, open_in_db[str(ticket)].symbol, deals)
@@ -1850,6 +2553,7 @@ class LiveMT5TradingService(PaperTradingService):
                 curr_px = getattr(p, "price_current", p.price_open)
                 price = Decimal(str(curr_px))
 
+            mt5_comment = "AGY AI Close Live" if eff_src == "agy_ai" else "Manual Close Live"
             req = {
                 "action": getattr(mt5, "TRADE_ACTION_DEAL", 1),
                 "position": ticket,
@@ -1859,14 +2563,39 @@ class LiveMT5TradingService(PaperTradingService):
                 "price": float(price),
                 "deviation": 20,
                 "magic": getattr(p, "magic", self.magic) or self.magic,
-                "comment": "Manual Close Live",
+                "comment": mt5_comment,
                 "type_time": getattr(mt5, "ORDER_TIME_GTC", 0),
                 "type_filling": self._get_filling_mode(p.symbol),
             }
 
             res = mt5.order_send(req)
             self._cached_live_pos_burst = None
-            if res is None or getattr(res, "retcode", -1) != getattr(mt5, "TRADE_RETCODE_DONE", 10009):
+            done_code = getattr(mt5, "TRADE_RETCODE_DONE", 10009)
+            done_partial_code = getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", 10010)
+            close_ret = getattr(res, "retcode", -1) if res is not None else -1
+            if res is None or close_ret != done_code:
+                if close_ret == done_partial_code:
+                    filled_close_vol = getattr(res, "volume", None)
+                    if self._is_real_number(filled_close_vol) and float(filled_close_vol) > 0:
+                        rem_close_vol = self._clean_volume(
+                            max(Decimal("0"), self._clean_volume(p.volume) - self._clean_volume(filled_close_vol))
+                        )
+                        if rem_close_vol > Decimal("0"):
+                            open_db_now = {item.position_id: item for item in self.store.get_open_positions()}
+                            cur_open_pos = open_db_now.get(str(ticket))
+                            if cur_open_pos is not None:
+                                from dataclasses import replace as _dc_replace
+
+                                upd_rem_pos = _dc_replace(cur_open_pos, volume=rem_close_vol)
+                                keep_orig = (
+                                    self._safe_position_origin(str(ticket), self._position_origin(p)) or "manual"
+                                )
+                                try:
+                                    self.store.upsert_live_position(upd_rem_pos, origin=keep_orig)
+                                except Exception:
+                                    pass
+                                if ticket in self._tracked_positions:
+                                    self._tracked_positions[ticket]["position"] = upd_rem_pos
                 err = getattr(res, "comment", "Lỗi gửi lệnh đóng MT5") if res else "order_send trả về None"
                 raise PaperTradingError(f"Không thể đóng vị thế #{ticket} trên MT5: {err}")
 
@@ -1894,27 +2623,55 @@ class LiveMT5TradingService(PaperTradingService):
                     "(reconcile_required); sẽ tự đối soát PnL thật ở nhịp đồng bộ kế tiếp."
                 )
             self._pending_close_reconcile.pop(ticket, None)
-            exit_price, realized_pnl, _, _, _ = self._summarize_closed_deals(deals, pos_obj)
+            exit_price, realized_pnl, _, _, total_vol = self._summarize_closed_deals(deals, pos_obj)
+            from dataclasses import replace as _dc_replace
+
+            recorded_pos = _dc_replace(pos_obj, volume=total_vol) if total_vol > pos_obj.volume else pos_obj
             trade = PaperTrade(
-                position=pos_obj,
+                position=recorded_pos,
                 exit_price=exit_price,
                 closed_at_msc=now_msc,
                 reason="manual",
                 realized_pnl=realized_pnl,
             )
-            popped_meta = self._tracked_positions.pop(ticket, None) or {}
-            self._sltp_guard_attempts.pop(ticket, None)
-            closed_origin = self._safe_position_origin(str(ticket), popped_meta.get("origin") or self._position_origin(p))
+            tracked_meta = self._tracked_positions.get(ticket) or {}
+            closed_origin = self._safe_position_origin(str(ticket), tracked_meta.get("origin") or self._position_origin(p))
+            db_saved = True
             try:
-                if str(ticket) in open_in_db:
-                    self.store.close_position(str(ticket), trade)
-            except Exception:
-                pass
-            notify_position_closed(self.settings, trade, origin=closed_origin)
-            try:
-                export_trade_history_md(self.store)
-            except Exception:
-                pass
+                if str(ticket) not in open_in_db:
+                    self.store.upsert_live_position(
+                        pos_obj,
+                        origin=closed_origin or "manual",
+                    )
+                self._store_live_closed_position(
+                    str(ticket),
+                    trade,
+                    close_note=eff_note,
+                    close_meta=close_meta,
+                )
+            except Exception as close_err:
+                db_saved = False
+                logger.error("Không thể lưu vị thế #%s đã đóng vào SQLite: %s", ticket, close_err)
+            if db_saved:
+                self._tracked_positions.pop(ticket, None)
+                self._sltp_guard_attempts.pop(ticket, None)
+                self._be_attempts.pop(ticket, None)
+                self._tp_ext_attempts.pop(ticket, None)
+                extra_notify_kw2: dict[str, Any] = {}
+                if eff_note:
+                    extra_notify_kw2["close_note"] = eff_note
+                if eff_src:
+                    extra_notify_kw2["close_source"] = eff_src
+                notify_position_closed(
+                    self.settings,
+                    trade,
+                    origin=closed_origin,
+                    **extra_notify_kw2,
+                )
+                try:
+                    export_trade_history_md(self.store)
+                except Exception:
+                    pass
             return trade
 
     def _safe_position_origin(self, pos_id: str, fallback: str | None = None) -> str | None:
@@ -1926,11 +2683,6 @@ class LiveMT5TradingService(PaperTradingService):
             return None
 
     def process_tick(self, quote: Quote) -> None:
-        """Theo dõi TOÀN BỘ vị thế Live trên MT5 (Auto & Manual):
-        - Tự động gắn SL/TP chuẩn ATR Swing nếu vị thế chưa đặt SL/TP.
-        - Quản lý Auto Break-Even tại 1.2R.
-        - Phát hiện và đồng bộ đóng lệnh tức thời.
-        """
         with self._lock:
             self._quotes[quote.symbol.casefold()] = quote
             if mt5 is None or not self._initialized:
@@ -1940,11 +2692,12 @@ class LiveMT5TradingService(PaperTradingService):
             q_msc = int(getattr(quote, "time_msc", 0) or 0)
             prev_tick_msc = self._last_live_tick_msc
             if q_msc > 0:
-                self._last_live_tick_msc = q_msc
-                try:
-                    self._maybe_capture_realtime_session_checkpoint(prev_tick_msc, q_msc)
-                except Exception:
-                    pass
+                if prev_tick_msc is None or q_msc >= prev_tick_msc:
+                    self._last_live_tick_msc = q_msc
+                    try:
+                        self._maybe_capture_realtime_session_checkpoint(prev_tick_msc, q_msc)
+                    except Exception:
+                        pass
             burst = self._cached_live_pos_burst
             if (
                 burst is not None
@@ -1959,12 +2712,10 @@ class LiveMT5TradingService(PaperTradingService):
                 if live_positions is not None and q_msc > 0:
                     self._cached_live_pos_burst = (now_mono, q_msc, live_positions)
             if live_positions is None:
-                # Bỏ qua nhịp tick này nếu IPC tới MT5 bị nghẽn tạm thời (tránh đóng giả vị thế)
                 return
 
             live_tickets = {int(p.ticket): p for p in live_positions}
 
-            # 1. Nhận diện lệnh mới, gắn Auto SL/TP ATR Swing nếu thiếu và quản lý Break-Even 1.2R
             for ticket, p in live_tickets.items():
                 self._pending_close_reconcile.pop(ticket, None)
                 if p.symbol.casefold() != quote.symbol.casefold():
@@ -1972,9 +2723,11 @@ class LiveMT5TradingService(PaperTradingService):
 
                 origin = self._position_origin(p)
                 side: Side = "buy" if p.type == getattr(mt5, "ORDER_TYPE_BUY", 0) else "sell"
-                entry = Decimal(str(p.price_open))
-                current_sl = Decimal(str(p.sl))
-                current_tp = Decimal(str(p.tp))
+                entry = self._snap_for_symbol(p.symbol, Decimal(str(p.price_open)))
+                raw_sl = Decimal(str(p.sl))
+                raw_tp = Decimal(str(p.tp))
+                current_sl = self._snap_for_symbol(p.symbol, raw_sl) if raw_sl > Decimal("0") else Decimal("0")
+                current_tp = self._snap_for_symbol(p.symbol, raw_tp) if raw_tp > Decimal("0") else Decimal("0")
                 current_price = quote.bid if side == "buy" else quote.ask
 
                 auto_sl = False
@@ -1983,13 +2736,17 @@ class LiveMT5TradingService(PaperTradingService):
                     current_sl, current_tp, auto_sl, auto_tp = self._ensure_position_sl_tp_on_mt5(
                         p, side, quote=quote
                     )
+                    if current_sl > Decimal("0"):
+                        current_sl = self._snap_for_symbol(p.symbol, current_sl)
+                    if current_tp > Decimal("0"):
+                        current_tp = self._snap_for_symbol(p.symbol, current_tp)
 
                 pos_snapshot = PaperPosition(
                     position_id=str(ticket),
                     symbol=p.symbol,
                     side=side,
                     volume=self._clean_volume(p.volume),
-                    entry_price=self._snap_for_symbol(p.symbol, entry),
+                    entry_price=entry,
                     stop_loss=current_sl,
                     take_profit=current_tp,
                     opened_at_msc=int(p.time_msc) if hasattr(p, "time_msc") else int(time.time() * 1000),
@@ -1998,13 +2755,9 @@ class LiveMT5TradingService(PaperTradingService):
 
                 is_new_ticket = ticket not in self._tracked_positions
                 if is_new_ticket:
-                    self._tracked_positions[ticket] = {
-                        "position": pos_snapshot,
-                        "be_done": False,
-                        "origin": origin,
-                        "initial_risk": self._initial_risk_if_protective(side, entry, current_sl),
-                        "tp_extensions": 0,
-                    }
+                    self._tracked_positions[ticket] = self._hydrate_tracked_meta(
+                        ticket, side, entry, current_sl, origin, pos_snapshot
+                    )
                     try:
                         is_new_db = self.store.upsert_live_position(pos_snapshot, origin=origin)
                         if is_new_db and self._initial_sync_done and origin != "manual":
@@ -2032,13 +2785,14 @@ class LiveMT5TradingService(PaperTradingService):
                             self.store.upsert_live_position(pos_snapshot, origin=origin)
                         except Exception as sync_err:
                             _note_data_error("sqlite_upsert_live_position", f"#{ticket}: {sync_err}")
-                        notify_sltp_modified(
-                            self.settings,
-                            pos_snapshot,
-                            old_sl=old_sl_val,
-                            old_tp=old_tp_val,
-                            origin=origin,
-                        )
+                        if origin != "manual" or bool(getattr(self.settings, "protect_manual_positions", False)):
+                            notify_sltp_modified(
+                                self.settings,
+                                pos_snapshot,
+                                old_sl=old_sl_val,
+                                old_tp=old_tp_val,
+                                origin=origin,
+                            )
 
                 if auto_sl or auto_tp:
                     notify_auto_sltp_attached(
@@ -2087,64 +2841,92 @@ class LiveMT5TradingService(PaperTradingService):
                             be_reason_note = f"Khóa Hòa vốn sớm trước giờ ra tin ({shield_event})"
 
                     if triggered and new_sl is not None:
-                        req_modify = {
-                            "action": getattr(mt5, "TRADE_ACTION_SLTP", 6),
-                            "position": ticket,
-                            "symbol": p.symbol,
-                            "sl": float(new_sl),
-                            "tp": float(current_tp),
-                        }
-                        res_mod = mt5.order_send(req_modify)
-                        self._cached_live_pos_burst = None
-                        if res_mod and getattr(res_mod, "retcode", -1) == getattr(mt5, "TRADE_RETCODE_DONE", 10009):
-                            logger.info("🛡️ [LIVE MT5] Đã dời SL về hòa vốn cho Ticket #%s: SL mới = %s", ticket, new_sl)
-                            current_sl = new_sl
-                            pos_obj = PaperPosition(
-                                position_id=str(ticket),
-                                symbol=p.symbol,
-                                side=side,
-                                volume=Decimal(str(p.volume)),
-                                entry_price=entry,
-                                stop_loss=new_sl,
-                                take_profit=current_tp,
-                                opened_at_msc=int(p.time_msc) if hasattr(p, "time_msc") else int(time.time() * 1000),
-                                margin_used=Decimal("0"),
-                            )
-                            notify_break_even_triggered(
-                                self.settings, pos_obj, new_sl, reason_note=be_reason_note, origin=origin
-                            )
-                            try:
-                                self.store.update_position_stop_loss(str(ticket), new_sl)
-                            except Exception as sl_err:
-                                logger.warning("Không thể cập nhật SL mới vào SQLite: %s", sl_err)
-                            prev_meta = self._tracked_positions.get(ticket, {})
-                            self._tracked_positions[ticket] = {
-                                "position": pos_obj,
-                                "be_done": True,
-                                "origin": origin,
-                                "initial_risk": prev_meta.get("initial_risk"),
-                                "tp_extensions": int(prev_meta.get("tp_extensions", 0) or 0),
-                            }
+                        now_be_msc = q_msc if q_msc > 0 else int(time.time() * 1000)
+                        last_be_try = self._be_attempts.get(ticket)
+                        if last_be_try is None or (now_be_msc - last_be_try) >= 10_000:
+                            self._be_attempts[ticket] = now_be_msc
+                            new_sl = self._snap_for_symbol(p.symbol, new_sl)
+                            if current_sl > Decimal("0"):
+                                new_sl = max(current_sl, new_sl) if side == "buy" else min(current_sl, new_sl)
+                            be_side_valid = (new_sl < current_price) if side == "buy" else (new_sl > current_price)
+                            if not be_side_valid or new_sl == current_sl:
+                                req_modify = None
+                                res_mod = None
+                            else:
+                                req_modify = {
+                                    "action": getattr(mt5, "TRADE_ACTION_SLTP", 6),
+                                    "position": ticket,
+                                    "symbol": p.symbol,
+                                    "sl": float(new_sl),
+                                    "tp": float(current_tp),
+                                }
+                                res_mod = mt5.order_send(req_modify)
+                                self._cached_live_pos_burst = None
+                            if req_modify is None:
+                                pass
+                            elif res_mod and getattr(res_mod, "retcode", -1) == getattr(mt5, "TRADE_RETCODE_DONE", 10009):
+                                self._be_attempts.pop(ticket, None)
+                                logger.info("🛡️ [LIVE MT5] Đã dời SL về hòa vốn cho Ticket #%s: SL mới = %s", ticket, new_sl)
+                                current_sl = new_sl
+                                pos_obj = PaperPosition(
+                                    position_id=str(ticket),
+                                    symbol=p.symbol,
+                                    side=side,
+                                    volume=self._clean_volume(p.volume),
+                                    entry_price=entry,
+                                    stop_loss=new_sl,
+                                    take_profit=current_tp,
+                                    opened_at_msc=int(p.time_msc) if hasattr(p, "time_msc") else now_be_msc,
+                                    margin_used=Decimal("0"),
+                                )
+                                notify_break_even_triggered(
+                                    self.settings, pos_obj, new_sl, reason_note=be_reason_note, origin=origin
+                                )
+                                try:
+                                    self.store.update_position_stop_loss(str(ticket), new_sl)
+                                except Exception as sl_err:
+                                    logger.warning("Không thể cập nhật SL mới vào SQLite: %s", sl_err)
+                                prev_meta = self._tracked_positions.get(ticket, {})
+                                merged_meta = dict(prev_meta)
+                                merged_meta.update(
+                                    {
+                                        "position": pos_obj,
+                                        "be_done": True,
+                                        "origin": origin,
+                                        "initial_risk": prev_meta.get("initial_risk"),
+                                        "tp_extensions": int(prev_meta.get("tp_extensions", 0) or 0),
+                                    }
+                                )
+                                self._tracked_positions[ticket] = merged_meta
+                            else:
+                                self._log_order_send_failure("Dời SL về hòa vốn", ticket, p.symbol, res_mod, req_modify)
 
-                # 1b. Khi giá tiệm cận TP (>= 85% quãng đường): kiểm tra Momentum để nới TP + khóa lãi SL
                 tracked_meta = self._tracked_positions.get(ticket, {})
                 ext_count = int(tracked_meta.get("tp_extensions", 0) or 0)
                 if current_tp > Decimal("0") and ext_count < MAX_TP_EXTENSIONS:
                     tp_span = (current_tp - entry) if side == "buy" else (entry - current_tp)
                     favorable = (current_price - entry) if side == "buy" else (entry - current_price)
                     if tp_span > Decimal("0") and favorable >= tp_span * NEAR_TP_TRIGGER_FRACTION:
-                        now_msc = int(time.time() * 1000)
-                        if now_msc - self._tp_ext_attempts.get(ticket, 0) >= 10_000:
+                        now_msc = q_msc if q_msc > 0 else int(time.time() * 1000)
+                        last_tp_ext = self._tp_ext_attempts.get(ticket)
+                        if last_tp_ext is None or (now_msc - last_tp_ext) >= 10_000:
                             frame_15m = self._get_cached_15m_frame(p.symbol, origin=origin, ref_time_msc=q_msc)
-                            opp_levels = self._opposing_htf_levels(p.symbol, side, htf_frame=frame_15m)
-                            cur_vol = Decimal(str(p.volume))
+                            ref_utc = pd.to_datetime(q_msc, unit="ms", utc=True) if q_msc > 0 else None
+                            try:
+                                opp_levels = self._opposing_htf_levels(
+                                    p.symbol, side, htf_frame=frame_15m, at_utc=ref_utc
+                                )
+                            except TypeError:
+                                opp_levels = self._opposing_htf_levels(p.symbol, side, htf_frame=frame_15m)
+                            cur_vol = self._clean_volume(p.volume)
 
                             def _partial_volume_spec(sym: str = p.symbol) -> tuple[Decimal, Decimal]:
                                 try:
                                     spec_part = self._get_supported_spec(sym)
                                     return spec_part.volume_min, spec_part.volume_step
-                                except Exception:
-                                    return Decimal("0.01"), Decimal("0.01")
+                                except Exception as exc:
+                                    _note_data_error("partial_volume_spec", f"{sym}: {exc}")
+                                    return Decimal("0"), Decimal("0")
 
                             decision = decide_near_tp_action(
                                 side=side,
@@ -2161,15 +2943,13 @@ class LiveMT5TradingService(PaperTradingService):
                                 current_volume=cur_vol,
                                 volume_spec_provider=_partial_volume_spec,
                             )
+                            self._tp_ext_attempts[ticket] = now_msc
                             if decision.action == ACTION_EXTEND and decision.new_sl is not None and decision.new_tp is not None:
                                 ext_sl, ext_tp, ext_note = decision.new_sl, decision.new_tp, decision.note
-                                self._tp_ext_attempts[ticket] = now_msc
                                 part_vol = Decimal("0")
                                 rem_vol = cur_vol
                                 did_partial = False
 
-                                # Nấc 1: nếu vị thế đủ >= 2 * volume_min thì chốt 50% đút túi lãi tại TP1,
-                                # phần 50% còn lại giữ khoảng thở SL rộng hơn để ăn trọn sóng mở rộng
                                 if decision.wants_partial:
                                     part_vol, rem_vol = decision.partial_volume, decision.remaining_volume
                                     if part_vol > Decimal("0"):
@@ -2192,36 +2972,70 @@ class LiveMT5TradingService(PaperTradingService):
                                             "type_filling": self._get_filling_mode(p.symbol),
                                         }
                                         res_part = mt5.order_send(req_part)
-                                        if res_part and getattr(res_part, "retcode", -1) == self._mt5_const("TRADE_RETCODE_DONE", 10009):
+                                        self._cached_live_pos_burst = None
+                                        accepted_part_codes = {
+                                            self._mt5_const("TRADE_RETCODE_DONE", 10009),
+                                            self._mt5_const("TRADE_RETCODE_DONE_PARTIAL", 10010),
+                                        }
+                                        if res_part and getattr(res_part, "retcode", -1) in accepted_part_codes:
+                                            raw_filled_part = getattr(res_part, "volume", None)
+                                            actual_part_vol = (
+                                                min(cur_vol, self._clean_volume(raw_filled_part))
+                                                if self._is_real_number(raw_filled_part) and float(raw_filled_part) > 0
+                                                else part_vol
+                                            )
+                                            part_vol = actual_part_vol
+                                            rem_vol = self._clean_volume(max(Decimal("0"), cur_vol - actual_part_vol))
                                             did_partial = True
-                                            # Ghi nhận partial NGAY (độc lập với việc sửa SL/TP sau đó) để không chot lại mỗi 10 giây.
                                             tracked_meta["partial_tp_done"] = True
+                                            part_pos = PaperPosition(
+                                                position_id=str(ticket),
+                                                symbol=p.symbol,
+                                                side=side,
+                                                volume=rem_vol,
+                                                entry_price=entry,
+                                                stop_loss=current_sl,
+                                                take_profit=current_tp,
+                                                opened_at_msc=int(p.time_msc) if hasattr(p, "time_msc") else now_msc,
+                                                margin_used=Decimal("0"),
+                                            )
                                             if ticket in self._tracked_positions:
                                                 self._tracked_positions[ticket]["partial_tp_done"] = True
+                                                if rem_vol > Decimal("0"):
+                                                    self._tracked_positions[ticket]["position"] = part_pos
                                             try:
-                                                self.store.upsert_live_position(
-                                                    PaperPosition(
-                                                        position_id=str(ticket),
-                                                        symbol=p.symbol,
-                                                        side=side,
-                                                        volume=rem_vol,
-                                                        entry_price=entry,
-                                                        stop_loss=current_sl,
-                                                        take_profit=current_tp,
-                                                        opened_at_msc=int(p.time_msc) if hasattr(p, "time_msc") else now_msc,
-                                                        margin_used=Decimal("0"),
-                                                    ),
-                                                    origin=origin,
-                                                )
-                                            except Exception as part_db_err:
-                                                logger.warning("Không thể lưu volume sau partial vào SQLite: %s", part_db_err)
+                                                self.store.save_position_lifecycle(str(ticket), partial_tp_done=True)
+                                            except Exception:
+                                                pass
+                                            if rem_vol > Decimal("0"):
+                                                try:
+                                                    self.store.upsert_live_position(
+                                                        part_pos,
+                                                        origin=origin,
+                                                    )
+                                                except Exception as part_db_err:
+                                                    logger.warning("Không thể lưu volume sau partial vào SQLite: %s", part_db_err)
                                             ext_sl, ext_tp, ext_note = decision.extension_levels(True)
                                             logger.info(
                                                 "💰 [LIVE MT5] Đã chốt lời từng phần 50%% (%s lot, giữ %s lot) cho Ticket #%s (%s) tại ~%s",
                                                 part_vol, rem_vol, ticket, p.symbol, current_price,
                                             )
+                                        else:
+                                            self._log_order_send_failure("Chốt lời từng phần 50%", ticket, p.symbol, res_part, req_part)
 
+                                if did_partial and rem_vol <= Decimal("0"):
+                                    continue
                                 snapped_ext_sl = self._snap_for_symbol(p.symbol, ext_sl)
+                                if current_sl > Decimal("0"):
+                                    snapped_ext_sl = (
+                                        max(current_sl, snapped_ext_sl)
+                                        if side == "buy"
+                                        else min(current_sl, snapped_ext_sl)
+                                    )
+                                if (side == "buy" and snapped_ext_sl >= current_price) or (
+                                    side == "sell" and snapped_ext_sl <= current_price
+                                ):
+                                    snapped_ext_sl = current_sl
                                 snapped_ext_tp = self._snap_for_symbol(p.symbol, ext_tp)
                                 req_ext = {
                                     "action": self._mt5_const("TRADE_ACTION_SLTP", 6),
@@ -2237,7 +3051,6 @@ class LiveMT5TradingService(PaperTradingService):
                                     current_sl = snapped_ext_sl
                                     current_tp = snapped_ext_tp
                                     eff_vol = rem_vol if did_partial else cur_vol
-                                    self._tp_ext_attempts.pop(ticket, None)
                                     logger.info(
                                         "🚀 [LIVE MT5] Đã nới TP & khóa lãi SL theo Momentum cho Ticket #%s (%s): TP %s -> %s, SL -> %s (%s)",
                                         ticket, p.symbol, old_tp_val, snapped_ext_tp, snapped_ext_sl, ext_note,
@@ -2271,6 +3084,14 @@ class LiveMT5TradingService(PaperTradingService):
                                         "tp_extensions": ext_count + 1,
                                         "partial_tp_done": bool(tracked_meta.get("partial_tp_done", False) or did_partial),
                                     }
+                                    try:
+                                        self.store.save_position_lifecycle(
+                                            str(ticket),
+                                            tp_extensions=ext_count + 1,
+                                            partial_tp_done=bool(tracked_meta.get("partial_tp_done", False) or did_partial),
+                                        )
+                                    except Exception:
+                                        pass
                                     notify_tp_extended(
                                         self.settings,
                                         pos_ext,
@@ -2282,23 +3103,40 @@ class LiveMT5TradingService(PaperTradingService):
                                         remaining_vol=eff_vol if did_partial else None,
                                         origin=origin,
                                     )
+                                else:
+                                    self._log_order_send_failure("Nới TP & khóa lãi SL", ticket, p.symbol, res_ext, req_ext)
                             elif decision.action == ACTION_DEFENSIVE_LOCK:
-                                # Giá đã đạt >= 85% TP nhưng hụt xung lực / gặp cản cứng -> Khóa lãi phòng thủ (~38% TP)
                                 def_sl, def_note = decision.new_sl, decision.note
                                 if def_sl is not None:
                                     snapped_def_sl = self._snap_for_symbol(p.symbol, def_sl)
-                                    self._tp_ext_attempts[ticket] = now_msc
-                                    req_def = {
-                                        "action": getattr(mt5, "TRADE_ACTION_SLTP", 6),
-                                        "position": ticket,
-                                        "symbol": p.symbol,
-                                        "sl": float(snapped_def_sl),
-                                        "tp": float(current_tp),
-                                    }
-                                    res_def = mt5.order_send(req_def)
-                                    if res_def and getattr(res_def, "retcode", -1) == getattr(mt5, "TRADE_RETCODE_DONE", 10009):
+                                    if current_sl > Decimal("0"):
+                                        snapped_def_sl = (
+                                            max(current_sl, snapped_def_sl)
+                                            if side == "buy"
+                                            else min(current_sl, snapped_def_sl)
+                                        )
+                                    def_side_valid = (
+                                        (snapped_def_sl < current_price)
+                                        if side == "buy"
+                                        else (snapped_def_sl > current_price)
+                                    )
+                                    if not def_side_valid or snapped_def_sl == current_sl:
+                                        req_def = None
+                                        res_def = None
+                                    else:
+                                        req_def = {
+                                            "action": getattr(mt5, "TRADE_ACTION_SLTP", 6),
+                                            "position": ticket,
+                                            "symbol": p.symbol,
+                                            "sl": float(snapped_def_sl),
+                                            "tp": float(current_tp),
+                                        }
+                                        res_def = mt5.order_send(req_def)
+                                        self._cached_live_pos_burst = None
+                                    if req_def is None:
+                                        pass
+                                    elif res_def and getattr(res_def, "retcode", -1) == getattr(mt5, "TRADE_RETCODE_DONE", 10009):
                                         current_sl = snapped_def_sl
-                                        self._tp_ext_attempts.pop(ticket, None)
                                         logger.info(
                                             "🛡️ [LIVE MT5] %s cho Ticket #%s (%s): SL -> %s (giữ TP=%s)",
                                             def_note, ticket, p.symbol, snapped_def_sl, current_tp,
@@ -2307,7 +3145,7 @@ class LiveMT5TradingService(PaperTradingService):
                                             position_id=str(ticket),
                                             symbol=p.symbol,
                                             side=side,
-                                            volume=Decimal(str(p.volume)),
+                                            volume=self._clean_volume(p.volume),
                                             entry_price=entry,
                                             stop_loss=snapped_def_sl,
                                             take_profit=current_tp,
@@ -2325,6 +3163,10 @@ class LiveMT5TradingService(PaperTradingService):
                                             "origin": origin,
                                             "defensive_locked": True,
                                         }
+                                        try:
+                                            self.store.save_position_lifecycle(str(ticket), defensive_locked=True)
+                                        except Exception:
+                                            pass
                                         notify_defensive_profit_lock(
                                             self.settings,
                                             pos_def,
@@ -2332,53 +3174,74 @@ class LiveMT5TradingService(PaperTradingService):
                                             note=def_note,
                                             origin=origin,
                                         )
+                                    else:
+                                        self._log_order_send_failure("Khóa lãi phòng thủ", ticket, p.symbol, res_def, req_def)
 
-            # 2. Phát hiện vị thế đã đóng (chạm SL, TP hoặc đóng thủ công trên sàn)
             closed_tickets = [t for t in list(self._tracked_positions) if t not in live_tickets]
-            for ticket in closed_tickets:
-                tracked = self._tracked_positions.get(ticket)
-                if tracked is None:
-                    self._tracked_positions.pop(ticket, None)
-                    continue
-                pos = tracked["position"]
+            if closed_tickets:
                 open_in_db = {p.position_id: p for p in self.store.get_open_positions()}
-                if str(ticket) in open_in_db:
-                    pos = open_in_db[str(ticket)]
+                for ticket in closed_tickets:
+                    tracked = self._tracked_positions.get(ticket)
+                    if tracked is None:
+                        self._tracked_positions.pop(ticket, None)
+                        continue
+                    pos = open_in_db.get(str(ticket)) or tracked["position"]
 
-                deals = mt5.history_deals_get(position=ticket) if mt5 is not None else None
-                if not self._has_closing_deal(deals):
-                    self._mark_pending_close_reconcile(ticket, pos.symbol, deals)
-                    continue
+                    deals = mt5.history_deals_get(position=ticket) if mt5 is not None else None
+                    if not self._has_closing_deal(deals):
+                        self._mark_pending_close_reconcile(ticket, pos.symbol, deals)
+                        continue
 
-                self._tracked_positions.pop(ticket, None)
-                self._sltp_guard_attempts.pop(ticket, None)
-                self._pending_close_reconcile.pop(ticket, None)
-                exit_price, realized_pnl, closed_at_msc, reason, _ = (
-                    self._summarize_closed_deals(deals, pos)
-                )
+                    exit_price, realized_pnl, closed_at_msc, reason, total_vol = (
+                        self._summarize_closed_deals(deals, pos)
+                    )
+                    from dataclasses import replace as _dc_replace
 
-                trade = PaperTrade(
-                    position=pos,
-                    exit_price=exit_price,
-                    closed_at_msc=closed_at_msc,
-                    reason=reason,
-                    realized_pnl=realized_pnl,
-                )
-                logger.info(
-                    "🏁 [LIVE MT5] Vị thế #%s đã đóng! Exit: %s, PnL: %s USD, Lý do: %s",
-                    ticket,
-                    exit_price,
-                    realized_pnl,
-                    reason,
-                )
-                closed_origin = self._safe_position_origin(str(ticket), tracked.get("origin"))
-                try:
-                    if str(ticket) in open_in_db:
-                        self.store.close_position(str(ticket), trade)
-                except Exception as close_err:
-                    logger.error("Không thể lưu vị thế #%s đã đóng vào SQLite: %s", ticket, close_err)
-                notify_position_closed(self.settings, trade, origin=closed_origin)
-                try:
-                    export_trade_history_md(self.store)
-                except Exception:
-                    pass
+                    recorded_pos = _dc_replace(pos, volume=total_vol) if total_vol > pos.volume else pos
+                    trade = PaperTrade(
+                        position=recorded_pos,
+                        exit_price=exit_price,
+                        closed_at_msc=closed_at_msc,
+                        reason=reason,
+                        realized_pnl=realized_pnl,
+                    )
+                    closed_origin = self._safe_position_origin(str(ticket), tracked.get("origin"))
+                    auto_note, auto_meta = self._resolve_live_runner_close_meta(
+                        ticket,
+                        deals,
+                        reason,
+                        realized_pnl,
+                        tracked,
+                    )
+                    try:
+                        if str(ticket) in open_in_db:
+                            self._store_live_closed_position(
+                                str(ticket),
+                                trade,
+                                close_note=auto_note,
+                                close_meta=auto_meta,
+                            )
+                    except Exception as close_err:
+                        logger.error("Không thể lưu vị thế #%s đã đóng vào SQLite: %s", ticket, close_err)
+                        continue
+
+                    self._tracked_positions.pop(ticket, None)
+                    self._sltp_guard_attempts.pop(ticket, None)
+                    self._be_attempts.pop(ticket, None)
+                    self._tp_ext_attempts.pop(ticket, None)
+                    self._pending_close_reconcile.pop(ticket, None)
+                    logger.info(
+                        "🏁 [LIVE MT5] Vị thế #%s đã đóng! Exit: %s, PnL: %s USD, Lý do: %s",
+                        ticket,
+                        exit_price,
+                        realized_pnl,
+                        reason,
+                    )
+                    tick_notify_kw: dict[str, Any] = {}
+                    if auto_note:
+                        tick_notify_kw["close_note"] = auto_note
+                    notify_position_closed(self.settings, trade, origin=closed_origin, **tick_notify_kw)
+                    try:
+                        export_trade_history_md(self.store)
+                    except Exception:
+                        pass

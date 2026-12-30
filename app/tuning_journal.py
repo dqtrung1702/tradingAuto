@@ -1,10 +1,3 @@
-"""Nhật ký tín hiệu live (JSONL) phục vụ tinh chỉnh tham số.
-
-Mỗi dòng là 1 sự kiện: `signal` (tín hiệu SMC đã sẵn sàng, kèm đặc trưng + tham số đang chạy),
-`blocked` (tín hiệu bị chặn bởi gate), `filled` (đã vào lệnh, kèm position_id).
-Ghi file không bao giờ được phép làm hỏng engine: mọi lỗi đều bị nuốt.
-"""
-
 from __future__ import annotations
 
 import json
@@ -18,6 +11,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 DEFAULT_JOURNAL_PATH = Path("data/tuning/live_journal.jsonl")
+_PRODUCTION_JOURNAL_PATH = DEFAULT_JOURNAL_PATH
 _LOCK = threading.Lock()
 _WRITE_OK_COUNT: int = 0
 _WRITE_FAIL_COUNT: int = 0
@@ -32,7 +26,6 @@ def _json_default(value: Any) -> str:
 
 
 def get_journal_health() -> dict[str, Any]:
-    """Trả về trạng thái sức khỏe ghi nhật ký (đếm lỗi + thời điểm lỗi cuối, phục vụ cảnh báo mất log)."""
     with _LOCK:
         return {
             "healthy": _WRITE_FAIL_COUNT == 0,
@@ -44,7 +37,6 @@ def get_journal_health() -> dict[str, Any]:
 
 
 def reset_journal_health() -> None:
-    """Đặt lại bộ đếm sức khỏe nhật ký (dùng cho unit test)."""
     global _WRITE_OK_COUNT, _WRITE_FAIL_COUNT, _LAST_ERROR, _LAST_ERROR_AT, _LAST_WARN_MONO
     with _LOCK:
         _WRITE_OK_COUNT = 0
@@ -54,14 +46,45 @@ def reset_journal_health() -> None:
         _LAST_WARN_MONO = -1e9
 
 
+def _is_production_default_target(target: Path) -> bool:
+    try:
+        return target.resolve() == DEFAULT_JOURNAL_PATH.resolve() and DEFAULT_JOURNAL_PATH == _PRODUCTION_JOURNAL_PATH
+    except OSError:
+        return False
+
+
+def _payload_has_mock(value: Any, depth: int = 0) -> bool:
+    if depth > 4:
+        return False
+    if type(value).__module__.startswith("unittest.mock"):
+        return True
+    if isinstance(value, dict):
+        return any(_payload_has_mock(v, depth + 1) for v in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return any(_payload_has_mock(v, depth + 1) for v in value)
+    if isinstance(value, str):
+        return "<MagicMock" in value or "<Mock " in value
+    return False
+
+
+def _payload_has_test_trap(payload: Any) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    trap_code = str(payload.get("trap_code") or "").strip().upper()
+    return trap_code == "TRAP_TEST"
+
+
 def append_event(
     event: str,
     payload: dict[str, Any],
     path: Path | str | None = None,
 ) -> bool:
-    """Thêm 1 sự kiện vào journal. Không raise để bảo vệ luồng khớp lệnh, nhưng đếm lỗi và log WARNING giới hạn tần suất."""
     global _WRITE_OK_COUNT, _WRITE_FAIL_COUNT, _LAST_ERROR, _LAST_ERROR_AT, _LAST_WARN_MONO
     target = Path(path) if path is not None else DEFAULT_JOURNAL_PATH
+    if _is_production_default_target(target) and (
+        _payload_has_mock(payload) or _payload_has_test_trap(payload)
+    ):
+        return False
     try:
         record = {
             "logged_at": datetime.now(timezone.utc).isoformat(),
@@ -75,7 +98,7 @@ def append_event(
                 handle.write(line + "\n")
             _WRITE_OK_COUNT += 1
         return True
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         now_mono = time.monotonic()
         with _LOCK:
             _WRITE_FAIL_COUNT += 1
@@ -97,7 +120,6 @@ def append_event(
 
 
 def read_events(path: Path | str | None = None) -> list[dict[str, Any]]:
-    """Đọc toàn bộ journal (bỏ qua dòng hỏng)."""
     target = Path(path) if path is not None else DEFAULT_JOURNAL_PATH
     if not target.exists():
         return []

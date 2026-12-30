@@ -1,0 +1,5843 @@
+{
+  "generated_at_utc": "2026-12-28T10:25:26+00:00",
+  "stale_sources": [],
+  "cards": {
+    "X1": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X1",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "smc_poi_stack (5min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "0aca181feac3ba76",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 0,
+        "exp": 0.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": 0.0,
+        "max_dd": 0.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 2761,
+          "candidates": 16,
+          "zones": 11,
+          "retested": 9,
+          "triggered": 3
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:e2b2c7604937723b->0aca181feac3ba76",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:e2b2c7604937723b->0aca181feac3ba76); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "0aca181feac3ba76"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "0aca181feac3ba76"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "risk_budget",
+            "n": 3
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T02:44",
+            "param": "trigger_tf",
+            "old": "20min",
+            "new": "5min"
+          },
+          {
+            "at": "2026-12-25T02:44",
+            "param": "macro_tf",
+            "old": "3h",
+            "new": "4h"
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(macro_tf)@2026-12-25T02:44 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "X2": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X2",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "liq_breakout (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "35212c5c0e315a67",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 3,
+        "exp": 1.315,
+        "pf": 99.0,
+        "wr": 100.0,
+        "sum_r": 3.95,
+        "max_dd": 0.0,
+        "oos_n": 2,
+        "funnel": {
+          "bars": 400,
+          "candidates": 0
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:934e054b74a629f8->35212c5c0e315a67",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:934e054b74a629f8->35212c5c0e315a67); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081847Z_2c0210",
+            "at": "2026-12-28T08:18",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "Adopt Tiered Clear-Path DOL TP + Independent R:R Gate on 7 Dual-Window Plateau Winners (45d & 90d)",
+            "proven": "tp_mode=tiered_clear_path_dol,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_f…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "35212c5c0e315a67"
+          },
+          {
+            "id": "rj_20261225T025457Z_d5fd7a",
+            "at": "2026-12-25T02:54",
+            "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+            "config_hash": "934e054b74a629f8"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "sl_chase_filter",
+            "n": 3
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-28T07:55",
+            "param": "tp_mode",
+            "old": "legacy_rr",
+            "new": "tiered_clear_path_dol"
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-28T07:55",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "tp_mode"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(tp_mode)@2026-12-28T07:55 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "X3": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X3",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "liq_flip_retest (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "c35f8d3806e2285f",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 7,
+        "exp": 0.505,
+        "pf": 2.77,
+        "wr": 66.667,
+        "sum_r": 3.54,
+        "max_dd": 1.0,
+        "oos_n": 6,
+        "funnel": {
+          "bars": 1822,
+          "candidates": 48
+        },
+        "by_session": {
+          "asia": {
+            "n": 2,
+            "exp": 0.02,
+            "sum_r": 0.05
+          },
+          "europe": {
+            "n": 8,
+            "exp": 0.03,
+            "sum_r": 0.24
+          },
+          "us": {
+            "n": 13,
+            "exp": 0.1,
+            "sum_r": 1.31
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 26.1,
+          "shared_n": 6,
+          "peers": [
+            {
+              "flow": "X7",
+              "n": 6
+            },
+            {
+              "flow": "X4",
+              "n": 1
+            },
+            {
+              "flow": "X9",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:b25f6d5b06981af4->c35f8d3806e2285f",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:b25f6d5b06981af4->c35f8d3806e2285f); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "c35f8d3806e2285f"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "c35f8d3806e2285f"
+          },
+          {
+            "id": "rj_20261225T025457Z_d5fd7a",
+            "at": "2026-12-25T02:54",
+            "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+            "config_hash": "b25f6d5b06981af4"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "X4": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X4",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "breaker_ob (5min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "848e350bf73ef615",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 2,
+        "exp": 0.3,
+        "pf": 1.6,
+        "wr": 50.0,
+        "sum_r": 0.6,
+        "max_dd": 0.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 2761,
+          "candidates": 4
+        },
+        "by_session": {
+          "europe": {
+            "n": 1,
+            "exp": 1.6,
+            "sum_r": 1.6
+          },
+          "us": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 100.0,
+          "shared_n": 2,
+          "peers": [
+            {
+              "flow": "X9",
+              "n": 2
+            },
+            {
+              "flow": "X3",
+              "n": 1
+            },
+            {
+              "flow": "X7",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:478372d3aafe895c->848e350bf73ef615",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:478372d3aafe895c->848e350bf73ef615); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "848e350bf73ef615"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "848e350bf73ef615"
+          },
+          {
+            "id": "rj_20261225T025457Z_d5fd7a",
+            "at": "2026-12-25T02:54",
+            "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+            "config_hash": "478372d3aafe895c"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "chase_filter",
+            "n": 1
+          }
+        ]
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "X5": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X5",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "key_liquidity_sfp (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "1f4c94898a074c89",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 15,
+        "exp": 0.336,
+        "pf": 2.01,
+        "wr": 54.545,
+        "sum_r": 5.05,
+        "max_dd": 2.0,
+        "oos_n": 5,
+        "funnel": {
+          "bars": 1822,
+          "candidates": 114
+        },
+        "by_session": {
+          "asia": {
+            "n": 11,
+            "exp": -0.05,
+            "sum_r": -0.6
+          },
+          "europe": {
+            "n": 10,
+            "exp": 0.75,
+            "sum_r": 7.47
+          },
+          "us": {
+            "n": 18,
+            "exp": -0.36,
+            "sum_r": -6.55
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 5.1,
+          "shared_n": 2,
+          "peers": [
+            {
+              "flow": "X6",
+              "n": 2
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:e54febacedb16f31->1f4c94898a074c89",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:e54febacedb16f31->1f4c94898a074c89); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "1f4c94898a074c89"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "1f4c94898a074c89"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "antitrap_shield",
+            "n": 1,
+            "eval_n": 1,
+            "saved_sl": 0,
+            "clipped_win": 1,
+            "net_saved_r": -1.5
+          },
+          {
+            "gate": "dead_rollover",
+            "n": 1
+          },
+          {
+            "gate": "risk_budget",
+            "n": 1
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-22T21:15",
+            "param": "swing_left",
+            "old": 3,
+            "new": 4
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(swing_left)@2026-12-22T21:15 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 0,
+        "missed_win": 1,
+        "net_saved_r": -1.05
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "X6": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X6",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "sfp_sweep (3min/9min/45min)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "5dda0028a167d205",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 2,
+        "exp": -1.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": -2.0,
+        "max_dd": 1.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 4601,
+          "candidates": 159
+        },
+        "by_session": {
+          "europe": {
+            "n": 4,
+            "exp": -1.0,
+            "sum_r": -4.0
+          },
+          "us": {
+            "n": 20,
+            "exp": -0.54,
+            "sum_r": -10.8
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 20.8,
+          "shared_n": 5,
+          "peers": [
+            {
+              "flow": "X5",
+              "n": 5
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:d23087addc300acd->5dda0028a167d205",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:d23087addc300acd->5dda0028a167d205); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "5dda0028a167d205"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "5dda0028a167d205"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "htf_swing_excluded",
+            "n": 12
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T02:44",
+            "param": "setup_tf",
+            "old": "12min",
+            "new": "9min"
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(setup_tf)@2026-12-25T02:44 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "X7": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X7",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "ema_pullback (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "88fa8eb0ed9080a4",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 14,
+        "exp": 0.347,
+        "pf": 1.97,
+        "wr": 58.333,
+        "sum_r": 4.86,
+        "max_dd": 2.0,
+        "oos_n": 7,
+        "funnel": {
+          "bars": 1822,
+          "candidates": 111
+        },
+        "by_session": {
+          "asia": {
+            "n": 2,
+            "exp": 0.03,
+            "sum_r": 0.06
+          },
+          "europe": {
+            "n": 6,
+            "exp": 1.4,
+            "sum_r": 8.38
+          },
+          "us": {
+            "n": 15,
+            "exp": -0.04,
+            "sum_r": -0.6
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 26.1,
+          "shared_n": 6,
+          "peers": [
+            {
+              "flow": "X3",
+              "n": 5
+            },
+            {
+              "flow": "X11",
+              "n": 1
+            },
+            {
+              "flow": "X4",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:cf7a94710275e15e->88fa8eb0ed9080a4",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:cf7a94710275e15e->88fa8eb0ed9080a4); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081847Z_2c0210",
+            "at": "2026-12-28T08:18",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "Adopt Tiered Clear-Path DOL TP + Independent R:R Gate on 7 Dual-Window Plateau Winners (45d & 90d)",
+            "proven": "tp_mode=tiered_clear_path_dol,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_f…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "88fa8eb0ed9080a4"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "news_blackout",
+            "n": 1
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-20T10:19",
+            "param": "displacement_mult",
+            "old": 0.4,
+            "new": 0.6
+          },
+          {
+            "at": "2026-12-28T07:55",
+            "param": "tp_mode",
+            "old": "legacy_rr",
+            "new": "tiered_clear_path_dol"
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-28T07:55",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "tp_mode"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(tp_mode)@2026-12-28T07:55 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "X8": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X8",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "range_breakout (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "87383e1ed36b8e32",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 9,
+        "exp": 0.264,
+        "pf": 1.59,
+        "wr": 55.556,
+        "sum_r": 2.38,
+        "max_dd": 2.0,
+        "oos_n": 3,
+        "funnel": {
+          "bars": 1822,
+          "candidates": 41
+        },
+        "by_session": {
+          "asia": {
+            "n": 2,
+            "exp": 1.31,
+            "sum_r": 2.62
+          },
+          "europe": {
+            "n": 6,
+            "exp": -0.04,
+            "sum_r": -0.23
+          },
+          "us": {
+            "n": 6,
+            "exp": 0.11,
+            "sum_r": 0.67
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:4ef9143551ffd04d->87383e1ed36b8e32",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:4ef9143551ffd04d->87383e1ed36b8e32); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "87383e1ed36b8e32"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "87383e1ed36b8e32"
+          },
+          {
+            "id": "rj_20261225T025457Z_d5fd7a",
+            "at": "2026-12-25T02:54",
+            "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+            "config_hash": "4ef9143551ffd04d"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "risk_budget",
+            "n": 1
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ]
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "X9": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X9",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "unicorn (5min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "97f4a22aeed0d951",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 2,
+        "exp": 0.4,
+        "pf": 1.8,
+        "wr": 50.0,
+        "sum_r": 0.8,
+        "max_dd": 0.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 2761,
+          "candidates": 6
+        },
+        "by_session": {
+          "europe": {
+            "n": 1,
+            "exp": 1.8,
+            "sum_r": 1.8
+          },
+          "us": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 100.0,
+          "shared_n": 2,
+          "peers": [
+            {
+              "flow": "X4",
+              "n": 2
+            },
+            {
+              "flow": "X3",
+              "n": 1
+            },
+            {
+              "flow": "X7",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:aa22d20c42968c3e->97f4a22aeed0d951",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:aa22d20c42968c3e->97f4a22aeed0d951); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "97f4a22aeed0d951"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "97f4a22aeed0d951"
+          },
+          {
+            "id": "rj_20261227T012833Z_ebb1be",
+            "at": "2026-12-27T01:28",
+            "tested": "unmit_only; unmit_gap60; unmit_gap48; unmit_gap36; unmit_gap24",
+            "config_hash": "aa22d20c42968c3e"
+          },
+          {
+            "id": "rj_20261226T104831Z_c3e843",
+            "at": "2026-12-26T10:48",
+            "tested": "SMT XAU 5m/15m & 15m/1h vs USDX_SYNTH/EURUSDc/2of3; SMT BTC vs USTECc NY 13-21Z; OTE XAU 5m/15m/1h & 15m/1h/4h; SB BTC prior_raid",
+            "config_hash": "aa22d20c42968c3e"
+          },
+          {
+            "id": "rj_20261225T025457Z_d5fd7a",
+            "at": "2026-12-25T02:54",
+            "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+            "config_hash": "aa22d20c42968c3e"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "X10": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X10",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "ict_2022 (3min/9min/45min)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "7202a0ea2d8c8ce2",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 2,
+        "exp": 0.4,
+        "pf": 1.8,
+        "wr": 50.0,
+        "sum_r": 0.8,
+        "max_dd": 0.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 4601,
+          "candidates": 13
+        },
+        "by_session": {
+          "us": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:09484fad3298eb5b->7202a0ea2d8c8ce2",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:09484fad3298eb5b->7202a0ea2d8c8ce2); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081847Z_2c0210",
+            "at": "2026-12-28T08:18",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "Adopt Tiered Clear-Path DOL TP + Independent R:R Gate on 7 Dual-Window Plateau Winners (45d & 90d)",
+            "proven": "tp_mode=tiered_clear_path_dol,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_f…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T012840Z_de8ead",
+            "at": "2026-12-27T01:28",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Backtest-First A/B: find_ict_2022_zones directional reclaim & FVG mitigation",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "7202a0ea2d8c8ce2"
+          },
+          {
+            "id": "rj_20261227T012840Z_de8ead",
+            "at": "2026-12-27T01:28",
+            "tested": "sweep_incl_last + directional_close + unmitigated_fvg",
+            "config_hash": "09484fad3298eb5b"
+          },
+          {
+            "id": "rj_20261226T104831Z_c3e843",
+            "at": "2026-12-26T10:48",
+            "tested": "SMT XAU 5m/15m & 15m/1h vs USDX_SYNTH/EURUSDc/2of3; SMT BTC vs USTECc NY 13-21Z; OTE XAU 5m/15m/1h & 15m/1h/4h; SB BTC prior_raid",
+            "config_hash": "09484fad3298eb5b"
+          },
+          {
+            "id": "rj_20261225T025457Z_d5fd7a",
+            "at": "2026-12-25T02:54",
+            "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+            "config_hash": "09484fad3298eb5b"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "param_changes_30d": [
+          {
+            "at": "2026-12-28T07:55",
+            "param": "tp_mode",
+            "old": "legacy_rr",
+            "new": "tiered_clear_path_dol"
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-28T07:55",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "tp_mode"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(tp_mode)@2026-12-28T07:55 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "X11": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "X11",
+      "symbol": "XAUUSDc",
+      "mode": "LIVE",
+      "role": "silver_bullet (5min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "4cc9a6ae83962297",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 1,
+        "exp": -1.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": -1.0,
+        "max_dd": 0.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 2761,
+          "candidates": 1
+        },
+        "by_session": {
+          "us": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 100.0,
+          "shared_n": 1,
+          "peers": [
+            {
+              "flow": "X7",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:84fbd2b388d1f9de->4cc9a6ae83962297",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:84fbd2b388d1f9de->4cc9a6ae83962297); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081847Z_2c0210",
+            "at": "2026-12-28T08:18",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "Adopt Tiered Clear-Path DOL TP + Independent R:R Gate on 7 Dual-Window Plateau Winners (45d & 90d)",
+            "proven": "tp_mode=tiered_clear_path_dol,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_f…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T012836Z_469ea9",
+            "at": "2026-12-27T01:28",
+            "kind": "ab_test",
+            "verdict": "ADOPTED",
+            "title": "Backtest-First Fix: find_silver_bullet_zones Monday London prior-session boundary",
+            "proven": "latest_prev_ord + sub_mins >= 1080 (60d X11 100% tick-exact: n=9, Net=+5.91R, PF=3.86, WR=77.8%, 0 …"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "4cc9a6ae83962297"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "param_changes_30d": [
+          {
+            "at": "2026-12-28T07:55",
+            "param": "tp_mode",
+            "old": "legacy_rr",
+            "new": "tiered_clear_path_dol"
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-26T12:56",
+            "actor": "webapp_runtime",
+            "keys": [
+              "live_mode"
+            ],
+            "api_synced": true
+          },
+          {
+            "at": "2026-12-28T07:55",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "tp_mode"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(tp_mode)@2026-12-28T07:55 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B1": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B1",
+      "symbol": "BTCUSDc",
+      "mode": "LIVE",
+      "role": "smc_poi_stack (5min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "b762ddc1d2af7e82",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 2,
+        "exp": 0.823,
+        "pf": 99.0,
+        "wr": 100.0,
+        "sum_r": 1.65,
+        "max_dd": 0.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 4033,
+          "candidates": 33,
+          "zones": 59,
+          "retested": 35,
+          "triggered": 12,
+          "antitrap_blocked": 22,
+          "antitrap_saved_r": -20.09
+        },
+        "by_session": {
+          "asia": {
+            "n": 1,
+            "exp": 0.05,
+            "sum_r": 0.05
+          },
+          "us": {
+            "n": 2,
+            "exp": 0.8,
+            "sum_r": 1.6
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 33.3,
+          "shared_n": 1,
+          "peers": [
+            {
+              "flow": "B2",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": true,
+        "counts": {
+          "MATCHED_CLEAN": 1
+        }
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:03ddb756c9b7da99->b762ddc1d2af7e82",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:03ddb756c9b7da99->b762ddc1d2af7e82); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 5 giả thuyết ATR SL/TP thắng cục bộ Recent 28d nhưng sụp đổ trên Prior 28d OOS (<30d)",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "b762ddc1d2af7e82"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "b762ddc1d2af7e82"
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "tested": "B1 max_sl_atr=5.0,max_sl_chase_atr=6.5; B2 max_sl_atr=2.1,buffer_atr_mult=0.46; B3 max_sl_atr=2.6,primary_rr=1.36; B4 buffer_atr_mult=0.51; B11 max_sl_atr=3.4",
+            "config_hash": "03ddb756c9b7da99"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "antitrap_shield",
+            "n": 1,
+            "eval_n": 1,
+            "saved_sl": 1,
+            "clipped_win": 0,
+            "net_saved_r": 1.0
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T07:32",
+            "param": "trigger_tf",
+            "old": "1h",
+            "new": "5min"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "setup_tf",
+            "old": "4h",
+            "new": "1h"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "macro_tf",
+            "old": "12h",
+            "new": "4h"
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(macro_tf)@2026-12-25T07:32 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.04
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B2": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B2",
+      "symbol": "BTCUSDc",
+      "mode": "PAPER",
+      "role": "ema_pullback (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "80bc2c1df15f41c1",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 16,
+        "exp": 0.217,
+        "pf": 1.5,
+        "wr": 50.0,
+        "sum_r": 3.47,
+        "max_dd": 2.67,
+        "oos_n": 5,
+        "funnel": {
+          "bars": 2689,
+          "candidates": 219
+        },
+        "by_session": {
+          "asia": {
+            "n": 12,
+            "exp": 0.49,
+            "sum_r": 5.89
+          },
+          "europe": {
+            "n": 8,
+            "exp": -0.09,
+            "sum_r": -0.71
+          },
+          "us": {
+            "n": 17,
+            "exp": -0.07,
+            "sum_r": -1.23
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 29.7,
+          "shared_n": 11,
+          "peers": [
+            {
+              "flow": "B9",
+              "n": 6
+            },
+            {
+              "flow": "B6",
+              "n": 2
+            },
+            {
+              "flow": "B1",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": true,
+        "counts": {
+          "MATCHED_CLEAN": 2
+        }
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:edbed23245783ecc->80bc2c1df15f41c1",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:edbed23245783ecc->80bc2c1df15f41c1); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081847Z_2c0210",
+            "at": "2026-12-28T08:18",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "Adopt Tiered Clear-Path DOL TP + Independent R:R Gate on 7 Dual-Window Plateau Winners (45d & 90d)",
+            "proven": "tp_mode=tiered_clear_path_dol,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_f…"
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 5 giả thuyết ATR SL/TP thắng cục bộ Recent 28d nhưng sụp đổ trên Prior 28d OOS (<30d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "80bc2c1df15f41c1"
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "tested": "B1 max_sl_atr=5.0,max_sl_chase_atr=6.5; B2 max_sl_atr=2.1,buffer_atr_mult=0.46; B3 max_sl_atr=2.6,primary_rr=1.36; B4 buffer_atr_mult=0.51; B11 max_sl_atr=3.4",
+            "config_hash": "edbed23245783ecc"
+          },
+          {
+            "id": "rj_20261225T163341Z_9791ea",
+            "at": "2026-12-25T16:33",
+            "tested": "B2/B4/B7.max_setup_e21_stretch_atr=[1.0..2.5]; B4.min_opposing_htf_ob_room_r=[0.75..1.20]; B5.min_opposing_htf_ob_room_r=[0.55..1.15]; B7.min_opposing_htf_ob_r…",
+            "config_hash": "edbed23245783ecc"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "market_context",
+            "n": 4
+          },
+          {
+            "gate": "dead_rollover",
+            "n": 3
+          },
+          {
+            "gate": "news_blackout",
+            "n": 1
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-15T01:31",
+            "param": "max_mss_body_atr",
+            "old": 1.8,
+            "new": 1.6
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "trigger_tf",
+            "old": "45min",
+            "new": "15min"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "setup_tf",
+            "old": "3h",
+            "new": "1h"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "macro_tf",
+            "old": "12h",
+            "new": "4h"
+          },
+          {
+            "at": "2026-12-25T16:31",
+            "param": "min_opposing_htf_ob_room_r",
+            "old": null,
+            "new": 0.87
+          },
+          {
+            "at": "2026-12-28T07:55",
+            "param": "tp_mode",
+            "old": "legacy_rr",
+            "new": "tiered_clear_path_dol"
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-25T16:31",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "min_opposing_htf_ob_room_r"
+            ],
+            "api_synced": false
+          },
+          {
+            "at": "2026-12-26T03:22",
+            "actor": "webapp_runtime",
+            "keys": [
+              "live_mode"
+            ],
+            "api_synced": true
+          },
+          {
+            "at": "2026-12-26T21:58",
+            "actor": "webapp_runtime",
+            "keys": [
+              "live_mode"
+            ],
+            "api_synced": true
+          },
+          {
+            "at": "2026-12-26T21:58",
+            "actor": "webapp_runtime",
+            "keys": [
+              "live_mode"
+            ],
+            "api_synced": true
+          },
+          {
+            "at": "2026-12-28T07:55",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "tp_mode"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(tp_mode)@2026-12-28T07:55 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 4,
+        "enter": 0,
+        "veto_matched": 4,
+        "saved_sl": 3,
+        "missed_win": 0,
+        "net_saved_r": 3.28
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B3": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B3",
+      "symbol": "BTCUSDc",
+      "mode": "LIVE",
+      "role": "breaker_ob (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "62d1f48c631e3255",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 3,
+        "exp": 1.528,
+        "pf": 99.0,
+        "wr": 100.0,
+        "sum_r": 4.58,
+        "max_dd": 0.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 4033,
+          "candidates": 40
+        },
+        "by_session": {
+          "asia": {
+            "n": 3,
+            "exp": 1.0,
+            "sum_r": 3.01
+          },
+          "us": {
+            "n": 3,
+            "exp": 1.1,
+            "sum_r": 3.3
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 33.3,
+          "shared_n": 2,
+          "peers": [
+            {
+              "flow": "B2",
+              "n": 2
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": true,
+        "counts": {
+          "MATCHED_CLEAN": 1
+        }
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:aec2098dbc6b690c->62d1f48c631e3255",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:aec2098dbc6b690c->62d1f48c631e3255); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 5 giả thuyết ATR SL/TP thắng cục bộ Recent 28d nhưng sụp đổ trên Prior 28d OOS (<30d)",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "62d1f48c631e3255"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "62d1f48c631e3255"
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "tested": "B1 max_sl_atr=5.0,max_sl_chase_atr=6.5; B2 max_sl_atr=2.1,buffer_atr_mult=0.46; B3 max_sl_atr=2.6,primary_rr=1.36; B4 buffer_atr_mult=0.51; B11 max_sl_atr=3.4",
+            "config_hash": "aec2098dbc6b690c"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T07:32",
+            "param": "trigger_tf",
+            "old": "9min",
+            "new": "5min"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "setup_tf",
+            "old": "45min",
+            "new": "15min"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "macro_tf",
+            "old": "3h",
+            "new": "1h"
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(macro_tf)@2026-12-25T07:32 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B4": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B4",
+      "symbol": "BTCUSDc",
+      "mode": "LIVE",
+      "role": "v_reversal_breakout (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "cba0b49848f05527",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 9,
+        "exp": -0.329,
+        "pf": 0.51,
+        "wr": 25.0,
+        "sum_r": -2.96,
+        "max_dd": 4.35,
+        "oos_n": 3,
+        "funnel": {
+          "bars": 2689,
+          "candidates": 25
+        },
+        "by_session": {
+          "asia": {
+            "n": 3,
+            "exp": -0.13,
+            "sum_r": -0.4
+          },
+          "europe": {
+            "n": 3,
+            "exp": -0.2,
+            "sum_r": -0.61
+          },
+          "us": {
+            "n": 5,
+            "exp": -0.58,
+            "sum_r": -2.92
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:86b9360dc3aa90ad->cba0b49848f05527",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:86b9360dc3aa90ad->cba0b49848f05527); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081847Z_2c0210",
+            "at": "2026-12-28T08:18",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "Adopt Tiered Clear-Path DOL TP + Independent R:R Gate on 7 Dual-Window Plateau Winners (45d & 90d)",
+            "proven": "tp_mode=tiered_clear_path_dol,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_f…"
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 5 giả thuyết ATR SL/TP thắng cục bộ Recent 28d nhưng sụp đổ trên Prior 28d OOS (<30d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "cba0b49848f05527"
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "tested": "B1 max_sl_atr=5.0,max_sl_chase_atr=6.5; B2 max_sl_atr=2.1,buffer_atr_mult=0.46; B3 max_sl_atr=2.6,primary_rr=1.36; B4 buffer_atr_mult=0.51; B11 max_sl_atr=3.4",
+            "config_hash": "86b9360dc3aa90ad"
+          },
+          {
+            "id": "rj_20261225T163341Z_9791ea",
+            "at": "2026-12-25T16:33",
+            "tested": "B2/B4/B7.max_setup_e21_stretch_atr=[1.0..2.5]; B4.min_opposing_htf_ob_room_r=[0.75..1.20]; B5.min_opposing_htf_ob_room_r=[0.55..1.15]; B7.min_opposing_htf_ob_r…",
+            "config_hash": "86b9360dc3aa90ad"
+          },
+          {
+            "id": "rj_20261225T074815Z_6bcad1",
+            "at": "2026-12-25T07:48",
+            "tested": "B4 (29 điểm), B7 (23 điểm), B9 (26 điểm), B11 (39 điểm) trên 6 cửa sổ 2026",
+            "config_hash": "86b9360dc3aa90ad"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "dead_rollover",
+            "n": 2
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-15T01:31",
+            "param": "max_macro_e21_overshoot_atr",
+            "old": null,
+            "new": 0.55
+          },
+          {
+            "at": "2026-12-28T07:56",
+            "param": "tp_mode",
+            "old": "legacy_rr",
+            "new": "tiered_clear_path_dol"
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-28T07:56",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "tp_mode"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(tp_mode)@2026-12-28T07:56 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 3,
+        "enter": 0,
+        "veto_matched": 2,
+        "saved_sl": 1,
+        "missed_win": 1,
+        "net_saved_r": 1.0
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B5": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B5",
+      "symbol": "BTCUSDc",
+      "mode": "LIVE",
+      "role": "swing_sweep_div (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "57533fcf129922fa",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 13,
+        "exp": 0.06,
+        "pf": 1.13,
+        "wr": 40.0,
+        "sum_r": 0.78,
+        "max_dd": 3.0,
+        "oos_n": 4,
+        "funnel": {
+          "bars": 2689,
+          "candidates": 43
+        },
+        "by_session": {
+          "asia": {
+            "n": 6,
+            "exp": 0.3,
+            "sum_r": 1.83
+          },
+          "europe": {
+            "n": 8,
+            "exp": -0.4,
+            "sum_r": -3.2
+          },
+          "us": {
+            "n": 5,
+            "exp": 0.8,
+            "sum_r": 3.99
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:1ff3c55c4358fff4->57533fcf129922fa",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:1ff3c55c4358fff4->57533fcf129922fa); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "57533fcf129922fa"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "57533fcf129922fa"
+          },
+          {
+            "id": "rj_20261227T105848Z_56f9bf",
+            "at": "2026-12-27T10:58",
+            "tested": "B5 counter_htf_min_macro_stretch_atr=[1.75,2.0,2.25]; T1 counter_htf_min_macro_stretch_atr=[0.75,1.0,1.25,1.5]; J1 max_macro_adx=[19,21,23,27,29,31]; G4 max_ch…",
+            "config_hash": "1ff3c55c4358fff4"
+          },
+          {
+            "id": "rj_20261225T163341Z_9791ea",
+            "at": "2026-12-25T16:33",
+            "tested": "B2/B4/B7.max_setup_e21_stretch_atr=[1.0..2.5]; B4.min_opposing_htf_ob_room_r=[0.75..1.20]; B5.min_opposing_htf_ob_room_r=[0.55..1.15]; B7.min_opposing_htf_ob_r…",
+            "config_hash": "1ff3c55c4358fff4"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T07:32",
+            "param": "trigger_tf",
+            "old": "20min",
+            "new": "15min"
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(trigger_tf)@2026-12-25T07:32 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B6": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B6",
+      "symbol": "BTCUSDc",
+      "mode": "PAPER",
+      "role": "liq_breakout (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "c5d3a7284979f178",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 3,
+        "exp": -0.133,
+        "pf": 0.8,
+        "wr": 33.333,
+        "sum_r": -0.4,
+        "max_dd": 2.0,
+        "oos_n": 2,
+        "funnel": {
+          "bars": 2689,
+          "candidates": 18
+        },
+        "by_session": {
+          "asia": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          },
+          "us": {
+            "n": 2,
+            "exp": 0.3,
+            "sum_r": 0.6
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 66.7,
+          "shared_n": 2,
+          "peers": [
+            {
+              "flow": "B2",
+              "n": 2
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": true,
+        "counts": {
+          "MATCHED_CLEAN": 1
+        }
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:fbe95761cf4a804b->c5d3a7284979f178",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:fbe95761cf4a804b->c5d3a7284979f178); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081847Z_2c0210",
+            "at": "2026-12-28T08:18",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "Adopt Tiered Clear-Path DOL TP + Independent R:R Gate on 7 Dual-Window Plateau Winners (45d & 90d)",
+            "proven": "tp_mode=tiered_clear_path_dol,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_f…"
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "c5d3a7284979f178"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "blocked_24h": [
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ],
+        "gate_stats_14d": [
+          {
+            "gate": "sl_chase_filter",
+            "n": 5,
+            "eval_n": 1,
+            "saved_sl": 0,
+            "clipped_win": 1,
+            "net_saved_r": -1.5
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T07:32",
+            "param": "trigger_tf",
+            "old": "45min",
+            "new": "15min"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "setup_tf",
+            "old": "3h",
+            "new": "1h"
+          },
+          {
+            "at": "2026-12-25T07:32",
+            "param": "macro_tf",
+            "old": "12h",
+            "new": "4h"
+          },
+          {
+            "at": "2026-12-25T08:03",
+            "param": "live_mode",
+            "old": true,
+            "new": false
+          },
+          {
+            "at": "2026-12-28T07:56",
+            "param": "tp_mode",
+            "old": "legacy_rr",
+            "new": "tiered_clear_path_dol"
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-28T07:56",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "tp_mode"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(tp_mode)@2026-12-28T07:56 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B7": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B7",
+      "symbol": "BTCUSDc",
+      "mode": "LIVE",
+      "role": "liq_flip_retest (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "8794376d59d39ad0",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 5,
+        "exp": 0.188,
+        "pf": 1.47,
+        "wr": 50.0,
+        "sum_r": 0.94,
+        "max_dd": 1.0,
+        "oos_n": 2,
+        "funnel": {
+          "bars": 4033,
+          "candidates": 65
+        },
+        "by_session": {
+          "asia": {
+            "n": 2,
+            "exp": -1.0,
+            "sum_r": -2.0
+          },
+          "europe": {
+            "n": 13,
+            "exp": -0.03,
+            "sum_r": -0.35
+          },
+          "us": {
+            "n": 3,
+            "exp": -0.65,
+            "sum_r": -1.96
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 5.6,
+          "shared_n": 1,
+          "peers": [
+            {
+              "flow": "B11",
+              "n": 1
+            },
+            {
+              "flow": "B2",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:fa16a5088048a5c1->8794376d59d39ad0",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:fa16a5088048a5c1->8794376d59d39ad0); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010102Z_a80dc0",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "ADOPTED",
+            "title": "B7 Broken Liquidity S/R Flip ATR SL Upgrade (<30d): buffer_atr_mult 0.80 -> 0.50",
+            "proven": "buffer_atr_mult=0.50 (plateau [0.35, 0.50, 0.65]; primary_rr=1.69 và max_sl_chase_atr=3.20 có đóng …"
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "8794376d59d39ad0"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "8794376d59d39ad0"
+          },
+          {
+            "id": "rj_20261225T163341Z_9791ea",
+            "at": "2026-12-25T16:33",
+            "tested": "B2/B4/B7.max_setup_e21_stretch_atr=[1.0..2.5]; B4.min_opposing_htf_ob_room_r=[0.75..1.20]; B5.min_opposing_htf_ob_room_r=[0.55..1.15]; B7.min_opposing_htf_ob_r…",
+            "config_hash": "fa16a5088048a5c1"
+          },
+          {
+            "id": "rj_20261225T074815Z_6bcad1",
+            "at": "2026-12-25T07:48",
+            "tested": "B4 (29 điểm), B7 (23 điểm), B9 (26 điểm), B11 (39 điểm) trên 6 cửa sổ 2026",
+            "config_hash": "fa16a5088048a5c1"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "blocked_24h": [
+          {
+            "gate": "opposing_htf_ob_room",
+            "n": 1
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ],
+        "gate_stats_14d": [
+          {
+            "gate": "opposing_htf_ob_room",
+            "n": 4,
+            "eval_n": 1,
+            "saved_sl": 0,
+            "clipped_win": 1,
+            "net_saved_r": -1.5
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 2,
+            "eval_n": 1,
+            "saved_sl": 1,
+            "clipped_win": 0,
+            "net_saved_r": 1.0
+          },
+          {
+            "gate": "dead_rollover",
+            "n": 1
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-28T00:57",
+            "param": "buffer_atr_mult",
+            "old": 0.8,
+            "new": 0.5
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-28T00:57",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "buffer_atr_mult"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(buffer_atr_mult)@2026-12-28T00:57 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 2,
+        "enter": 1,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B8": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B8",
+      "symbol": "BTCUSDc",
+      "mode": "LIVE",
+      "role": "sfp_sweep (3min/9min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "f5b67ab0ff6eb930",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 6,
+        "exp": 0.181,
+        "pf": 1.36,
+        "wr": 50.0,
+        "sum_r": 1.09,
+        "max_dd": 1.0,
+        "oos_n": 2,
+        "funnel": {
+          "bars": 6721,
+          "candidates": 142
+        },
+        "by_session": {
+          "asia": {
+            "n": 10,
+            "exp": -0.53,
+            "sum_r": -5.26
+          },
+          "us": {
+            "n": 30,
+            "exp": 0.42,
+            "sum_r": 12.47
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:72b12d4500c86051->f5b67ab0ff6eb930",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:72b12d4500c86051->f5b67ab0ff6eb930); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "f5b67ab0ff6eb930"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "f5b67ab0ff6eb930"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "blocked_24h": [
+          {
+            "gate": "htf_swing_excluded",
+            "n": 4
+          }
+        ],
+        "gate_stats_14d": [
+          {
+            "gate": "htf_swing_excluded",
+            "n": 20
+          },
+          {
+            "gate": "market_context",
+            "n": 2
+          },
+          {
+            "gate": "dead_rollover",
+            "n": 1,
+            "eval_n": 1,
+            "saved_sl": 1,
+            "clipped_win": 0,
+            "net_saved_r": 1.0
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T07:32",
+            "param": "macro_tf",
+            "old": "45min",
+            "new": "1h"
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(macro_tf)@2026-12-25T07:32 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B9": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B9",
+      "symbol": "BTCUSDc",
+      "mode": "LIVE",
+      "role": "range_breakout (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "ba77160622450f1d",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 6,
+        "exp": 0.803,
+        "pf": 5.82,
+        "wr": 80.0,
+        "sum_r": 4.82,
+        "max_dd": 1.0,
+        "oos_n": 2,
+        "funnel": {
+          "bars": 2689,
+          "candidates": 21
+        },
+        "by_session": {
+          "asia": {
+            "n": 2,
+            "exp": 1.5,
+            "sum_r": 3.0
+          },
+          "europe": {
+            "n": 3,
+            "exp": 0.18,
+            "sum_r": 0.53
+          },
+          "us": {
+            "n": 1,
+            "exp": 1.29,
+            "sum_r": 1.29
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 66.7,
+          "shared_n": 4,
+          "peers": [
+            {
+              "flow": "B2",
+              "n": 4
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": true,
+        "counts": {
+          "MATCHED_CLEAN": 1
+        }
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "LIVE_WARMING_UP",
+        "stale_verdict": "LIVE_WARMING_UP",
+        "superseded": true,
+        "superseded_by": "config_hash:0ce151d33372e6bb->ba77160622450f1d",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (LIVE_WARMING_UP) sau cập nhật cấu hình (config_hash:0ce151d33372e6bb->ba77160622450f1d); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "ba77160622450f1d"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "ba77160622450f1d"
+          },
+          {
+            "id": "rj_20261225T074815Z_6bcad1",
+            "at": "2026-12-25T07:48",
+            "tested": "B4 (29 điểm), B7 (23 điểm), B9 (26 điểm), B11 (39 điểm) trên 6 cửa sổ 2026",
+            "config_hash": "0ce151d33372e6bb"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "dead_rollover",
+            "n": 2,
+            "eval_n": 2,
+            "saved_sl": 1,
+            "clipped_win": 1,
+            "net_saved_r": -0.5
+          }
+        ]
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 2,
+        "enter": 0,
+        "veto_matched": 2,
+        "saved_sl": 1,
+        "missed_win": 1,
+        "net_saved_r": 0.22
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "B10": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B10",
+      "symbol": "BTCUSDc",
+      "mode": "PAPER",
+      "role": "range_mean_reversion (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "d0ff8bc6982150a5",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 3,
+        "exp": -0.2,
+        "pf": 0.7,
+        "wr": 33.333,
+        "sum_r": -0.6,
+        "max_dd": 1.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 2689,
+          "candidates": 21
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:239ff19bee06d8ac->d0ff8bc6982150a5",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:239ff19bee06d8ac->d0ff8bc6982150a5); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "d0ff8bc6982150a5"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "d0ff8bc6982150a5"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "dead_rollover",
+            "n": 1
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T07:32",
+            "param": "min_opposing_htf_ob_room_r",
+            "old": null,
+            "new": 1.0
+          },
+          {
+            "at": "2026-12-25T08:03",
+            "param": "live_mode",
+            "old": true,
+            "new": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(live_mode)@2026-12-25T08:03 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B11": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B11",
+      "symbol": "BTCUSDc",
+      "mode": "PAPER",
+      "role": "unicorn (3min/9min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "75d13e3437d5fb15",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 4,
+        "exp": 0.567,
+        "pf": 3.27,
+        "wr": 66.667,
+        "sum_r": 2.27,
+        "max_dd": 1.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 6721,
+          "candidates": 24
+        },
+        "by_session": {
+          "asia": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          },
+          "europe": {
+            "n": 3,
+            "exp": 0.22,
+            "sum_r": 0.67
+          },
+          "us": {
+            "n": 1,
+            "exp": 1.6,
+            "sum_r": 1.6
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 20.0,
+          "shared_n": 1,
+          "peers": [
+            {
+              "flow": "B2",
+              "n": 1
+            },
+            {
+              "flow": "B7",
+              "n": 1
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:94d8a619df86eb82->75d13e3437d5fb15",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:94d8a619df86eb82->75d13e3437d5fb15); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 5 giả thuyết ATR SL/TP thắng cục bộ Recent 28d nhưng sụp đổ trên Prior 28d OOS (<30d)",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "75d13e3437d5fb15"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "75d13e3437d5fb15"
+          },
+          {
+            "id": "rj_20261228T010105Z_5ea2fb",
+            "at": "2026-12-28T01:01",
+            "tested": "B1 max_sl_atr=5.0,max_sl_chase_atr=6.5; B2 max_sl_atr=2.1,buffer_atr_mult=0.46; B3 max_sl_atr=2.6,primary_rr=1.36; B4 buffer_atr_mult=0.51; B11 max_sl_atr=3.4",
+            "config_hash": "94d8a619df86eb82"
+          },
+          {
+            "id": "rj_20261227T012833Z_ebb1be",
+            "at": "2026-12-27T01:28",
+            "tested": "unmit_only; unmit_gap60; unmit_gap48; unmit_gap36; unmit_gap24",
+            "config_hash": "6ea02f34d5e6ffb8"
+          },
+          {
+            "id": "rj_20261226T104831Z_c3e843",
+            "at": "2026-12-26T10:48",
+            "tested": "SMT XAU 5m/15m & 15m/1h vs USDX_SYNTH/EURUSDc/2of3; SMT BTC vs USTECc NY 13-21Z; OTE XAU 5m/15m/1h & 15m/1h/4h; SB BTC prior_raid",
+            "config_hash": "6ea02f34d5e6ffb8"
+          },
+          {
+            "id": "rj_20261225T074815Z_6bcad1",
+            "at": "2026-12-25T07:48",
+            "tested": "B4 (29 điểm), B7 (23 điểm), B9 (26 điểm), B11 (39 điểm) trên 6 cửa sổ 2026",
+            "config_hash": "6ea02f34d5e6ffb8"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "blocked_24h": [
+          {
+            "gate": "chase_filter",
+            "n": 2
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ],
+        "gate_stats_14d": [
+          {
+            "gate": "chase_filter",
+            "n": 5
+          },
+          {
+            "gate": "dead_rollover",
+            "n": 2
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 2,
+            "eval_n": 1,
+            "saved_sl": 0,
+            "clipped_win": 1,
+            "net_saved_r": -1.5
+          },
+          {
+            "gate": "mss_exhaustion",
+            "n": 1
+          }
+        ],
+        "param_changes_30d": [
+          {
+            "at": "2026-12-25T08:03",
+            "param": "live_mode",
+            "old": true,
+            "new": false
+          },
+          {
+            "at": "2026-12-27T10:48",
+            "param": "displacement_mult",
+            "old": 0.55,
+            "new": 0.79
+          }
+        ],
+        "ledger_30d": [
+          {
+            "at": "2026-12-27T10:48",
+            "actor": "mcp_verified_update",
+            "keys": [
+              "displacement_mult"
+            ],
+            "api_synced": false
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "mcp_verified_update(displacement_mult)@2026-12-27T10:48 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 2,
+        "enter": 0,
+        "veto_matched": 2,
+        "saved_sl": 1,
+        "missed_win": 1,
+        "net_saved_r": -0.66
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "B12": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "B12",
+      "symbol": "BTCUSDc",
+      "mode": "PAPER",
+      "role": "ote_confluence (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "31125317a84a9891",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 0,
+        "exp": 0.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": 0.0,
+        "max_dd": 0.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 4033,
+          "candidates": 1
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:358546ccb0e4272a->31125317a84a9891",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:358546ccb0e4272a->31125317a84a9891); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "kind": "ab_test",
+            "verdict": "REJECTED",
+            "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "kind": "rnd",
+            "verdict": "REJECTED",
+            "title": "Marginal Value Ablation SL Modifications & Non-Plateau DOL Flows (XAU+BTC 45d/90d)",
+            "proven": null
+          },
+          {
+            "id": "rj_20261228T010109Z_8ef8f6",
+            "at": "2026-12-28T01:01",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Hệ số ATR SL & TP (<30 ngày: 28d Recent + 28d Prior OOS) toàn bộ 12 luồng BTCUSDc",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261228T102510Z_b9ed8e",
+            "at": "2026-12-28T10:25",
+            "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+            "config_hash": "31125317a84a9891"
+          },
+          {
+            "id": "rj_20261228T081844Z_6f2422",
+            "at": "2026-12-28T08:18",
+            "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+            "config_hash": "31125317a84a9891"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 1,
+        "veto_matched": 0,
+        "saved_sl": 0,
+        "missed_win": 0,
+        "net_saved_r": 0.0
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "G1": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "G1",
+      "symbol": "GBPUSDc",
+      "mode": "PAPER",
+      "role": "smc_poi_stack (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "577d34bd4088ff9e",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 4,
+        "exp": -0.395,
+        "pf": 0.47,
+        "wr": 25.0,
+        "sum_r": -1.58,
+        "max_dd": 2.0,
+        "oos_n": 3,
+        "funnel": {
+          "bars": 1918,
+          "candidates": 13,
+          "zones": 12,
+          "retested": 7,
+          "triggered": 3
+        },
+        "by_session": {
+          "europe": {
+            "n": 3,
+            "exp": -1.0,
+            "sum_r": -3.0
+          },
+          "us": {
+            "n": 1,
+            "exp": 1.42,
+            "sum_r": 1.42
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:9bac5cb2c7d47cd1->577d34bd4088ff9e",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:9bac5cb2c7d47cd1->577d34bd4088ff9e); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "risk_budget",
+            "n": 2
+          },
+          {
+            "gate": "news_blackout",
+            "n": 1
+          }
+        ],
+        "pending_runtime_sync": true,
+        "pending_runtime_sync_reason": "param_changes(displacement_mult)@2026-12-01T15:32 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [
+        "PENDING_RUNTIME_SYNC"
+      ],
+      "severity": "info"
+    },
+    "G2": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "G2",
+      "symbol": "GBPUSDc",
+      "mode": "PAPER",
+      "role": "liq_breakout (15min/1h/2h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "bfced1a3f653d493",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 4,
+        "exp": -0.4,
+        "pf": 0.47,
+        "wr": 25.0,
+        "sum_r": -1.6,
+        "max_dd": 2.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 1918,
+          "candidates": 7
+        },
+        "by_session": {
+          "europe": {
+            "n": 2,
+            "exp": 0.2,
+            "sum_r": 0.4
+          },
+          "us": {
+            "n": 3,
+            "exp": -1.0,
+            "sum_r": -3.0
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:618cdfe2e89fb95b->bfced1a3f653d493",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:618cdfe2e89fb95b->bfced1a3f653d493); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "G4": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "G4",
+      "symbol": "GBPUSDc",
+      "mode": "PAPER",
+      "role": "breaker_ob (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "a0b0f04df4d7e068",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 0,
+        "exp": 0.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": 0.0,
+        "max_dd": 0.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 1918,
+          "candidates": 2
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:4210c5bde43c61a8->a0b0f04df4d7e068",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:4210c5bde43c61a8->a0b0f04df4d7e068); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105848Z_56f9bf",
+            "at": "2026-12-27T10:58",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 4 giả thuyết thắng cục bộ 45d nhưng sụp đổ trên kiểm chứng chéo 97d Full-Tick OOS",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261227T105848Z_56f9bf",
+            "at": "2026-12-27T10:58",
+            "tested": "B5 counter_htf_min_macro_stretch_atr=[1.75,2.0,2.25]; T1 counter_htf_min_macro_stretch_atr=[0.75,1.0,1.25,1.5]; J1 max_macro_adx=[19,21,23,27,29,31]; G4 max_ch…",
+            "config_hash": "4210c5bde43c61a8"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "E1": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "E1",
+      "symbol": "EURUSDc",
+      "mode": "PAPER",
+      "role": "key_liquidity_sfp (30min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "10fe4fbc3c41f1b2",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 0,
+        "exp": 0.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": 0.0,
+        "max_dd": 0.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 961,
+          "candidates": 7
+        },
+        "by_session": {
+          "us": {
+            "n": 4,
+            "exp": -1.0,
+            "sum_r": -4.0
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:8c8ea89a8f71aed5->10fe4fbc3c41f1b2",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:8c8ea89a8f71aed5->10fe4fbc3c41f1b2); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "antitrap_shield",
+            "n": 1,
+            "eval_n": 1,
+            "saved_sl": 1,
+            "clipped_win": 0,
+            "net_saved_r": 1.0
+          }
+        ]
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "E2": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "E2",
+      "symbol": "EURUSDc",
+      "mode": "PAPER",
+      "role": "liq_breakout (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "87a63c0440bccd66",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 6,
+        "exp": 0.2,
+        "pf": 1.4,
+        "wr": 50.0,
+        "sum_r": 1.2,
+        "max_dd": 2.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 1921,
+          "candidates": 14
+        },
+        "by_session": {
+          "europe": {
+            "n": 3,
+            "exp": 0.6,
+            "sum_r": 1.8
+          },
+          "us": {
+            "n": 5,
+            "exp": 0.18,
+            "sum_r": 0.9
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 25.0,
+          "shared_n": 2,
+          "peers": [
+            {
+              "flow": "E3",
+              "n": 2
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:4386aba2671444cc->87a63c0440bccd66",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:4386aba2671444cc->87a63c0440bccd66); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ]
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "E3": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "E3",
+      "symbol": "EURUSDc",
+      "mode": "PAPER",
+      "role": "liq_flip_retest (15min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "8f2cbac964d0189c",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 4,
+        "exp": 0.8,
+        "pf": 4.2,
+        "wr": 75.0,
+        "sum_r": 3.2,
+        "max_dd": 1.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 1921,
+          "candidates": 24
+        },
+        "by_session": {
+          "europe": {
+            "n": 4,
+            "exp": 1.4,
+            "sum_r": 5.6
+          },
+          "us": {
+            "n": 8,
+            "exp": 0.48,
+            "sum_r": 3.83
+          }
+        },
+        "co_entry_overlap": {
+          "pct": 16.7,
+          "shared_n": 2,
+          "peers": [
+            {
+              "flow": "E2",
+              "n": 2
+            }
+          ]
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:bc67d810be0d5de2->8f2cbac964d0189c",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:bc67d810be0d5de2->8f2cbac964d0189c); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "J1": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "J1",
+      "symbol": "USDJPYc",
+      "mode": "PAPER",
+      "role": "range_mean_reversion (30min/1h/4h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "4cd4a761a63364ea",
+      "perf": {
+        "window_days": 28,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 6,
+        "exp": -0.195,
+        "pf": 0.71,
+        "wr": 33.333,
+        "sum_r": -1.17,
+        "max_dd": 3.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 961,
+          "candidates": 24
+        },
+        "by_session": {
+          "asia": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          },
+          "europe": {
+            "n": 4,
+            "exp": 0.21,
+            "sum_r": 0.83
+          },
+          "us": {
+            "n": 3,
+            "exp": -0.2,
+            "sum_r": -0.6
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:03f3d80569e89266->4cd4a761a63364ea",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:03f3d80569e89266->4cd4a761a63364ea); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105848Z_56f9bf",
+            "at": "2026-12-27T10:58",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 4 giả thuyết thắng cục bộ 45d nhưng sụp đổ trên kiểm chứng chéo 97d Full-Tick OOS",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261227T105848Z_56f9bf",
+            "at": "2026-12-27T10:58",
+            "tested": "B5 counter_htf_min_macro_stretch_atr=[1.75,2.0,2.25]; T1 counter_htf_min_macro_stretch_atr=[0.75,1.0,1.25,1.5]; J1 max_macro_adx=[19,21,23,27,29,31]; G4 max_ch…",
+            "config_hash": "03f3d80569e89266"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "T1": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "T1",
+      "symbol": "USTECc",
+      "mode": "PAPER",
+      "role": "swing_sweep_div (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "7e690010b265c09c",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 5,
+        "exp": -0.53,
+        "pf": 0.34,
+        "wr": 20.0,
+        "sum_r": -2.65,
+        "max_dd": 2.0,
+        "oos_n": 3,
+        "funnel": {
+          "bars": 2759,
+          "candidates": 14
+        },
+        "by_session": {
+          "asia": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          },
+          "europe": {
+            "n": 6,
+            "exp": -0.61,
+            "sum_r": -3.65
+          },
+          "us": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:8b34c4b14b7285e2->7e690010b265c09c",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:8b34c4b14b7285e2->7e690010b265c09c); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T105848Z_56f9bf",
+            "at": "2026-12-27T10:58",
+            "kind": "plateau",
+            "verdict": "REJECTED",
+            "title": "Bác bỏ 4 giả thuyết thắng cục bộ 45d nhưng sụp đổ trên kiểm chứng chéo 97d Full-Tick OOS",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          }
+        ],
+        "rejected": [
+          {
+            "id": "rj_20261227T105848Z_56f9bf",
+            "at": "2026-12-27T10:58",
+            "tested": "B5 counter_htf_min_macro_stretch_atr=[1.75,2.0,2.25]; T1 counter_htf_min_macro_stretch_atr=[0.75,1.0,1.25,1.5]; J1 max_macro_adx=[19,21,23,27,29,31]; G4 max_ch…",
+            "config_hash": "8b34c4b14b7285e2"
+          }
+        ],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "O1": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "O1",
+      "symbol": "USOILc",
+      "mode": "PAPER",
+      "role": "v_reversal_breakout (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "e1ce2d01594e0c7e",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 1,
+        "exp": -1.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": -1.0,
+        "max_dd": 0.0,
+        "oos_n": 0,
+        "funnel": {
+          "bars": 2761,
+          "candidates": 2
+        },
+        "by_session": {
+          "us": {
+            "n": 1,
+            "exp": -1.0,
+            "sum_r": -1.0
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:157d9bfad445fbd9->e1ce2d01594e0c7e",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:157d9bfad445fbd9->e1ce2d01594e0c7e); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {
+        "gate_stats_14d": [
+          {
+            "gate": "market_context",
+            "n": 4
+          },
+          {
+            "gate": "sl_chase_filter",
+            "n": 1
+          }
+        ]
+      },
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "O2": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "O2",
+      "symbol": "USOILc",
+      "mode": "PAPER",
+      "role": "liq_breakout (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "7078eb29971c6647",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 4,
+        "exp": 1.4,
+        "pf": 99.0,
+        "wr": 100.0,
+        "sum_r": 5.6,
+        "max_dd": 0.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 2761,
+          "candidates": 12
+        },
+        "by_session": {
+          "europe": {
+            "n": 1,
+            "exp": 1.4,
+            "sum_r": 1.4
+          },
+          "us": {
+            "n": 5,
+            "exp": 0.82,
+            "sum_r": 4.1
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:41c276ab052340c8->7078eb29971c6647",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:41c276ab052340c8->7078eb29971c6647); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "flags": [],
+      "severity": "info"
+    },
+    "O3": {
+      "schema": "agent_bus.flow_card/v1",
+      "flow": "O3",
+      "symbol": "USOILc",
+      "mode": "PAPER",
+      "role": "breaker_ob (5min/15min/1h)",
+      "generated_at_utc": "2026-12-28T10:25:26+00:00",
+      "config_hash": "e08a3d99cc057d75",
+      "perf": {
+        "window_days": 14,
+        "status": "ok",
+        "coverage_ok": true,
+        "n": 1,
+        "exp": -1.0,
+        "pf": 0.0,
+        "wr": 0.0,
+        "sum_r": -1.0,
+        "max_dd": 0.0,
+        "oos_n": 1,
+        "funnel": {
+          "bars": 2761,
+          "candidates": 6
+        },
+        "by_session": {
+          "us": {
+            "n": 2,
+            "exp": -1.0,
+            "sum_r": -2.0
+          }
+        }
+      },
+      "tuning": {
+        "candidates": [],
+        "near_misses": [],
+        "apply": []
+      },
+      "parity": {
+        "run_id": "run_20261227T211023Z_ac50cd6e",
+        "window": [
+          "2026-12-26T21:00:00+00:00",
+          "2026-12-27T21:10:23.527000+00:00"
+        ],
+        "covered": false
+      },
+      "promotion": {
+        "source": "promotion",
+        "verdict": "ACCUMULATING_PAPER",
+        "stale_verdict": "ACCUMULATING_PAPER",
+        "superseded": true,
+        "superseded_by": "config_hash:51f127fe93b8f8da->e08a3d99cc057d75",
+        "sl_drift": "INSUFFICIENT_SAMPLE",
+        "sl_alert": false,
+        "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:51f127fe93b8f8da->e08a3d99cc057d75); tích lũy mẫu kỳ mới."
+      },
+      "journal": {
+        "recent": [
+          {
+            "id": "rj_20261228T081849Z_cdd2ec",
+            "at": "2026-12-28T08:18",
+            "kind": "config_change",
+            "verdict": "ADOPTED",
+            "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+            "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+          },
+          {
+            "id": "rj_20261227T105900Z_b1f25d",
+            "at": "2026-12-27T10:59",
+            "kind": "plateau",
+            "verdict": "MONITOR",
+            "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+            "proven": null
+          },
+          {
+            "id": "rj_20261227T032146Z_bd6031",
+            "at": "2026-12-27T03:21",
+            "kind": "deep_audit",
+            "verdict": "ADOPTED",
+            "title": "Boss AI 30d Calibration & Infrastructure Hardening (Package 2)",
+            "proven": "keep min_score=65 (plateau [60..68], veto_net_saved_r=+7.82R); watch_remaining_wakeups<=3; min_wake…"
+          },
+          {
+            "id": "rj_20261227T003742Z_04c720",
+            "at": "2026-12-27T00:37",
+            "kind": "deep_audit",
+            "verdict": "MONITOR",
+            "title": "45-Day Deep Research Backtest Audit Across All 34 Flows",
+            "proven": null
+          },
+          {
+            "id": "rj_20261226T040606Z_0a2ba4",
+            "at": "2026-12-26T04:06",
+            "kind": "parity_investigation",
+            "verdict": "MONITOR",
+            "title": "Kiem toan Parity 12h (25/12 23:04 -> 26/12 11:05 VN)",
+            "proven": null
+          }
+        ],
+        "rejected": [],
+        "review_due": [],
+        "stale_in_progress": [],
+        "recent_concluded_14d": true
+      },
+      "drift": {
+        "status": "MATCH",
+        "keys": []
+      },
+      "ops": {},
+      "lock": null,
+      "open_tasks": [],
+      "sources": {
+        "flows_seed": "c363a97cf7680a3d",
+        "recommendations": "946e8870f0049eea",
+        "parity": "8c264f9bccb717ae",
+        "promotion": "075085e04b8b4fd5",
+        "routine_state": "dff1cf9413c09b9e",
+        "monthly": "ee5ed343bf6641a0",
+        "research_journal": "1a97c212ad27d704",
+        "param_changes": "88c7a9214f4084b9",
+        "config_ledger": "546721e4b75eb64f"
+      },
+      "boss": {
+        "reviews": 1,
+        "enter": 0,
+        "veto_matched": 1,
+        "saved_sl": 1,
+        "missed_win": 0,
+        "net_saved_r": 1.0
+      },
+      "flags": [],
+      "severity": "info"
+    }
+  }
+}

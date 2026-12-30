@@ -1,9 +1,3 @@
-"""Thành phần dùng chung cho bộ công cụ tinh chỉnh tham số SMC (Luồng 1 + Luồng 2) — Hybrid Multi-Timeframe (Cửa sổ 14 ngày / 2 tuần).
-
-QUAN TRỌNG: các hằng số SL/TP/BE bên dưới PHẢN CHIẾU logic live trong
-`app/smc_auto.py::_stop_price`, `_try_mss_entry`, `app/smc_risk.py` (BE 1.2R) và `app/live_trading.py` (be_offset).
-Nếu sửa logic live thì phải sửa ở đây (và tăng BUILDER_VERSION để dataset tự rebuild).
-"""
 
 from __future__ import annotations
 
@@ -11,6 +5,9 @@ import json
 import math
 import os
 import sys
+import threading
+import time
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -25,20 +22,20 @@ ROOT = (
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.configs import (  # noqa: E402
+from app.configs import (
     BE_TRIGGER_RR,
-    BUILDER_VERSION,
-    DEFAULT_MIN_POOL_SCORE,
+    BUILDER_VERSION as _APP_BUILDER_VERSION,
+    DEFAULT_MIN_POOL_SCORE as DEFAULT_MIN_POOL_SCORE,
     DEFAULT_TUNING_WINDOW_DAYS as DEFAULT_WINDOW_DAYS,
     EFFECTIVE_BUFFER_CAP_ATR,
-    HIGH_CONVICTION_L2_SCORE,
-    L1_ALLOW_SFP_WITHOUT_MSS,
-    L1_EXPIRE_RUNAWAY_ATR,
-    L1_MAX_CHASE_ATR,
-    L1_MAX_MSS_BODY_ATR,
-    LIVE_SFP_TRIGGER,
-    LIVE_SYMBOLS,
-    MAX_COUNTER_EXT_POOL_SCORE,
+    HIGH_CONVICTION_L2_SCORE as HIGH_CONVICTION_L2_SCORE,
+    L1_ALLOW_SFP_WITHOUT_MSS as L1_ALLOW_SFP_WITHOUT_MSS,
+    L1_EXPIRE_RUNAWAY_ATR as L1_EXPIRE_RUNAWAY_ATR,
+    L1_MAX_CHASE_ATR as L1_MAX_CHASE_ATR,
+    L1_MAX_MSS_BODY_ATR as L1_MAX_MSS_BODY_ATR,
+    LIVE_SFP_TRIGGER as LIVE_SFP_TRIGGER,
+    LIVE_SYMBOLS as LIVE_SYMBOLS,
+    MAX_COUNTER_EXT_POOL_SCORE as MAX_COUNTER_EXT_POOL_SCORE,
     MAX_HOLD_BARS_15M as MAX_HOLD_BARS,
     MAX_OPPOSING_RR,
     MAX_SL_ATR_L1,
@@ -46,18 +43,36 @@ from app.configs import (  # noqa: E402
     MAX_SL_CHASE_ATR_L1,
     MAX_SL_CHASE_ATR_L2,
     MIN_OPPOSING_RR,
-    MIN_SWEEP_PENETRATION_ATR,
+    MIN_SWEEP_PENETRATION_ATR as MIN_SWEEP_PENETRATION_ATR,
     PRIMARY_RR,
-    RR_LEVELS,
+    RR_LEVELS as RR_LEVELS,
     SPECIALIZED_15M_TUNING_WINDOW_DAYS,
     THICK_ZONE_CE_THRESHOLD_ATR,
     TUNING_RULES as RULES,
+    core_slot_flow_id,
     get_risk_profile,
     get_symbol_profile,
-    is_crypto_24_7,
-    is_forex_l2_only_symbol,
+    is_crypto_24_7 as is_crypto_24_7,
+    is_forex_l2_only_symbol as is_forex_l2_only_symbol,
     resolve_dynamic_sl_tp_bounds,
 )
+from app.lifecycle_contract import (
+    ACTION_DEFENSIVE_LOCK,
+    ACTION_EXTEND,
+    EVENT_BE_ARMED,
+    EVENT_DEFENSIVE_LOCK,
+    EVENT_ENTRY,
+    EVENT_EXIT_SL,
+    EVENT_EXIT_TP,
+    EVENT_OPEN,
+    EVENT_PARTIAL_CLOSE,
+    EVENT_TP_EXTEND,
+    decide_near_tp_action,
+    is_sl_not_widened,
+)
+from app.smc_risk import MAX_TP_EXTENSIONS, NEAR_TP_TRIGGER_FRACTION
+
+BUILDER_VERSION: int = max(int(_APP_BUILDER_VERSION), 33)
 
 TUNING_DIR = ROOT / "data" / "tuning"
 OHLCV_DIR = TUNING_DIR / "ohlcv"
@@ -73,12 +88,22 @@ def clean_symbol(symbol: str) -> str:
 
 
 def asset_spec(symbol: str) -> dict[str, float]:
-    """Đọc trực tiếp Sàn/Trần SL, Sàn/Trần TP gốc (15m) & be_offset từ `app.configs.risk_profiles`."""
     return get_risk_profile(symbol).to_float_dict()
 
 
 def timeframe_minutes(tf: str) -> int:
-    t = tf.strip().lower()
+    raw = tf.strip()
+    if raw == "1M":
+        return 30 * 1440
+    if raw.endswith("M") and raw[:-1].isdigit():
+        return int(raw[:-1]) * 30 * 1440
+    t = raw.lower()
+    if t in ("month", "monthly", "1mo", "1mon", "1month"):
+        return 30 * 1440
+    if t in ("w", "1w", "w1", "week", "weekly", "1week"):
+        return 7 * 1440
+    if t.endswith("w") and t[:-1].isdigit():
+        return int(t[:-1]) * 7 * 1440
     if t.endswith("min"):
         return int(t[:-3])
     if t.endswith("h"):
@@ -91,7 +116,6 @@ def timeframe_minutes(tf: str) -> int:
 
 
 def session_of(hour_utc: int) -> str:
-    """Phiên theo giờ VN (GMT+7): Á 06-14, Âu 14-19, Mỹ 19-06 -> UTC: Á 23-07, Âu 07-12, Mỹ 12-23."""
     if hour_utc >= 23 or hour_utc < 7:
         return "asia"
     if hour_utc < 12:
@@ -115,12 +139,6 @@ def sl_distance(
     sl_max_override: float | None = None,
     max_sl_atr_override: float | None = None,
 ) -> tuple[float, str]:
-    """Khoảng cách SL đúng như live `_stop_price`. Trả (dist, bound) với bound ∈ floor|structure|cap.
-
-    Khi truyền `trig_min` (ví dụ 5, 9, 15 trong Hybrid pipeline), hàm áp dụng đúng co giãn
-    ATR động + `Rolling ATR_15m` + `sqrt(trig_min / 15)` (hoặc override 2 lớp SQLite -> `SymbolStrategyProfile`)
-    và bảo vệ biên ngoài `zone_edge` cho Luồng 1 (`X1/L1/B1/J1`).
-    """
     spec = asset_spec(symbol)
     is_l1 = (flow == "L1") if flow in ("L1", "L2") else (zone_edge is not None and math.isfinite(zone_edge))
     sprof = get_symbol_profile(symbol) if trig_min is not None else None
@@ -197,14 +215,10 @@ def simulate_trade(
     tp_floor_override: float | None = None,
     tp_ceiling_override: float | None = None,
     regime_atr_15m: float | None = None,
+    *,
+    opens: np.ndarray | None = None,
+    opposing_levels: Any = (),
 ) -> dict[str, Any]:
-    """Mô phỏng 1 lệnh vào tại close nến idx (nến OHLCV của MT5 là giá Bid).
-    Bảo thủ: trong cùng 1 nến SL được xét trước TP.
-
-    Khi truyền `spread > 0` / `slippage > 0` (từ `SymbolRiskProfile`), mô phỏng đúng vật lý khớp lệnh thực chiến Exness Cent:
-      - `BUY`: khớp tại `Ask + slippage = entry + spread + slippage`, thoát lệnh theo giá `Bid` (`highs`, `lows`, `closes`).
-      - `SELL`: khớp tại `Bid - slippage = entry - slippage`, thoát lệnh theo giá `Ask` (`highs + spread`, `lows + spread`, `closes + spread`).
-    """
     spec = asset_spec(symbol)
     tf_scale = (
         round(min(1.15, max(0.55, math.sqrt(max(trig_min, 1) / 15.0))), 3)
@@ -230,10 +244,11 @@ def simulate_trade(
         tp_floor = float(dyn_tp["tp_floor"])
         tp_ceiling = float(dyn_tp["tp_ceiling"])
     direction = 1.0 if side == "buy" else -1.0
+    is_buy = direction > 0
     eff_spread = max(0.0, float(spread))
     eff_slip = max(0.0, float(slippage))
-    fill_entry = (entry + eff_spread + eff_slip) if direction > 0 else (entry - eff_slip)
-    exit_ask_shift = 0.0 if direction > 0 else eff_spread
+    fill_entry = (entry + eff_spread + eff_slip) if is_buy else (entry - eff_slip)
+    exit_ask_shift = 0.0 if is_buy else eff_spread
 
     raw_tp_dist = sl_dist * rr
     if rr == PRIMARY_RR and opposing_target is not None and np.isfinite(opposing_target) and opposing_target > 0:
@@ -241,55 +256,183 @@ def simulate_trade(
         if opp_dist >= MIN_OPPOSING_RR * sl_dist:
             raw_tp_dist = min(opp_dist, MAX_OPPOSING_RR * sl_dist)
     tp_dist = min(max(raw_tp_dist, tp_floor), tp_ceiling)
-    tp_price = fill_entry + direction * tp_dist
-    sl_price = fill_entry - direction * sl_dist
+    active_tp = fill_entry + direction * tp_dist
+    active_sl = fill_entry - direction * sl_dist
+
+    init_vol = Decimal("0.02")
+    cur_vol = Decimal("0.02")
+    vol_min = Decimal("0.01")
+    vol_step = Decimal("0.01")
+    entry_dec = Decimal(str(round(fill_entry, 6)))
+    init_risk_dec = Decimal(str(round(sl_dist, 6)))
+    near_frac_f = float(NEAR_TP_TRIGGER_FRACTION)
+    eff_opp_levels = list(opposing_levels) if opposing_levels else (
+        [float(opposing_target)]
+        if (opposing_target is not None and np.isfinite(opposing_target) and opposing_target > 0)
+        else []
+    )
+
+    realized_r_weighted = 0.0
     be_active = False
+    partial_done = False
+    defensive_locked = False
+    ext_count = 0
+    lifecycle_events: list[str] = [EVENT_ENTRY]
     mfe = 0.0
     mae = 0.0
     n = len(closes)
     last = min(n - 1, idx + max_hold)
 
+    def _build_mom_slice(end_exclusive: int) -> pd.DataFrame:
+        if end_exclusive < 14:
+            return pd.DataFrame()
+        s0 = max(0, end_exclusive - 60)
+        c_sl = closes[s0:end_exclusive].astype(np.float64) + exit_ask_shift
+        h_sl = highs[s0:end_exclusive].astype(np.float64) + exit_ask_shift
+        l_sl = lows[s0:end_exclusive].astype(np.float64) + exit_ask_shift
+        if opens is not None and len(opens) >= end_exclusive:
+            o_sl = opens[s0:end_exclusive].astype(np.float64) + exit_ask_shift
+        else:
+            o_sl = np.empty_like(c_sl)
+            o_sl[0] = float(closes[s0 - 1]) + exit_ask_shift if s0 > 0 else c_sl[0]
+            if len(c_sl) > 1:
+                o_sl[1:] = c_sl[:-1]
+        return pd.DataFrame({"open": o_sl, "high": h_sl, "low": l_sl, "close": c_sl})
+
     for j in range(idx + 1, last + 1):
         hi = float(highs[j]) + exit_ask_shift
         lo = float(lows[j]) + exit_ask_shift
-        fav = (hi - fill_entry) if direction > 0 else (fill_entry - lo)
-        adv = (fill_entry - lo) if direction > 0 else (hi - fill_entry)
-        sl_hit = lo <= sl_price if direction > 0 else hi >= sl_price
+        close_j = float(closes[j]) + exit_ask_shift
+        fav = (hi - fill_entry) if is_buy else (fill_entry - lo)
+        adv = (fill_entry - lo) if is_buy else (hi - fill_entry)
+        sl_hit = (lo <= active_sl) if is_buy else (hi >= active_sl)
         if sl_hit:
             mae = max(mae, adv)
-            r = -1.0 if not be_active else (direction * (sl_price - fill_entry)) / sl_dist
+            leg_r = -1.0 if (not be_active and not partial_done and ext_count == 0 and not defensive_locked) else (
+                (direction * (active_sl - fill_entry)) / sl_dist
+            )
+            rem_frac = float(cur_vol / init_vol)
+            total_r = realized_r_weighted + rem_frac * leg_r
+            if partial_done or ext_count > 0 or defensive_locked:
+                out_lbl = "WIN" if total_r > 0.0 else "LOSS"
+                lc_lbl = "TRAIL" if total_r > 0.0 else "SL"
+            elif be_active:
+                out_lbl = "BE"
+                lc_lbl = "BE"
+            else:
+                out_lbl = "LOSS"
+                lc_lbl = "SL"
             return {
-                "outcome": "BE" if be_active else "LOSS",
-                "r": r,
+                "outcome": out_lbl,
+                "lifecycle_outcome": lc_lbl,
+                "lifecycle_events": [*lifecycle_events, EVENT_EXIT_SL],
+                "r": total_r,
                 "exit_idx": j,
                 "hold_bars": j - idx,
                 "mfe_r": mfe / sl_dist,
                 "mae_r": mae / sl_dist,
             }
+
         mfe = max(mfe, fav)
         mae = max(mae, adv)
-        tp_hit = hi >= tp_price if direction > 0 else lo <= tp_price
+        sl_raised_this_bar = False
+
+        if not be_active and fav >= BE_TRIGGER_RR * sl_dist:
+            cand_be_sl = fill_entry + direction * spec["be_offset"]
+            be_valid_vs_peak = (cand_be_sl < hi) if is_buy else (cand_be_sl > lo)
+            if be_valid_vs_peak and is_sl_not_widened(side, active_sl, cand_be_sl):
+                active_sl = cand_be_sl
+                be_active = True
+                sl_raised_this_bar = True
+                lifecycle_events.append(EVENT_BE_ARMED)
+
+        tp_span = direction * (active_tp - fill_entry)
+        if tp_span > 0.0 and ext_count < MAX_TP_EXTENSIONS and fav >= near_frac_f * tp_span:
+            near_eval_px = fill_entry + direction * (min(0.92, near_frac_f + 0.02) * tp_span)
+            mom_df = _build_mom_slice(j)
+            cur_sl_dec = Decimal(str(round(active_sl, 6)))
+            cur_tp_dec = Decimal(str(round(active_tp, 6)))
+            cur_px_dec = Decimal(str(round(near_eval_px, 6)))
+            decision = decide_near_tp_action(
+                side=side,
+                entry=entry_dec,
+                current_sl=cur_sl_dec,
+                current_tp=cur_tp_dec,
+                current_price=cur_px_dec,
+                frame_15m=mom_df,
+                extension_count=ext_count,
+                initial_risk=init_risk_dec,
+                opposing_levels=eff_opp_levels,
+                partial_done=partial_done,
+                defensive_locked=defensive_locked,
+                current_volume=cur_vol,
+                volume_spec_provider=lambda: (vol_min, vol_step),
+            )
+            if decision.action == ACTION_EXTEND:
+                if decision.wants_partial:
+                    partial_done = True
+                    part_r = (direction * (near_eval_px - fill_entry)) / sl_dist
+                    realized_r_weighted += float(decision.partial_volume / init_vol) * part_r
+                    cur_vol = decision.remaining_volume
+                    lifecycle_events.append(EVENT_PARTIAL_CLOSE)
+                ext_sl, ext_tp, _ = decision.extension_levels(decision.wants_partial)
+                cand_ext_sl = float(ext_sl)
+                if is_sl_not_widened(side, active_sl, cand_ext_sl) and (
+                    (cand_ext_sl < near_eval_px) if is_buy else (cand_ext_sl > near_eval_px)
+                ):
+                    if abs(cand_ext_sl - active_sl) > 1e-12:
+                        active_sl = cand_ext_sl
+                        sl_raised_this_bar = True
+                active_tp = float(ext_tp)
+                ext_count += 1
+                be_active = True
+                lifecycle_events.append(EVENT_TP_EXTEND)
+            elif decision.action == ACTION_DEFENSIVE_LOCK and decision.new_sl is not None:
+                cand_def_sl = float(decision.new_sl)
+                if (
+                    is_sl_not_widened(side, active_sl, cand_def_sl)
+                    and ((cand_def_sl < near_eval_px) if is_buy else (cand_def_sl > near_eval_px))
+                    and abs(cand_def_sl - active_sl) > 1e-12
+                ):
+                    active_sl = cand_def_sl
+                    defensive_locked = True
+                    be_active = True
+                    sl_raised_this_bar = True
+                    lifecycle_events.append(EVENT_DEFENSIVE_LOCK)
+
+        tp_hit = (hi >= active_tp) if is_buy else (lo <= active_tp)
         if tp_hit:
+            leg_r = (direction * (active_tp - fill_entry)) / sl_dist
+            rem_frac = float(cur_vol / init_vol)
+            total_r = realized_r_weighted + rem_frac * leg_r
             return {
                 "outcome": "WIN",
-                "r": tp_dist / sl_dist,
+                "lifecycle_outcome": "TP",
+                "lifecycle_events": [*lifecycle_events, EVENT_EXIT_TP],
+                "r": total_r,
                 "exit_idx": j,
                 "hold_bars": j - idx,
                 "mfe_r": mfe / sl_dist,
                 "mae_r": mae / sl_dist,
             }
-        if not be_active and fav >= BE_TRIGGER_RR * sl_dist:
-            be_active = True
-            sl_price = fill_entry + direction * spec["be_offset"]
-            # Nhân quả trong cùng cây nến j: giá đóng cửa luôn xảy ra SAU đỉnh/đáy của nến j.
-            # Nếu nến j vọt lên >= 1.2R (chưa chạm TP) rồi rút râu đóng ngược qua mức BE, vị thế chắc chắn đã cắn BE ngay trong nến j.
-            close_j = float(closes[j]) + exit_ask_shift
-            be_hit_same_bar = (close_j <= sl_price) if direction > 0 else (close_j >= sl_price)
-            if be_hit_same_bar:
-                r = (direction * (sl_price - fill_entry)) / sl_dist
+
+        if sl_raised_this_bar:
+            hit_same_bar = (close_j <= active_sl) if is_buy else (close_j >= active_sl)
+            if hit_same_bar:
+                leg_r = (direction * (active_sl - fill_entry)) / sl_dist
+                rem_frac = float(cur_vol / init_vol)
+                total_r = realized_r_weighted + rem_frac * leg_r
+                if partial_done or ext_count > 0 or defensive_locked:
+                    out_lbl = "WIN" if total_r > 0.0 else "LOSS"
+                    lc_lbl = "TRAIL" if total_r > 0.0 else "SL"
+                else:
+                    out_lbl = "BE"
+                    lc_lbl = "BE"
                 return {
-                    "outcome": "BE",
-                    "r": r,
+                    "outcome": out_lbl,
+                    "lifecycle_outcome": lc_lbl,
+                    "lifecycle_events": [*lifecycle_events, EVENT_EXIT_SL],
+                    "r": total_r,
                     "exit_idx": j,
                     "hold_bars": j - idx,
                     "mfe_r": mfe / sl_dist,
@@ -298,25 +441,40 @@ def simulate_trade(
 
     if idx + max_hold <= n - 1:
         close_exit = float(closes[last]) + exit_ask_shift
-        r = direction * (close_exit - fill_entry) / sl_dist
+        leg_r = direction * (close_exit - fill_entry) / sl_dist
+        rem_frac = float(cur_vol / init_vol)
+        total_r = realized_r_weighted + rem_frac * leg_r
         return {
             "outcome": "TIMEOUT",
-            "r": r,
+            "lifecycle_outcome": "TIMEOUT",
+            "lifecycle_events": [*lifecycle_events, EVENT_OPEN],
+            "r": total_r,
             "exit_idx": last,
             "hold_bars": last - idx,
             "mfe_r": mfe / sl_dist,
             "mae_r": mae / sl_dist,
         }
-    return {"outcome": "OPEN", "r": 0.0, "exit_idx": -1, "hold_bars": 0, "mfe_r": mfe / sl_dist, "mae_r": mae / sl_dist}
+    return {
+        "outcome": "OPEN",
+        "lifecycle_outcome": "OPEN",
+        "lifecycle_events": [*lifecycle_events, EVENT_OPEN],
+        "r": realized_r_weighted,
+        "exit_idx": -1,
+        "hold_bars": 0,
+        "mfe_r": mfe / sl_dist,
+        "mae_r": mae / sl_dist,
+    }
 
 
 def load_live_params(symbol: str) -> dict[str, Any]:
-    """Đọc tham số SMC đang chạy từ SQLite (không cần server)."""
     from app.config import get_settings
     from app.paper_store import PaperStore
 
     settings = get_settings()
-    store = PaperStore(Path(settings.paper_db_path))
+    db_p = Path(settings.paper_db_path)
+    if not db_p.is_absolute():
+        db_p = ROOT / db_p
+    store = PaperStore(db_p)
     store.initialize()
     sprof = get_symbol_profile(symbol)
     if sprof is not None and not store.has_symbol_auto_state(symbol):
@@ -339,7 +497,11 @@ def load_live_params(symbol: str) -> dict[str, Any]:
             "l2_macro_tf": str(l2_macro),
             "l2_buffer_atr_mult": float(sprof.l2_default_buffer_atr_mult or sprof.default_buffer_atr_mult),
             "l2_swing_left": int(sprof.l2_default_swing_left or sprof.default_swing_left),
-            "l2_min_penetration_atr": float(sprof.l2_default_min_penetration_atr or 0.025),
+            "l2_min_penetration_atr": float(
+                0.025
+                if sprof.l2_default_min_penetration_atr is None
+                else sprof.l2_default_min_penetration_atr
+            ),
             "l2_primary_rr": float(getattr(sprof, "l2_default_primary_rr", None) or PRIMARY_RR),
             "l2_min_opposing_rr": float(getattr(sprof, "l2_default_min_opposing_rr", None) or MIN_OPPOSING_RR),
             "l2_max_opposing_rr": float(getattr(sprof, "l2_default_max_opposing_rr", None) or MAX_OPPOSING_RR),
@@ -424,16 +586,27 @@ def meta_path(symbol: str) -> Path:
 
 
 FLOW_TUNABLE_PARAMS_BY_POI: dict[str, tuple[str, ...]] = {
+    "smc_poi_stack": ("displacement_mult", "swing_left"),
+    "order_block": ("displacement_mult", "swing_left"),
+    "displacement_ob": ("displacement_mult", "swing_left"),
+    "fvg": ("displacement_mult", "swing_left"),
+    "bpr_fvg": ("displacement_mult", "swing_left"),
     "breaker_ob": ("displacement_mult", "swing_left"),
+    "unicorn": ("displacement_mult", "swing_left"),
     "ifvg": ("displacement_mult", "swing_left"),
     "displacement_fvg": ("displacement_mult", "swing_left"),
+    "ict_2022": ("swing_left",),
+    "silver_bullet": ("displacement_mult", "swing_left"),
+    "ote_confluence": ("displacement_mult", "swing_left"),
     "ema_pullback": ("displacement_mult", "swing_left"),
     "range_breakout": ("displacement_mult", "swing_left"),
     "v_reversal_breakout": ("displacement_mult", "swing_left"),
     "liq_breakout": ("displacement_mult", "swing_left"),
     "liq_flip_retest": ("displacement_mult", "max_penetration_atr", "swing_left"),
     "sfp_sweep": ("max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr", "swing_left"),
+    "key_liquidity_sfp": ("max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr", "swing_left"),
     "swing_sweep_div": ("max_penetration_atr", "min_wick_body_ratio", "swing_left"),
+    "range_mean_reversion": ("swing_left",),
 }
 
 
@@ -446,7 +619,6 @@ def flow_meta_path(flow_id: str) -> Path:
 
 
 def specialized_flow_window_days(trigger_tf: str, base_days: int = DEFAULT_WINDOW_DAYS) -> int:
-    """Cửa sổ đánh giá cho 9 luồng chuyên biệt: 14 ngày cho khung nhanh (<15m) và 28 ngày cho khung >=15m."""
     if base_days == DEFAULT_WINDOW_DAYS and timeframe_minutes(trigger_tf) >= 15:
         return int(SPECIALIZED_15M_TUNING_WINDOW_DAYS)
     return int(base_days)
@@ -460,7 +632,6 @@ def min_trading_days_for_window(window_days: int) -> float:
 
 
 def load_specialized_flow_configs(symbol: str | None = None) -> list[Any]:
-    """Đọc cấu hình thực tế của 9 luồng chuyên biệt (`L8..L10`, `B3, B4, B6, B7`, `T1`, `U1`) qua bộ giải thống nhất."""
     from app.experimental_flows import (
         ExperimentalFlowConfig,
         resolve_effective_flow_configs,
@@ -472,6 +643,31 @@ def load_specialized_flow_configs(symbol: str | None = None) -> list[Any]:
         if target_cf is None or cfg.symbol.strip().casefold() == target_cf:
             out.append(cfg)
     return out
+
+
+def undelegated_legacy_core_slots(
+    symbol: str,
+    specialized_cfgs: list[Any] | None = None,
+) -> tuple[bool, bool, list[str]]:
+    spec_list = specialized_cfgs if specialized_cfgs is not None else load_specialized_flow_configs(symbol)
+    unified_ids = {str(c.flow_id).strip().upper() for c in spec_list}
+    sprof = get_symbol_profile(symbol)
+    l1_prof_on = bool(sprof.enable_luong_1) if sprof is not None else (not is_forex_l2_only_symbol(symbol))
+    l2_prof_on = bool(sprof.enable_luong_2) if sprof is not None else True
+    fid1 = core_slot_flow_id(symbol, 1).upper() if (l1_prof_on and not is_forex_l2_only_symbol(symbol)) else ""
+    fid2 = core_slot_flow_id(symbol, 2).upper() if l2_prof_on else ""
+    delegated: list[str] = []
+    if fid1 and fid1 in unified_ids:
+        delegated.append(fid1)
+        legacy_l1 = False
+    else:
+        legacy_l1 = bool(l1_prof_on and not is_forex_l2_only_symbol(symbol))
+    if fid2 and fid2 in unified_ids:
+        delegated.append(fid2)
+        legacy_l2 = False
+    else:
+        legacy_l2 = bool(l2_prof_on)
+    return legacy_l1, legacy_l2, delegated
 
 
 def flow_sl_tp_spec(
@@ -488,7 +684,6 @@ def flow_sl_tp_spec(
     is_sfp: bool = False,
     regime_atr_15m: float | None = None,
 ) -> tuple[float, str, float, float] | None:
-    """Phản chiếu 1:1 `ExperimentalFlowRunner._compute_sl_tp` (kèm cổng `max_sl_chase_atr` & sàn/trần co giãn theo `Rolling ATR_15m`)."""
     if not math.isfinite(atr_value) or atr_value <= 0:
         return None
     eff_buf_cap = float(cfg.buffer_cap_atr) if cfg.buffer_cap_atr is not None else EFFECTIVE_BUFFER_CAP_ATR
@@ -584,3 +779,44 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     except Exception:
         return []
     return rows
+
+
+def _replace_with_retry(src: Path, dst: Path, retries: int = 8) -> None:
+    last_err: OSError | None = None
+    for attempt in range(retries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            last_err = exc
+            time.sleep(0.015 * (attempt + 1))
+    if last_err is not None:
+        raise last_err
+
+
+def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
+    try:
+        tmp.write_text(text, encoding=encoding)
+        _replace_with_retry(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def atomic_write_parquet(df: pd.DataFrame, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
+    try:
+        df.to_parquet(tmp, index=False)
+        _replace_with_retry(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass

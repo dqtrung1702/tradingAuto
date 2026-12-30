@@ -1,12 +1,12 @@
 ---
 name: quant-entry-optimizer
 description: >-
-  Workflow và bộ công cụ của Chuyên viên Định lượng Tài chính / SMC (Quant SMC Entry Optimizer) cho hệ thống AutoTrading RadarTrading 24 luồng. Kích hoạt skill này bất cứ khi nào người dùng yêu cầu phân tích lệnh thua, chẩn đoán điểm rò rỉ lợi nhuận, tối ưu hóa điểm vào lệnh (entry), nâng cao Profit Factor (PF) và Winrate, giảm tỷ lệ cắn SL sớm, hoặc kiểm định bộ lọc chiến lược/rủi ro mới cho bất kỳ mã hay luồng nào trong hệ thống.
+  Workflow và bộ công cụ của Chuyên viên Định lượng Tài chính / SMC (Quant SMC Entry Optimizer) cho hệ thống AutoTrading RadarTrading 34 luồng. Kích hoạt skill này bất cứ khi nào người dùng yêu cầu phân tích lệnh thua, chẩn đoán điểm rò rỉ lợi nhuận, tối ưu hóa điểm vào lệnh (entry), nâng cao Profit Factor (PF) và Winrate, giảm tỷ lệ cắn SL sớm, hoặc kiểm định bộ lọc chiến lược/rủi ro mới cho bất kỳ mã hay luồng nào trong hệ thống.
 ---
 
 # Quant SMC Entry Optimizer — Quy trình Chuyên viên Định lượng RadarTrading
 
-Skill này biến trợ lý AI thành **Chuyên viên Định lượng Vi cấu trúc Thị trường & SMC** làm việc trực tiếp trên dữ liệu Tick/OHLCV và 24 luồng giao dịch của dự án, tuân thủ tuyệt đối hiến pháp [AGENTS.md](../../../AGENTS.md).
+Skill này biến trợ lý AI thành **Chuyên viên Định lượng Vi cấu trúc Thị trường & SMC** làm việc trực tiếp trên dữ liệu Tick/OHLCV và 34 luồng giao dịch của dự án, tuân thủ tuyệt đối hiến pháp [AGENTS.md](../../../AGENTS.md).
 
 ## Nguyên tắc Bất biến
 
@@ -17,6 +17,19 @@ Skill này biến trợ lý AI thành **Chuyên viên Định lượng Vi cấu 
 ---
 
 ## Quy trình 5 Bước Tối ưu Hóa Entry (Tăng PF & Winrate)
+
+### Bước 0: Nhận việc & nạp ngữ cảnh gọn từ Agent Bus
+
+```powershell
+.venv\Scripts\python.exe tools/agent_bus.py task list
+.venv\Scripts\python.exe tools/agent_bus.py task claim --kind autopsy --agent quant-optimizer
+.venv\Scripts\python.exe tools/agent_bus.py card --flows <F>
+```
+
+- Task `autopsy` được tự tạo từ `DEMOTE_CANDIDATE` / `CREEPING_SL`; task `tournament` / `ab_test` / `rnd` do Monthly Audit tạo từ đề xuất R&D; `rollback_test` từ mục `ADOPTED` đến hạn review.
+- Flow card đã có sẵn hiệu suất tuning, cổng `Paper ⇄ Live`, parity, `perf.funnel` (phễu `bars/candidates/zones/retested/triggered`), `perf.by_session` (`asia/london/us`), `perf.co_entry_overlap` (tỷ lệ vào lệnh trùng cùng chiều với luồng anh em cùng mã), `ops.gate_stats_14d` (hiệu quả cổng chặn `saved_sl` vs `clipped_win`), `boss` (điểm đối chứng Boss AI né SL), và `journal.rejected` (giả thuyết đã bị bác 90 ngày kèm `config_hash`) — **không kiểm định lại giả thuyết `REJECTED` trên cùng `config_hash`** khi chưa có dữ liệu/bối cảnh mới.
+- Trước khi chạy backtest mới, kiểm tra `tools/agent_bus.py manifests --flows <F>` (hoặc truyền `"reuse_cached_manifest": true` cho MCP `radartrading_run_backtest`) để tái sử dụng manifest khớp `config_hash` sẵn có; khi chạy `quant_tournament_harness.py run-grid`, có thể truyền `--mmap-dir scratch/vector_mmap/daily_shared --persist-mmap` để chia sẻ `MmapBundle` giữa nhiều vòng quét và tự động bỏ qua điểm lưới đã `REJECTED`.
+- **Không tối ưu luồng đang `PARITY_LOCKED`**: kết quả backtest của luồng lệch logic `Live ↔ Backtest` không đáng tin (`AGENTS.md` Mục 2.4) — chuyển sang skill `parity-drift-auditor` trước.
 
 ### Bước 1: Chụp X-Quang Điểm Vào Lệnh & Giải phẫu Lệnh Thua (`entry_autopsy.py`)
 
@@ -39,6 +52,13 @@ Không đoán mò nguyên nhân thua lỗ. Chạy công cụ giải phẫu [entr
 2. **Đối xứng `BUY ↔ SELL`:** Phát hiện lệch hiệu suất một chiều do cấu trúc xu hướng hoặc lỗi bất đối xứng điều kiện.
 3. **Phân rã theo Phiên UTC (`Asia / London / NY / Rollover`), Loại POI (`note`) và Vòng đời thoát lệnh (`lifecycle_note`).**
 4. **Độ ổn định `Half-1 vs Half-2`, Độ dốc Suy thoái SL theo Chuỗi Ngày (`Rolling SL Drift / Tail Creep`) và `Tick-Exact vs OHLC-Fallback`:** Kiểm tra `Prior -> Tail SL%`, `Slope (%/active_day)`, `Roll3 SL%` và chuỗi SL cuối kỳ (`TailStreak`) để phát hiện sớm hiện tượng cắn SL dày dần từng ngày dù tổng `PF` cả kỳ vẫn dương.
+5. **Giải phẫu Tư duy Ngược & 5 Lỗ hổng Bị Nhà Cái Săn (`CONTRARIAN ANTI-HUNT EXPOSURE & SL MAGNET FORENSICS`):** Đọc bảng `anti_hunt` từ `entry_autopsy.py` và trường `anti_hunt_forensics` trong `radartrading_inspect_trade_xray` (`STEALTH` / `MODERATE` / `EXPOSED_BAIT`):
+   - `UNSWEPT_LIQUIDITY_MAGNET_AT_SL`: SL đặt ngay trước mỏ `EQL/EQH/PDL/PDH/Session` chưa bị quét (`<= 0.85R`).
+   - `SL_INSIDE_SAME_SIDE_HTF_POI_BELLY`: SL nằm giữa bụng `50% CE` của khối OB/FVG khung lớn hoặc trên POI khung lớn chưa mitigate.
+   - `MID_AIR_CLAMPED_SL`: SL bị trần `sl_max_dist` cắt cụt, treo lơ lửng trên cực trị cấu trúc gần nhất.
+   - `PRE_SWEEP_COLD_ENTRY`: Vào lệnh lạnh khi chưa có nhịp quét thanh khoản & rút chân trước đó.
+   - `UNFAVORABLE_DEALING_RANGE_CHASE`: Mua ở miền Premium (`> 58%`) hoặc Bán ở miền Discount (`< 42%`).
+   > **Quy tắc Ẩn Mình Không Phình `1R`:** Cấm chỉ nới rộng SL thụ động trên một điểm Entry đuổi giá (vì làm phình `1R`, đẩy lùi mốc `BE +1.2R` và làm hỏng `Net R` — đã chứng minh tại `rj_20261228T081844Z_6f2422`). Muốn ẩn khỏi cuộc săn, phải **dời Entry về sau nhịp Sweep / vùng chiết khấu `OTE 62%–79%`** hoặc **lọc bỏ lệnh đuổi xa điểm Invalidation**.
 
 Tra cứu bảng ánh xạ **Bệnh lý ➔ Cơ chế SMC ➔ Giải pháp kỹ thuật** trong [smc_entry_playbook.md](./references/smc_entry_playbook.md).
 
@@ -87,8 +107,10 @@ Nếu số liệu âm hoặc đánh đổi bất lợi: giữ nguyên code `100%
 
 Chỉ sau khi phương án thắng rõ ràng (hoặc được người dùng duyệt áp dụng):
 1. **Đồng bộ Live ↔ Backtest 1:1:** Cập nhật khớp từng nhánh logic giữa `app/` (`smc_auto.py`, `experimental_flows.py`, `smc_strategy.py`, `smc_risk.py`, `app/configs/*`) và `scripts/backtest_live_parity.py`.
-2. **Rà soát 3 Scheduled Automations & Dọn dẹp:** Kiểm tra `scripts/tuning_*.py`, `scripts/build_daily_liquidity_map.py`, `scripts/monthly_strategy_audit.py` và các luồng phụ trợ theo Mục `3.2` & `3.3` `AGENTS.md`.
+2. **Rà soát 2 Scheduled Automations & Map Plan 1H Nội tại:** Kiểm tra `scripts/tuning_*.py`, `app/main.py` (`XX:00:05 UTC` Map Plan), `scripts/monthly_strategy_audit.py` và các luồng phụ trợ theo Mục `3.2` & `3.3` `AGENTS.md`.
 3. **Viết & Chạy Full Test Liên Quan:** Bổ sung unit test khóa chặt cả nhánh cho qua, nhánh chặn, biên (`boundary`), đối xứng `BUY ↔ SELL` và chạy `unittest` đầy đủ theo bảng ánh xạ Mục `4.3` `AGENTS.md`.
+4. **Ghi Nhật ký R&D (bắt buộc với MỌI kết cục — kể cả `REJECTED` / `INCONCLUSIVE`):** Theo Mục `2.6` `AGENTS.md`, chạy `.venv\Scripts\python.exe scripts/research_journal.py add --kind <rnd|autopsy|plateau|walk_forward|tournament|ab_test|...> --flows <X5,...> --title "..." --hypothesis "..." --params-tested "..." --verdict <ADOPTED|REJECTED|INCONCLUSIVE|IN_PROGRESS|MONITOR> [--params-proven "..."] [--applied] --metrics '<JSON Baseline vs Đề xuất>' --artifacts <scratch/...> --summary "..."` để Daily Ops & Monthly Audit thẩm định được.
+5. **Đóng task Agent Bus bằng bằng chứng & định danh agent:** `.venv\Scripts\python.exe tools/agent_bus.py task complete --id <T...> --journal-id <rj_...> --agent quant-optimizer` (mục nhật ký phải phủ luồng, đúng loại, đã kết luận, ghi sau khi task được tạo và không vi phạm khóa `claimed_by` của agent khác); không làm tiếp thì `task dismiss --id <T...> --reason "..." --agent quant-optimizer`.
 
 ---
 
@@ -96,17 +118,21 @@ Chỉ sau khi phương án thắng rõ ràng (hoặc được người dùng duy
 
 Khi tối ưu hóa một hoặc nhiều luồng đồng thời, ưu tiên sử dụng **Local MCP Server** (`tools/radartrading_mcp.py`, cũng có thể gọi qua `--cli <tool_name> --args '<json>'`) và **Quant Tournament Harness** (`tools/quant_tournament_harness.py`) để đảm bảo chuẩn SSOT, chống tràn RAM và khóa chặt 5 cổng chống overfit:
 
-### 1. Sáu Công cụ MCP Chuẩn SSOT (`radartrading-ops-mcp`)
-- `radartrading_get_roster_ssot`: Tra cứu hợp nhất cấu hình 3 tầng (`code_default` ➔ `json_seed` ➔ `sqlite_override`), vị thế mở, hiệu suất ngày và chỉ số trượt SL 30 ngày (`sl_drift_30d`, lọc nhanh qua `only_creeping_sl: true`) của 24 luồng.
+### 1. Mười Lăm Công cụ MCP Chuẩn SSOT (`radartrading-ops-mcp`)
+- `radartrading_get_roster_ssot`: Tra cứu hợp nhất cấu hình 3 tầng (`code_default` ➔ `json_seed` ➔ `sqlite_override`), vị thế mở, hiệu suất ngày và chỉ số trượt SL 30 ngày (`sl_drift_30d`, lọc nhanh qua `only_creeping_sl: true`) của 34 luồng.
 - `radartrading_check_open_positions`: Kiểm tra khóa vị thế `OPEN` trên cả `paper_trading.sqlite3` lẫn DB Paper cô lập của luồng.
 - `radartrading_evaluate_graduation_gates`: Chấm cổng tốt nghiệp `PAPER ⇄ LIVE` (`PROMOTE_TO_LIVE`, `KEEP_LIVE`, `DEMOTE_TO_PAPER`, `KEEP_PAPER`), tự động chặn thăng hạng `PROMOTE_TO_LIVE` khi luồng dính `CREEPING_SL_ALERT`.
-- `radartrading_inspect_trade_xray`: Chụp X-Quang nhân quả (`0 look-ahead`) nến đa khung, thiên kiến cấu trúc, khoảng cách EMA21, OB ngược chiều và `sl_pathology` quanh lệnh thua.
-- `radartrading_run_parity_drift_audit`: Đối chiếu khớp lệnh thực tế trên 25 file SQLite với manifest `backtest_live_parity.py` theo 5 nhóm sai lệch.
-- `radartrading_apply_verified_update`: Ghi cấu hình đồng bộ 2 tầng (SQLite + JSON Seed) có khóa `Open-Position Lock` và cổng chống overfit A/B 5 tiêu chí (gồm cả cổng cứng `no_new_tail_sl_creep`).
+- `radartrading_inspect_trade_xray`: Chụp X-Quang nhân quả (`0 look-ahead`) nến đa khung, thiên kiến cấu trúc, khoảng cách EMA21, OB ngược chiều, `sl_pathology` và `anti_hunt_forensics` (5 lỗ hổng phơi nhiễm SL/Entry trước nhà cái) quanh lệnh thua.
+- `radartrading_run_parity_drift_audit`: Đối chiếu khớp lệnh thực tế trên 35 file SQLite với manifest `backtest_live_parity.py` theo 5 nhóm sai lệch.
+- `radartrading_apply_verified_update`: Ghi cấu hình đồng bộ 2 tầng (SQLite + JSON Seed) có khóa `Open-Position Lock`, khóa `PARITY_LOCKED` và cổng chống overfit A/B 5 tiêu chí (gồm cả cổng cứng `no_new_tail_sl_creep`).
+- `radartrading_compare_manifests`: So sánh định lượng A/B giữa 2 manifest backtest (`baseline` vs `candidate`) theo 5 cổng chống overfit.
+- `radartrading_run_backtest`: Kích hoạt `scripts/backtest_live_parity.py` an toàn (hỗ trợ `reuse_cached_manifest: true` theo `config_hash` và `MmapBundle`).
+- `radartrading_bus_digest` / `radartrading_bus_flow_cards` / `radartrading_bus_detail` / `radartrading_bus_tasks`: Bộ 4 công cụ đọc phân tầng L0/L1/L2 và quản lý hàng đợi task R&D trực tiếp từ `tools/agent_bus.py`.
+- `radartrading_boss_audit` / `radartrading_boss_pit_payload` / `radartrading_boss_replay`: Bộ 3 công cụ kiểm toán, dựng payload Point-In-Time và replay đối chứng cho luồng độc lập Boss AI (`app/boss_flow.py`).
 
 ### 2. Điều phối Tối ưu Hóa Đa Luồng bằng `tools/quant_tournament_harness.py`
 ```powershell
-# Pha 1 (Scout): Chọn top k luồng cần tối ưu hóa (theo Net R, PF, MaxDD, SL Pathology >= 40%) và chia gói theo 8 họ POI
+# Pha 1 (Scout): Chọn top k luồng cần tối ưu hóa (theo Net R, PF, MaxDD, SL Pathology >= 40%) và chia gói theo 9 họ POI
 .venv\Scripts\python.exe tools/quant_tournament_harness.py scout --manifest data/backtest_runs/run_baseline.json --top 6 --tournament-id tour_01
 
 # Pha 2 (Run-Grid): Quét lưới >= 3-5 điểm lân cận trên cùng start_utc với Memory-Aware Semaphore (giữ >= 2.5GB headroom, 1..5 workers)

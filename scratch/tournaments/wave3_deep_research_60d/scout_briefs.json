@@ -1,0 +1,6231 @@
+{
+  "schema_version": 1,
+  "tournament_id": "wave3_deep_research_60d",
+  "generated_at_utc": "2026-12-30T15:41:59+00:00",
+  "manifest_path": "C:\\Users\\trung\\OneDrive\\Projects\\tradingAuto\\scratch\\deep_research_wave3\\run_20261230T154110Z_caa794db.json",
+  "start_utc": "2026-10-31T15:22:50.424164+00:00",
+  "top_k_requested": 8,
+  "selected_count": 8,
+  "selected_flows": [
+    {
+      "flow_id": "B11",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "unicorn",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "3min",
+        "setup_tf": "9min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.79,
+        "buffer_atr_mult": 0.5,
+        "primary_rr": 1.6,
+        "max_chase_atr": 2.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 47,
+        "net_r": 0.01,
+        "pf": 1.0,
+        "wr_pct": 42.6,
+        "max_dd_r": 9.85,
+        "h1_net_r": -1.18,
+        "h2_net_r": 1.19,
+        "tick_n": 10,
+        "tick_net_r": -2.05
+      },
+      "sl_pathology": {
+        "sl_count": 26,
+        "diagnosed_sl_count": 26,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 11,
+          "GIVEBACK_OPPOSING_BARRIER": 7,
+          "STOP_HUNT_INDUCEMENT": 5,
+          "DEEP_EARLY_ENTRY": 3
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.4231,
+          "GIVEBACK_OPPOSING_BARRIER": 0.2692,
+          "STOP_HUNT_INDUCEMENT": 0.1923,
+          "DEEP_EARLY_ENTRY": 0.1154
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.4231,
+        "hunt_and_deep_count": 8,
+        "hunt_and_deep_share": 0.3077
+      },
+      "manifest_sl_drift": {
+        "n": 47,
+        "sl_cnt": 26,
+        "overall_sl_pct": 55.3,
+        "active_days": 36,
+        "daily_sl_slope_pct_per_day": -0.23,
+        "prior_days": 31,
+        "prior_n": 41,
+        "prior_sl_pct": 53.7,
+        "tail_days": 5,
+        "tail_n": 6,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 13.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (54%→67%, -0.2%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 5,
+        "sl_cnt": 4,
+        "overall_sl_pct": 80.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": -26.92,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 100.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": -33.3,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (5 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 71.9,
+      "priority_reasons": [
+        "pf=1.00 < 1.30 (+22.5)",
+        "max_dd_r=9.85R > 6.50R (+28.0)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (42.3% >= 40%, sl_n=26) (+21.3)"
+      ]
+    },
+    {
+      "flow_id": "G1",
+      "symbol": "GBPUSDc",
+      "engine": "core_slot_1",
+      "poi_kind": "ob_only",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.8,
+        "primary_rr": 1.6,
+        "max_chase_atr": 1.75,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 6,
+        "net_r": -0.1,
+        "pf": 0.97,
+        "wr_pct": 33.3,
+        "max_dd_r": 3.0,
+        "h1_net_r": 1.98,
+        "h2_net_r": -2.07,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.3333,
+          "STOP_HUNT_INDUCEMENT": 0.3333,
+          "WRONG_BIAS_OR_CHASE": 0.3333
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.3333,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.3333
+      },
+      "manifest_sl_drift": {
+        "n": 6,
+        "sl_cnt": 3,
+        "overall_sl_pct": 50.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": 32.31,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 100.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 2,
+        "tail_sl_trade_streak": 3,
+        "tail_sl_day_streak": 2,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 2,
+        "overall_sl_pct": 50.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 40.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 100.0,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 2,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 63.25,
+      "priority_reasons": [
+        "net_r=-0.10R < 0 (+40.3)",
+        "pf=0.97 < 1.30 (+23.0)"
+      ]
+    },
+    {
+      "flow_id": "X1",
+      "symbol": "XAUUSDc",
+      "engine": "core_slot_1",
+      "poi_kind": "ob_only",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "DEMOTE_TO_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.6,
+        "max_chase_atr": 2.0,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 9,
+        "net_r": 7.34,
+        "pf": 4.67,
+        "wr_pct": 66.7,
+        "max_dd_r": 1.0,
+        "h1_net_r": 3.12,
+        "h2_net_r": 4.21,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 2,
+        "diagnosed_sl_count": 2,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.5,
+          "WRONG_BIAS_OR_CHASE": 0.5
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 9,
+        "sl_cnt": 2,
+        "overall_sl_pct": 22.2,
+        "active_days": 8,
+        "daily_sl_slope_pct_per_day": 11.58,
+        "prior_days": 5,
+        "prior_n": 6,
+        "prior_sl_pct": 0.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 66.7,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "CREEPING_SL_ALERT",
+        "alert": true,
+        "badge": "🔴 SL tăng dần (0%→67%, +11.6%/d, streak=1)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 11,
+        "sl_cnt": 7,
+        "overall_sl_pct": 63.6,
+        "active_days": 9,
+        "daily_sl_slope_pct_per_day": 5.86,
+        "prior_days": 6,
+        "prior_n": 7,
+        "prior_sl_pct": 57.1,
+        "tail_days": 3,
+        "tail_n": 4,
+        "tail_sl_pct": 75.0,
+        "tail_sl_delta_pct": 17.9,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 3,
+        "tail_sl_day_streak": 2,
+        "drift_status": "WATCH",
+        "alert": false,
+        "badge": "🟡 Theo dõi (57%→75%, +5.9%/d)"
+      },
+      "sl_drift_alert": true,
+      "priority_score": 61.5,
+      "priority_reasons": [
+        "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+        "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (50.0% >= 40%, sl_n=2) (+22.5)",
+        "manifest_creeping_sl_alert (0%->67%) (+18.0)",
+        "sqlite_30d_sl_drift_watch (+6.0)"
+      ]
+    },
+    {
+      "flow_id": "X6",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "sfp_sweep",
+      "poi_family": "sfp",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "DEMOTE_TO_PAPER",
+      "timeframes": {
+        "trigger_tf": "3min",
+        "setup_tf": "9min",
+        "macro_tf": "45min",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 1.15,
+        "primary_rr": 1.3,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 11,
+        "net_r": 2.97,
+        "pf": 1.74,
+        "wr_pct": 63.6,
+        "max_dd_r": 3.03,
+        "h1_net_r": 3.44,
+        "h2_net_r": -0.46,
+        "tick_n": 1,
+        "tick_net_r": -1.03
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "DEEP_EARLY_ENTRY": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.75,
+          "DEEP_EARLY_ENTRY": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.75,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.25
+      },
+      "manifest_sl_drift": {
+        "n": 11,
+        "sl_cnt": 4,
+        "overall_sl_pct": 36.4,
+        "active_days": 10,
+        "daily_sl_slope_pct_per_day": 10.1,
+        "prior_days": 7,
+        "prior_n": 8,
+        "prior_sl_pct": 12.5,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 87.5,
+        "roll3_start_sl_pct": 25.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 3,
+        "tail_sl_trade_streak": 3,
+        "tail_sl_day_streak": 3,
+        "drift_status": "CREEPING_SL_ALERT",
+        "alert": true,
+        "badge": "🔴 SL tăng dần (12%→100%, +10.1%/d, streak=3)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 7,
+        "sl_cnt": 3,
+        "overall_sl_pct": 42.9,
+        "active_days": 7,
+        "daily_sl_slope_pct_per_day": 14.29,
+        "prior_days": 4,
+        "prior_n": 4,
+        "prior_sl_pct": 25.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 41.7,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (7 lệnh/7d)"
+      },
+      "sl_drift_alert": true,
+      "priority_score": 59.35,
+      "priority_reasons": [
+        "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+        "elevated max_dd_r=3.03R (+0.1)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)",
+        "manifest_creeping_sl_alert (12%->100%) (+18.0)"
+      ]
+    },
+    {
+      "flow_id": "J1",
+      "symbol": "USDJPYc",
+      "engine": "experimental",
+      "poi_kind": "range_mean_reversion",
+      "poi_family": "mean_rev",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "30min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.75,
+        "primary_rr": 1.4,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 6,
+        "net_r": 0.15,
+        "pf": 1.05,
+        "wr_pct": 50.0,
+        "max_dd_r": 2.09,
+        "h1_net_r": 1.15,
+        "h2_net_r": -1.0,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 1.0
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 1.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 6,
+        "sl_cnt": 3,
+        "overall_sl_pct": 50.0,
+        "active_days": 6,
+        "daily_sl_slope_pct_per_day": 20.0,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 33.3,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 33.4,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/6d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 1,
+        "overall_sl_pct": 100.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 51.75,
+      "priority_reasons": [
+        "pf=1.05 < 1.30 (+21.8)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (100.0% >= 40%, sl_n=3) (+30.0)"
+      ]
+    },
+    {
+      "flow_id": "B2",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "ema_pullback",
+      "poi_family": "ema",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.6,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": true,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 41,
+        "net_r": 14.3,
+        "pf": 1.83,
+        "wr_pct": 53.7,
+        "max_dd_r": 6.0,
+        "h1_net_r": 12.65,
+        "h2_net_r": 1.65,
+        "tick_n": 3,
+        "tick_net_r": 1.77
+      },
+      "sl_pathology": {
+        "sl_count": 17,
+        "diagnosed_sl_count": 17,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 8,
+          "GIVEBACK_OPPOSING_BARRIER": 7,
+          "STOP_HUNT_INDUCEMENT": 2
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.4706,
+          "GIVEBACK_OPPOSING_BARRIER": 0.4118,
+          "STOP_HUNT_INDUCEMENT": 0.1176
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.4706,
+        "hunt_and_deep_count": 2,
+        "hunt_and_deep_share": 0.1176
+      },
+      "manifest_sl_drift": {
+        "n": 41,
+        "sl_cnt": 17,
+        "overall_sl_pct": 41.5,
+        "active_days": 28,
+        "daily_sl_slope_pct_per_day": 1.94,
+        "prior_days": 23,
+        "prior_n": 33,
+        "prior_sl_pct": 33.3,
+        "tail_days": 5,
+        "tail_n": 8,
+        "tail_sl_pct": 75.0,
+        "tail_sl_delta_pct": 41.7,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 6,
+        "tail_sl_day_streak": 4,
+        "drift_status": "CREEPING_SL_ALERT",
+        "alert": true,
+        "badge": "🔴 SL tăng dần (33%→75%, +1.9%/d, streak=6)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 7,
+        "sl_cnt": 7,
+        "overall_sl_pct": 100.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 3,
+        "prior_n": 4,
+        "prior_sl_pct": 100.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 7,
+        "tail_sl_day_streak": 5,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (7 lệnh/5d)"
+      },
+      "sl_drift_alert": true,
+      "priority_score": 50.56,
+      "priority_reasons": [
+        "elevated max_dd_r=6.00R (+10.5)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (47.1% >= 40%, sl_n=17) (+22.1)",
+        "manifest_creeping_sl_alert (33%->75%) (+18.0)"
+      ]
+    },
+    {
+      "flow_id": "G2",
+      "symbol": "GBPUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "2h",
+        "htf_bias_tf": "4h"
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.6,
+        "primary_rr": 1.4,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 8,
+        "net_r": 0.04,
+        "pf": 1.01,
+        "wr_pct": 50.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": -0.36,
+        "h2_net_r": 0.4,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.75,
+          "GIVEBACK_OPPOSING_BARRIER": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.75,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 8,
+        "sl_cnt": 4,
+        "overall_sl_pct": 50.0,
+        "active_days": 7,
+        "daily_sl_slope_pct_per_day": -1.39,
+        "prior_days": 5,
+        "prior_n": 5,
+        "prior_sl_pct": 60.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": -26.7,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (60%→33%, -1.4%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 2,
+        "sl_cnt": 1,
+        "overall_sl_pct": 50.0,
+        "active_days": 2,
+        "daily_sl_slope_pct_per_day": 100.0,
+        "prior_days": 1,
+        "prior_n": 1,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 100.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 48.6,
+      "priority_reasons": [
+        "pf=1.01 < 1.30 (+22.4)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)"
+      ]
+    },
+    {
+      "flow_id": "O3",
+      "symbol": "USOILc",
+      "engine": "experimental",
+      "poi_kind": "breaker_ob",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.5,
+        "max_chase_atr": 2.5,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 6,
+        "net_r": 0.51,
+        "pf": 1.17,
+        "wr_pct": 50.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": -0.08,
+        "h2_net_r": 0.59,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 2,
+          "STOP_HUNT_INDUCEMENT": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.6667,
+          "STOP_HUNT_INDUCEMENT": 0.3333
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.6667,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.3333
+      },
+      "manifest_sl_drift": {
+        "n": 6,
+        "sl_cnt": 3,
+        "overall_sl_pct": 50.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 3,
+        "prior_n": 4,
+        "prior_sl_pct": 50.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 1,
+        "overall_sl_pct": 100.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 44.95,
+      "priority_reasons": [
+        "pf=1.17 < 1.30 (+20.0)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (66.7% >= 40%, sl_n=3) (+25.0)"
+      ]
+    }
+  ],
+  "poi_family_groups": {
+    "ob": {
+      "poi_family": "ob",
+      "agent_role": "Quant OB Specialist",
+      "flows": [
+        "G1",
+        "X1"
+      ],
+      "symbols": [
+        "GBPUSDc",
+        "XAUUSDc"
+      ],
+      "max_priority_score": 63.25,
+      "tunable_parameters": [
+        "displacement_mult",
+        "buffer_atr_mult",
+        "max_chase_atr",
+        "primary_rr",
+        "swing_left"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "G1",
+          "symbol": "GBPUSDc",
+          "engine": "core_slot_1",
+          "poi_kind": "ob_only",
+          "poi_family": "ob",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "15min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.8,
+            "primary_rr": 1.6,
+            "max_chase_atr": 1.75,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 6,
+            "net_r": -0.1,
+            "pf": 0.97,
+            "wr_pct": 33.3,
+            "max_dd_r": 3.0,
+            "h1_net_r": 1.98,
+            "h2_net_r": -2.07,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 3,
+            "diagnosed_sl_count": 3,
+            "pathology_counts": {
+              "GIVEBACK_OPPOSING_BARRIER": 1,
+              "STOP_HUNT_INDUCEMENT": 1,
+              "WRONG_BIAS_OR_CHASE": 1
+            },
+            "pathology_shares": {
+              "GIVEBACK_OPPOSING_BARRIER": 0.3333,
+              "STOP_HUNT_INDUCEMENT": 0.3333,
+              "WRONG_BIAS_OR_CHASE": 0.3333
+            },
+            "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+            "dominant_sl_share": 0.3333,
+            "hunt_and_deep_count": 1,
+            "hunt_and_deep_share": 0.3333
+          },
+          "manifest_sl_drift": {
+            "n": 6,
+            "sl_cnt": 3,
+            "overall_sl_pct": 50.0,
+            "active_days": 5,
+            "daily_sl_slope_pct_per_day": 32.31,
+            "prior_days": 3,
+            "prior_n": 3,
+            "prior_sl_pct": 0.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 100.0,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 2,
+            "tail_sl_trade_streak": 3,
+            "tail_sl_day_streak": 2,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 4,
+            "sl_cnt": 2,
+            "overall_sl_pct": 50.0,
+            "active_days": 4,
+            "daily_sl_slope_pct_per_day": 40.0,
+            "prior_days": 2,
+            "prior_n": 2,
+            "prior_sl_pct": 0.0,
+            "tail_days": 2,
+            "tail_n": 2,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 100.0,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 2,
+            "tail_sl_trade_streak": 2,
+            "tail_sl_day_streak": 2,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 63.25,
+          "priority_reasons": [
+            "net_r=-0.10R < 0 (+40.3)",
+            "pf=0.97 < 1.30 (+23.0)"
+          ]
+        },
+        {
+          "flow_id": "X1",
+          "symbol": "XAUUSDc",
+          "engine": "core_slot_1",
+          "poi_kind": "ob_only",
+          "poi_family": "ob",
+          "enabled": true,
+          "current_mode": "LIVE",
+          "recommendation": "DEMOTE_TO_PAPER",
+          "timeframes": {
+            "trigger_tf": "5min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.55,
+            "buffer_atr_mult": 0.7,
+            "primary_rr": 1.6,
+            "max_chase_atr": 2.0,
+            "align_setup_bias": true,
+            "london_ny_only": true
+          },
+          "metrics": {
+            "n": 9,
+            "net_r": 7.34,
+            "pf": 4.67,
+            "wr_pct": 66.7,
+            "max_dd_r": 1.0,
+            "h1_net_r": 3.12,
+            "h2_net_r": 4.21,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 2,
+            "diagnosed_sl_count": 2,
+            "pathology_counts": {
+              "GIVEBACK_OPPOSING_BARRIER": 1,
+              "WRONG_BIAS_OR_CHASE": 1
+            },
+            "pathology_shares": {
+              "GIVEBACK_OPPOSING_BARRIER": 0.5,
+              "WRONG_BIAS_OR_CHASE": 0.5
+            },
+            "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+            "dominant_sl_share": 0.5,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0
+          },
+          "manifest_sl_drift": {
+            "n": 9,
+            "sl_cnt": 2,
+            "overall_sl_pct": 22.2,
+            "active_days": 8,
+            "daily_sl_slope_pct_per_day": 11.58,
+            "prior_days": 5,
+            "prior_n": 6,
+            "prior_sl_pct": 0.0,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 66.7,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 1,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "CREEPING_SL_ALERT",
+            "alert": true,
+            "badge": "🔴 SL tăng dần (0%→67%, +11.6%/d, streak=1)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 11,
+            "sl_cnt": 7,
+            "overall_sl_pct": 63.6,
+            "active_days": 9,
+            "daily_sl_slope_pct_per_day": 5.86,
+            "prior_days": 6,
+            "prior_n": 7,
+            "prior_sl_pct": 57.1,
+            "tail_days": 3,
+            "tail_n": 4,
+            "tail_sl_pct": 75.0,
+            "tail_sl_delta_pct": 17.9,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 3,
+            "tail_sl_day_streak": 2,
+            "drift_status": "WATCH",
+            "alert": false,
+            "badge": "🟡 Theo dõi (57%→75%, +5.9%/d)"
+          },
+          "sl_drift_alert": true,
+          "priority_score": 61.5,
+          "priority_reasons": [
+            "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+            "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (50.0% >= 40%, sl_n=2) (+22.5)",
+            "manifest_creeping_sl_alert (0%->67%) (+18.0)",
+            "sqlite_30d_sl_drift_watch (+6.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'ob' cho luồng G1, X1 (mã GBPUSDc, XAUUSDc). Bệnh lý SL nổi bật: G1:GIVEBACK_OPPOSING_BARRIER(33%), X1:GIVEBACK_OPPOSING_BARRIER(50%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'buffer_atr_mult', 'max_chase_atr', 'primary_rr', 'swing_left'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    "sfp": {
+      "poi_family": "sfp",
+      "agent_role": "Quant SFP Specialist",
+      "flows": [
+        "X6"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "max_priority_score": 59.35,
+      "tunable_parameters": [
+        "min_wick_body_ratio",
+        "max_penetration_atr",
+        "buffer_atr_mult",
+        "min_pool_score",
+        "primary_rr"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "X6",
+          "symbol": "XAUUSDc",
+          "engine": "experimental",
+          "poi_kind": "sfp_sweep",
+          "poi_family": "sfp",
+          "enabled": true,
+          "current_mode": "LIVE",
+          "recommendation": "DEMOTE_TO_PAPER",
+          "timeframes": {
+            "trigger_tf": "3min",
+            "setup_tf": "9min",
+            "macro_tf": "45min",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 3,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 1.15,
+            "primary_rr": 1.3,
+            "max_chase_atr": 3.5,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 11,
+            "net_r": 2.97,
+            "pf": 1.74,
+            "wr_pct": 63.6,
+            "max_dd_r": 3.03,
+            "h1_net_r": 3.44,
+            "h2_net_r": -0.46,
+            "tick_n": 1,
+            "tick_net_r": -1.03
+          },
+          "sl_pathology": {
+            "sl_count": 4,
+            "diagnosed_sl_count": 4,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 3,
+              "DEEP_EARLY_ENTRY": 1
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.75,
+              "DEEP_EARLY_ENTRY": 0.25
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.75,
+            "hunt_and_deep_count": 1,
+            "hunt_and_deep_share": 0.25
+          },
+          "manifest_sl_drift": {
+            "n": 11,
+            "sl_cnt": 4,
+            "overall_sl_pct": 36.4,
+            "active_days": 10,
+            "daily_sl_slope_pct_per_day": 10.1,
+            "prior_days": 7,
+            "prior_n": 8,
+            "prior_sl_pct": 12.5,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 87.5,
+            "roll3_start_sl_pct": 25.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 3,
+            "tail_sl_trade_streak": 3,
+            "tail_sl_day_streak": 3,
+            "drift_status": "CREEPING_SL_ALERT",
+            "alert": true,
+            "badge": "🔴 SL tăng dần (12%→100%, +10.1%/d, streak=3)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 7,
+            "sl_cnt": 3,
+            "overall_sl_pct": 42.9,
+            "active_days": 7,
+            "daily_sl_slope_pct_per_day": 14.29,
+            "prior_days": 4,
+            "prior_n": 4,
+            "prior_sl_pct": 25.0,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 41.7,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (7 lệnh/7d)"
+          },
+          "sl_drift_alert": true,
+          "priority_score": 59.35,
+          "priority_reasons": [
+            "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+            "elevated max_dd_r=3.03R (+0.1)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)",
+            "manifest_creeping_sl_alert (12%->100%) (+18.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'sfp' cho luồng X6 (mã XAUUSDc). Bệnh lý SL nổi bật: X6:WRONG_BIAS_OR_CHASE(75%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['min_wick_body_ratio', 'max_penetration_atr', 'buffer_atr_mult', 'min_pool_score', 'primary_rr'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    "breaker": {
+      "poi_family": "breaker",
+      "agent_role": "Quant BREAKER Specialist",
+      "flows": [
+        "B11",
+        "O3"
+      ],
+      "symbols": [
+        "BTCUSDc",
+        "USOILc"
+      ],
+      "max_priority_score": 71.9,
+      "tunable_parameters": [
+        "displacement_mult",
+        "buffer_atr_mult",
+        "max_chase_atr",
+        "retest_window_bars",
+        "zone_ttl_bars"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "B11",
+          "symbol": "BTCUSDc",
+          "engine": "experimental",
+          "poi_kind": "unicorn",
+          "poi_family": "breaker",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "3min",
+            "setup_tf": "9min",
+            "macro_tf": "1h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.79,
+            "buffer_atr_mult": 0.5,
+            "primary_rr": 1.6,
+            "max_chase_atr": 2.5,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 47,
+            "net_r": 0.01,
+            "pf": 1.0,
+            "wr_pct": 42.6,
+            "max_dd_r": 9.85,
+            "h1_net_r": -1.18,
+            "h2_net_r": 1.19,
+            "tick_n": 10,
+            "tick_net_r": -2.05
+          },
+          "sl_pathology": {
+            "sl_count": 26,
+            "diagnosed_sl_count": 26,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 11,
+              "GIVEBACK_OPPOSING_BARRIER": 7,
+              "STOP_HUNT_INDUCEMENT": 5,
+              "DEEP_EARLY_ENTRY": 3
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.4231,
+              "GIVEBACK_OPPOSING_BARRIER": 0.2692,
+              "STOP_HUNT_INDUCEMENT": 0.1923,
+              "DEEP_EARLY_ENTRY": 0.1154
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.4231,
+            "hunt_and_deep_count": 8,
+            "hunt_and_deep_share": 0.3077
+          },
+          "manifest_sl_drift": {
+            "n": 47,
+            "sl_cnt": 26,
+            "overall_sl_pct": 55.3,
+            "active_days": 36,
+            "daily_sl_slope_pct_per_day": -0.23,
+            "prior_days": 31,
+            "prior_n": 41,
+            "prior_sl_pct": 53.7,
+            "tail_days": 5,
+            "tail_n": 6,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 13.0,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 0,
+            "tail_sl_day_streak": 0,
+            "drift_status": "STABLE",
+            "alert": false,
+            "badge": "✅ Ổn định (54%→67%, -0.2%/d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 5,
+            "sl_cnt": 4,
+            "overall_sl_pct": 80.0,
+            "active_days": 4,
+            "daily_sl_slope_pct_per_day": -26.92,
+            "prior_days": 2,
+            "prior_n": 2,
+            "prior_sl_pct": 100.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": -33.3,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 0,
+            "tail_sl_day_streak": 0,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (5 lệnh/4d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 71.9,
+          "priority_reasons": [
+            "pf=1.00 < 1.30 (+22.5)",
+            "max_dd_r=9.85R > 6.50R (+28.0)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (42.3% >= 40%, sl_n=26) (+21.3)"
+          ]
+        },
+        {
+          "flow_id": "O3",
+          "symbol": "USOILc",
+          "engine": "experimental",
+          "poi_kind": "breaker_ob",
+          "poi_family": "breaker",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "5min",
+            "setup_tf": "15min",
+            "macro_tf": "1h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.7,
+            "primary_rr": 1.5,
+            "max_chase_atr": 2.5,
+            "align_setup_bias": false,
+            "london_ny_only": true
+          },
+          "metrics": {
+            "n": 6,
+            "net_r": 0.51,
+            "pf": 1.17,
+            "wr_pct": 50.0,
+            "max_dd_r": 2.0,
+            "h1_net_r": -0.08,
+            "h2_net_r": 0.59,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 3,
+            "diagnosed_sl_count": 3,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 2,
+              "STOP_HUNT_INDUCEMENT": 1
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.6667,
+              "STOP_HUNT_INDUCEMENT": 0.3333
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.6667,
+            "hunt_and_deep_count": 1,
+            "hunt_and_deep_share": 0.3333
+          },
+          "manifest_sl_drift": {
+            "n": 6,
+            "sl_cnt": 3,
+            "overall_sl_pct": 50.0,
+            "active_days": 5,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 3,
+            "prior_n": 4,
+            "prior_sl_pct": 50.0,
+            "tail_days": 2,
+            "tail_n": 2,
+            "tail_sl_pct": 50.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 50.0,
+            "roll3_latest_sl_pct": 33.3,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 1,
+            "sl_cnt": 1,
+            "overall_sl_pct": 100.0,
+            "active_days": 1,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 0,
+            "prior_n": 0,
+            "prior_sl_pct": 0.0,
+            "tail_days": 1,
+            "tail_n": 1,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 44.95,
+          "priority_reasons": [
+            "pf=1.17 < 1.30 (+20.0)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (66.7% >= 40%, sl_n=3) (+25.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'breaker' cho luồng B11, O3 (mã BTCUSDc, USOILc). Bệnh lý SL nổi bật: B11:WRONG_BIAS_OR_CHASE(42%), O3:WRONG_BIAS_OR_CHASE(67%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'buffer_atr_mult', 'max_chase_atr', 'retest_window_bars', 'zone_ttl_bars'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    "liq_breakout": {
+      "poi_family": "liq_breakout",
+      "agent_role": "Quant LIQ_BREAKOUT Specialist",
+      "flows": [
+        "G2"
+      ],
+      "symbols": [
+        "GBPUSDc"
+      ],
+      "max_priority_score": 48.6,
+      "tunable_parameters": [
+        "displacement_mult",
+        "min_body_ratio",
+        "max_chase_atr",
+        "min_pool_score",
+        "buffer_atr_mult"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "G2",
+          "symbol": "GBPUSDc",
+          "engine": "experimental",
+          "poi_kind": "liq_breakout",
+          "poi_family": "liq_breakout",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "15min",
+            "setup_tf": "1h",
+            "macro_tf": "2h",
+            "htf_bias_tf": "4h"
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.55,
+            "buffer_atr_mult": 0.6,
+            "primary_rr": 1.4,
+            "max_chase_atr": 0.85,
+            "align_setup_bias": true,
+            "london_ny_only": true
+          },
+          "metrics": {
+            "n": 8,
+            "net_r": 0.04,
+            "pf": 1.01,
+            "wr_pct": 50.0,
+            "max_dd_r": 2.0,
+            "h1_net_r": -0.36,
+            "h2_net_r": 0.4,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 4,
+            "diagnosed_sl_count": 4,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 3,
+              "GIVEBACK_OPPOSING_BARRIER": 1
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.75,
+              "GIVEBACK_OPPOSING_BARRIER": 0.25
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.75,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0
+          },
+          "manifest_sl_drift": {
+            "n": 8,
+            "sl_cnt": 4,
+            "overall_sl_pct": 50.0,
+            "active_days": 7,
+            "daily_sl_slope_pct_per_day": -1.39,
+            "prior_days": 5,
+            "prior_n": 5,
+            "prior_sl_pct": 60.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 33.3,
+            "tail_sl_delta_pct": -26.7,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 50.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 0,
+            "drift_status": "STABLE",
+            "alert": false,
+            "badge": "✅ Ổn định (60%→33%, -1.4%/d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 2,
+            "sl_cnt": 1,
+            "overall_sl_pct": 50.0,
+            "active_days": 2,
+            "daily_sl_slope_pct_per_day": 100.0,
+            "prior_days": 1,
+            "prior_n": 1,
+            "prior_sl_pct": 0.0,
+            "tail_days": 1,
+            "tail_n": 1,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 100.0,
+            "roll3_start_sl_pct": 50.0,
+            "roll3_latest_sl_pct": 50.0,
+            "roll3_worsening_streak": 1,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 48.6,
+          "priority_reasons": [
+            "pf=1.01 < 1.30 (+22.4)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'liq_breakout' cho luồng G2 (mã GBPUSDc). Bệnh lý SL nổi bật: G2:WRONG_BIAS_OR_CHASE(75%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'min_body_ratio', 'max_chase_atr', 'min_pool_score', 'buffer_atr_mult'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    "ema": {
+      "poi_family": "ema",
+      "agent_role": "Quant EMA Specialist",
+      "flows": [
+        "B2"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "max_priority_score": 50.56,
+      "tunable_parameters": [
+        "displacement_mult",
+        "buffer_atr_mult",
+        "max_mss_body_atr",
+        "primary_rr",
+        "swing_left"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "B2",
+          "symbol": "BTCUSDc",
+          "engine": "experimental",
+          "poi_kind": "ema_pullback",
+          "poi_family": "ema",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "15min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 3,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.7,
+            "primary_rr": 1.6,
+            "max_chase_atr": 3.5,
+            "align_setup_bias": true,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 41,
+            "net_r": 14.3,
+            "pf": 1.83,
+            "wr_pct": 53.7,
+            "max_dd_r": 6.0,
+            "h1_net_r": 12.65,
+            "h2_net_r": 1.65,
+            "tick_n": 3,
+            "tick_net_r": 1.77
+          },
+          "sl_pathology": {
+            "sl_count": 17,
+            "diagnosed_sl_count": 17,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 8,
+              "GIVEBACK_OPPOSING_BARRIER": 7,
+              "STOP_HUNT_INDUCEMENT": 2
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.4706,
+              "GIVEBACK_OPPOSING_BARRIER": 0.4118,
+              "STOP_HUNT_INDUCEMENT": 0.1176
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.4706,
+            "hunt_and_deep_count": 2,
+            "hunt_and_deep_share": 0.1176
+          },
+          "manifest_sl_drift": {
+            "n": 41,
+            "sl_cnt": 17,
+            "overall_sl_pct": 41.5,
+            "active_days": 28,
+            "daily_sl_slope_pct_per_day": 1.94,
+            "prior_days": 23,
+            "prior_n": 33,
+            "prior_sl_pct": 33.3,
+            "tail_days": 5,
+            "tail_n": 8,
+            "tail_sl_pct": 75.0,
+            "tail_sl_delta_pct": 41.7,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 6,
+            "tail_sl_day_streak": 4,
+            "drift_status": "CREEPING_SL_ALERT",
+            "alert": true,
+            "badge": "🔴 SL tăng dần (33%→75%, +1.9%/d, streak=6)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 7,
+            "sl_cnt": 7,
+            "overall_sl_pct": 100.0,
+            "active_days": 5,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 3,
+            "prior_n": 4,
+            "prior_sl_pct": 100.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 7,
+            "tail_sl_day_streak": 5,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (7 lệnh/5d)"
+          },
+          "sl_drift_alert": true,
+          "priority_score": 50.56,
+          "priority_reasons": [
+            "elevated max_dd_r=6.00R (+10.5)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (47.1% >= 40%, sl_n=17) (+22.1)",
+            "manifest_creeping_sl_alert (33%->75%) (+18.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'ema' cho luồng B2 (mã BTCUSDc). Bệnh lý SL nổi bật: B2:WRONG_BIAS_OR_CHASE(47%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'buffer_atr_mult', 'max_mss_body_atr', 'primary_rr', 'swing_left'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    "mean_rev": {
+      "poi_family": "mean_rev",
+      "agent_role": "Quant MEAN_REV Specialist",
+      "flows": [
+        "J1"
+      ],
+      "symbols": [
+        "USDJPYc"
+      ],
+      "max_priority_score": 51.75,
+      "tunable_parameters": [
+        "bb_std",
+        "min_setup_e21_stretch_atr",
+        "max_macro_adx",
+        "buffer_atr_mult",
+        "primary_rr"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "J1",
+          "symbol": "USDJPYc",
+          "engine": "experimental",
+          "poi_kind": "range_mean_reversion",
+          "poi_family": "mean_rev",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "30min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 3,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.75,
+            "primary_rr": 1.4,
+            "max_chase_atr": 3.5,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 6,
+            "net_r": 0.15,
+            "pf": 1.05,
+            "wr_pct": 50.0,
+            "max_dd_r": 2.09,
+            "h1_net_r": 1.15,
+            "h2_net_r": -1.0,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 3,
+            "diagnosed_sl_count": 3,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 3
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 1.0
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 1.0,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0
+          },
+          "manifest_sl_drift": {
+            "n": 6,
+            "sl_cnt": 3,
+            "overall_sl_pct": 50.0,
+            "active_days": 6,
+            "daily_sl_slope_pct_per_day": 20.0,
+            "prior_days": 3,
+            "prior_n": 3,
+            "prior_sl_pct": 33.3,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 33.4,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 2,
+            "tail_sl_day_streak": 2,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (6 lệnh/6d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 1,
+            "sl_cnt": 1,
+            "overall_sl_pct": 100.0,
+            "active_days": 1,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 0,
+            "prior_n": 0,
+            "prior_sl_pct": 0.0,
+            "tail_days": 1,
+            "tail_n": 1,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 51.75,
+          "priority_reasons": [
+            "pf=1.05 < 1.30 (+21.8)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (100.0% >= 40%, sl_n=3) (+30.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'mean_rev' cho luồng J1 (mã USDJPYc). Bệnh lý SL nổi bật: J1:WRONG_BIAS_OR_CHASE(100%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['bb_std', 'min_setup_e21_stretch_atr', 'max_macro_adx', 'buffer_atr_mult', 'primary_rr'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    }
+  },
+  "subagent_briefs": [
+    {
+      "poi_family": "ob",
+      "agent_role": "Quant OB Specialist",
+      "flows": [
+        "G1",
+        "X1"
+      ],
+      "symbols": [
+        "GBPUSDc",
+        "XAUUSDc"
+      ],
+      "max_priority_score": 63.25,
+      "tunable_parameters": [
+        "displacement_mult",
+        "buffer_atr_mult",
+        "max_chase_atr",
+        "primary_rr",
+        "swing_left"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "G1",
+          "symbol": "GBPUSDc",
+          "engine": "core_slot_1",
+          "poi_kind": "ob_only",
+          "poi_family": "ob",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "15min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.8,
+            "primary_rr": 1.6,
+            "max_chase_atr": 1.75,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 6,
+            "net_r": -0.1,
+            "pf": 0.97,
+            "wr_pct": 33.3,
+            "max_dd_r": 3.0,
+            "h1_net_r": 1.98,
+            "h2_net_r": -2.07,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 3,
+            "diagnosed_sl_count": 3,
+            "pathology_counts": {
+              "GIVEBACK_OPPOSING_BARRIER": 1,
+              "STOP_HUNT_INDUCEMENT": 1,
+              "WRONG_BIAS_OR_CHASE": 1
+            },
+            "pathology_shares": {
+              "GIVEBACK_OPPOSING_BARRIER": 0.3333,
+              "STOP_HUNT_INDUCEMENT": 0.3333,
+              "WRONG_BIAS_OR_CHASE": 0.3333
+            },
+            "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+            "dominant_sl_share": 0.3333,
+            "hunt_and_deep_count": 1,
+            "hunt_and_deep_share": 0.3333
+          },
+          "manifest_sl_drift": {
+            "n": 6,
+            "sl_cnt": 3,
+            "overall_sl_pct": 50.0,
+            "active_days": 5,
+            "daily_sl_slope_pct_per_day": 32.31,
+            "prior_days": 3,
+            "prior_n": 3,
+            "prior_sl_pct": 0.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 100.0,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 2,
+            "tail_sl_trade_streak": 3,
+            "tail_sl_day_streak": 2,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 4,
+            "sl_cnt": 2,
+            "overall_sl_pct": 50.0,
+            "active_days": 4,
+            "daily_sl_slope_pct_per_day": 40.0,
+            "prior_days": 2,
+            "prior_n": 2,
+            "prior_sl_pct": 0.0,
+            "tail_days": 2,
+            "tail_n": 2,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 100.0,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 2,
+            "tail_sl_trade_streak": 2,
+            "tail_sl_day_streak": 2,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 63.25,
+          "priority_reasons": [
+            "net_r=-0.10R < 0 (+40.3)",
+            "pf=0.97 < 1.30 (+23.0)"
+          ]
+        },
+        {
+          "flow_id": "X1",
+          "symbol": "XAUUSDc",
+          "engine": "core_slot_1",
+          "poi_kind": "ob_only",
+          "poi_family": "ob",
+          "enabled": true,
+          "current_mode": "LIVE",
+          "recommendation": "DEMOTE_TO_PAPER",
+          "timeframes": {
+            "trigger_tf": "5min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.55,
+            "buffer_atr_mult": 0.7,
+            "primary_rr": 1.6,
+            "max_chase_atr": 2.0,
+            "align_setup_bias": true,
+            "london_ny_only": true
+          },
+          "metrics": {
+            "n": 9,
+            "net_r": 7.34,
+            "pf": 4.67,
+            "wr_pct": 66.7,
+            "max_dd_r": 1.0,
+            "h1_net_r": 3.12,
+            "h2_net_r": 4.21,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 2,
+            "diagnosed_sl_count": 2,
+            "pathology_counts": {
+              "GIVEBACK_OPPOSING_BARRIER": 1,
+              "WRONG_BIAS_OR_CHASE": 1
+            },
+            "pathology_shares": {
+              "GIVEBACK_OPPOSING_BARRIER": 0.5,
+              "WRONG_BIAS_OR_CHASE": 0.5
+            },
+            "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+            "dominant_sl_share": 0.5,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0
+          },
+          "manifest_sl_drift": {
+            "n": 9,
+            "sl_cnt": 2,
+            "overall_sl_pct": 22.2,
+            "active_days": 8,
+            "daily_sl_slope_pct_per_day": 11.58,
+            "prior_days": 5,
+            "prior_n": 6,
+            "prior_sl_pct": 0.0,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 66.7,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 1,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "CREEPING_SL_ALERT",
+            "alert": true,
+            "badge": "🔴 SL tăng dần (0%→67%, +11.6%/d, streak=1)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 11,
+            "sl_cnt": 7,
+            "overall_sl_pct": 63.6,
+            "active_days": 9,
+            "daily_sl_slope_pct_per_day": 5.86,
+            "prior_days": 6,
+            "prior_n": 7,
+            "prior_sl_pct": 57.1,
+            "tail_days": 3,
+            "tail_n": 4,
+            "tail_sl_pct": 75.0,
+            "tail_sl_delta_pct": 17.9,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 3,
+            "tail_sl_day_streak": 2,
+            "drift_status": "WATCH",
+            "alert": false,
+            "badge": "🟡 Theo dõi (57%→75%, +5.9%/d)"
+          },
+          "sl_drift_alert": true,
+          "priority_score": 61.5,
+          "priority_reasons": [
+            "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+            "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (50.0% >= 40%, sl_n=2) (+22.5)",
+            "manifest_creeping_sl_alert (0%->67%) (+18.0)",
+            "sqlite_30d_sl_drift_watch (+6.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'ob' cho luồng G1, X1 (mã GBPUSDc, XAUUSDc). Bệnh lý SL nổi bật: G1:GIVEBACK_OPPOSING_BARRIER(33%), X1:GIVEBACK_OPPOSING_BARRIER(50%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'buffer_atr_mult', 'max_chase_atr', 'primary_rr', 'swing_left'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    {
+      "poi_family": "sfp",
+      "agent_role": "Quant SFP Specialist",
+      "flows": [
+        "X6"
+      ],
+      "symbols": [
+        "XAUUSDc"
+      ],
+      "max_priority_score": 59.35,
+      "tunable_parameters": [
+        "min_wick_body_ratio",
+        "max_penetration_atr",
+        "buffer_atr_mult",
+        "min_pool_score",
+        "primary_rr"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "X6",
+          "symbol": "XAUUSDc",
+          "engine": "experimental",
+          "poi_kind": "sfp_sweep",
+          "poi_family": "sfp",
+          "enabled": true,
+          "current_mode": "LIVE",
+          "recommendation": "DEMOTE_TO_PAPER",
+          "timeframes": {
+            "trigger_tf": "3min",
+            "setup_tf": "9min",
+            "macro_tf": "45min",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 3,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 1.15,
+            "primary_rr": 1.3,
+            "max_chase_atr": 3.5,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 11,
+            "net_r": 2.97,
+            "pf": 1.74,
+            "wr_pct": 63.6,
+            "max_dd_r": 3.03,
+            "h1_net_r": 3.44,
+            "h2_net_r": -0.46,
+            "tick_n": 1,
+            "tick_net_r": -1.03
+          },
+          "sl_pathology": {
+            "sl_count": 4,
+            "diagnosed_sl_count": 4,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 3,
+              "DEEP_EARLY_ENTRY": 1
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.75,
+              "DEEP_EARLY_ENTRY": 0.25
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.75,
+            "hunt_and_deep_count": 1,
+            "hunt_and_deep_share": 0.25
+          },
+          "manifest_sl_drift": {
+            "n": 11,
+            "sl_cnt": 4,
+            "overall_sl_pct": 36.4,
+            "active_days": 10,
+            "daily_sl_slope_pct_per_day": 10.1,
+            "prior_days": 7,
+            "prior_n": 8,
+            "prior_sl_pct": 12.5,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 87.5,
+            "roll3_start_sl_pct": 25.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 3,
+            "tail_sl_trade_streak": 3,
+            "tail_sl_day_streak": 3,
+            "drift_status": "CREEPING_SL_ALERT",
+            "alert": true,
+            "badge": "🔴 SL tăng dần (12%→100%, +10.1%/d, streak=3)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 7,
+            "sl_cnt": 3,
+            "overall_sl_pct": 42.9,
+            "active_days": 7,
+            "daily_sl_slope_pct_per_day": 14.29,
+            "prior_days": 4,
+            "prior_n": 4,
+            "prior_sl_pct": 25.0,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 41.7,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (7 lệnh/7d)"
+          },
+          "sl_drift_alert": true,
+          "priority_score": 59.35,
+          "priority_reasons": [
+            "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+            "elevated max_dd_r=3.03R (+0.1)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)",
+            "manifest_creeping_sl_alert (12%->100%) (+18.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'sfp' cho luồng X6 (mã XAUUSDc). Bệnh lý SL nổi bật: X6:WRONG_BIAS_OR_CHASE(75%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['min_wick_body_ratio', 'max_penetration_atr', 'buffer_atr_mult', 'min_pool_score', 'primary_rr'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    {
+      "poi_family": "breaker",
+      "agent_role": "Quant BREAKER Specialist",
+      "flows": [
+        "B11",
+        "O3"
+      ],
+      "symbols": [
+        "BTCUSDc",
+        "USOILc"
+      ],
+      "max_priority_score": 71.9,
+      "tunable_parameters": [
+        "displacement_mult",
+        "buffer_atr_mult",
+        "max_chase_atr",
+        "retest_window_bars",
+        "zone_ttl_bars"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "B11",
+          "symbol": "BTCUSDc",
+          "engine": "experimental",
+          "poi_kind": "unicorn",
+          "poi_family": "breaker",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "3min",
+            "setup_tf": "9min",
+            "macro_tf": "1h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.79,
+            "buffer_atr_mult": 0.5,
+            "primary_rr": 1.6,
+            "max_chase_atr": 2.5,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 47,
+            "net_r": 0.01,
+            "pf": 1.0,
+            "wr_pct": 42.6,
+            "max_dd_r": 9.85,
+            "h1_net_r": -1.18,
+            "h2_net_r": 1.19,
+            "tick_n": 10,
+            "tick_net_r": -2.05
+          },
+          "sl_pathology": {
+            "sl_count": 26,
+            "diagnosed_sl_count": 26,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 11,
+              "GIVEBACK_OPPOSING_BARRIER": 7,
+              "STOP_HUNT_INDUCEMENT": 5,
+              "DEEP_EARLY_ENTRY": 3
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.4231,
+              "GIVEBACK_OPPOSING_BARRIER": 0.2692,
+              "STOP_HUNT_INDUCEMENT": 0.1923,
+              "DEEP_EARLY_ENTRY": 0.1154
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.4231,
+            "hunt_and_deep_count": 8,
+            "hunt_and_deep_share": 0.3077
+          },
+          "manifest_sl_drift": {
+            "n": 47,
+            "sl_cnt": 26,
+            "overall_sl_pct": 55.3,
+            "active_days": 36,
+            "daily_sl_slope_pct_per_day": -0.23,
+            "prior_days": 31,
+            "prior_n": 41,
+            "prior_sl_pct": 53.7,
+            "tail_days": 5,
+            "tail_n": 6,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 13.0,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 0,
+            "tail_sl_day_streak": 0,
+            "drift_status": "STABLE",
+            "alert": false,
+            "badge": "✅ Ổn định (54%→67%, -0.2%/d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 5,
+            "sl_cnt": 4,
+            "overall_sl_pct": 80.0,
+            "active_days": 4,
+            "daily_sl_slope_pct_per_day": -26.92,
+            "prior_days": 2,
+            "prior_n": 2,
+            "prior_sl_pct": 100.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": -33.3,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 75.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 0,
+            "tail_sl_day_streak": 0,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (5 lệnh/4d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 71.9,
+          "priority_reasons": [
+            "pf=1.00 < 1.30 (+22.5)",
+            "max_dd_r=9.85R > 6.50R (+28.0)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (42.3% >= 40%, sl_n=26) (+21.3)"
+          ]
+        },
+        {
+          "flow_id": "O3",
+          "symbol": "USOILc",
+          "engine": "experimental",
+          "poi_kind": "breaker_ob",
+          "poi_family": "breaker",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "5min",
+            "setup_tf": "15min",
+            "macro_tf": "1h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.7,
+            "primary_rr": 1.5,
+            "max_chase_atr": 2.5,
+            "align_setup_bias": false,
+            "london_ny_only": true
+          },
+          "metrics": {
+            "n": 6,
+            "net_r": 0.51,
+            "pf": 1.17,
+            "wr_pct": 50.0,
+            "max_dd_r": 2.0,
+            "h1_net_r": -0.08,
+            "h2_net_r": 0.59,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 3,
+            "diagnosed_sl_count": 3,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 2,
+              "STOP_HUNT_INDUCEMENT": 1
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.6667,
+              "STOP_HUNT_INDUCEMENT": 0.3333
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.6667,
+            "hunt_and_deep_count": 1,
+            "hunt_and_deep_share": 0.3333
+          },
+          "manifest_sl_drift": {
+            "n": 6,
+            "sl_cnt": 3,
+            "overall_sl_pct": 50.0,
+            "active_days": 5,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 3,
+            "prior_n": 4,
+            "prior_sl_pct": 50.0,
+            "tail_days": 2,
+            "tail_n": 2,
+            "tail_sl_pct": 50.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 50.0,
+            "roll3_latest_sl_pct": 33.3,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 1,
+            "sl_cnt": 1,
+            "overall_sl_pct": 100.0,
+            "active_days": 1,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 0,
+            "prior_n": 0,
+            "prior_sl_pct": 0.0,
+            "tail_days": 1,
+            "tail_n": 1,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 44.95,
+          "priority_reasons": [
+            "pf=1.17 < 1.30 (+20.0)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (66.7% >= 40%, sl_n=3) (+25.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'breaker' cho luồng B11, O3 (mã BTCUSDc, USOILc). Bệnh lý SL nổi bật: B11:WRONG_BIAS_OR_CHASE(42%), O3:WRONG_BIAS_OR_CHASE(67%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'buffer_atr_mult', 'max_chase_atr', 'retest_window_bars', 'zone_ttl_bars'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    {
+      "poi_family": "liq_breakout",
+      "agent_role": "Quant LIQ_BREAKOUT Specialist",
+      "flows": [
+        "G2"
+      ],
+      "symbols": [
+        "GBPUSDc"
+      ],
+      "max_priority_score": 48.6,
+      "tunable_parameters": [
+        "displacement_mult",
+        "min_body_ratio",
+        "max_chase_atr",
+        "min_pool_score",
+        "buffer_atr_mult"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "G2",
+          "symbol": "GBPUSDc",
+          "engine": "experimental",
+          "poi_kind": "liq_breakout",
+          "poi_family": "liq_breakout",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "15min",
+            "setup_tf": "1h",
+            "macro_tf": "2h",
+            "htf_bias_tf": "4h"
+          },
+          "key_params": {
+            "swing_left": 2,
+            "displacement_mult": 0.55,
+            "buffer_atr_mult": 0.6,
+            "primary_rr": 1.4,
+            "max_chase_atr": 0.85,
+            "align_setup_bias": true,
+            "london_ny_only": true
+          },
+          "metrics": {
+            "n": 8,
+            "net_r": 0.04,
+            "pf": 1.01,
+            "wr_pct": 50.0,
+            "max_dd_r": 2.0,
+            "h1_net_r": -0.36,
+            "h2_net_r": 0.4,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 4,
+            "diagnosed_sl_count": 4,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 3,
+              "GIVEBACK_OPPOSING_BARRIER": 1
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.75,
+              "GIVEBACK_OPPOSING_BARRIER": 0.25
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.75,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0
+          },
+          "manifest_sl_drift": {
+            "n": 8,
+            "sl_cnt": 4,
+            "overall_sl_pct": 50.0,
+            "active_days": 7,
+            "daily_sl_slope_pct_per_day": -1.39,
+            "prior_days": 5,
+            "prior_n": 5,
+            "prior_sl_pct": 60.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 33.3,
+            "tail_sl_delta_pct": -26.7,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 50.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 0,
+            "drift_status": "STABLE",
+            "alert": false,
+            "badge": "✅ Ổn định (60%→33%, -1.4%/d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 2,
+            "sl_cnt": 1,
+            "overall_sl_pct": 50.0,
+            "active_days": 2,
+            "daily_sl_slope_pct_per_day": 100.0,
+            "prior_days": 1,
+            "prior_n": 1,
+            "prior_sl_pct": 0.0,
+            "tail_days": 1,
+            "tail_n": 1,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 100.0,
+            "roll3_start_sl_pct": 50.0,
+            "roll3_latest_sl_pct": 50.0,
+            "roll3_worsening_streak": 1,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 48.6,
+          "priority_reasons": [
+            "pf=1.01 < 1.30 (+22.4)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'liq_breakout' cho luồng G2 (mã GBPUSDc). Bệnh lý SL nổi bật: G2:WRONG_BIAS_OR_CHASE(75%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'min_body_ratio', 'max_chase_atr', 'min_pool_score', 'buffer_atr_mult'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    {
+      "poi_family": "ema",
+      "agent_role": "Quant EMA Specialist",
+      "flows": [
+        "B2"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "max_priority_score": 50.56,
+      "tunable_parameters": [
+        "displacement_mult",
+        "buffer_atr_mult",
+        "max_mss_body_atr",
+        "primary_rr",
+        "swing_left"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "B2",
+          "symbol": "BTCUSDc",
+          "engine": "experimental",
+          "poi_kind": "ema_pullback",
+          "poi_family": "ema",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "15min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 3,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.7,
+            "primary_rr": 1.6,
+            "max_chase_atr": 3.5,
+            "align_setup_bias": true,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 41,
+            "net_r": 14.3,
+            "pf": 1.83,
+            "wr_pct": 53.7,
+            "max_dd_r": 6.0,
+            "h1_net_r": 12.65,
+            "h2_net_r": 1.65,
+            "tick_n": 3,
+            "tick_net_r": 1.77
+          },
+          "sl_pathology": {
+            "sl_count": 17,
+            "diagnosed_sl_count": 17,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 8,
+              "GIVEBACK_OPPOSING_BARRIER": 7,
+              "STOP_HUNT_INDUCEMENT": 2
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 0.4706,
+              "GIVEBACK_OPPOSING_BARRIER": 0.4118,
+              "STOP_HUNT_INDUCEMENT": 0.1176
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 0.4706,
+            "hunt_and_deep_count": 2,
+            "hunt_and_deep_share": 0.1176
+          },
+          "manifest_sl_drift": {
+            "n": 41,
+            "sl_cnt": 17,
+            "overall_sl_pct": 41.5,
+            "active_days": 28,
+            "daily_sl_slope_pct_per_day": 1.94,
+            "prior_days": 23,
+            "prior_n": 33,
+            "prior_sl_pct": 33.3,
+            "tail_days": 5,
+            "tail_n": 8,
+            "tail_sl_pct": 75.0,
+            "tail_sl_delta_pct": 41.7,
+            "roll3_start_sl_pct": 0.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 6,
+            "tail_sl_day_streak": 4,
+            "drift_status": "CREEPING_SL_ALERT",
+            "alert": true,
+            "badge": "🔴 SL tăng dần (33%→75%, +1.9%/d, streak=6)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 7,
+            "sl_cnt": 7,
+            "overall_sl_pct": 100.0,
+            "active_days": 5,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 3,
+            "prior_n": 4,
+            "prior_sl_pct": 100.0,
+            "tail_days": 2,
+            "tail_n": 3,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 7,
+            "tail_sl_day_streak": 5,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (7 lệnh/5d)"
+          },
+          "sl_drift_alert": true,
+          "priority_score": 50.56,
+          "priority_reasons": [
+            "elevated max_dd_r=6.00R (+10.5)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (47.1% >= 40%, sl_n=17) (+22.1)",
+            "manifest_creeping_sl_alert (33%->75%) (+18.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'ema' cho luồng B2 (mã BTCUSDc). Bệnh lý SL nổi bật: B2:WRONG_BIAS_OR_CHASE(47%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['displacement_mult', 'buffer_atr_mult', 'max_mss_body_atr', 'primary_rr', 'swing_left'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    },
+    {
+      "poi_family": "mean_rev",
+      "agent_role": "Quant MEAN_REV Specialist",
+      "flows": [
+        "J1"
+      ],
+      "symbols": [
+        "USDJPYc"
+      ],
+      "max_priority_score": 51.75,
+      "tunable_parameters": [
+        "bb_std",
+        "min_setup_e21_stretch_atr",
+        "max_macro_adx",
+        "buffer_atr_mult",
+        "primary_rr"
+      ],
+      "flow_diagnostics": [
+        {
+          "flow_id": "J1",
+          "symbol": "USDJPYc",
+          "engine": "experimental",
+          "poi_kind": "range_mean_reversion",
+          "poi_family": "mean_rev",
+          "enabled": true,
+          "current_mode": "PAPER",
+          "recommendation": "KEEP_PAPER",
+          "timeframes": {
+            "trigger_tf": "30min",
+            "setup_tf": "1h",
+            "macro_tf": "4h",
+            "htf_bias_tf": null
+          },
+          "key_params": {
+            "swing_left": 3,
+            "displacement_mult": 0.5,
+            "buffer_atr_mult": 0.75,
+            "primary_rr": 1.4,
+            "max_chase_atr": 3.5,
+            "align_setup_bias": false,
+            "london_ny_only": false
+          },
+          "metrics": {
+            "n": 6,
+            "net_r": 0.15,
+            "pf": 1.05,
+            "wr_pct": 50.0,
+            "max_dd_r": 2.09,
+            "h1_net_r": 1.15,
+            "h2_net_r": -1.0,
+            "tick_n": 0,
+            "tick_net_r": 0.0
+          },
+          "sl_pathology": {
+            "sl_count": 3,
+            "diagnosed_sl_count": 3,
+            "pathology_counts": {
+              "WRONG_BIAS_OR_CHASE": 3
+            },
+            "pathology_shares": {
+              "WRONG_BIAS_OR_CHASE": 1.0
+            },
+            "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+            "dominant_sl_share": 1.0,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0
+          },
+          "manifest_sl_drift": {
+            "n": 6,
+            "sl_cnt": 3,
+            "overall_sl_pct": 50.0,
+            "active_days": 6,
+            "daily_sl_slope_pct_per_day": 20.0,
+            "prior_days": 3,
+            "prior_n": 3,
+            "prior_sl_pct": 33.3,
+            "tail_days": 3,
+            "tail_n": 3,
+            "tail_sl_pct": 66.7,
+            "tail_sl_delta_pct": 33.4,
+            "roll3_start_sl_pct": 33.3,
+            "roll3_latest_sl_pct": 66.7,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 2,
+            "tail_sl_day_streak": 2,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (6 lệnh/6d)"
+          },
+          "sqlite_sl_drift_30d": {
+            "n": 1,
+            "sl_cnt": 1,
+            "overall_sl_pct": 100.0,
+            "active_days": 1,
+            "daily_sl_slope_pct_per_day": 0.0,
+            "prior_days": 0,
+            "prior_n": 0,
+            "prior_sl_pct": 0.0,
+            "tail_days": 1,
+            "tail_n": 1,
+            "tail_sl_pct": 100.0,
+            "tail_sl_delta_pct": 0.0,
+            "roll3_start_sl_pct": 100.0,
+            "roll3_latest_sl_pct": 100.0,
+            "roll3_worsening_streak": 0,
+            "tail_sl_trade_streak": 1,
+            "tail_sl_day_streak": 1,
+            "drift_status": "INSUFFICIENT_SAMPLE",
+            "alert": false,
+            "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+          },
+          "sl_drift_alert": false,
+          "priority_score": 51.75,
+          "priority_reasons": [
+            "pf=1.05 < 1.30 (+21.8)",
+            "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (100.0% >= 40%, sl_n=3) (+30.0)"
+          ]
+        }
+      ],
+      "subagent_brief": "Chuyên trách họ POI 'mean_rev' cho luồng J1 (mã USDJPYc). Bệnh lý SL nổi bật: J1:WRONG_BIAS_OR_CHASE(100%). Khảo sát lưới >= 3-5 điểm lân cận trên cùng start_utc=2026-10-31T15:22:50.424164+00:00 với các tham số ứng viên ['bb_std', 'min_setup_e21_stretch_atr', 'max_macro_adx', 'buffer_atr_mult', 'primary_rr'], vượt đủ 5 cổng Referee (bao gồm Plateau Gate >= 3 điểm liên tiếp)."
+    }
+  ],
+  "all_ranked_flows": [
+    {
+      "flow_id": "B11",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "unicorn",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "3min",
+        "setup_tf": "9min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.79,
+        "buffer_atr_mult": 0.5,
+        "primary_rr": 1.6,
+        "max_chase_atr": 2.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 47,
+        "net_r": 0.01,
+        "pf": 1.0,
+        "wr_pct": 42.6,
+        "max_dd_r": 9.85,
+        "h1_net_r": -1.18,
+        "h2_net_r": 1.19,
+        "tick_n": 10,
+        "tick_net_r": -2.05
+      },
+      "sl_pathology": {
+        "sl_count": 26,
+        "diagnosed_sl_count": 26,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 11,
+          "GIVEBACK_OPPOSING_BARRIER": 7,
+          "STOP_HUNT_INDUCEMENT": 5,
+          "DEEP_EARLY_ENTRY": 3
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.4231,
+          "GIVEBACK_OPPOSING_BARRIER": 0.2692,
+          "STOP_HUNT_INDUCEMENT": 0.1923,
+          "DEEP_EARLY_ENTRY": 0.1154
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.4231,
+        "hunt_and_deep_count": 8,
+        "hunt_and_deep_share": 0.3077
+      },
+      "manifest_sl_drift": {
+        "n": 47,
+        "sl_cnt": 26,
+        "overall_sl_pct": 55.3,
+        "active_days": 36,
+        "daily_sl_slope_pct_per_day": -0.23,
+        "prior_days": 31,
+        "prior_n": 41,
+        "prior_sl_pct": 53.7,
+        "tail_days": 5,
+        "tail_n": 6,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 13.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (54%→67%, -0.2%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 5,
+        "sl_cnt": 4,
+        "overall_sl_pct": 80.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": -26.92,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 100.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": -33.3,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (5 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 71.9,
+      "priority_reasons": [
+        "pf=1.00 < 1.30 (+22.5)",
+        "max_dd_r=9.85R > 6.50R (+28.0)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (42.3% >= 40%, sl_n=26) (+21.3)"
+      ]
+    },
+    {
+      "flow_id": "G1",
+      "symbol": "GBPUSDc",
+      "engine": "core_slot_1",
+      "poi_kind": "ob_only",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.8,
+        "primary_rr": 1.6,
+        "max_chase_atr": 1.75,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 6,
+        "net_r": -0.1,
+        "pf": 0.97,
+        "wr_pct": 33.3,
+        "max_dd_r": 3.0,
+        "h1_net_r": 1.98,
+        "h2_net_r": -2.07,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.3333,
+          "STOP_HUNT_INDUCEMENT": 0.3333,
+          "WRONG_BIAS_OR_CHASE": 0.3333
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.3333,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.3333
+      },
+      "manifest_sl_drift": {
+        "n": 6,
+        "sl_cnt": 3,
+        "overall_sl_pct": 50.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": 32.31,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 100.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 2,
+        "tail_sl_trade_streak": 3,
+        "tail_sl_day_streak": 2,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 2,
+        "overall_sl_pct": 50.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 40.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 100.0,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 2,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 63.25,
+      "priority_reasons": [
+        "net_r=-0.10R < 0 (+40.3)",
+        "pf=0.97 < 1.30 (+23.0)"
+      ]
+    },
+    {
+      "flow_id": "X1",
+      "symbol": "XAUUSDc",
+      "engine": "core_slot_1",
+      "poi_kind": "ob_only",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "DEMOTE_TO_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.6,
+        "max_chase_atr": 2.0,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 9,
+        "net_r": 7.34,
+        "pf": 4.67,
+        "wr_pct": 66.7,
+        "max_dd_r": 1.0,
+        "h1_net_r": 3.12,
+        "h2_net_r": 4.21,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 2,
+        "diagnosed_sl_count": 2,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.5,
+          "WRONG_BIAS_OR_CHASE": 0.5
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 9,
+        "sl_cnt": 2,
+        "overall_sl_pct": 22.2,
+        "active_days": 8,
+        "daily_sl_slope_pct_per_day": 11.58,
+        "prior_days": 5,
+        "prior_n": 6,
+        "prior_sl_pct": 0.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 66.7,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "CREEPING_SL_ALERT",
+        "alert": true,
+        "badge": "🔴 SL tăng dần (0%→67%, +11.6%/d, streak=1)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 11,
+        "sl_cnt": 7,
+        "overall_sl_pct": 63.6,
+        "active_days": 9,
+        "daily_sl_slope_pct_per_day": 5.86,
+        "prior_days": 6,
+        "prior_n": 7,
+        "prior_sl_pct": 57.1,
+        "tail_days": 3,
+        "tail_n": 4,
+        "tail_sl_pct": 75.0,
+        "tail_sl_delta_pct": 17.9,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 75.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 3,
+        "tail_sl_day_streak": 2,
+        "drift_status": "WATCH",
+        "alert": false,
+        "badge": "🟡 Theo dõi (57%→75%, +5.9%/d)"
+      },
+      "sl_drift_alert": true,
+      "priority_score": 61.5,
+      "priority_reasons": [
+        "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+        "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (50.0% >= 40%, sl_n=2) (+22.5)",
+        "manifest_creeping_sl_alert (0%->67%) (+18.0)",
+        "sqlite_30d_sl_drift_watch (+6.0)"
+      ]
+    },
+    {
+      "flow_id": "X6",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "sfp_sweep",
+      "poi_family": "sfp",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "DEMOTE_TO_PAPER",
+      "timeframes": {
+        "trigger_tf": "3min",
+        "setup_tf": "9min",
+        "macro_tf": "45min",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 1.15,
+        "primary_rr": 1.3,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 11,
+        "net_r": 2.97,
+        "pf": 1.74,
+        "wr_pct": 63.6,
+        "max_dd_r": 3.03,
+        "h1_net_r": 3.44,
+        "h2_net_r": -0.46,
+        "tick_n": 1,
+        "tick_net_r": -1.03
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "DEEP_EARLY_ENTRY": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.75,
+          "DEEP_EARLY_ENTRY": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.75,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.25
+      },
+      "manifest_sl_drift": {
+        "n": 11,
+        "sl_cnt": 4,
+        "overall_sl_pct": 36.4,
+        "active_days": 10,
+        "daily_sl_slope_pct_per_day": 10.1,
+        "prior_days": 7,
+        "prior_n": 8,
+        "prior_sl_pct": 12.5,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 87.5,
+        "roll3_start_sl_pct": 25.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 3,
+        "tail_sl_trade_streak": 3,
+        "tail_sl_day_streak": 3,
+        "drift_status": "CREEPING_SL_ALERT",
+        "alert": true,
+        "badge": "🔴 SL tăng dần (12%→100%, +10.1%/d, streak=3)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 7,
+        "sl_cnt": 3,
+        "overall_sl_pct": 42.9,
+        "active_days": 7,
+        "daily_sl_slope_pct_per_day": 14.29,
+        "prior_days": 4,
+        "prior_n": 4,
+        "prior_sl_pct": 25.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 41.7,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (7 lệnh/7d)"
+      },
+      "sl_drift_alert": true,
+      "priority_score": 59.35,
+      "priority_reasons": [
+        "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+        "elevated max_dd_r=3.03R (+0.1)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)",
+        "manifest_creeping_sl_alert (12%->100%) (+18.0)"
+      ]
+    },
+    {
+      "flow_id": "J1",
+      "symbol": "USDJPYc",
+      "engine": "experimental",
+      "poi_kind": "range_mean_reversion",
+      "poi_family": "mean_rev",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "30min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.75,
+        "primary_rr": 1.4,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 6,
+        "net_r": 0.15,
+        "pf": 1.05,
+        "wr_pct": 50.0,
+        "max_dd_r": 2.09,
+        "h1_net_r": 1.15,
+        "h2_net_r": -1.0,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 1.0
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 1.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 6,
+        "sl_cnt": 3,
+        "overall_sl_pct": 50.0,
+        "active_days": 6,
+        "daily_sl_slope_pct_per_day": 20.0,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 33.3,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 66.7,
+        "tail_sl_delta_pct": 33.4,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/6d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 1,
+        "overall_sl_pct": 100.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 51.75,
+      "priority_reasons": [
+        "pf=1.05 < 1.30 (+21.8)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (100.0% >= 40%, sl_n=3) (+30.0)"
+      ]
+    },
+    {
+      "flow_id": "B2",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "ema_pullback",
+      "poi_family": "ema",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.6,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": true,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 41,
+        "net_r": 14.3,
+        "pf": 1.83,
+        "wr_pct": 53.7,
+        "max_dd_r": 6.0,
+        "h1_net_r": 12.65,
+        "h2_net_r": 1.65,
+        "tick_n": 3,
+        "tick_net_r": 1.77
+      },
+      "sl_pathology": {
+        "sl_count": 17,
+        "diagnosed_sl_count": 17,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 8,
+          "GIVEBACK_OPPOSING_BARRIER": 7,
+          "STOP_HUNT_INDUCEMENT": 2
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.4706,
+          "GIVEBACK_OPPOSING_BARRIER": 0.4118,
+          "STOP_HUNT_INDUCEMENT": 0.1176
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.4706,
+        "hunt_and_deep_count": 2,
+        "hunt_and_deep_share": 0.1176
+      },
+      "manifest_sl_drift": {
+        "n": 41,
+        "sl_cnt": 17,
+        "overall_sl_pct": 41.5,
+        "active_days": 28,
+        "daily_sl_slope_pct_per_day": 1.94,
+        "prior_days": 23,
+        "prior_n": 33,
+        "prior_sl_pct": 33.3,
+        "tail_days": 5,
+        "tail_n": 8,
+        "tail_sl_pct": 75.0,
+        "tail_sl_delta_pct": 41.7,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 6,
+        "tail_sl_day_streak": 4,
+        "drift_status": "CREEPING_SL_ALERT",
+        "alert": true,
+        "badge": "🔴 SL tăng dần (33%→75%, +1.9%/d, streak=6)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 7,
+        "sl_cnt": 7,
+        "overall_sl_pct": 100.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 3,
+        "prior_n": 4,
+        "prior_sl_pct": 100.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 7,
+        "tail_sl_day_streak": 5,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (7 lệnh/5d)"
+      },
+      "sl_drift_alert": true,
+      "priority_score": 50.56,
+      "priority_reasons": [
+        "elevated max_dd_r=6.00R (+10.5)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (47.1% >= 40%, sl_n=17) (+22.1)",
+        "manifest_creeping_sl_alert (33%->75%) (+18.0)"
+      ]
+    },
+    {
+      "flow_id": "G2",
+      "symbol": "GBPUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "2h",
+        "htf_bias_tf": "4h"
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.6,
+        "primary_rr": 1.4,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 8,
+        "net_r": 0.04,
+        "pf": 1.01,
+        "wr_pct": 50.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": -0.36,
+        "h2_net_r": 0.4,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.75,
+          "GIVEBACK_OPPOSING_BARRIER": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.75,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 8,
+        "sl_cnt": 4,
+        "overall_sl_pct": 50.0,
+        "active_days": 7,
+        "daily_sl_slope_pct_per_day": -1.39,
+        "prior_days": 5,
+        "prior_n": 5,
+        "prior_sl_pct": 60.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": -26.7,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (60%→33%, -1.4%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 2,
+        "sl_cnt": 1,
+        "overall_sl_pct": 50.0,
+        "active_days": 2,
+        "daily_sl_slope_pct_per_day": 100.0,
+        "prior_days": 1,
+        "prior_n": 1,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 100.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 48.6,
+      "priority_reasons": [
+        "pf=1.01 < 1.30 (+22.4)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)"
+      ]
+    },
+    {
+      "flow_id": "O3",
+      "symbol": "USOILc",
+      "engine": "experimental",
+      "poi_kind": "breaker_ob",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.5,
+        "max_chase_atr": 2.5,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 6,
+        "net_r": 0.51,
+        "pf": 1.17,
+        "wr_pct": 50.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": -0.08,
+        "h2_net_r": 0.59,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 2,
+          "STOP_HUNT_INDUCEMENT": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.6667,
+          "STOP_HUNT_INDUCEMENT": 0.3333
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.6667,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.3333
+      },
+      "manifest_sl_drift": {
+        "n": 6,
+        "sl_cnt": 3,
+        "overall_sl_pct": 50.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 3,
+        "prior_n": 4,
+        "prior_sl_pct": 50.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/5d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 1,
+        "overall_sl_pct": 100.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 44.95,
+      "priority_reasons": [
+        "pf=1.17 < 1.30 (+20.0)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (66.7% >= 40%, sl_n=3) (+25.0)"
+      ]
+    },
+    {
+      "flow_id": "T1",
+      "symbol": "USTECc",
+      "engine": "experimental",
+      "poi_kind": "swing_sweep_div",
+      "poi_family": "div",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.85,
+        "primary_rr": 1.35,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 20,
+        "net_r": 1.59,
+        "pf": 1.14,
+        "wr_pct": 45.0,
+        "max_dd_r": 4.49,
+        "h1_net_r": 3.3,
+        "h2_net_r": -1.71,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 11,
+        "diagnosed_sl_count": 11,
+        "pathology_counts": {
+          "DEEP_EARLY_ENTRY": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 3,
+          "WRONG_BIAS_OR_CHASE": 3,
+          "STOP_HUNT_INDUCEMENT": 2
+        },
+        "pathology_shares": {
+          "DEEP_EARLY_ENTRY": 0.2727,
+          "GIVEBACK_OPPOSING_BARRIER": 0.2727,
+          "WRONG_BIAS_OR_CHASE": 0.2727,
+          "STOP_HUNT_INDUCEMENT": 0.1818
+        },
+        "dominant_sl_pathology": "DEEP_EARLY_ENTRY",
+        "dominant_sl_share": 0.2727,
+        "hunt_and_deep_count": 5,
+        "hunt_and_deep_share": 0.4545
+      },
+      "manifest_sl_drift": {
+        "n": 20,
+        "sl_cnt": 11,
+        "overall_sl_pct": 55.0,
+        "active_days": 15,
+        "daily_sl_slope_pct_per_day": 0.98,
+        "prior_days": 10,
+        "prior_n": 13,
+        "prior_sl_pct": 46.2,
+        "tail_days": 5,
+        "tail_n": 7,
+        "tail_sl_pct": 71.4,
+        "tail_sl_delta_pct": 25.2,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 60.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (46%→71%, +1.0%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 2,
+        "overall_sl_pct": 50.0,
+        "active_days": 2,
+        "daily_sl_slope_pct_per_day": -66.67,
+        "prior_days": 1,
+        "prior_n": 3,
+        "prior_sl_pct": 66.7,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -66.7,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/2d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 43.07,
+      "priority_reasons": [
+        "pf=1.14 < 1.30 (+20.4)",
+        "elevated max_dd_r=4.49R (+5.2)",
+        "anti_hunt_exposure=STOP_HUNT+DEEP_EARLY (45.5% >= 35%, hunted_n=5) (+17.5)"
+      ]
+    },
+    {
+      "flow_id": "X10",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "ict_2022",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "3min",
+        "setup_tf": "9min",
+        "macro_tf": "45min",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.5,
+        "primary_rr": 1.8,
+        "max_chase_atr": 2.5,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 19,
+        "net_r": 10.37,
+        "pf": 2.3,
+        "wr_pct": 57.9,
+        "max_dd_r": 3.0,
+        "h1_net_r": 5.64,
+        "h2_net_r": 4.72,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 8,
+        "diagnosed_sl_count": 8,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "DEEP_EARLY_ENTRY": 2,
+          "STOP_HUNT_INDUCEMENT": 2
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.5,
+          "DEEP_EARLY_ENTRY": 0.25,
+          "STOP_HUNT_INDUCEMENT": 0.25
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 4,
+        "hunt_and_deep_share": 0.5
+      },
+      "manifest_sl_drift": {
+        "n": 19,
+        "sl_cnt": 8,
+        "overall_sl_pct": 42.1,
+        "active_days": 15,
+        "daily_sl_slope_pct_per_day": 0.41,
+        "prior_days": 10,
+        "prior_n": 14,
+        "prior_sl_pct": 42.9,
+        "tail_days": 5,
+        "tail_n": 5,
+        "tail_sl_pct": 40.0,
+        "tail_sl_delta_pct": -2.9,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (43%→40%, +0.4%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 2,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 2,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 1,
+        "prior_n": 1,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 40.5,
+      "priority_reasons": [
+        "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (50.0% >= 40%, sl_n=8) (+22.5)",
+        "anti_hunt_exposure=STOP_HUNT+DEEP_EARLY (50.0% >= 35%, hunted_n=4) (+18.0)"
+      ]
+    },
+    {
+      "flow_id": "X11",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "silver_bullet",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "DEMOTE_TO_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.45,
+        "buffer_atr_mult": 0.55,
+        "primary_rr": 1.6,
+        "max_chase_atr": 2.0,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 8,
+        "net_r": 4.59,
+        "pf": 3.3,
+        "wr_pct": 75.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": 6.59,
+        "h2_net_r": -2.0,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 2,
+        "diagnosed_sl_count": 2,
+        "pathology_counts": {
+          "DEEP_EARLY_ENTRY": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "DEEP_EARLY_ENTRY": 0.5,
+          "WRONG_BIAS_OR_CHASE": 0.5
+        },
+        "dominant_sl_pathology": "DEEP_EARLY_ENTRY",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.5
+      },
+      "manifest_sl_drift": {
+        "n": 8,
+        "sl_cnt": 2,
+        "overall_sl_pct": 25.0,
+        "active_days": 7,
+        "daily_sl_slope_pct_per_day": 16.45,
+        "prior_days": 4,
+        "prior_n": 4,
+        "prior_sl_pct": 0.0,
+        "tail_days": 3,
+        "tail_n": 4,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 50.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 2,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (0%→50%, +16.4%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 0,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 0,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 0,
+        "tail_n": 0,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (0 lệnh/0d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 37.5,
+      "priority_reasons": [
+        "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+        "dominant_sl_pathology=DEEP_EARLY_ENTRY (50.0% >= 40%, sl_n=2) (+22.5)"
+      ]
+    },
+    {
+      "flow_id": "X4",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "breaker_ob",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "DEMOTE_TO_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.6,
+        "max_chase_atr": 2.5,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 6,
+        "net_r": 5.89,
+        "pf": 6.89,
+        "wr_pct": 83.3,
+        "max_dd_r": 1.0,
+        "h1_net_r": 3.63,
+        "h2_net_r": 2.27,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 1,
+        "diagnosed_sl_count": 1,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 1.0
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 1.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 6,
+        "sl_cnt": 1,
+        "overall_sl_pct": 16.7,
+        "active_days": 6,
+        "daily_sl_slope_pct_per_day": 8.57,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 0.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": 33.3,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/6d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 2,
+        "sl_cnt": 1,
+        "overall_sl_pct": 50.0,
+        "active_days": 2,
+        "daily_sl_slope_pct_per_day": -100.0,
+        "prior_days": 1,
+        "prior_n": 1,
+        "prior_sl_pct": 100.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -100.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 34.5,
+      "priority_reasons": [
+        "LIVE flow failing gate (DEMOTE_TO_PAPER) (+15.0)",
+        "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (100.0% >= 40%, sl_n=1) (+19.5)"
+      ]
+    },
+    {
+      "flow_id": "B5",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "swing_sweep_div",
+      "poi_family": "div",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "PROMOTE_TO_LIVE",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.75,
+        "primary_rr": 1.6,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 22,
+        "net_r": 6.25,
+        "pf": 1.69,
+        "wr_pct": 50.0,
+        "max_dd_r": 4.0,
+        "h1_net_r": 4.44,
+        "h2_net_r": 1.81,
+        "tick_n": 1,
+        "tick_net_r": -1.01
+      },
+      "sl_pathology": {
+        "sl_count": 9,
+        "diagnosed_sl_count": 9,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 7,
+          "DEEP_EARLY_ENTRY": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.7778,
+          "DEEP_EARLY_ENTRY": 0.1111,
+          "STOP_HUNT_INDUCEMENT": 0.1111
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.7778,
+        "hunt_and_deep_count": 2,
+        "hunt_and_deep_share": 0.2222
+      },
+      "manifest_sl_drift": {
+        "n": 22,
+        "sl_cnt": 9,
+        "overall_sl_pct": 40.9,
+        "active_days": 19,
+        "daily_sl_slope_pct_per_day": 0.89,
+        "prior_days": 14,
+        "prior_n": 16,
+        "prior_sl_pct": 37.5,
+        "tail_days": 5,
+        "tail_n": 6,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 12.5,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (38%→50%, +0.9%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 8,
+        "sl_cnt": 5,
+        "overall_sl_pct": 62.5,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": -5.56,
+        "prior_days": 3,
+        "prior_n": 6,
+        "prior_sl_pct": 50.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 50.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 40.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (8 lệnh/5d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 30.17,
+      "priority_reasons": [
+        "elevated max_dd_r=4.00R (+3.5)",
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (77.8% >= 40%, sl_n=9) (+26.7)"
+      ]
+    },
+    {
+      "flow_id": "B6",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.6,
+        "buffer_atr_mult": 0.8,
+        "primary_rr": 1.6,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 7,
+        "net_r": 2.01,
+        "pf": 1.67,
+        "wr_pct": 57.1,
+        "max_dd_r": 3.0,
+        "h1_net_r": 3.96,
+        "h2_net_r": -1.95,
+        "tick_n": 1,
+        "tick_net_r": 0.82
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 1.0
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 1.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 7,
+        "sl_cnt": 3,
+        "overall_sl_pct": 42.9,
+        "active_days": 7,
+        "daily_sl_slope_pct_per_day": 21.43,
+        "prior_days": 4,
+        "prior_n": 4,
+        "prior_sl_pct": 0.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 100.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 3,
+        "tail_sl_trade_streak": 3,
+        "tail_sl_day_streak": 3,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (7 lệnh/7d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 4,
+        "overall_sl_pct": 100.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 100.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 4,
+        "tail_sl_day_streak": 4,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 30.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (100.0% >= 40%, sl_n=3) (+30.0)"
+      ]
+    },
+    {
+      "flow_id": "B12",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "ote_confluence",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.42,
+        "buffer_atr_mult": 0.75,
+        "primary_rr": 1.6,
+        "max_chase_atr": 1.8,
+        "align_setup_bias": true,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 8,
+        "net_r": 3.51,
+        "pf": 2.76,
+        "wr_pct": 50.0,
+        "max_dd_r": 1.0,
+        "h1_net_r": 2.77,
+        "h2_net_r": 0.74,
+        "tick_n": 2,
+        "tick_net_r": 1.06
+      },
+      "sl_pathology": {
+        "sl_count": 2,
+        "diagnosed_sl_count": 2,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 2
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 1.0
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 1.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 8,
+        "sl_cnt": 2,
+        "overall_sl_pct": 25.0,
+        "active_days": 8,
+        "daily_sl_slope_pct_per_day": 9.52,
+        "prior_days": 5,
+        "prior_n": 5,
+        "prior_sl_pct": 20.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": 13.3,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (20%→33%, +9.5%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 1,
+        "overall_sl_pct": 100.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 30.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (100.0% >= 40%, sl_n=2) (+30.0)"
+      ]
+    },
+    {
+      "flow_id": "E3",
+      "symbol": "EURUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_flip_retest",
+      "poi_family": "liq_flip",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.6,
+        "primary_rr": 1.4,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 8,
+        "net_r": 6.47,
+        "pf": 4.24,
+        "wr_pct": 75.0,
+        "max_dd_r": 1.0,
+        "h1_net_r": 3.3,
+        "h2_net_r": 3.17,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 2,
+        "diagnosed_sl_count": 2,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 2
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 1.0
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 1.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 8,
+        "sl_cnt": 2,
+        "overall_sl_pct": 25.0,
+        "active_days": 8,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 5,
+        "prior_n": 5,
+        "prior_sl_pct": 20.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": 13.3,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (20%→33%, +0.0%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 1,
+        "overall_sl_pct": 25.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 30.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 50.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 30.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (100.0% >= 40%, sl_n=2) (+30.0)"
+      ]
+    },
+    {
+      "flow_id": "O2",
+      "symbol": "USOILc",
+      "engine": "experimental",
+      "poi_kind": "liq_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": "4h"
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.6,
+        "primary_rr": 1.4,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 11,
+        "net_r": 6.63,
+        "pf": 3.21,
+        "wr_pct": 72.7,
+        "max_dd_r": 1.21,
+        "h1_net_r": -1.21,
+        "h2_net_r": 7.84,
+        "tick_n": 1,
+        "tick_net_r": 0.89
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 3
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 1.0
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 1.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 11,
+        "sl_cnt": 3,
+        "overall_sl_pct": 27.3,
+        "active_days": 11,
+        "daily_sl_slope_pct_per_day": -8.18,
+        "prior_days": 8,
+        "prior_n": 8,
+        "prior_sl_pct": 37.5,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -37.5,
+        "roll3_start_sl_pct": 66.7,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "IMPROVING",
+        "alert": false,
+        "badge": "🟢 Giảm SL (38%→0%, -8.2%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 5,
+        "sl_cnt": 1,
+        "overall_sl_pct": 20.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": -20.0,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 33.3,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -33.3,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (5 lệnh/5d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 30.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (100.0% >= 40%, sl_n=3) (+30.0)"
+      ]
+    },
+    {
+      "flow_id": "B1",
+      "symbol": "BTCUSDc",
+      "engine": "core_slot_1",
+      "poi_kind": "ob_and_fvg",
+      "poi_family": "ob",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.8,
+        "buffer_atr_mult": 0.95,
+        "primary_rr": 1.6,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": true,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 15,
+        "net_r": 7.09,
+        "pf": 2.42,
+        "wr_pct": 53.3,
+        "max_dd_r": 2.0,
+        "h1_net_r": 5.02,
+        "h2_net_r": 2.08,
+        "tick_n": 1,
+        "tick_net_r": 1.97
+      },
+      "sl_pathology": {
+        "sl_count": 5,
+        "diagnosed_sl_count": 5,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 4,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.8,
+          "GIVEBACK_OPPOSING_BARRIER": 0.2
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.8,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 15,
+        "sl_cnt": 5,
+        "overall_sl_pct": 33.3,
+        "active_days": 14,
+        "daily_sl_slope_pct_per_day": 4.0,
+        "prior_days": 10,
+        "prior_n": 11,
+        "prior_sl_pct": 36.4,
+        "tail_days": 4,
+        "tail_n": 4,
+        "tail_sl_pct": 25.0,
+        "tail_sl_delta_pct": -11.4,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (36%→25%, +4.0%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 6,
+        "sl_cnt": 4,
+        "overall_sl_pct": 66.7,
+        "active_days": 6,
+        "daily_sl_slope_pct_per_day": -11.43,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 100.0,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": -66.7,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (6 lệnh/6d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 27.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (80.0% >= 40%, sl_n=5) (+27.0)"
+      ]
+    },
+    {
+      "flow_id": "X8",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "range_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.55,
+        "primary_rr": 1.5,
+        "max_chase_atr": 1.0,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 19,
+        "net_r": 10.61,
+        "pf": 3.12,
+        "wr_pct": 73.7,
+        "max_dd_r": 1.0,
+        "h1_net_r": 7.44,
+        "h2_net_r": 3.17,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 5,
+        "diagnosed_sl_count": 5,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.8,
+          "WRONG_BIAS_OR_CHASE": 0.2
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.8,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 19,
+        "sl_cnt": 5,
+        "overall_sl_pct": 26.3,
+        "active_days": 17,
+        "daily_sl_slope_pct_per_day": 1.12,
+        "prior_days": 12,
+        "prior_n": 14,
+        "prior_sl_pct": 21.4,
+        "tail_days": 5,
+        "tail_n": 5,
+        "tail_sl_pct": 40.0,
+        "tail_sl_delta_pct": 18.6,
+        "roll3_start_sl_pct": 25.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (21%→40%, +1.1%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 5,
+        "sl_cnt": 2,
+        "overall_sl_pct": 40.0,
+        "active_days": 5,
+        "daily_sl_slope_pct_per_day": 10.0,
+        "prior_days": 3,
+        "prior_n": 3,
+        "prior_sl_pct": 33.3,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 16.7,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (5 lệnh/5d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 27.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=GIVEBACK_OPPOSING_BARRIER (80.0% >= 40%, sl_n=5) (+27.0)"
+      ]
+    },
+    {
+      "flow_id": "O1",
+      "symbol": "USOILc",
+      "engine": "experimental",
+      "poi_kind": "v_reversal_breakout",
+      "poi_family": "v_rev",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.8,
+        "primary_rr": 1.3,
+        "max_chase_atr": 0.8,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 10,
+        "net_r": 3.66,
+        "pf": 1.92,
+        "wr_pct": 60.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": 3.86,
+        "h2_net_r": -0.19,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.75,
+          "GIVEBACK_OPPOSING_BARRIER": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.75,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 10,
+        "sl_cnt": 4,
+        "overall_sl_pct": 40.0,
+        "active_days": 9,
+        "daily_sl_slope_pct_per_day": 5.58,
+        "prior_days": 6,
+        "prior_n": 6,
+        "prior_sl_pct": 33.3,
+        "tail_days": 3,
+        "tail_n": 4,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 16.7,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (33%→50%, +5.6%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 2,
+        "sl_cnt": 1,
+        "overall_sl_pct": 50.0,
+        "active_days": 2,
+        "daily_sl_slope_pct_per_day": -100.0,
+        "prior_days": 1,
+        "prior_n": 1,
+        "prior_sl_pct": 100.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -100.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 26.25,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (75.0% >= 40%, sl_n=4) (+26.2)"
+      ]
+    },
+    {
+      "flow_id": "B7",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_flip_retest",
+      "poi_family": "liq_flip",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.5,
+        "primary_rr": 1.45,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": true,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 31,
+        "net_r": 13.81,
+        "pf": 2.26,
+        "wr_pct": 64.5,
+        "max_dd_r": 4.0,
+        "h1_net_r": 8.83,
+        "h2_net_r": 4.98,
+        "tick_n": 3,
+        "tick_net_r": 0.82
+      },
+      "sl_pathology": {
+        "sl_count": 11,
+        "diagnosed_sl_count": 11,
+        "pathology_counts": {
+          "DEEP_EARLY_ENTRY": 5,
+          "WRONG_BIAS_OR_CHASE": 3,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "DEEP_EARLY_ENTRY": 0.4545,
+          "WRONG_BIAS_OR_CHASE": 0.2727,
+          "STOP_HUNT_INDUCEMENT": 0.1818,
+          "GIVEBACK_OPPOSING_BARRIER": 0.0909
+        },
+        "dominant_sl_pathology": "DEEP_EARLY_ENTRY",
+        "dominant_sl_share": 0.4545,
+        "hunt_and_deep_count": 7,
+        "hunt_and_deep_share": 0.6364
+      },
+      "manifest_sl_drift": {
+        "n": 31,
+        "sl_cnt": 11,
+        "overall_sl_pct": 35.5,
+        "active_days": 27,
+        "daily_sl_slope_pct_per_day": 0.78,
+        "prior_days": 22,
+        "prior_n": 25,
+        "prior_sl_pct": 36.0,
+        "tail_days": 5,
+        "tail_n": 6,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": -2.7,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (36%→33%, +0.8%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 25.32,
+      "priority_reasons": [
+        "elevated max_dd_r=4.00R (+3.5)",
+        "dominant_sl_pathology=DEEP_EARLY_ENTRY (45.5% >= 40%, sl_n=11) (+21.8)"
+      ]
+    },
+    {
+      "flow_id": "B4",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "v_reversal_breakout",
+      "poi_family": "v_rev",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.75,
+        "primary_rr": 1.6,
+        "max_chase_atr": 1.2,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 13,
+        "net_r": 3.28,
+        "pf": 1.66,
+        "wr_pct": 53.8,
+        "max_dd_r": 2.81,
+        "h1_net_r": 3.18,
+        "h2_net_r": 0.11,
+        "tick_n": 1,
+        "tick_net_r": 1.11
+      },
+      "sl_pathology": {
+        "sl_count": 5,
+        "diagnosed_sl_count": 5,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 2
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.6,
+          "GIVEBACK_OPPOSING_BARRIER": 0.4
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.6,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 13,
+        "sl_cnt": 5,
+        "overall_sl_pct": 38.5,
+        "active_days": 12,
+        "daily_sl_slope_pct_per_day": 3.5,
+        "prior_days": 8,
+        "prior_n": 9,
+        "prior_sl_pct": 33.3,
+        "tail_days": 4,
+        "tail_n": 4,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 16.7,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (33%→50%, +3.5%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 2,
+        "overall_sl_pct": 50.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": -20.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 50.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 66.7,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 24.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (60.0% >= 40%, sl_n=5) (+24.0)"
+      ]
+    },
+    {
+      "flow_id": "X5",
+      "symbol": "XAUUSDc",
+      "engine": "core_slot_2",
+      "poi_kind": "sfp_sweep",
+      "poi_family": "sfp",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 4,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.55,
+        "primary_rr": 1.6,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 20,
+        "net_r": 9.04,
+        "pf": 2.29,
+        "wr_pct": 55.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": 1.67,
+        "h2_net_r": 7.37,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 7,
+        "diagnosed_sl_count": 7,
+        "pathology_counts": {
+          "STOP_HUNT_INDUCEMENT": 4,
+          "WRONG_BIAS_OR_CHASE": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "STOP_HUNT_INDUCEMENT": 0.5714,
+          "WRONG_BIAS_OR_CHASE": 0.2857,
+          "GIVEBACK_OPPOSING_BARRIER": 0.1429
+        },
+        "dominant_sl_pathology": "STOP_HUNT_INDUCEMENT",
+        "dominant_sl_share": 0.5714,
+        "hunt_and_deep_count": 4,
+        "hunt_and_deep_share": 0.5714
+      },
+      "manifest_sl_drift": {
+        "n": 20,
+        "sl_cnt": 7,
+        "overall_sl_pct": 35.0,
+        "active_days": 14,
+        "daily_sl_slope_pct_per_day": -1.52,
+        "prior_days": 10,
+        "prior_n": 12,
+        "prior_sl_pct": 33.3,
+        "tail_days": 4,
+        "tail_n": 8,
+        "tail_sl_pct": 37.5,
+        "tail_sl_delta_pct": 4.2,
+        "roll3_start_sl_pct": 66.7,
+        "roll3_latest_sl_pct": 40.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (33%→38%, -1.5%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 5,
+        "sl_cnt": 1,
+        "overall_sl_pct": 20.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 7.69,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": 33.3,
+        "roll3_start_sl_pct": 25.0,
+        "roll3_latest_sl_pct": 25.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (5 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 23.57,
+      "priority_reasons": [
+        "dominant_sl_pathology=STOP_HUNT_INDUCEMENT (57.1% >= 40%, sl_n=7) (+23.6)"
+      ]
+    },
+    {
+      "flow_id": "B10",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "range_mean_reversion",
+      "poi_family": "mean_rev",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.75,
+        "primary_rr": 1.4,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 4,
+        "net_r": 0.9,
+        "pf": 1.45,
+        "wr_pct": 50.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": 0.5,
+        "h2_net_r": 0.4,
+        "tick_n": 1,
+        "tick_net_r": 1.5
+      },
+      "sl_pathology": {
+        "sl_count": 2,
+        "diagnosed_sl_count": 2,
+        "pathology_counts": {
+          "DEEP_EARLY_ENTRY": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "DEEP_EARLY_ENTRY": 0.5,
+          "WRONG_BIAS_OR_CHASE": 0.5
+        },
+        "dominant_sl_pathology": "DEEP_EARLY_ENTRY",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.5
+      },
+      "manifest_sl_drift": {
+        "n": 4,
+        "sl_cnt": 2,
+        "overall_sl_pct": 50.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 50.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 66.7,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 22.5,
+      "priority_reasons": [
+        "dominant_sl_pathology=DEEP_EARLY_ENTRY (50.0% >= 40%, sl_n=2) (+22.5)"
+      ]
+    },
+    {
+      "flow_id": "E2",
+      "symbol": "EURUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.6,
+        "primary_rr": 1.4,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 10,
+        "net_r": 4.87,
+        "pf": 2.22,
+        "wr_pct": 60.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": 2.57,
+        "h2_net_r": 2.3,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 2,
+          "DEEP_EARLY_ENTRY": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.5,
+          "DEEP_EARLY_ENTRY": 0.25,
+          "GIVEBACK_OPPOSING_BARRIER": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.25
+      },
+      "manifest_sl_drift": {
+        "n": 10,
+        "sl_cnt": 4,
+        "overall_sl_pct": 40.0,
+        "active_days": 9,
+        "daily_sl_slope_pct_per_day": 3.23,
+        "prior_days": 6,
+        "prior_n": 6,
+        "prior_sl_pct": 33.3,
+        "tail_days": 3,
+        "tail_n": 4,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 16.7,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (33%→50%, +3.2%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 1,
+        "overall_sl_pct": 25.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 10.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 50.0,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 22.5,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (50.0% >= 40%, sl_n=4) (+22.5)"
+      ]
+    },
+    {
+      "flow_id": "X2",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": "2h"
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.6,
+        "buffer_atr_mult": 0.9,
+        "primary_rr": 1.35,
+        "max_chase_atr": 0.8,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 10,
+        "net_r": 7.9,
+        "pf": 4.95,
+        "wr_pct": 80.0,
+        "max_dd_r": 1.0,
+        "h1_net_r": 2.81,
+        "h2_net_r": 5.09,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 2,
+        "diagnosed_sl_count": 2,
+        "pathology_counts": {
+          "DEEP_EARLY_ENTRY": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        },
+        "pathology_shares": {
+          "DEEP_EARLY_ENTRY": 0.5,
+          "WRONG_BIAS_OR_CHASE": 0.5
+        },
+        "dominant_sl_pathology": "DEEP_EARLY_ENTRY",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.5
+      },
+      "manifest_sl_drift": {
+        "n": 10,
+        "sl_cnt": 2,
+        "overall_sl_pct": 20.0,
+        "active_days": 10,
+        "daily_sl_slope_pct_per_day": -6.06,
+        "prior_days": 7,
+        "prior_n": 7,
+        "prior_sl_pct": 28.6,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -28.6,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "IMPROVING",
+        "alert": false,
+        "badge": "🟢 Giảm SL (29%→0%, -6.1%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 0.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 22.5,
+      "priority_reasons": [
+        "dominant_sl_pathology=DEEP_EARLY_ENTRY (50.0% >= 40%, sl_n=2) (+22.5)"
+      ]
+    },
+    {
+      "flow_id": "B8",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "sfp_sweep",
+      "poi_family": "sfp",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "3min",
+        "setup_tf": "9min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 1.0,
+        "primary_rr": 1.35,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 16,
+        "net_r": 9.86,
+        "pf": 3.46,
+        "wr_pct": 75.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": 5.44,
+        "h2_net_r": 4.42,
+        "tick_n": 2,
+        "tick_net_r": 1.61
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 2,
+          "DEEP_EARLY_ENTRY": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.5,
+          "DEEP_EARLY_ENTRY": 0.25,
+          "GIVEBACK_OPPOSING_BARRIER": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.25
+      },
+      "manifest_sl_drift": {
+        "n": 16,
+        "sl_cnt": 4,
+        "overall_sl_pct": 25.0,
+        "active_days": 15,
+        "daily_sl_slope_pct_per_day": 1.87,
+        "prior_days": 10,
+        "prior_n": 11,
+        "prior_sl_pct": 27.3,
+        "tail_days": 5,
+        "tail_n": 5,
+        "tail_sl_pct": 20.0,
+        "tail_sl_delta_pct": -7.3,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (27%→20%, +1.9%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 4,
+        "sl_cnt": 1,
+        "overall_sl_pct": 25.0,
+        "active_days": 4,
+        "daily_sl_slope_pct_per_day": -10.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 50.0,
+        "tail_days": 2,
+        "tail_n": 2,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -50.0,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (4 lệnh/4d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 22.5,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (50.0% >= 40%, sl_n=4) (+22.5)"
+      ]
+    },
+    {
+      "flow_id": "B9",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "range_breakout",
+      "poi_family": "liq_breakout",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.65,
+        "primary_rr": 1.5,
+        "max_chase_atr": 1.0,
+        "align_setup_bias": true,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 16,
+        "net_r": 11.6,
+        "pf": 3.79,
+        "wr_pct": 68.8,
+        "max_dd_r": 2.08,
+        "h1_net_r": 7.27,
+        "h2_net_r": 4.33,
+        "tick_n": 4,
+        "tick_net_r": -0.21
+      },
+      "sl_pathology": {
+        "sl_count": 4,
+        "diagnosed_sl_count": 4,
+        "pathology_counts": {
+          "WRONG_BIAS_OR_CHASE": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        },
+        "pathology_shares": {
+          "WRONG_BIAS_OR_CHASE": 0.5,
+          "GIVEBACK_OPPOSING_BARRIER": 0.25,
+          "STOP_HUNT_INDUCEMENT": 0.25
+        },
+        "dominant_sl_pathology": "WRONG_BIAS_OR_CHASE",
+        "dominant_sl_share": 0.5,
+        "hunt_and_deep_count": 1,
+        "hunt_and_deep_share": 0.25
+      },
+      "manifest_sl_drift": {
+        "n": 16,
+        "sl_cnt": 4,
+        "overall_sl_pct": 25.0,
+        "active_days": 15,
+        "daily_sl_slope_pct_per_day": 2.06,
+        "prior_days": 10,
+        "prior_n": 11,
+        "prior_sl_pct": 18.2,
+        "tail_days": 5,
+        "tail_n": 5,
+        "tail_sl_pct": 40.0,
+        "tail_sl_delta_pct": 21.8,
+        "roll3_start_sl_pct": 25.0,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 2,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (18%→40%, +2.1%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 1,
+        "overall_sl_pct": 100.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 22.5,
+      "priority_reasons": [
+        "dominant_sl_pathology=WRONG_BIAS_OR_CHASE (50.0% >= 40%, sl_n=4) (+22.5)"
+      ]
+    },
+    {
+      "flow_id": "X3",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "liq_flip_retest",
+      "poi_family": "liq_flip",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.8,
+        "primary_rr": 1.4,
+        "max_chase_atr": 0.85,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 13,
+        "net_r": 6.45,
+        "pf": 2.29,
+        "wr_pct": 61.5,
+        "max_dd_r": 2.0,
+        "h1_net_r": 3.42,
+        "h2_net_r": 3.04,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 5,
+        "diagnosed_sl_count": 5,
+        "pathology_counts": {
+          "STOP_HUNT_INDUCEMENT": 2,
+          "WRONG_BIAS_OR_CHASE": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        },
+        "pathology_shares": {
+          "STOP_HUNT_INDUCEMENT": 0.4,
+          "WRONG_BIAS_OR_CHASE": 0.4,
+          "GIVEBACK_OPPOSING_BARRIER": 0.2
+        },
+        "dominant_sl_pathology": "STOP_HUNT_INDUCEMENT",
+        "dominant_sl_share": 0.4,
+        "hunt_and_deep_count": 2,
+        "hunt_and_deep_share": 0.4
+      },
+      "manifest_sl_drift": {
+        "n": 13,
+        "sl_cnt": 5,
+        "overall_sl_pct": 38.5,
+        "active_days": 11,
+        "daily_sl_slope_pct_per_day": 0.06,
+        "prior_days": 8,
+        "prior_n": 9,
+        "prior_sl_pct": 44.4,
+        "tail_days": 3,
+        "tail_n": 4,
+        "tail_sl_pct": 25.0,
+        "tail_sl_delta_pct": -19.4,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 25.0,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (44%→25%, +0.1%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 5,
+        "sl_cnt": 1,
+        "overall_sl_pct": 20.0,
+        "active_days": 3,
+        "daily_sl_slope_pct_per_day": -28.57,
+        "prior_days": 2,
+        "prior_n": 4,
+        "prior_sl_pct": 25.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -25.0,
+        "roll3_start_sl_pct": 20.0,
+        "roll3_latest_sl_pct": 20.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (5 lệnh/3d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 21.0,
+      "priority_reasons": [
+        "dominant_sl_pathology=STOP_HUNT_INDUCEMENT (40.0% >= 40%, sl_n=5) (+21.0)"
+      ]
+    },
+    {
+      "flow_id": "X9",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "unicorn",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.55,
+        "buffer_atr_mult": 0.5,
+        "primary_rr": 1.8,
+        "max_chase_atr": 2.5,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 12,
+        "net_r": 14.6,
+        "pf": 5.87,
+        "wr_pct": 75.0,
+        "max_dd_r": 2.0,
+        "h1_net_r": 9.07,
+        "h2_net_r": 5.53,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 3,
+        "diagnosed_sl_count": 3,
+        "pathology_counts": {
+          "DEEP_EARLY_ENTRY": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        },
+        "pathology_shares": {
+          "DEEP_EARLY_ENTRY": 0.3333,
+          "GIVEBACK_OPPOSING_BARRIER": 0.3333,
+          "STOP_HUNT_INDUCEMENT": 0.3333
+        },
+        "dominant_sl_pathology": "DEEP_EARLY_ENTRY",
+        "dominant_sl_share": 0.3333,
+        "hunt_and_deep_count": 2,
+        "hunt_and_deep_share": 0.6667
+      },
+      "manifest_sl_drift": {
+        "n": 12,
+        "sl_cnt": 3,
+        "overall_sl_pct": 25.0,
+        "active_days": 10,
+        "daily_sl_slope_pct_per_day": 4.72,
+        "prior_days": 7,
+        "prior_n": 9,
+        "prior_sl_pct": 22.2,
+        "tail_days": 3,
+        "tail_n": 3,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": 11.1,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (22%→33%, +4.7%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 0,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 0,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 0,
+        "tail_n": 0,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (0 lệnh/0d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 20.0,
+      "priority_reasons": [
+        "anti_hunt_exposure=STOP_HUNT+DEEP_EARLY (66.7% >= 35%, hunted_n=2) (+20.0)"
+      ]
+    },
+    {
+      "flow_id": "E1",
+      "symbol": "EURUSDc",
+      "engine": "core_slot_2",
+      "poi_kind": "sfp_sweep",
+      "poi_family": "sfp",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "30min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": "1d"
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.8,
+        "primary_rr": 1.6,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 0,
+        "net_r": 0.0,
+        "pf": 0.0,
+        "wr_pct": 0.0,
+        "max_dd_r": 0.0,
+        "h1_net_r": 0.0,
+        "h2_net_r": 0.0,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 0,
+        "diagnosed_sl_count": 0,
+        "pathology_counts": {},
+        "pathology_shares": {},
+        "dominant_sl_pathology": null,
+        "dominant_sl_share": 0.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 0,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 0,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 0,
+        "tail_n": 0,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (0 lệnh/0d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 2,
+        "sl_cnt": 1,
+        "overall_sl_pct": 50.0,
+        "active_days": 2,
+        "daily_sl_slope_pct_per_day": -100.0,
+        "prior_days": 1,
+        "prior_n": 1,
+        "prior_sl_pct": 100.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": -100.0,
+        "roll3_start_sl_pct": 50.0,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (2 lệnh/2d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 0.0,
+      "priority_reasons": [
+        "healthy_baseline_low_urgency"
+      ]
+    },
+    {
+      "flow_id": "B3",
+      "symbol": "BTCUSDc",
+      "engine": "experimental",
+      "poi_kind": "breaker_ob",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "5min",
+        "setup_tf": "15min",
+        "macro_tf": "1h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 3,
+        "displacement_mult": 0.6,
+        "buffer_atr_mult": 0.8,
+        "primary_rr": 1.6,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": false,
+        "london_ny_only": false
+      },
+      "metrics": {
+        "n": 13,
+        "net_r": 3.32,
+        "pf": 1.55,
+        "wr_pct": 46.2,
+        "max_dd_r": 2.0,
+        "h1_net_r": 0.11,
+        "h2_net_r": 3.21,
+        "tick_n": 2,
+        "tick_net_r": 0.01
+      },
+      "sl_pathology": {
+        "sl_count": 6,
+        "diagnosed_sl_count": 6,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 2,
+          "WRONG_BIAS_OR_CHASE": 2,
+          "DEEP_EARLY_ENTRY": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.3333,
+          "WRONG_BIAS_OR_CHASE": 0.3333,
+          "DEEP_EARLY_ENTRY": 0.1667,
+          "STOP_HUNT_INDUCEMENT": 0.1667
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.3333,
+        "hunt_and_deep_count": 2,
+        "hunt_and_deep_share": 0.3333
+      },
+      "manifest_sl_drift": {
+        "n": 13,
+        "sl_cnt": 6,
+        "overall_sl_pct": 46.2,
+        "active_days": 12,
+        "daily_sl_slope_pct_per_day": 2.59,
+        "prior_days": 8,
+        "prior_n": 8,
+        "prior_sl_pct": 50.0,
+        "tail_days": 4,
+        "tail_n": 5,
+        "tail_sl_pct": 40.0,
+        "tail_sl_delta_pct": -10.0,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 66.7,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 2,
+        "tail_sl_day_streak": 2,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (50%→40%, +2.6%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 1,
+        "sl_cnt": 1,
+        "overall_sl_pct": 100.0,
+        "active_days": 1,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 100.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 100.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (1 lệnh/1d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 0.0,
+      "priority_reasons": [
+        "healthy_baseline_low_urgency"
+      ]
+    },
+    {
+      "flow_id": "G4",
+      "symbol": "GBPUSDc",
+      "engine": "experimental",
+      "poi_kind": "breaker_ob",
+      "poi_family": "breaker",
+      "enabled": true,
+      "current_mode": "PAPER",
+      "recommendation": "KEEP_PAPER",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.5,
+        "buffer_atr_mult": 0.7,
+        "primary_rr": 1.5,
+        "max_chase_atr": 1.8,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 3,
+        "net_r": 4.39,
+        "pf": 99.0,
+        "wr_pct": 100.0,
+        "max_dd_r": 0.0,
+        "h1_net_r": 4.39,
+        "h2_net_r": 0.0,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 0,
+        "diagnosed_sl_count": 0,
+        "pathology_counts": {},
+        "pathology_shares": {},
+        "dominant_sl_pathology": null,
+        "dominant_sl_share": 0.0,
+        "hunt_and_deep_count": 0,
+        "hunt_and_deep_share": 0.0
+      },
+      "manifest_sl_drift": {
+        "n": 3,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 3,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 2,
+        "prior_n": 2,
+        "prior_sl_pct": 0.0,
+        "tail_days": 1,
+        "tail_n": 1,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (3 lệnh/3d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 0,
+        "sl_cnt": 0,
+        "overall_sl_pct": 0.0,
+        "active_days": 0,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "prior_days": 0,
+        "prior_n": 0,
+        "prior_sl_pct": 0.0,
+        "tail_days": 0,
+        "tail_n": 0,
+        "tail_sl_pct": 0.0,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 0.0,
+        "roll3_latest_sl_pct": 0.0,
+        "roll3_worsening_streak": 0,
+        "tail_sl_trade_streak": 0,
+        "tail_sl_day_streak": 0,
+        "drift_status": "INSUFFICIENT_SAMPLE",
+        "alert": false,
+        "badge": "⏳ Ít mẫu (0 lệnh/0d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 0.0,
+      "priority_reasons": [
+        "healthy_baseline_low_urgency"
+      ]
+    },
+    {
+      "flow_id": "X7",
+      "symbol": "XAUUSDc",
+      "engine": "experimental",
+      "poi_kind": "ema_pullback",
+      "poi_family": "ema",
+      "enabled": true,
+      "current_mode": "LIVE",
+      "recommendation": "KEEP_LIVE",
+      "timeframes": {
+        "trigger_tf": "15min",
+        "setup_tf": "1h",
+        "macro_tf": "4h",
+        "htf_bias_tf": null
+      },
+      "key_params": {
+        "swing_left": 2,
+        "displacement_mult": 0.6,
+        "buffer_atr_mult": 0.55,
+        "primary_rr": 1.4,
+        "max_chase_atr": 3.5,
+        "align_setup_bias": true,
+        "london_ny_only": true
+      },
+      "metrics": {
+        "n": 27,
+        "net_r": 13.84,
+        "pf": 2.54,
+        "wr_pct": 66.7,
+        "max_dd_r": 3.0,
+        "h1_net_r": 7.25,
+        "h2_net_r": 6.6,
+        "tick_n": 0,
+        "tick_net_r": 0.0
+      },
+      "sl_pathology": {
+        "sl_count": 9,
+        "diagnosed_sl_count": 9,
+        "pathology_counts": {
+          "GIVEBACK_OPPOSING_BARRIER": 3,
+          "STOP_HUNT_INDUCEMENT": 3,
+          "WRONG_BIAS_OR_CHASE": 3
+        },
+        "pathology_shares": {
+          "GIVEBACK_OPPOSING_BARRIER": 0.3333,
+          "STOP_HUNT_INDUCEMENT": 0.3333,
+          "WRONG_BIAS_OR_CHASE": 0.3333
+        },
+        "dominant_sl_pathology": "GIVEBACK_OPPOSING_BARRIER",
+        "dominant_sl_share": 0.3333,
+        "hunt_and_deep_count": 3,
+        "hunt_and_deep_share": 0.3333
+      },
+      "manifest_sl_drift": {
+        "n": 27,
+        "sl_cnt": 9,
+        "overall_sl_pct": 33.3,
+        "active_days": 20,
+        "daily_sl_slope_pct_per_day": -2.08,
+        "prior_days": 15,
+        "prior_n": 21,
+        "prior_sl_pct": 33.3,
+        "tail_days": 5,
+        "tail_n": 6,
+        "tail_sl_pct": 33.3,
+        "tail_sl_delta_pct": 0.0,
+        "roll3_start_sl_pct": 100.0,
+        "roll3_latest_sl_pct": 33.3,
+        "roll3_worsening_streak": 1,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (33%→33%, -2.1%/d)"
+      },
+      "sqlite_sl_drift_30d": {
+        "n": 11,
+        "sl_cnt": 4,
+        "overall_sl_pct": 36.4,
+        "active_days": 8,
+        "daily_sl_slope_pct_per_day": 7.76,
+        "prior_days": 5,
+        "prior_n": 7,
+        "prior_sl_pct": 28.6,
+        "tail_days": 3,
+        "tail_n": 4,
+        "tail_sl_pct": 50.0,
+        "tail_sl_delta_pct": 21.4,
+        "roll3_start_sl_pct": 33.3,
+        "roll3_latest_sl_pct": 50.0,
+        "roll3_worsening_streak": 2,
+        "tail_sl_trade_streak": 1,
+        "tail_sl_day_streak": 1,
+        "drift_status": "STABLE",
+        "alert": false,
+        "badge": "✅ Ổn định (29%→50%, +7.8%/d)"
+      },
+      "sl_drift_alert": false,
+      "priority_score": 0.0,
+      "priority_reasons": [
+        "healthy_baseline_low_urgency"
+      ]
+    }
+  ],
+  "out_path": "C:\\Users\\trung\\OneDrive\\Projects\\tradingAuto\\scratch\\tournaments\\wave3_deep_research_60d\\scout_briefs.json"
+}

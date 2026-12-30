@@ -18,6 +18,7 @@ from tools.agent_hooks import (
     DENY_COMMENT_OR_DOCSTRING_REASON,
     DENY_SQLITE_OPEN_POS_REASON,
     STOP_PARITY_REMINDER_REASON,
+    STOP_RESEARCH_JOURNAL_REMINDER_REASON,
     evaluate_hook_payload,
 )
 
@@ -447,6 +448,113 @@ class TestAgentHooksGate3StopParityReminder(unittest.TestCase):
             self.assertEqual(next_turn, {"decision": "allow"})
 
 
+class TestAgentHooksGate4StopResearchJournalReminder(unittest.TestCase):
+    def _stop(self, tmp_dir: str, tool_calls: list[dict], prior_turn: list[dict] | None = None) -> dict:
+        tr_path = Path(tmp_dir) / "transcript.jsonl"
+        entries: list[dict] = []
+        if prior_turn is not None:
+            entries.append({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Turn 1"})
+            entries.append({"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": prior_turn})
+        entries.append({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Turn 2"})
+        entries.append({"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": tool_calls})
+        tr_path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entries) + "\n", encoding="utf-8")
+        return evaluate_hook_payload(
+            {
+                "hookEventName": "Stop",
+                "terminationReason": "NO_TOOL_CALL",
+                "continuationActive": False,
+                "transcriptPath": str(tr_path),
+            }
+        )
+
+    def test_reminds_when_research_activity_without_journal(self) -> None:
+        abs_scratch = str(WORKSPACE_ROOT / "scratch" / "x5_plateau" / "run.py")
+        cases = [
+            [{"name": "write_file", "args": {"Path": "scratch/b4_research/sweep.py"}}],
+            [{"name": "edit_file", "args": {"Path": json.dumps(abs_scratch)}}],
+            [{"name": "run_command", "args": {"CommandLine": ".venv\\Scripts\\python.exe scratch\\x7_wf\\walk.py --days 28"}}],
+            [{"name": "run_command", "args": {"CommandLine": ".venv\\Scripts\\python.exe scripts/backtest_live_parity.py --days 30"}}],
+            [{"name": "run_command", "args": {"CommandLine": ".venv\\Scripts\\python.exe tools/quant_tournament_harness.py"}}],
+            [{"name": "run_command", "args": json.dumps({"CommandLine": "python .agents/skills/quant-entry-optimizer/scripts/entry_autopsy.py"})}],
+            [{"name": "run_command", "args": {"CommandLine": "python ab_compare_manifests.py a.json b.json"}}],
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for calls in cases:
+                with self.subTest(calls=calls):
+                    res = self._stop(tmp_dir, calls)
+                    self.assertEqual(res["decision"], "continue")
+                    self.assertEqual(res["reason"], STOP_RESEARCH_JOURNAL_REMINDER_REASON)
+
+    def test_allows_when_journal_logged_or_no_research(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            logged = self._stop(
+                tmp_dir,
+                [
+                    {"name": "write_file", "args": {"Path": "scratch/b4_research/sweep.py"}},
+                    {
+                        "name": "run_command",
+                        "args": {
+                            "CommandLine": ".venv\\Scripts\\python.exe scripts/research_journal.py add --kind plateau --flows B4"
+                        },
+                    },
+                ],
+            )
+            self.assertEqual(logged, {"decision": "allow"})
+            query_only = self._stop(
+                tmp_dir,
+                [
+                    {"name": "write_file", "args": {"Path": "scratch/b4_research/sweep.py"}},
+                    {"name": "run_command", "args": {"CommandLine": "python scripts/research_journal.py query --days 30"}},
+                ],
+            )
+            self.assertEqual(query_only["decision"], "continue")
+            daily_ops = self._stop(
+                tmp_dir,
+                [
+                    {"name": "run_command", "args": {"CommandLine": "python scripts/tuning_run.py --days 14 --no-purge"}},
+                    {"name": "run_command", "args": {"CommandLine": "python tools/parity_drift_audit.py --run-backtest"}},
+                    {"name": "edit_file", "args": {"Path": "reports/tuning_journal.md"}},
+                    {"name": "write_file", "args": {"Path": "C:\\Users\\x\\.gemini\\antigravity\\brain\\abc\\scratch\\note.py"}},
+                    {"name": "write_file", "args": {"Path": "tools/scratch_helper.py"}},
+                ],
+            )
+            self.assertEqual(daily_ops, {"decision": "allow"})
+            previous_turn_only = self._stop(
+                tmp_dir,
+                [{"name": "edit_file", "args": {"Path": "README.md"}}],
+                prior_turn=[{"name": "write_file", "args": {"Path": "scratch/b4_research/sweep.py"}}],
+            )
+            self.assertEqual(previous_turn_only, {"decision": "allow"})
+            failed_call = self._stop(
+                tmp_dir,
+                [{"name": "write_file", "args": {"Path": "README.md"}}],
+            )
+            self.assertEqual(failed_call, {"decision": "allow"})
+
+    def test_combines_parity_and_research_reasons_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            res = self._stop(
+                tmp_dir,
+                [
+                    {"name": "edit_file", "args": {"Path": "app/smc_strategy.py"}},
+                    {"name": "write_file", "args": {"Path": "scratch/exp/run.py"}},
+                ],
+            )
+            self.assertEqual(res["decision"], "continue")
+            self.assertIn(STOP_PARITY_REMINDER_REASON, res["reason"])
+            self.assertIn(STOP_RESEARCH_JOURNAL_REMINDER_REASON, res["reason"])
+            tr_path = Path(tmp_dir) / "transcript.jsonl"
+            again = evaluate_hook_payload(
+                {
+                    "hookEventName": "Stop",
+                    "terminationReason": "NO_TOOL_CALL",
+                    "continuationActive": True,
+                    "transcriptPath": str(tr_path),
+                }
+            )
+            self.assertEqual(again, {"decision": "allow"})
+
+
 class TestHooksConfigAndSubprocessContract(unittest.TestCase):
     def test_hooks_json_structure_and_cmd_execution_from_agents_dir(self) -> None:
         hooks_json_path = WORKSPACE_ROOT / ".agents" / "hooks.json"
@@ -516,6 +624,159 @@ class TestHooksConfigAndSubprocessContract(unittest.TestCase):
             self.assertEqual(out["decision"], "deny")
             self.assertEqual(out["reason"], DENY_COMMENT_OR_DOCSTRING_REASON)
             self.assertLess(elapsed_ms, 2000.0)
+
+    def test_extended_core_strategy_paths_and_sqlite_db_target_and_error_logging(self) -> None:
+        extended_targets = [
+            "app/configs/symbol_profiles.py",
+            "app/configs/risk_profiles.py",
+            "c:\\Users\\trung\\Desktop\\tradingAuto\\app\\configs\\strategy_constants.py",
+            "configs/flows_seed.json",
+            "app/lifecycle_contract.py",
+            "app/liquidity_context.py",
+            "app/smc_data_quality.py",
+        ]
+        non_strategy_targets = [
+            "app/configs/README.md",
+            "app/templates/index.html",
+            "docs/AI_KNOWLEDGE_TRANSFER.md",
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            tr_path = root / "transcript.jsonl"
+            for rel_target in extended_targets:
+                tr_path.write_text(
+                    "\n".join(
+                        [
+                            json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Edit"}),
+                            json.dumps(
+                                {
+                                    "type": "PLANNER_RESPONSE",
+                                    "status": "DONE",
+                                    "tool_calls": [{"name": "edit_file", "args": {"Path": rel_target}}],
+                                }
+                            ),
+                        ]
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                stop_res = evaluate_hook_payload(
+                    {
+                        "hookEventName": "Stop",
+                        "terminationReason": "NO_TOOL_CALL",
+                        "continuationActive": False,
+                        "transcriptPath": str(tr_path),
+                    }
+                )
+                self.assertEqual(stop_res["decision"], "continue", msg=f"Expected reminder for {rel_target}")
+                self.assertEqual(stop_res["reason"], STOP_PARITY_REMINDER_REASON)
+
+                tr_path.write_text(
+                    "\n".join(
+                        [
+                            json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Edit both"}),
+                            json.dumps(
+                                {
+                                    "type": "PLANNER_RESPONSE",
+                                    "status": "DONE",
+                                    "tool_calls": [
+                                        {"name": "edit_file", "args": {"Path": rel_target}},
+                                        {"name": "edit_file", "args": {"Path": "scripts/backtest_live_parity.py"}},
+                                    ],
+                                }
+                            ),
+                        ]
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                synced_res = evaluate_hook_payload(
+                    {
+                        "hookEventName": "Stop",
+                        "terminationReason": "NO_TOOL_CALL",
+                        "continuationActive": False,
+                        "transcriptPath": str(tr_path),
+                    }
+                )
+                self.assertEqual(synced_res, {"decision": "allow"})
+
+            for non_target in non_strategy_targets:
+                tr_path.write_text(
+                    "\n".join(
+                        [
+                            json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Edit doc"}),
+                            json.dumps(
+                                {
+                                    "type": "PLANNER_RESPONSE",
+                                    "status": "DONE",
+                                    "tool_calls": [{"name": "edit_file", "args": {"Path": non_target}}],
+                                }
+                            ),
+                        ]
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    evaluate_hook_payload(
+                        {
+                            "hookEventName": "Stop",
+                            "terminationReason": "NO_TOOL_CALL",
+                            "continuationActive": False,
+                            "transcriptPath": str(tr_path),
+                        }
+                    ),
+                    {"decision": "allow"},
+                )
+
+            db_path = root / "data" / "xau_x1_paper_trading.sqlite3"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("CREATE TABLE paper_positions (id TEXT PRIMARY KEY, symbol TEXT, origin TEXT)")
+            conn.execute("INSERT INTO paper_positions VALUES ('p1', 'XAUUSDc', 'auto_x1')")
+            conn.commit()
+            conn.close()
+
+            direct_delete = 'sqlite3 data/xau_x1_paper_trading.sqlite3 "DELETE FROM paper_positions"'
+            self.assertEqual(
+                evaluate_hook_payload(
+                    {
+                        "hookEventName": "PreToolUse",
+                        "cwd": str(root),
+                        "toolCall": {"name": "run_command", "args": {"CommandLine": direct_delete}},
+                    }
+                )["decision"],
+                "deny",
+            )
+
+            readonly_select = 'sqlite3 data/xau_x1_paper_trading.sqlite3 "SELECT COUNT(*) FROM paper_positions"'
+            self.assertEqual(
+                evaluate_hook_payload(
+                    {
+                        "hookEventName": "PreToolUse",
+                        "cwd": str(root),
+                        "toolCall": {"name": "run_command", "args": {"CommandLine": readonly_select}},
+                    }
+                ),
+                {"decision": "allow"},
+            )
+
+            env = dict(os.environ)
+            env["RADARTRADING_ROOT"] = str(root)
+            bad_proc = subprocess.run(
+                ["cmd", "/c", "..\\.venv\\Scripts\\python.exe ..\\tools\\agent_hooks.py"],
+                cwd=str(WORKSPACE_ROOT / ".agents"),
+                input=b"{corrupt_json_payload",
+                capture_output=True,
+                env=env,
+                timeout=10,
+            )
+            self.assertEqual(bad_proc.returncode, 0)
+            self.assertEqual(json.loads(bad_proc.stdout.decode("utf-8")), {"decision": "allow"})
+            err_log = root / "logs" / "agent_hooks_errors.log"
+            self.assertTrue(err_log.is_file())
+            logged_rec = json.loads(err_log.read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(logged_rec["error"], "JSONDecodeError")
 
 
 if __name__ == "__main__":

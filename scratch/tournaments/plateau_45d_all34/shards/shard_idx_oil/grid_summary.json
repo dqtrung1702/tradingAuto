@@ -1,0 +1,363 @@
+{
+  "schema_version": 1,
+  "tournament_id": "plateau_45d_all34_shard_idx_oil",
+  "generated_at_utc": "2026-12-27T10:06:57+00:00",
+  "spec_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\spec_shard_idx_oil.json",
+  "grid_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil",
+  "locked_start_utc": "2026-11-12T00:28:00+00:00",
+  "since_vn": "2026-11-12 07:28",
+  "flows": [
+    "O1",
+    "O2",
+    "O3",
+    "T1"
+  ],
+  "symbols": [
+    "USOILc",
+    "USTECc"
+  ],
+  "execution_mode": "in_memory",
+  "in_memory_cache": {
+    "ohlcv_loads": 52,
+    "ohlcv_hits": 624,
+    "stream_loads": 2,
+    "stream_hits": 24,
+    "merge_runs": 2,
+    "merge_hits": 24,
+    "news_loads": 2,
+    "news_hits": 24
+  },
+  "memory_semaphore": {
+    "source": "win32_GlobalMemoryStatusEx",
+    "initial_available_ram_gb": 2.993,
+    "min_available_ram_gb": 2.553,
+    "max_available_ram_gb": 3.226,
+    "headroom_gb": 2.5,
+    "worst_worker_ram_est_gb": 0.8,
+    "initial_safe_worker_limit": 1,
+    "max_workers_cap": 5,
+    "peak_concurrent_workers": 1,
+    "throttle_wait_ticks": 0
+  },
+  "total_points": 13,
+  "succeeded_points": 13,
+  "failed_points": 0,
+  "skipped_known_rejected_count": 0,
+  "skipped_known_rejected": [],
+  "shared_mmap_dir": null,
+  "all_succeeded": true,
+  "points": [
+    {
+      "order_index": 0,
+      "point_id": "base_00",
+      "param_name": "point_idx",
+      "param_value": 0.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.993,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 74.406,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\base_00",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\base_00\\run_20261227T095225Z_3f556aef.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\base_00\\worker.log"
+    },
+    {
+      "order_index": 1,
+      "point_id": "axis_a_01",
+      "param_name": "point_idx",
+      "param_value": 1.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.924,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 73.86,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_01",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_01\\run_20261227T095339Z_5f89f4b5.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_01\\worker.log"
+    },
+    {
+      "order_index": 2,
+      "point_id": "axis_a_02",
+      "param_name": "point_idx",
+      "param_value": 2.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.874,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 71.344,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_02",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_02\\run_20261227T095451Z_1c5869e7.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_02\\worker.log"
+    },
+    {
+      "order_index": 3,
+      "point_id": "axis_a_03",
+      "param_name": "point_idx",
+      "param_value": 3.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.765,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 66.687,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_03",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_03\\run_20261227T095557Z_ddca89fc.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_03\\worker.log"
+    },
+    {
+      "order_index": 4,
+      "point_id": "axis_a_04",
+      "param_name": "point_idx",
+      "param_value": 4.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.813,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 70.438,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_04",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_04\\run_20261227T095708Z_843cadee.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_04\\worker.log"
+    },
+    {
+      "order_index": 5,
+      "point_id": "axis_a_05",
+      "param_name": "point_idx",
+      "param_value": 5.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.553,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 74.969,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_05",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_05\\run_20261227T095823Z_9ba1620a.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_05\\worker.log"
+    },
+    {
+      "order_index": 6,
+      "point_id": "axis_a_06",
+      "param_name": "point_idx",
+      "param_value": 6.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.696,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 69.625,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_06",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_06\\run_20261227T095932Z_bc8ba2db.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_a_06\\worker.log"
+    },
+    {
+      "order_index": 7,
+      "point_id": "axis_b_01",
+      "param_name": "point_idx",
+      "param_value": 11.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 3.226,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 77.172,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_01",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_01\\run_20261227T100050Z_5df336b6.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_01\\worker.log"
+    },
+    {
+      "order_index": 8,
+      "point_id": "axis_b_02",
+      "param_name": "point_idx",
+      "param_value": 12.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 3.203,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 72.594,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_02",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_02\\run_20261227T100202Z_df7213e3.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_02\\worker.log"
+    },
+    {
+      "order_index": 9,
+      "point_id": "axis_b_03",
+      "param_name": "point_idx",
+      "param_value": 13.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 3.073,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 73.391,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_03",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_03\\run_20261227T100316Z_05be92da.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_03\\worker.log"
+    },
+    {
+      "order_index": 10,
+      "point_id": "axis_b_04",
+      "param_name": "point_idx",
+      "param_value": 14.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.989,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 73.391,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_04",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_04\\run_20261227T100429Z_9897f227.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_04\\worker.log"
+    },
+    {
+      "order_index": 11,
+      "point_id": "axis_b_05",
+      "param_name": "point_idx",
+      "param_value": 15.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.824,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 77.015,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_05",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_05\\run_20261227T100546Z_01cc236a.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_05\\worker.log"
+    },
+    {
+      "order_index": 12,
+      "point_id": "axis_b_06",
+      "param_name": "point_idx",
+      "param_value": 16.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "worker_ram_est_gb": 0.8,
+      "launched_avail_ram_gb": 2.756,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 70.984,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_06",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_06\\run_20261227T100657Z_8d48108b.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil\\axis_b_06\\worker.log"
+    }
+  ]
+}

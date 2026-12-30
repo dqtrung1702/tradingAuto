@@ -1,8 +1,3 @@
-"""Bước 1: kéo/ghép nến OHLCV từ MT5 & kho Live `data/ohlcv` vào `data/tuning/ohlcv` (cửa sổ cuốn chiếu 14 ngày + đệm warmup).
-
-- Dùng đúng Trigger/Setup/Macro TF của CẢ Luồng 1 lẫn Luồng 2 đang chạy trên app (đọc từ SQLite) cho từng symbol.
-- Tự động hợp nhất nến sẵn có trong kho Live `data/ohlcv` trước khi gọi MT5, giúp scheduled automation chạy trong sandbox vẫn có nến mới khi MT5 IPC bị chặn.
-"""
 
 from __future__ import annotations
 
@@ -13,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tuning_common import (  # noqa: E402
+from tuning_common import (
     DEFAULT_WINDOW_DAYS,
     LIVE_SYMBOLS,
     OHLCV_DIR,
@@ -25,7 +20,7 @@ from tuning_common import (  # noqa: E402
     to_utc,
 )
 
-WARMUP_BARS = 400  # đệm tối thiểu (với khung nhỏ 5m/9m tự động mở rộng đủ >= 7 ngày lịch sử cho PWH/PWL & PDH/PDL)
+WARMUP_BARS = 400
 
 
 def warmup_bars_for(tf: str) -> int:
@@ -35,7 +30,7 @@ def warmup_bars_for(tf: str) -> int:
 
 def bars_needed(tf: str, days: int) -> int:
     per_day = 24 * 60 / timeframe_minutes(tf)
-    return int(per_day * (days + 2)) + warmup_bars_for(tf)  # +2 ngày bù cuối tuần FX
+    return int(per_day * (days + 2)) + warmup_bars_for(tf)
 
 
 def coverage_row(df: pd.DataFrame, days: int, tf_min: int) -> dict:
@@ -96,10 +91,12 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
             if cfg.enabled:
                 fl_days = specialized_flow_window_days(cfg.trigger_tf, days)
                 req_tfs = [cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf]
-                if getattr(cfg, "min_opposing_htf_ob_room_r", None):
+                if getattr(cfg, "min_opposing_htf_ob_room_r", None) or getattr(cfg, "tp_mode", "legacy_rr") != "legacy_rr":
                     req_tfs.extend(["1h", "4h"])
-                if cfg.poi_kind == "liq_breakout" and getattr(cfg, "htf_bias_tf", None):
+                if cfg.poi_kind in ("liq_breakout", "sfp_sweep", "key_liquidity_sfp") and getattr(cfg, "htf_bias_tf", None):
                     req_tfs.append(str(cfg.htf_bias_tf))
+                if cfg.poi_kind == "range_mean_reversion" and getattr(cfg, "d1_trend_align_adx", None) is not None:
+                    req_tfs.append("1d")
                 for tf_e in req_tfs:
                     tf_e = str(tf_e).strip()
                     if tf_e:
@@ -174,7 +171,7 @@ def main() -> int:
     for symbol in [s.strip() for s in args.symbols.split(",") if s.strip()]:
         try:
             cov = backfill_symbol(feed, store, symbol, args.days, live_store=live_store)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             print(f"[!] {symbol}: lỗi backfill: {exc}")
             failed_symbols.append(symbol)
             continue

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -29,13 +30,47 @@ STOP_PARITY_REMINDER_REASON = (
     "và chạy unittest liên quan trước khi kết thúc."
 )
 
+STOP_RESEARCH_JOURNAL_REMINDER_REASON = (
+    "Nhắc nhở AGENTS.md Mục 2.6: Lượt này có hoạt động R&D / kiểm định sâu (script trong scratch/, backtest parity, "
+    "tournament, autopsy hoặc A/B manifest) nhưng chưa ghi nhật ký. Hãy chạy "
+    "`.venv\\Scripts\\python.exe scripts/research_journal.py add --kind ... --flows ... --title ... --hypothesis ... "
+    "--verdict ... --summary ...` (kèm --metrics/--artifacts nếu có) để Daily Ops & Monthly Audit thẩm định được."
+)
+
 CORE_STRATEGY_RELPATHS: tuple[str, ...] = (
     "app/smc_auto.py",
     "app/experimental_flows.py",
     "app/smc_strategy.py",
     "app/smc_risk.py",
+    "app/lifecycle_contract.py",
+    "app/liquidity_context.py",
+    "app/smc_data_quality.py",
+    "configs/flows_seed.json",
+)
+CORE_STRATEGY_REL_PREFIXES: tuple[str, ...] = (
+    "app/configs/",
 )
 PARITY_BACKTEST_RELPATH = "scripts/backtest_live_parity.py"
+RESEARCH_SCRATCH_RELDIR = "scratch"
+_RESEARCH_CMD_RE = re.compile(
+    r"(?:scripts[\\/]backtest_live_parity\.py|tools[\\/]quant_tournament_harness\.py|entry_autopsy\.py"
+    r"|ab_compare_manifests\.py|(?:^|[\s\"'\\/])scratch[\\/][^\s\"']+\.py)",
+    re.IGNORECASE,
+)
+_NON_RESEARCH_CMD_PREFIX_RE = re.compile(
+    r"^\s*[&\s]*(?:['\"]?[^\s'\"]*[\\/])?(?:git|ruff|rg|Select-String|Get-Content|echo|Write-Output)(?:\.exe)?\b",
+    re.IGNORECASE,
+)
+_PYTHON_INLINE_C_RE = re.compile(
+    r"^\s*[&\s]*(?:['\"]?[^\s'\"]*[\\/])?python(?:\d+(?:\.\d+)*)?(?:\.exe)?['\"]?\s+-c\b",
+    re.IGNORECASE,
+)
+_PYTHON_STDIN_PIPE_RE = re.compile(
+    r"\|\s*[&\s]*(?:['\"]?[^\s'\"]*[\\/])?python(?:\d+(?:\.\d+)*)?(?:\.exe)?['\"]?\s+-\s*$",
+    re.IGNORECASE,
+)
+_SHIFT_LEFT_CMD_RE = re.compile(r"(?:^|[\s\"'\\/])shift_left_check\.py\b", re.IGNORECASE)
+_RESEARCH_JOURNAL_ADD_RE = re.compile(r"research_journal\.py\b.*\badd\b", re.IGNORECASE)
 
 _TRIPLE_QUOTE_RE = re.compile(r"^[rRuUbBfF]*(?:\"\"\"|''')")
 _UNITTEST_CMD_RE = re.compile(r"(?:^|[\s\"'\\/])(?:-m\s+unittest\b|unittest\b|pytest\b)", re.IGNORECASE)
@@ -49,6 +84,14 @@ _DIRECT_CONFIG_API_RE = re.compile(
 _SQL_WRITE_VERB_RE = re.compile(r"\b(?:UPDATE|INSERT|REPLACE|DELETE|DROP|ALTER)\b", re.IGNORECASE)
 _SQL_CONFIG_TABLE_RE = re.compile(
     r"\b(?:paper_symbol_auto_state|experimental_flow_configs)\b",
+    re.IGNORECASE,
+)
+_SQLITE_DB_TARGET_RE = re.compile(
+    r"(?:paper_trading\.sqlite3|_paper_trading\.sqlite3|boss_paper\.db)",
+    re.IGNORECASE,
+)
+_MCP_RESEARCH_TOOL_RE = re.compile(
+    r"(?:^|_)(?:radartrading_run_backtest|radartrading_compare_manifests)$",
     re.IGNORECASE,
 )
 
@@ -189,6 +232,20 @@ def extract_ast_docstrings(src: str, *, include_module: bool) -> tuple[bool, Cou
     return True, counts
 
 
+def scan_python_no_comments_or_docstrings(path: Path | str) -> list[str]:
+    target = Path(path)
+    src = target.read_text(encoding="utf-8", errors="replace")
+    issues: list[str] = []
+    if extract_comment_tokens(src):
+        issues.append(f"{target}: hash comment found")
+    parsed, ast_docs = extract_ast_docstrings(src, include_module=True)
+    if not parsed:
+        _, ast_docs = extract_ast_docstrings(textwrap.dedent(src), include_module=True)
+    if ast_docs or extract_standalone_triple_docstrings(src):
+        issues.append(f"{target}: docstring found")
+    return issues
+
+
 def _parse_tool_args(raw_args: Any) -> dict[str, Any]:
     if isinstance(raw_args, dict):
         return raw_args
@@ -313,7 +370,9 @@ def _is_direct_sqlite_config_write_command(cmd_line: str) -> bool:
         return False
     if _DIRECT_CONFIG_API_RE.search(cmd_line):
         return True
-    if _SQL_WRITE_VERB_RE.search(cmd_line) and _SQL_CONFIG_TABLE_RE.search(cmd_line):
+    if _SQL_WRITE_VERB_RE.search(cmd_line) and (
+        _SQL_CONFIG_TABLE_RE.search(cmd_line) or _SQLITE_DB_TARGET_RE.search(cmd_line)
+    ):
         return True
     return False
 
@@ -324,7 +383,9 @@ def count_open_positions_in_data_dir(root_dir: Path) -> int:
         return 0
 
     total_open = 0
-    for db_path in sorted(data_dir.glob("*.sqlite3")):
+    boss_db = data_dir / "boss_paper.db"
+    db_paths = ([boss_db] if boss_db.is_file() else []) + sorted(data_dir.glob("*.sqlite3"))
+    for db_path in db_paths:
         if not db_path.is_file():
             continue
         uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
@@ -343,6 +404,12 @@ def count_open_positions_in_data_dir(root_dir: Path) -> int:
                 if "origin" in cols:
                     row = conn.execute(
                         f"SELECT COUNT(*) FROM {tbl} WHERE LOWER(TRIM(COALESCE(origin, ''))) != 'manual'"
+                    ).fetchone()
+                elif "position_id" in cols and "paper_position_owners" in tables:
+                    row = conn.execute(
+                        f"SELECT COUNT(*) FROM {tbl} p LEFT JOIN paper_position_owners o "
+                        f"ON p.position_id = o.position_id "
+                        f"WHERE LOWER(TRIM(COALESCE(o.origin, ''))) != 'manual'"
                     ).fetchone()
                 else:
                     row = conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()
@@ -411,6 +478,131 @@ def _normalize_repo_rel_match(raw_path: str, target_rel: str) -> bool:
     return norm == want or norm.endswith("/" + want)
 
 
+def _is_core_strategy_path(raw_path: str) -> bool:
+    if any(_normalize_repo_rel_match(raw_path, rel) for rel in CORE_STRATEGY_RELPATHS):
+        return True
+    norm = raw_path.strip().strip('"').strip("'").replace("\\", "/").lower()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    for prefix in CORE_STRATEGY_REL_PREFIXES:
+        want = prefix.lower().rstrip("/") + "/"
+        if (norm.startswith(want) or ("/" + want) in norm) and norm.endswith(".py"):
+            return True
+    return False
+
+
+def _is_workspace_scratch_path(raw_path: str, root_dir: Path) -> bool:
+    norm = raw_path.strip().strip('"').strip("'").replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    low = norm.lower()
+    if not Path(norm).is_absolute() and not low.startswith("/"):
+        return low.startswith(RESEARCH_SCRATCH_RELDIR + "/")
+    scratch_root = str(root_dir / RESEARCH_SCRATCH_RELDIR).replace("\\", "/").lower().rstrip("/") + "/"
+    return low.startswith(scratch_root)
+
+
+def _split_unquoted_command_segments(cmd_line: str) -> list[str]:
+    segments: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    n = len(cmd_line)
+    i = 0
+    while i < n:
+        ch = cmd_line[i]
+        if quote is None:
+            if ch == "@" and i + 1 < n and cmd_line[i + 1] in ("'", '"'):
+                quote = "@" + cmd_line[i + 1]
+                buf.append(cmd_line[i : i + 2])
+                i += 2
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+                i += 1
+                continue
+            if ch in (";", "\r", "\n"):
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                i += 1
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+        if quote in ("@'", '@"'):
+            q_char = quote[1]
+            if ch == q_char and i + 1 < n and cmd_line[i + 1] == "@":
+                buf.append(cmd_line[i : i + 2])
+                quote = None
+                i += 2
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+        if quote == '"' and ch in ("\\", "`") and i + 1 < n:
+            buf.append(cmd_line[i : i + 2])
+            i += 2
+            continue
+        if quote == "'" and ch == "'" and i + 1 < n and cmd_line[i + 1] == "'":
+            buf.append("''")
+            i += 2
+            continue
+        buf.append(ch)
+        if ch == quote:
+            quote = None
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segments.append(tail)
+    return segments
+
+
+def _is_research_journal_add_cmd(cmd_line: str) -> bool:
+    if not cmd_line:
+        return False
+    for clean_seg in _split_unquoted_command_segments(cmd_line):
+        if _NON_RESEARCH_CMD_PREFIX_RE.match(clean_seg):
+            continue
+        if _SHIFT_LEFT_CMD_RE.search(clean_seg):
+            continue
+        if _PYTHON_INLINE_C_RE.match(clean_seg):
+            continue
+        if _PYTHON_STDIN_PIPE_RE.search(clean_seg):
+            continue
+        if _UNITTEST_CMD_RE.search(clean_seg):
+            continue
+        if _RESEARCH_JOURNAL_ADD_RE.search(clean_seg):
+            return True
+    return False
+
+
+def _is_research_execution_cmd(cmd_line: str) -> bool:
+    if not cmd_line:
+        return False
+    for clean_seg in _split_unquoted_command_segments(cmd_line):
+        if _NON_RESEARCH_CMD_PREFIX_RE.match(clean_seg):
+            continue
+        if _SHIFT_LEFT_CMD_RE.search(clean_seg):
+            continue
+        if _PYTHON_INLINE_C_RE.match(clean_seg):
+            continue
+        if _PYTHON_STDIN_PIPE_RE.search(clean_seg):
+            continue
+        if _UNITTEST_CMD_RE.search(clean_seg):
+            continue
+        if _RESEARCH_CMD_RE.search(clean_seg):
+            return True
+        if re.search(
+            r"radartrading_mcp\.py\b.*--cli\s+(?:radartrading_run_backtest|radartrading_compare_manifests)\b",
+            clean_seg,
+            re.IGNORECASE,
+        ):
+            return True
+    return False
+
+
 def check_stop_parity_sync(payload: dict[str, Any]) -> dict[str, Any]:
     if payload.get("continuationActive") is True:
         return {"decision": "allow"}
@@ -454,23 +646,45 @@ def check_stop_parity_sync(payload: dict[str, Any]) -> dict[str, Any]:
 
     touched_core_strategy = False
     touched_parity_backtest = False
+    research_activity = False
+    research_journal_logged = False
+    root_dir = _resolve_workspace_root(payload)
 
     for entry in turn_entries:
         for tc in _extract_entry_tool_calls(entry):
             tc_name = str(tc.get("name") or tc.get("toolName") or "").strip()
+            tc_args = _parse_tool_args(tc.get("args") if "args" in tc else tc.get("arguments"))
+            if tc_name == "run_command":
+                cmd_line = _unwrap_string_arg(
+                    tc_args.get("CommandLine") if "CommandLine" in tc_args else tc_args.get("command")
+                )
+                if _is_research_journal_add_cmd(cmd_line):
+                    research_journal_logged = True
+                if _is_research_execution_cmd(cmd_line):
+                    research_activity = True
+                continue
+            if _MCP_RESEARCH_TOOL_RE.search(tc_name):
+                research_activity = True
+                continue
             if tc_name not in ("write_file", "edit_file"):
                 continue
-            tc_args = _parse_tool_args(tc.get("args") if "args" in tc else tc.get("arguments"))
             raw_p = _unwrap_string_arg(tc_args.get("Path") if "Path" in tc_args else tc_args.get("path"))
             if not raw_p:
                 continue
-            if any(_normalize_repo_rel_match(raw_p, rel) for rel in CORE_STRATEGY_RELPATHS):
+            if _is_core_strategy_path(raw_p):
                 touched_core_strategy = True
             if _normalize_repo_rel_match(raw_p, PARITY_BACKTEST_RELPATH):
                 touched_parity_backtest = True
+            if _is_workspace_scratch_path(raw_p, root_dir):
+                research_activity = True
 
+    reasons: list[str] = []
     if touched_core_strategy and not touched_parity_backtest:
-        return {"decision": "continue", "reason": STOP_PARITY_REMINDER_REASON}
+        reasons.append(STOP_PARITY_REMINDER_REASON)
+    if research_activity and not research_journal_logged:
+        reasons.append(STOP_RESEARCH_JOURNAL_REMINDER_REASON)
+    if reasons:
+        return {"decision": "continue", "reason": " ".join(reasons)}
     return {"decision": "allow"}
 
 
@@ -511,7 +725,27 @@ def _write_stdout_json(result: dict[str, Any]) -> None:
         sys.stdout.flush()
 
 
+def _record_hook_error(exc: BaseException, payload: dict[str, Any] | None = None) -> None:
+    try:
+        root_dir = _resolve_workspace_root(payload if isinstance(payload, dict) else {})
+        if not root_dir.exists() or not root_dir.is_dir():
+            return
+        log_file = root_dir / "logs" / "agent_hooks_errors.log"
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts_utc": datetime.now(timezone.utc).isoformat(),
+            "event": (payload or {}).get("hookEventName") if isinstance(payload, dict) else None,
+            "error": type(exc).__name__,
+            "message": str(exc)[:500],
+        }
+        with log_file.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
 def main() -> int:
+    payload: Any = None
     try:
         raw = _read_stdin_text().strip()
         payload = json.loads(raw) if raw else {}
@@ -519,7 +753,8 @@ def main() -> int:
             result: dict[str, Any] = {"decision": "allow"}
         else:
             result = evaluate_hook_payload(payload)
-    except Exception:
+    except Exception as exc:
+        _record_hook_error(exc, payload if isinstance(payload, dict) else None)
         result = {"decision": "allow"}
     _write_stdout_json(result)
     return 0

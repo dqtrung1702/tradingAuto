@@ -1,0 +1,396 @@
+{
+  "tournament_id": "plateau_45d_all34_shard_idx_oil",
+  "grid_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_idx_oil",
+  "flows": [
+    "O1",
+    "O2",
+    "O3",
+    "T1"
+  ],
+  "symbols": [
+    "USOILc",
+    "USTECc"
+  ],
+  "start_utc": "2026-11-12T00:28:00+00:00",
+  "in_memory": true,
+  "skip_known_rejected": false,
+  "points": [
+    {
+      "point_id": "base_00",
+      "param_name": "point_idx",
+      "param_value": 0.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "enabled": true
+        },
+        "O2": {
+          "enabled": true
+        },
+        "O3": {
+          "enabled": true
+        },
+        "T1": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_01",
+      "param_name": "point_idx",
+      "param_value": 1.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "min_stretch_atr": 0.4
+        },
+        "O2": {
+          "displacement_mult": 0.31
+        },
+        "O3": {
+          "displacement_mult": 0.26
+        },
+        "T1": {
+          "min_rsi_diff": 1.0
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_02",
+      "param_name": "point_idx",
+      "param_value": 2.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "min_stretch_atr": 0.6
+        },
+        "O2": {
+          "displacement_mult": 0.39
+        },
+        "O3": {
+          "displacement_mult": 0.34
+        },
+        "T1": {
+          "min_rsi_diff": 1.4
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_03",
+      "param_name": "point_idx",
+      "param_value": 3.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "min_stretch_atr": 0.8
+        },
+        "O2": {
+          "displacement_mult": 0.47
+        },
+        "O3": {
+          "displacement_mult": 0.42
+        },
+        "T1": {
+          "min_rsi_diff": 1.8
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_04",
+      "param_name": "point_idx",
+      "param_value": 4.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "min_stretch_atr": 1.2
+        },
+        "O2": {
+          "displacement_mult": 0.63
+        },
+        "O3": {
+          "displacement_mult": 0.58
+        },
+        "T1": {
+          "min_rsi_diff": 2.6
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_05",
+      "param_name": "point_idx",
+      "param_value": 5.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "min_stretch_atr": 1.4
+        },
+        "O2": {
+          "displacement_mult": 0.71
+        },
+        "O3": {
+          "displacement_mult": 0.66
+        },
+        "T1": {
+          "min_rsi_diff": 3.4
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_06",
+      "param_name": "point_idx",
+      "param_value": 6.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "min_stretch_atr": 1.6
+        },
+        "O2": {
+          "displacement_mult": 0.79
+        },
+        "O3": {
+          "displacement_mult": 0.74
+        },
+        "T1": {
+          "min_rsi_diff": 4.2
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_01",
+      "param_name": "point_idx",
+      "param_value": 11.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "max_macro_e21_overshoot_atr": 0.09
+        },
+        "O2": {
+          "max_chase_atr": 0.49
+        },
+        "O3": {
+          "max_chase_atr": 1.3
+        },
+        "T1": {
+          "counter_htf_min_macro_stretch_atr": 0.75
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_02",
+      "param_name": "point_idx",
+      "param_value": 12.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "max_macro_e21_overshoot_atr": 0.21
+        },
+        "O2": {
+          "max_chase_atr": 0.61
+        },
+        "O3": {
+          "max_chase_atr": 1.7
+        },
+        "T1": {
+          "counter_htf_min_macro_stretch_atr": 1.0
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_03",
+      "param_name": "point_idx",
+      "param_value": 13.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "max_macro_e21_overshoot_atr": 0.33
+        },
+        "O2": {
+          "max_chase_atr": 0.73
+        },
+        "O3": {
+          "max_chase_atr": 2.1
+        },
+        "T1": {
+          "counter_htf_min_macro_stretch_atr": 1.25
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_04",
+      "param_name": "point_idx",
+      "param_value": 14.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "max_macro_e21_overshoot_atr": 0.57
+        },
+        "O2": {
+          "max_chase_atr": 0.97
+        },
+        "O3": {
+          "max_chase_atr": 2.9
+        },
+        "T1": {
+          "counter_htf_min_macro_stretch_atr": 1.5
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_05",
+      "param_name": "point_idx",
+      "param_value": 15.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "max_macro_e21_overshoot_atr": 0.69
+        },
+        "O2": {
+          "max_chase_atr": 1.09
+        },
+        "O3": {
+          "max_chase_atr": 3.3
+        },
+        "T1": {
+          "counter_htf_min_macro_stretch_atr": 1.75
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_06",
+      "param_name": "point_idx",
+      "param_value": 16.0,
+      "flows": [
+        "O1",
+        "O2",
+        "O3",
+        "T1"
+      ],
+      "symbols": [
+        "USOILc",
+        "USTECc"
+      ],
+      "overrides": {
+        "O1": {
+          "max_macro_e21_overshoot_atr": 0.81
+        },
+        "O2": {
+          "max_chase_atr": 1.21
+        },
+        "O3": {
+          "max_chase_atr": 3.7
+        },
+        "T1": {
+          "counter_htf_min_macro_stretch_atr": 2.0
+        }
+      }
+    }
+  ]
+}

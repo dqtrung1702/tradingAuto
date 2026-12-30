@@ -1,8 +1,3 @@
-"""Bộ thu thập Lịch Tin Đỏ High-Impact & Ngày Nghỉ Lễ Ngân Hàng cho RadarTrading WebApp.
-
-Nguồn chính: Nguồn dữ liệu JSON lịch kinh tế tuần chuẩn quốc tế (`nfs.faireconomy.media` — ForexFactory feed)
-kèm bộ nhớ đệm cục bộ (`data/econ_calendar_cache.json`) chống giới hạn tần suất và fallback an toàn khi đứt mạng.
-"""
 
 from __future__ import annotations
 
@@ -52,18 +47,82 @@ def is_tier1_high_impact(title: str, impact: str, currency: str) -> bool:
     return bool(t_low) and (any(k in t_low for k in TIER1_KEYWORDS) or imp == "high")
 
 
+def _window_slot_sig(w: dict[str, Any]) -> tuple[str, str]:
+    ccy_sig = ",".join(sorted(str(c).strip().upper() for c in (w.get("currencies") or []) if str(c).strip()))
+    start_raw = str(w.get("start_utc") or w.get("start") or "")
+    parsed_dt = _parse_event_dt(start_raw)
+    slot_key = parsed_dt.strftime("%Y-%m-%dT%H:%M") if parsed_dt is not None else start_raw[:16]
+    return (ccy_sig, slot_key)
+
+
+def _merge_same_slot_window(existing: dict[str, Any], cand: dict[str, Any]) -> dict[str, Any]:
+    out = dict(existing)
+    ex_start_raw = str(existing.get("start_utc") or existing.get("start") or "")
+    ca_start_raw = str(cand.get("start_utc") or cand.get("start") or "")
+    ex_start = _parse_event_dt(ex_start_raw)
+    ca_start = _parse_event_dt(ca_start_raw)
+    if ex_start is not None and ca_start is not None and ca_start < ex_start:
+        out["start_utc"] = cand.get("start_utc") or ca_start.isoformat()
+        if "start_vn" in cand:
+            out["start_vn"] = cand["start_vn"]
+
+    ex_end_raw = str(existing.get("end_utc") or existing.get("end") or "")
+    ca_end_raw = str(cand.get("end_utc") or cand.get("end") or "")
+    ex_end = _parse_event_dt(ex_end_raw)
+    ca_end = _parse_event_dt(ca_end_raw)
+    cand_extends = (
+        (ca_end is not None and (ex_end is None or ca_end > ex_end))
+        or (ca_end is None and ex_end is None and ca_end_raw > ex_end_raw)
+    )
+    if cand_extends:
+        out["end_utc"] = cand.get("end_utc") or cand.get("end")
+        if "end_vn" in cand:
+            out["end_vn"] = cand["end_vn"]
+
+    ex_src = str(existing.get("source") or "")
+    ca_src = str(cand.get("source") or "")
+    ex_is_manual = bool(ex_src and ex_src != "auto_economic_calendar")
+    ca_is_manual = bool(ca_src and ca_src != "auto_economic_calendar")
+    if ca_is_manual and not ex_is_manual:
+        out["source"] = cand["source"]
+
+    ex_title = str(existing.get("title") or "").strip()
+    ca_title = str(cand.get("title") or "").strip()
+    if ex_is_manual and not ca_is_manual:
+        out["title"] = ex_title or ca_title
+    elif ca_is_manual and not ex_is_manual:
+        out["title"] = ca_title or ex_title
+    elif cand_extends:
+        if ca_title and ex_title and ex_title.lower() not in ca_title.lower() and ca_title.lower() not in ex_title.lower():
+            out["title"] = f"{ca_title} / {ex_title}"
+        else:
+            out["title"] = ca_title or ex_title
+    elif ca_title and ex_title and ca_title.lower() not in ex_title.lower() and ex_title.lower() not in ca_title.lower():
+        out["title"] = f"{ex_title} / {ca_title}"
+
+    merged_ccys = sorted(
+        {str(c).strip().upper() for c in (existing.get("currencies") or []) if str(c).strip()}
+        | {str(c).strip().upper() for c in (cand.get("currencies") or []) if str(c).strip()}
+    )
+    if merged_ccys:
+        out["currencies"] = merged_ccys
+    if "min_pool_score" in existing or "min_pool_score" in cand:
+        ex_sc = float(existing.get("min_pool_score") or 0.0)
+        ca_sc = float(cand.get("min_pool_score") or 0.0)
+        out["min_pool_score"] = max(ex_sc, ca_sc)
+    return out
+
+
 def transform_raw_calendar_events(
     raw_events: list[dict[str, Any]],
     *,
     now_utc: datetime | None = None,
     horizon_hours: int | None = None,
 ) -> dict[str, Any]:
-    """Chuyển danh sách sự kiện JSON thô thành cấu trúc chuẩn `today_events.json` (`news_blackout_windows` + `thin_liquidity_windows`)."""
     ref_now = now_utc or datetime.now(timezone.utc)
     if horizon_hours is None:
         horizon_hours = 60 if ref_now.weekday() in (5, 6) else 48
     horizon_end = ref_now + timedelta(hours=horizon_hours)
-    keep_past = ref_now - timedelta(hours=1)
 
     news_windows: list[dict[str, Any]] = []
     thin_windows: list[dict[str, Any]] = []
@@ -79,13 +138,13 @@ def transform_raw_calendar_events(
         ev_dt = _parse_event_dt(str(item.get("date") or ""))
         if not title or not ccy or ev_dt is None:
             continue
-        if ev_dt < keep_past or ev_dt > horizon_end:
+        if ev_dt > horizon_end:
             continue
 
         imp_low = impact.lower()
         if imp_low == "holiday" and ccy in ("USD", "GBP", "JPY", "EUR"):
             day_start = ev_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-            day_end = day_start + timedelta(hours=23, minutes=59)
+            day_end = day_start + timedelta(hours=23, minutes=59, seconds=59)
             if day_end < ref_now:
                 continue
             key_h = (ccy, day_start.date().isoformat())
@@ -126,7 +185,14 @@ def transform_raw_calendar_events(
                 "source": "auto_economic_calendar",
             })
 
-    news_windows.sort(key=lambda x: x["start_utc"])
+    dedup_news: dict[tuple[str, str], dict[str, Any]] = {}
+    for w in news_windows:
+        sig = _window_slot_sig(w)
+        if sig in dedup_news:
+            dedup_news[sig] = _merge_same_slot_window(dedup_news[sig], w)
+        else:
+            dedup_news[sig] = dict(w)
+    news_windows = sorted(dedup_news.values(), key=lambda x: str(x.get("start_utc") or ""))
     thin_windows.sort(key=lambda x: x["start_utc"])
 
     if news_windows or thin_windows:
@@ -152,29 +218,39 @@ def fetch_and_update_events(
     *,
     cache_ttl_minutes: int = 90,
     timeout_sec: int = 8,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
-    """Tải lịch kinh tế trực tuyến (có cache 90 phút chống rate-limit) và lưu `data/today_events.json`.
-    Nếu mất mạng, giữ nguyên các cửa sổ sự kiện chưa hết hạn đang có trên đĩa."""
     data_dir.mkdir(parents=True, exist_ok=True)
     cache_path = data_dir / "econ_calendar_cache.json"
     events_path = data_dir / "today_events.json"
-    now_utc = datetime.now(timezone.utc)
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc)
+    elif now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    else:
+        now_utc = now_utc.astimezone(timezone.utc)
 
     raw_events: list[dict[str, Any]] = []
+    stale_cached_events: list[dict[str, Any]] = []
     used_cache = False
 
     if cache_path.exists():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            fetched_at = _parse_event_dt(str(cached.get("fetched_at") or ""))
+            cached_list = list(cached.get("events") or []) if isinstance(cached, dict) else []
+            fetched_at = _parse_event_dt(str(cached.get("fetched_at") or "")) if isinstance(cached, dict) else None
             if fetched_at and (now_utc - fetched_at) <= timedelta(minutes=cache_ttl_minutes):
-                raw_events = list(cached.get("events") or [])
+                raw_events = cached_list
                 used_cache = True
+            elif cached_list:
+                stale_cached_events = cached_list
         except Exception:
             raw_events = []
 
+    partial_live_feed = False
     if not used_cache:
         fetched_all: list[dict[str, Any]] = []
+        succeeded_urls = 0
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RadarTradingWeb/3.6",
             "Accept": "application/json",
@@ -187,18 +263,20 @@ def fetch_and_update_events(
                         arr = json.loads(resp.read().decode("utf-8"))
                         if isinstance(arr, list):
                             fetched_all.extend(arr)
+                            succeeded_urls += 1
             except Exception as exc:
                 logger.warning("Không tải được nguồn lịch %s: %s", url, exc)
 
         if fetched_all:
             raw_events = fetched_all
-            try:
-                cache_path.write_text(
-                    json.dumps({"fetched_at": now_utc.isoformat(), "events": raw_events}, ensure_ascii=False),
-                    encoding="utf-8",
-                )
-            except Exception:
-                pass
+            partial_live_feed = succeeded_urls < len(CALENDAR_URLS)
+            if not partial_live_feed:
+                try:
+                    from .liquidity_context import atomic_write_json
+
+                    atomic_write_json(cache_path, {"fetched_at": now_utc.isoformat(), "events": raw_events})
+                except Exception:
+                    pass
 
     if raw_events:
         payload = transform_raw_calendar_events(raw_events, now_utc=now_utc)
@@ -209,48 +287,86 @@ def fetch_and_update_events(
                 prev_ev = {}
             if isinstance(prev_ev, dict):
                 for field in ("news_blackout_windows", "thin_liquidity_windows"):
-                    merged_w: list[dict[str, Any]] = []
-                    seen_sig: set[tuple[str, str]] = set()
+                    merged_by_sig: dict[tuple[str, str], dict[str, Any]] = {}
                     for w in (prev_ev.get(field) or []):
                         if not isinstance(w, dict):
                             continue
-                        if str(w.get("source") or "") == "auto_economic_calendar":
-                            continue
+                        start_dt = _parse_event_dt(str(w.get("start_utc") or w.get("start") or ""))
                         end_dt = _parse_event_dt(str(w.get("end_utc") or w.get("end") or ""))
                         if end_dt is None or end_dt < now_utc:
                             continue
-                        ccy_sig = ",".join(sorted(str(c).strip().upper() for c in (w.get("currencies") or []) if str(c).strip()))
-                        sig = (ccy_sig, str(w.get("start_utc") or "")[:16])
-                        if sig not in seen_sig:
-                            seen_sig.add(sig)
-                            merged_w.append(w)
+                        is_auto_src = str(w.get("source") or "") == "auto_economic_calendar"
+                        if is_auto_src and not partial_live_feed and not (start_dt is not None and start_dt <= now_utc <= end_dt):
+                            continue
+                        sig = _window_slot_sig(w)
+                        if sig in merged_by_sig:
+                            merged_by_sig[sig] = _merge_same_slot_window(merged_by_sig[sig], w)
+                        else:
+                            merged_by_sig[sig] = dict(w)
                     for w in (payload.get(field) or []):
                         if not isinstance(w, dict):
                             continue
-                        ccy_sig = ",".join(sorted(str(c).strip().upper() for c in (w.get("currencies") or []) if str(c).strip()))
-                        sig = (ccy_sig, str(w.get("start_utc") or "")[:16])
-                        if sig not in seen_sig:
-                            seen_sig.add(sig)
-                            merged_w.append(w)
-                    merged_w.sort(key=lambda x: str(x.get("start_utc") or ""))
+                        sig = _window_slot_sig(w)
+                        if sig in merged_by_sig:
+                            merged_by_sig[sig] = _merge_same_slot_window(merged_by_sig[sig], w)
+                        else:
+                            merged_by_sig[sig] = dict(w)
+                    merged_w = sorted(merged_by_sig.values(), key=lambda x: str(x.get("start_utc") or ""))
                     payload[field] = merged_w
                 prev_sum = str(prev_ev.get("macro_summary") or "").strip()
-                if prev_sum and not prev_sum.startswith("Tự động quét lịch kinh tế") and payload.get("news_blackout_windows"):
+                if (
+                    prev_sum
+                    and not prev_sum.startswith(("Tự động quét lịch kinh tế", "Chế độ Offline:"))
+                    and payload.get("news_blackout_windows")
+                ):
                     payload["macro_summary"] = prev_sum
-        events_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        from .liquidity_context import atomic_write_json
+
+        atomic_write_json(events_path, payload)
         return {"ok": True, "source": "cache" if used_cache else "live_feed", **payload}
 
     if events_path.exists():
         try:
             existing = json.loads(events_path.read_text(encoding="utf-8"))
-            return {"ok": True, "source": "offline_existing", **existing}
+            if isinstance(existing, dict):
+                pruned = dict(existing)
+                changed = False
+                for field in ("news_blackout_windows", "thin_liquidity_windows"):
+                    raw_wins = existing.get(field)
+                    if not isinstance(raw_wins, list):
+                        continue
+                    kept: list[dict[str, Any]] = []
+                    for w in raw_wins:
+                        if not isinstance(w, dict):
+                            changed = True
+                            continue
+                        end_dt = _parse_event_dt(str(w.get("end_utc") or w.get("end") or ""))
+                        if end_dt is not None and end_dt < now_utc:
+                            changed = True
+                            continue
+                        kept.append(w)
+                    pruned[field] = kept
+                if changed:
+                    from .liquidity_context import atomic_write_json
+
+                    atomic_write_json(events_path, pruned)
+                return {"ok": True, "source": "offline_existing", **pruned}
         except Exception:
             pass
+
+    if stale_cached_events:
+        payload = transform_raw_calendar_events(stale_cached_events, now_utc=now_utc)
+        from .liquidity_context import atomic_write_json
+
+        atomic_write_json(events_path, payload)
+        return {"ok": True, "source": "stale_cache", **payload}
 
     empty_payload = {
         "macro_summary": "Chế độ Offline: Chưa kết nối được nguồn lịch kinh tế trực tuyến, giữ nguyên trạng thái an toàn.",
         "news_blackout_windows": [],
         "thin_liquidity_windows": [],
     }
-    events_path.write_text(json.dumps(empty_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    from .liquidity_context import atomic_write_json
+
+    atomic_write_json(events_path, empty_payload)
     return {"ok": False, "source": "offline_empty", **empty_payload}

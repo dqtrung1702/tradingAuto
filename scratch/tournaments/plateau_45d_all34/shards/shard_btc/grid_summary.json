@@ -1,0 +1,461 @@
+{
+  "schema_version": 1,
+  "tournament_id": "plateau_45d_all34_shard_btc",
+  "generated_at_utc": "2026-12-27T09:57:55+00:00",
+  "spec_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\spec_shard_btc.json",
+  "grid_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc",
+  "locked_start_utc": "2026-11-12T00:28:00+00:00",
+  "since_vn": "2026-11-12 07:28",
+  "flows": [
+    "B1",
+    "B10",
+    "B11",
+    "B12",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "B6",
+    "B7",
+    "B8",
+    "B9"
+  ],
+  "symbols": [
+    "BTCUSDc"
+  ],
+  "execution_mode": "in_memory",
+  "in_memory_cache": {
+    "ohlcv_loads": 26,
+    "ohlcv_hits": 312,
+    "stream_loads": 1,
+    "stream_hits": 12,
+    "merge_runs": 1,
+    "merge_hits": 12,
+    "news_loads": 1,
+    "news_hits": 12
+  },
+  "memory_semaphore": {
+    "source": "win32_GlobalMemoryStatusEx",
+    "initial_available_ram_gb": 4.928,
+    "min_available_ram_gb": 2.569,
+    "max_available_ram_gb": 4.931,
+    "headroom_gb": 2.5,
+    "worst_worker_ram_est_gb": 1.8,
+    "initial_safe_worker_limit": 1,
+    "max_workers_cap": 5,
+    "peak_concurrent_workers": 1,
+    "throttle_wait_ticks": 0
+  },
+  "total_points": 13,
+  "succeeded_points": 13,
+  "failed_points": 0,
+  "skipped_known_rejected_count": 0,
+  "skipped_known_rejected": [],
+  "shared_mmap_dir": null,
+  "all_succeeded": true,
+  "points": [
+    {
+      "order_index": 0,
+      "point_id": "base_00",
+      "param_name": "point_idx",
+      "param_value": 0.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.931,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 261.984,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\base_00",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\base_00\\run_20261227T090040Z_add20933.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\base_00\\worker.log"
+    },
+    {
+      "order_index": 1,
+      "point_id": "axis_a_01",
+      "param_name": "point_idx",
+      "param_value": 1.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.529,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 282.782,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_01",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_01\\run_20261227T090523Z_2777fdf7.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_01\\worker.log"
+    },
+    {
+      "order_index": 2,
+      "point_id": "axis_a_02",
+      "param_name": "point_idx",
+      "param_value": 2.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.71,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 276.172,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_02",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_02\\run_20261227T090959Z_5c857e23.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_02\\worker.log"
+    },
+    {
+      "order_index": 3,
+      "point_id": "axis_a_03",
+      "param_name": "point_idx",
+      "param_value": 3.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.553,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 286.609,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_03",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_03\\run_20261227T091445Z_90359de3.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_03\\worker.log"
+    },
+    {
+      "order_index": 4,
+      "point_id": "axis_a_04",
+      "param_name": "point_idx",
+      "param_value": 4.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.113,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 292.922,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_04",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_04\\run_20261227T091938Z_9d78c662.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_04\\worker.log"
+    },
+    {
+      "order_index": 5,
+      "point_id": "axis_a_05",
+      "param_name": "point_idx",
+      "param_value": 5.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.5,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 237.172,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_05",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_05\\run_20261227T092336Z_e2da1bfb.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_05\\worker.log"
+    },
+    {
+      "order_index": 6,
+      "point_id": "axis_a_06",
+      "param_name": "point_idx",
+      "param_value": 6.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.547,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 227.844,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_06",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_06\\run_20261227T092723Z_ec97c150.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_06\\worker.log"
+    },
+    {
+      "order_index": 7,
+      "point_id": "axis_b_01",
+      "param_name": "point_idx",
+      "param_value": 11.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.587,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 290.531,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_01",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_01\\run_20261227T093214Z_dd4f1103.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_01\\worker.log"
+    },
+    {
+      "order_index": 8,
+      "point_id": "axis_b_02",
+      "param_name": "point_idx",
+      "param_value": 12.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 2.679,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 490.36,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_02",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_02\\run_20261227T094024Z_3a8c5ddc.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_02\\worker.log"
+    },
+    {
+      "order_index": 9,
+      "point_id": "axis_b_03",
+      "param_name": "point_idx",
+      "param_value": 13.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 2.746,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 251.281,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_03",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_03\\run_20261227T094436Z_b17b3a25.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_03\\worker.log"
+    },
+    {
+      "order_index": 10,
+      "point_id": "axis_b_04",
+      "param_name": "point_idx",
+      "param_value": 14.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 2.569,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 267.218,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_04",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_04\\run_20261227T094903Z_8c6c2852.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_04\\worker.log"
+    },
+    {
+      "order_index": 11,
+      "point_id": "axis_b_05",
+      "param_name": "point_idx",
+      "param_value": 15.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 2.859,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 253.328,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_05",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_05\\run_20261227T095316Z_076c1794.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_05\\worker.log"
+    },
+    {
+      "order_index": 12,
+      "point_id": "axis_b_06",
+      "param_name": "point_idx",
+      "param_value": 16.0,
+      "flows": [
+        "B1",
+        "B10",
+        "B11",
+        "B12",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 2.845,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 278.234,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_06",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_06\\run_20261227T095754Z_4da1e188.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_b_06\\worker.log"
+    }
+  ]
+}

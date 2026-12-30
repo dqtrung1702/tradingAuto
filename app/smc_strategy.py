@@ -1,15 +1,18 @@
-"""Pure SMC signal primitives for OHLC frames containing closed candles."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import math
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import pandas as pd
+import numpy as np
 
 from app.configs import MAX_COUNTER_EXT_POOL_SCORE, MIN_SWEEP_PENETRATION_ATR
-from app.indicators import atr
+from app.indicators import atr, rsi
+
+NY_TZ = ZoneInfo("America/New_York")
 
 
 Bias = Literal["buy", "sell"]
@@ -23,6 +26,10 @@ ZoneKind = Literal[
     "ifvg",
     "bpr_fvg",
     "displacement_fvg",
+    "unicorn",
+    "ict_2022",
+    "silver_bullet",
+    "ote_confluence",
 ]
 
 
@@ -40,6 +47,11 @@ class SMCZone:
     side: Bias
     kind: ZoneKind
     formed_at: pd.Timestamp
+    confirmed_at: pd.Timestamp | None = None
+
+    @property
+    def effective_confirmed_at(self) -> pd.Timestamp:
+        return self.confirmed_at if self.confirmed_at is not None else self.formed_at
 
 
 def confirmed_swings(
@@ -47,30 +59,43 @@ def confirmed_swings(
     left: int = 2,
     right: int = 2,
 ) -> list[SMCSwing]:
-    """Return unique, closed-bar pivots with the requested bars on both sides."""
-    if frame.empty or left < 1 or right < 1:
+    n = len(frame)
+    w = left + right + 1
+    if n < w or left < 1 or right < 1:
         return []
 
-    highs = frame["high"].to_numpy()
-    lows = frame["low"].to_numpy()
-    swings: list[SMCSwing] = []
-    for index in range(left, len(frame) - right):
-        high_neighbors = (
-            list(highs[index - left : index])
-            + list(highs[index + 1 : index + right + 1])
-        )
-        low_neighbors = (
-            list(lows[index - left : index])
-            + list(lows[index + 1 : index + right + 1])
-        )
-        high = float(highs[index])
-        low = float(lows[index])
-        if high > max(high_neighbors):
-            swings.append(SMCSwing(index=index, price=high, kind="high"))
-        if low < min(low_neighbors):
-            swings.append(SMCSwing(index=index, price=low, kind="low"))
+    highs = frame["high"].to_numpy(dtype=float)
+    lows = frame["low"].to_numpy(dtype=float)
+    if not (np.isfinite(highs).all() and np.isfinite(lows).all()):
+        swings_fb: list[SMCSwing] = []
+        for index in range(left, n - right):
+            high = float(highs[index])
+            low = float(lows[index])
+            if np.isfinite(high):
+                h_nb = np.concatenate((highs[index - left : index], highs[index + 1 : index + right + 1]))
+                if np.all(np.isfinite(h_nb)) and high > float(np.max(h_nb)):
+                    swings_fb.append(SMCSwing(index=index, price=high, kind="high"))
+            if np.isfinite(low):
+                l_nb = np.concatenate((lows[index - left : index], lows[index + 1 : index + right + 1]))
+                if np.all(np.isfinite(l_nb)) and low < float(np.min(l_nb)):
+                    swings_fb.append(SMCSwing(index=index, price=low, kind="low"))
+        swings_fb.sort(key=lambda swing: (swing.index, swing.kind))
+        return swings_fb
 
-    swings.sort(key=lambda swing: (swing.index, swing.kind))
+    h_win = np.lib.stride_tricks.sliding_window_view(highs, w)
+    l_win = np.lib.stride_tricks.sliding_window_view(lows, w)
+    h_center = h_win[:, left]
+    l_center = l_win[:, left]
+    is_sh = (h_center > h_win[:, :left].max(axis=1)) & (h_center > h_win[:, left + 1 :].max(axis=1))
+    is_sl = (l_center < l_win[:, :left].min(axis=1)) & (l_center < l_win[:, left + 1 :].min(axis=1))
+    any_hit = np.flatnonzero(is_sh | is_sl)
+    swings: list[SMCSwing] = []
+    for k in any_hit.tolist():
+        idx = k + left
+        if is_sh[k]:
+            swings.append(SMCSwing(index=idx, price=float(highs[idx]), kind="high"))
+        if is_sl[k]:
+            swings.append(SMCSwing(index=idx, price=float(lows[idx]), kind="low"))
     return swings
 
 
@@ -94,63 +119,49 @@ def determine_structure_bias(
     last_high = highs[-1]
     last_low = lows[-1]
 
-    # Tìm các mốc nến ĐÓNG CỬA vượt qua đỉnh hoặc thủng đáy gần nhất (Breakout / ChOCH)
     last_high_break = -1
     last_low_break = -1
     if "close" in frame.columns and not frame.empty:
-        candles_after_high = frame.iloc[last_high.index + 1 :]
-        candles_after_low = frame.iloc[last_low.index + 1 :]
+        closes_arr = frame["close"].to_numpy(dtype=float)
+        after_high = closes_arr[last_high.index + 1 :]
+        after_low = closes_arr[last_low.index + 1 :]
+        fin_high = np.isfinite(after_high)
+        if fin_high.any() and math.isfinite(last_high.price):
+            hi_mask = np.zeros(after_high.shape[0], dtype=bool)
+            hi_mask[fin_high] = after_high[fin_high] > last_high.price
+            hi_hits = np.flatnonzero(hi_mask)
+            if hi_hits.size > 0:
+                last_high_break = last_high.index + 1 + int(hi_hits[-1])
+        fin_low = np.isfinite(after_low)
+        if fin_low.any() and math.isfinite(last_low.price):
+            lo_mask = np.zeros(after_low.shape[0], dtype=bool)
+            lo_mask[fin_low] = after_low[fin_low] < last_low.price
+            lo_hits = np.flatnonzero(lo_mask)
+            if lo_hits.size > 0:
+                last_low_break = last_low.index + 1 + int(lo_hits[-1])
 
-        high_breaks = (
-            candles_after_high.index[candles_after_high["close"] > last_high.price].tolist()
-            if not candles_after_high.empty
-            else []
-        )
-        low_breaks = (
-            candles_after_low.index[candles_after_low["close"] < last_low.price].tolist()
-            if not candles_after_low.empty
-            else []
-        )
-
-        last_high_break = max(high_breaks) if high_breaks else -1
-        last_low_break = max(low_breaks) if low_breaks else -1
-
-    # Case 1: Uptrend thuần túy (HH + HL)
     if higher_highs and higher_lows:
-        # Nếu đã có nến đóng cửa thủng qua đáy Higher Low gần nhất -> Bearish ChOCH
         if last_low_break >= 0 and last_low_break > last_high_break:
             return "sell"
         return "buy"
 
-    # Case 2: Downtrend thuần túy (LH + LL)
     if lower_highs and lower_lows:
-        # Nếu đã có nến đóng cửa vượt qua đỉnh Lower High gần nhất -> Bullish ChOCH
         if last_high_break >= 0 and last_high_break > last_low_break:
             return "buy"
         return "sell"
 
-    # Case 3: Nén tam giác / Inside structure (LH + HL)
     if lower_highs and higher_lows:
-        # Bứt phá qua đỉnh biên trên -> Bullish Breakout
         if last_high_break >= 0 and last_high_break > last_low_break:
             return "buy"
-        # Bứt phá qua đáy biên dưới -> Bearish Breakdown
         if last_low_break >= 0 and last_low_break > last_high_break:
             return "sell"
-        # Giá vẫn nằm trong lòng tam giác, kiên nhẫn chờ breakout
         return None
 
-    # Case 4: Mở rộng biên độ / Quét thanh khoản 2 đầu (HH + LL)
     if higher_highs and lower_lows:
-        # Nếu có nến đóng cửa tiếp tục bứt phá đỉnh gần nhất
         if last_high_break >= 0 and last_high_break > last_low_break:
             return "buy"
-        # Nếu có nến đóng cửa tiếp tục bứt phá đáy gần nhất
         if last_low_break >= 0 and last_low_break > last_high_break:
             return "sell"
-        # Nếu chưa có nến vượt biên mới, xem swing gần nhất được tạo ra:
-        # Nếu High gần nhất mới hơn Low gần nhất -> Phe mua vừa đẩy sóng -> BUY
-        # Nếu Low gần nhất mới hơn High gần nhất -> Phe bán vừa đẩy sóng -> SELL
         if last_high.index > last_low.index:
             return "buy"
         if last_low.index > last_high.index:
@@ -160,12 +171,10 @@ def determine_structure_bias(
 
 
 def determine_h4_bias(frame: pd.DataFrame, **kwargs) -> Bias | None:
-    """Keep the H4 API while sharing the confirmed-structure bias rule."""
     return determine_structure_bias(frame, **kwargs)
 
 
 def determine_h1_bias(frame: pd.DataFrame, **kwargs) -> Bias | None:
-    """Determine structure bias from H1 frame."""
     return determine_structure_bias(frame, **kwargs)
 
 
@@ -257,10 +266,55 @@ def find_order_blocks(
                 side=side,
                 kind="order_block",
                 formed_at=pd.Timestamp(dts[source_index]),
+                confirmed_at=pd.Timestamp(dts[break_index]),
             )
         )
 
     return zones
+
+
+def find_unbroken_order_blocks(
+    frame: pd.DataFrame,
+    side: Bias,
+    left: int = 2,
+    right: int | None = None,
+) -> list[SMCZone]:
+    obs = find_order_blocks(frame, side, left=left, right=right)
+    if not obs or frame.empty or "datetime" not in frame.columns:
+        return obs
+    times = pd.to_datetime(frame["datetime"], utc=True, errors="coerce")
+    closes = frame["close"].to_numpy(dtype=float)
+    valid_t = ~times.isna()
+    if not bool(valid_t.all()):
+        times = times.loc[valid_t]
+        closes = closes[valid_t.to_numpy(dtype=bool)]
+    if times.empty:
+        return list(obs)
+    times_ns = times.dt.as_unit("ns").astype("int64").to_numpy(dtype=np.int64)
+    is_sorted = bool(times_ns.size <= 1 or np.all(times_ns[1:] >= times_ns[:-1]))
+    kept: list[SMCZone] = []
+    for ob in obs:
+        ref_ts = ob.effective_confirmed_at
+        if ref_ts is None:
+            kept.append(ob)
+            continue
+        ob_ts = pd.to_datetime(ref_ts, utc=True, errors="coerce")
+        if pd.isna(ob_ts):
+            kept.append(ob)
+            continue
+        ob_ns = int(ob_ts.as_unit("ns").value)
+        if is_sorted:
+            idx_after = int(np.searchsorted(times_ns, ob_ns, side="right"))
+            after_c = closes[idx_after:]
+        else:
+            after_c = closes[times_ns > ob_ns]
+        if after_c.size > 0:
+            if side == "buy" and (after_c < ob.lower).any():
+                continue
+            if side == "sell" and (after_c > ob.upper).any():
+                continue
+        kept.append(ob)
+    return kept
 
 
 def find_displacement_order_blocks(
@@ -269,25 +323,23 @@ def find_displacement_order_blocks(
     left: int = 2,
     min_body_atr: float = 1.0,
 ) -> list[SMCZone]:
-    """Lọc Order Block có nến xung lực đẩy giá thân >= min_body_atr * ATR."""
     obs = find_order_blocks(frame, side, left=left)
     if not obs or len(frame) < 14:
         return []
-    atr_s = atr(frame, period=14)
+    atr_arr = atr(frame, period=14).to_numpy(dtype=float)
+    bodies = np.abs(frame["close"].to_numpy(dtype=float) - frame["open"].to_numpy(dtype=float))
+    n_len = len(frame)
     dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
     out: list[SMCZone] = []
     for ob in obs:
         idx = dt_to_idx.get(pd.Timestamp(ob.formed_at))
         if idx is None:
             continue
-        cur_atr = float(atr_s.iloc[idx]) if pd.notna(atr_s.iloc[idx]) else 0.0
+        cur_atr = float(atr_arr[idx])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
             continue
-        hi_i = min(len(frame), idx + 3)
-        max_body = max(
-            abs(float(frame.iloc[k]["close"]) - float(frame.iloc[k]["open"]))
-            for k in range(idx, hi_i)
-        )
+        hi_i = min(n_len, idx + 3)
+        max_body = float(np.max(bodies[idx:hi_i]))
         if max_body >= min_body_atr * cur_atr:
             out.append(
                 SMCZone(
@@ -296,6 +348,7 @@ def find_displacement_order_blocks(
                     side=side,
                     kind="displacement_ob",
                     formed_at=ob.formed_at,
+                    confirmed_at=ob.confirmed_at,
                 )
             )
     return out
@@ -307,30 +360,35 @@ def find_breaker_blocks(
     left: int = 2,
     max_lookforward: int = 30,
 ) -> list[SMCZone]:
-    """Breaker Block: Order Block ngược chiều bị nến đóng cửa xuyên thủng -> đảo vai hỗ trợ/kháng cự."""
     opp_side: Bias = "sell" if side == "buy" else "buy"
     opp_obs = find_order_blocks(frame, opp_side, left=left)
     if not opp_obs or frame.empty:
         return []
-    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    closes = frame["close"].to_numpy(dtype=float)
+    dts = list(frame["datetime"])
+    n_len = len(frame)
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(dts)}
     out: list[SMCZone] = []
     for oob in opp_obs:
-        o_idx = dt_to_idx.get(pd.Timestamp(oob.formed_at))
+        o_idx = dt_to_idx.get(pd.Timestamp(oob.effective_confirmed_at))
         if o_idx is None:
             continue
-        for j in range(o_idx + 1, min(len(frame), o_idx + max_lookforward)):
-            c_j = float(frame.iloc[j]["close"])
-            if (side == "buy" and c_j > oob.upper) or (side == "sell" and c_j < oob.lower):
-                out.append(
-                    SMCZone(
-                        lower=oob.lower,
-                        upper=oob.upper,
-                        side=side,
-                        kind="breaker_ob",
-                        formed_at=pd.Timestamp(frame.iloc[j]["datetime"]),
-                    )
+        hi_j = min(n_len, o_idx + max_lookforward)
+        if o_idx + 1 >= hi_j:
+            continue
+        sub_c = closes[o_idx + 1 : hi_j]
+        hit_mask = (sub_c > oob.upper) if side == "buy" else (sub_c < oob.lower)
+        if hit_mask.any():
+            j = o_idx + 1 + int(np.flatnonzero(hit_mask)[0])
+            out.append(
+                SMCZone(
+                    lower=oob.lower,
+                    upper=oob.upper,
+                    side=side,
+                    kind="breaker_ob",
+                    formed_at=pd.Timestamp(dts[j]),
                 )
-                break
+            )
     out.sort(key=lambda z: z.formed_at)
     return out
 
@@ -340,30 +398,35 @@ def find_inversion_fvgs(
     side: Bias,
     max_lookforward: int = 25,
 ) -> list[SMCZone]:
-    """Inversion FVG (IFVG): FVG ngược chiều bị đóng cửa phá thủng hoàn toàn -> đảo vai làm vùng tựa."""
     opp_side: Bias = "sell" if side == "buy" else "buy"
     opp_fvgs = find_fvgs(frame, opp_side)
     if not opp_fvgs or frame.empty:
         return []
-    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    closes = frame["close"].to_numpy(dtype=float)
+    dts = list(frame["datetime"])
+    n_len = len(frame)
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(dts)}
     out: list[SMCZone] = []
     for oz in opp_fvgs:
         o_idx = dt_to_idx.get(pd.Timestamp(oz.formed_at))
         if o_idx is None:
             continue
-        for j in range(o_idx + 1, min(len(frame), o_idx + max_lookforward)):
-            c_j = float(frame.iloc[j]["close"])
-            if (side == "buy" and c_j > oz.upper) or (side == "sell" and c_j < oz.lower):
-                out.append(
-                    SMCZone(
-                        lower=oz.lower,
-                        upper=oz.upper,
-                        side=side,
-                        kind="ifvg",
-                        formed_at=pd.Timestamp(frame.iloc[j]["datetime"]),
-                    )
+        hi_j = min(n_len, o_idx + max_lookforward)
+        if o_idx + 1 >= hi_j:
+            continue
+        sub_c = closes[o_idx + 1 : hi_j]
+        hit_mask = (sub_c > oz.upper) if side == "buy" else (sub_c < oz.lower)
+        if hit_mask.any():
+            j = o_idx + 1 + int(np.flatnonzero(hit_mask)[0])
+            out.append(
+                SMCZone(
+                    lower=oz.lower,
+                    upper=oz.upper,
+                    side=side,
+                    kind="ifvg",
+                    formed_at=pd.Timestamp(dts[j]),
                 )
-                break
+            )
     out.sort(key=lambda z: z.formed_at)
     return out
 
@@ -373,7 +436,6 @@ def find_bpr_fvgs(
     side: Bias,
     max_gap_bars: int = 15,
 ) -> list[SMCZone]:
-    """Balanced Price Range (BPR): vùng giao cắt của 2 FVG đối nghịch nhau trong cửa sổ max_gap_bars."""
     fvgs = find_fvgs(frame, side)
     opp_side: Bias = "sell" if side == "buy" else "buy"
     opp_fvgs = find_fvgs(frame, opp_side)
@@ -406,23 +468,25 @@ def find_displacement_fvgs(
     side: Bias,
     min_body_atr: float = 1.0,
     min_gap_atr: float = 0.25,
+    *,
+    fvgs: list[SMCZone] | None = None,
+    atr_series: pd.Series | None = None,
 ) -> list[SMCZone]:
-    """Displacement FVG: FVG có nến giữa bùng nổ >= min_body_atr * ATR và độ rộng gap >= min_gap_atr * ATR."""
-    fvgs = find_fvgs(frame, side)
+    fvgs = find_fvgs(frame, side) if fvgs is None else fvgs
     if not fvgs or len(frame) < 14:
         return []
-    atr_s = atr(frame, period=14)
+    atr_arr = (atr(frame, period=14) if atr_series is None else atr_series).to_numpy(dtype=float)
+    bodies = np.abs(frame["close"].to_numpy(dtype=float) - frame["open"].to_numpy(dtype=float))
     dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
     out: list[SMCZone] = []
     for z in fvgs:
         idx = dt_to_idx.get(pd.Timestamp(z.formed_at))
         if idx is None or idx < 2:
             continue
-        cur_atr = float(atr_s.iloc[idx]) if pd.notna(atr_s.iloc[idx]) else 0.0
+        cur_atr = float(atr_arr[idx])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
             continue
-        mid_bar = frame.iloc[idx - 1]
-        mid_body = abs(float(mid_bar["close"]) - float(mid_bar["open"]))
+        mid_body = float(bodies[idx - 1])
         gap_size = z.upper - z.lower
         if mid_body >= min_body_atr * cur_atr and gap_size >= min_gap_atr * cur_atr:
             out.append(
@@ -437,13 +501,445 @@ def find_displacement_fvgs(
     return out
 
 
+def find_unicorn_zones(
+    frame: pd.DataFrame,
+    side: Bias,
+    left: int = 2,
+    min_overlap_atr: float = 0.15,
+) -> list[SMCZone]:
+    breakers = find_breaker_blocks(frame, side, left=left)
+    fvgs = find_fvgs(frame, side)
+    if not breakers or not fvgs or frame.empty:
+        return []
+    atr_s = atr(frame, period=14)
+    dt_to_idx = {pd.Timestamp(t): i for i, t in enumerate(frame["datetime"])}
+    out: list[SMCZone] = []
+    for br in breakers:
+        ov = next(
+            (fg for fg in reversed(fvgs) if fg.lower <= br.upper and fg.upper >= br.lower),
+            None,
+        )
+        if ov is None:
+            continue
+        formed_at = max(pd.Timestamp(br.formed_at), pd.Timestamp(ov.formed_at))
+        idx = dt_to_idx.get(formed_at)
+        local_atr = 0.0
+        if idx is not None and idx < len(atr_s) and pd.notna(atr_s.iloc[idx]):
+            local_atr = float(atr_s.iloc[idx])
+        if not math.isfinite(local_atr) or local_atr <= 0:
+            if idx is not None:
+                local_atr = float(frame.iloc[idx]["high"]) - float(frame.iloc[idx]["low"])
+        ov_lo = max(br.lower, ov.lower)
+        ov_hi = min(br.upper, ov.upper)
+        if local_atr > 0 and (ov_hi - ov_lo) >= min_overlap_atr * local_atr:
+            z_lo, z_hi = ov_lo, ov_hi
+        else:
+            z_lo, z_hi = br.lower, br.upper
+        out.append(
+            SMCZone(
+                lower=float(z_lo),
+                upper=float(z_hi),
+                side=side,
+                kind="unicorn",
+                formed_at=formed_at,
+            )
+        )
+    out.sort(key=lambda z: z.formed_at)
+    return out
+
+
+def find_ict_2022_zones(
+    trigger_frame: pd.DataFrame,
+    setup_frame: pd.DataFrame,
+    side: Bias,
+    swing_left: int = 3,
+    lookback_bars: int = 10,
+    max_fvg_age_bars: int = 6,
+) -> list[SMCZone]:
+    if (
+        len(trigger_frame) < max(lookback_bars + 2, max_fvg_age_bars + 2, 14)
+        or len(setup_frame) < swing_left * 2 + 2
+    ):
+        return []
+    h_sw = confirmed_swings(
+        setup_frame.tail(48).reset_index(drop=True),
+        left=swing_left,
+        right=swing_left,
+    )
+    if not h_sw:
+        return []
+    sw_kind: SwingKind = "low" if side == "buy" else "high"
+    rel_sw = [s for s in h_sw if s.kind == sw_kind]
+    if not rel_sw:
+        return []
+    target_lvl = rel_sw[-1].price
+    t_highs = trigger_frame["high"].to_numpy(float)
+    t_lows = trigger_frame["low"].to_numpy(float)
+    t_closes = trigger_frame["close"].to_numpy(float)
+    if side == "buy":
+        if not (float(np.min(t_lows[-lookback_bars - 1 : -1])) < target_lvl and float(t_closes[-1]) > target_lvl):
+            return []
+    else:
+        if not (float(np.max(t_highs[-lookback_bars - 1 : -1])) > target_lvl and float(t_closes[-1]) < target_lvl):
+            return []
+    t_win = trigger_frame.tail(21).reset_index(drop=True)
+    fvgs = find_fvgs(t_win, side)
+    if not fvgs:
+        return []
+    min_ts = pd.Timestamp(trigger_frame.iloc[-1 - max_fvg_age_bars]["datetime"])
+    out = [
+        SMCZone(
+            lower=z.lower,
+            upper=z.upper,
+            side=side,
+            kind="ict_2022",
+            formed_at=z.formed_at,
+        )
+        for z in fvgs
+        if pd.Timestamp(z.formed_at) >= min_ts
+    ]
+    out.sort(key=lambda z: z.formed_at)
+    return out
+
+
+def check_silver_bullet_killzone(
+    bar_close_utc: pd.Timestamp,
+    window_mode: str = "ldn_nyam_90m",
+) -> tuple[str | None, int]:
+    ts = pd.Timestamp(bar_close_utc)
+    ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+    ny_ts = ts.tz_convert(NY_TZ)
+    ny_min = int(ny_ts.hour) * 60 + int(ny_ts.minute)
+    day_id = int(ny_ts.year) * 10000 + int(ny_ts.month) * 100 + int(ny_ts.day)
+    if window_mode == "ny_am_only":
+        return ("NY_AM", day_id) if 600 <= ny_min <= 660 else (None, day_id)
+    if window_mode == "ldn_nyam_60m":
+        if 180 <= ny_min <= 240:
+            return "LDN", day_id
+        if 600 <= ny_min <= 660:
+            return "NY_AM", day_id
+        return None, day_id
+    if window_mode == "ldn_nyam_nypm_60m":
+        if 180 <= ny_min <= 240:
+            return "LDN", day_id
+        if 600 <= ny_min <= 660:
+            return "NY_AM", day_id
+        if 840 <= ny_min <= 900:
+            return "NY_PM", day_id
+        return None, day_id
+    if window_mode == "ldn_nyam_90m":
+        if 180 <= ny_min <= 270:
+            return "LDN", day_id
+        if 570 <= ny_min <= 660:
+            return "NY_AM", day_id
+        return None, day_id
+    return None, day_id
+
+
+def find_silver_bullet_zones(
+    trigger_frame: pd.DataFrame,
+    setup_frame: pd.DataFrame,
+    side: Bias,
+    *,
+    bar_close_utc: pd.Timestamp | None = None,
+    trigger_delta: pd.Timedelta | None = None,
+    swing_left: int = 2,
+    disp_mult: float = 0.45,
+    min_fvg_atr: float = 0.10,
+    raid_lookback_bars: int = 16,
+    window_mode: str = "ldn_nyam_90m",
+) -> tuple[list[SMCZone], str | None, int]:
+    n = len(trigger_frame)
+    if n < max(24, raid_lookback_bars + 2) or len(setup_frame) < swing_left * 2 + 2:
+        return [], None, 0
+    dts_open = pd.to_datetime(trigger_frame["datetime"], utc=True)
+    if trigger_delta is None:
+        trigger_delta = (dts_open.iloc[-1] - dts_open.iloc[-2]) if n >= 2 else pd.Timedelta(minutes=5)
+    if pd.isna(trigger_delta) or trigger_delta <= pd.Timedelta(0):
+        trigger_delta = pd.Timedelta(minutes=5)
+    eff_bc = (
+        (pd.Timestamp(bar_close_utc).tz_localize("UTC") if pd.Timestamp(bar_close_utc).tzinfo is None else pd.Timestamp(bar_close_utc).tz_convert("UTC"))
+        if bar_close_utc is not None
+        else (dts_open.iloc[-1] + trigger_delta)
+    )
+    kz, day_id = check_silver_bullet_killzone(eff_bc, window_mode=window_mode)
+    if kz is None:
+        return [], None, day_id
+
+    atr_s = atr(trigger_frame, period=14)
+    cur_atr = float(atr_s.iloc[-1]) if not atr_s.empty and pd.notna(atr_s.iloc[-1]) else 0.0
+    if not math.isfinite(cur_atr) or cur_atr <= 0:
+        return [], kz, day_id
+
+    t_opens = trigger_frame["open"].to_numpy(float)
+    t_highs = trigger_frame["high"].to_numpy(float)
+    t_lows = trigger_frame["low"].to_numpy(float)
+    t_closes = trigger_frame["close"].to_numpy(float)
+    last_o, last_c = float(t_opens[-1]), float(t_closes[-1])
+    if (side == "buy" and last_c <= last_o) or (side == "sell" and last_c >= last_o):
+        return [], kz, day_id
+    if abs(last_c - last_o) / cur_atr + 1e-9 < float(disp_mult):
+        return [], kz, day_id
+
+    bars_per_14h = max(24, int(pd.Timedelta(hours=14) / trigger_delta))
+    scan_lo = max(0, n - 1 - bars_per_14h)
+    sub_cls = (dts_open.iloc[scan_lo:] + trigger_delta).dt.tz_convert(NY_TZ)
+    sub_mins = (sub_cls.dt.hour.to_numpy(np.int32) * 60) + sub_cls.dt.minute.to_numpy(np.int32)
+    sub_ord = (
+        sub_cls.dt.year.to_numpy(np.int32) * 10000
+        + sub_cls.dt.month.to_numpy(np.int32) * 100
+        + sub_cls.dt.day.to_numpy(np.int32)
+    )
+    if kz == "LDN":
+        prev_ords = sub_ord[sub_ord < day_id]
+        if len(prev_ords) > 0:
+            latest_prev_ord = int(prev_ords.max())
+            comb = ((sub_ord == day_id) & (sub_mins < 180)) | ((sub_ord == latest_prev_ord) & (sub_mins >= 1080))
+        else:
+            comb = (sub_ord == day_id) & (sub_mins < 180)
+    elif kz == "NY_AM":
+        comb = (sub_ord == day_id) & (sub_mins >= 120) & (sub_mins < 570)
+    else:
+        comb = (sub_ord == day_id) & (sub_mins >= 510) & (sub_mins < 810)
+
+    prior_session_hi: float | None = None
+    prior_session_lo: float | None = None
+    if int(comb.sum()) >= 6:
+        prior_session_hi = float(np.max(t_highs[scan_lo:][comb]))
+        prior_session_lo = float(np.min(t_lows[scan_lo:][comb]))
+
+    raid_lo_idx = max(0, n - 1 - int(raid_lookback_bars))
+    recent_min_low = float(np.min(t_lows[raid_lo_idx:]))
+    recent_max_high = float(np.max(t_highs[raid_lo_idx:]))
+
+    raided = False
+    if side == "buy" and prior_session_lo is not None and recent_min_low < prior_session_lo and last_c > prior_session_lo:
+        raided = True
+    elif side == "sell" and prior_session_hi is not None and recent_max_high > prior_session_hi and last_c < prior_session_hi:
+        raided = True
+    if not raided:
+        s_sw = confirmed_swings(setup_frame.tail(48).reset_index(drop=True), left=swing_left, right=swing_left)
+        sw_kind: SwingKind = "low" if side == "buy" else "high"
+        rel_sw = [s for s in s_sw if s.kind == sw_kind]
+        if rel_sw:
+            lvl = float(rel_sw[-1].price)
+            if side == "buy" and recent_min_low < lvl and last_c > lvl:
+                raided = True
+            elif side == "sell" and recent_max_high > lvl and last_c < lvl:
+                raided = True
+    if not raided:
+        return [], kz, day_id
+
+    min_k = max(0, n - 13)
+    valid_fvgs: list[SMCZone] = []
+    for k in range(min_k, n - 2):
+        if side == "buy" and t_lows[k + 2] > t_highs[k]:
+            lo_px, hi_px = float(t_highs[k]), float(t_lows[k + 2])
+            if (hi_px - lo_px) < float(min_fvg_atr) * cur_atr:
+                continue
+            if k + 3 < n and (t_closes[k + 3 :] < lo_px).any():
+                continue
+            valid_fvgs.append(
+                SMCZone(
+                    lower=lo_px,
+                    upper=hi_px,
+                    side="buy",
+                    kind="silver_bullet",
+                    formed_at=pd.Timestamp(dts_open.iloc[k + 2]),
+                )
+            )
+        elif side == "sell" and t_highs[k + 2] < t_lows[k]:
+            lo_px, hi_px = float(t_highs[k + 2]), float(t_lows[k])
+            if (hi_px - lo_px) < float(min_fvg_atr) * cur_atr:
+                continue
+            if k + 3 < n and (t_closes[k + 3 :] > hi_px).any():
+                continue
+            valid_fvgs.append(
+                SMCZone(
+                    lower=lo_px,
+                    upper=hi_px,
+                    side="sell",
+                    kind="silver_bullet",
+                    formed_at=pd.Timestamp(dts_open.iloc[k + 2]),
+                )
+            )
+    if not valid_fvgs:
+        return [], kz, day_id
+
+    if not has_mss_displacement(
+        trigger_frame.tail(45).reset_index(drop=True),
+        side,
+        displacement_atr=float(disp_mult),
+        swing_window=int(swing_left),
+    ):
+        return [], kz, day_id
+
+    valid_fvgs.sort(key=lambda z: pd.Timestamp(z.formed_at))
+    return [valid_fvgs[-1]], kz, day_id
+
+
+def find_ote_confluence_zones(
+    frame: pd.DataFrame,
+    side: Bias,
+    left: int = 2,
+    *,
+    min_leg_atr: float = 1.8,
+    ote_low_fib: float = 0.618,
+    ote_high_fib: float = 0.79,
+    include_ifvg: bool = True,
+) -> list[SMCZone]:
+    m = len(frame)
+    if m < max(25, left * 4 + 5):
+        return []
+    swings = confirmed_swings(frame, left=left, right=left)
+    if len(swings) < 3:
+        return []
+    highs = frame["high"].to_numpy(float)
+    lows = frame["low"].to_numpy(float)
+    closes = frame["close"].to_numpy(float)
+    dts = pd.to_datetime(frame["datetime"], utc=True).reset_index(drop=True)
+    atr_s = atr(frame, period=14).to_numpy(float)
+    cur_atr = float(atr_s[-1]) if math.isfinite(atr_s[-1]) and atr_s[-1] > 0 else float(highs[-1] - lows[-1])
+    if not math.isfinite(cur_atr) or cur_atr <= 0:
+        return []
+
+    target_kind: SwingKind = "high" if side == "buy" else "low"
+    opp_kind: SwingKind = "low" if side == "buy" else "high"
+    rel_sw = [s for s in swings if s.kind == target_kind]
+    opp_sw = [s for s in swings if s.kind == opp_kind]
+    if not rel_sw or not opp_sw:
+        return []
+
+    valid_legs: list[tuple[int, int, float, float]] = []
+    for sh in reversed(rel_sw[-6:]):
+        prior_opps = [o for o in opp_sw if o.index < sh.index]
+        if not prior_opps:
+            continue
+        prev_opp = prior_opps[-1]
+        after_cl = closes[sh.index + 1 :]
+        brk_hits = np.flatnonzero(after_cl > sh.price if side == "buy" else after_cl < sh.price)
+        if brk_hits.size == 0:
+            continue
+        b_idx = sh.index + 1 + int(brk_hits[0])
+        if b_idx >= m - 1:
+            continue
+        if side == "buy":
+            orig_slice = lows[prev_opp.index : b_idx + 1]
+            if not np.any(np.isfinite(orig_slice)):
+                continue
+            orig_sub_idx = prev_opp.index + int(np.nanargmin(orig_slice))
+            l0 = float(lows[orig_sub_idx])
+            if not math.isfinite(l0):
+                continue
+            if (closes[b_idx + 1 :] < l0).any():
+                continue
+            peak_slice = highs[b_idx:]
+            if not np.any(np.isfinite(peak_slice)):
+                continue
+            peak_idx = b_idx + int(np.nanargmax(peak_slice))
+            h1 = float(highs[peak_idx])
+            if not math.isfinite(h1):
+                continue
+            if (h1 - l0) < float(min_leg_atr) * cur_atr:
+                continue
+            valid_legs.append((orig_sub_idx, max(b_idx, peak_idx), l0, h1))
+        else:
+            orig_slice = highs[prev_opp.index : b_idx + 1]
+            if not np.any(np.isfinite(orig_slice)):
+                continue
+            orig_sub_idx = prev_opp.index + int(np.nanargmax(orig_slice))
+            h0 = float(highs[orig_sub_idx])
+            if not math.isfinite(h0):
+                continue
+            if (closes[b_idx + 1 :] > h0).any():
+                continue
+            trough_slice = lows[b_idx:]
+            if not np.any(np.isfinite(trough_slice)):
+                continue
+            trough_idx = b_idx + int(np.nanargmin(trough_slice))
+            l1 = float(lows[trough_idx])
+            if not math.isfinite(l1):
+                continue
+            if (h0 - l1) < float(min_leg_atr) * cur_atr:
+                continue
+            valid_legs.append((orig_sub_idx, max(b_idx, trough_idx), h0, l1))
+        if len(valid_legs) >= 2:
+            break
+
+    if not valid_legs:
+        return []
+
+    pois: list[SMCZone] = [*find_order_blocks(frame, side, left=left), *find_fvgs(frame, side)]
+    if include_ifvg:
+        pois.extend(find_inversion_fvgs(frame, side))
+    if not pois:
+        return []
+
+    time_to_idx = {pd.Timestamp(t): idx for idx, t in enumerate(dts)}
+    out: list[SMCZone] = []
+    for bos_origin_idx, bos_break_idx, anchor_origin_px, anchor_peak_px in valid_legs:
+        span = abs(anchor_peak_px - anchor_origin_px)
+        if side == "buy":
+            ote_lo = anchor_peak_px - float(ote_high_fib) * span
+            ote_hi = anchor_peak_px - float(ote_low_fib) * span
+        else:
+            ote_lo = anchor_peak_px + float(ote_low_fib) * span
+            ote_hi = anchor_peak_px + float(ote_high_fib) * span
+
+        origin_dt = dts.iloc[bos_origin_idx]
+        for pz in pois:
+            if not (math.isfinite(pz.lower) and math.isfinite(pz.upper)):
+                continue
+            c_ts = pd.Timestamp(pz.effective_confirmed_at)
+            c_ts = c_ts.tz_localize("UTC") if c_ts.tzinfo is None else c_ts.tz_convert("UTC")
+            f_ts = pd.Timestamp(pz.formed_at)
+            f_ts = f_ts.tz_localize("UTC") if f_ts.tzinfo is None else f_ts.tz_convert("UTC")
+            if f_ts < origin_dt:
+                continue
+            c_idx = time_to_idx.get(c_ts, -1)
+            if c_idx < 0:
+                c_idx = int(dts.searchsorted(c_ts, side="right")) - 1
+            if c_idx < 0 or c_idx >= m - 1:
+                continue
+            after_cl = closes[c_idx + 1 :]
+            if (side == "buy" and (after_cl < pz.lower).any()) or (side == "sell" and (after_cl > pz.upper).any()):
+                continue
+            if pz.upper < ote_lo - 0.05 * cur_atr or pz.lower > ote_hi + 0.05 * cur_atr:
+                continue
+            ov_lo = max(ote_lo, pz.lower)
+            ov_hi = min(ote_hi, pz.upper)
+            if ov_hi <= ov_lo:
+                z_lo, z_hi = ote_lo, ote_hi
+            else:
+                z_lo = min(ov_lo, pz.lower) if side == "buy" else ov_lo
+                z_hi = ov_hi if side == "buy" else max(ov_hi, pz.upper)
+                if side == "buy" and z_lo < anchor_origin_px:
+                    z_lo = max(anchor_origin_px, ov_lo)
+                elif side == "sell" and z_hi > anchor_origin_px:
+                    z_hi = min(anchor_origin_px, ov_hi)
+            if not (math.isfinite(z_lo) and math.isfinite(z_hi)) or z_hi <= z_lo:
+                continue
+            conf_dt = max(c_ts, dts.iloc[bos_break_idx])
+            out.append(
+                SMCZone(
+                    lower=float(z_lo),
+                    upper=float(z_hi),
+                    side=side,
+                    kind="ote_confluence",
+                    formed_at=f_ts,
+                    confirmed_at=conf_dt,
+                )
+            )
+    out.sort(key=lambda z: pd.Timestamp(z.effective_confirmed_at))
+    return out
+
+
 def detect_poi_zones_by_kind(
     frame: pd.DataFrame,
     side: Bias,
     poi_kind: str,
     left: int = 2,
 ) -> list[SMCZone]:
-    """Bộ điều phối tìm vùng POI theo tên loại chiến lược."""
     if poi_kind == "displacement_ob":
         return find_displacement_order_blocks(frame, side, left=left)
     if poi_kind == "breaker_ob":
@@ -454,22 +950,31 @@ def detect_poi_zones_by_kind(
         return find_bpr_fvgs(frame, side)
     if poi_kind == "displacement_fvg":
         return find_displacement_fvgs(frame, side)
-    if poi_kind == "fvg":
+    if poi_kind == "unicorn":
+        return find_unicorn_zones(frame, side, left=left)
+    if poi_kind == "ote_confluence":
+        return find_ote_confluence_zones(frame, side, left=left)
+    if poi_kind in ("fvg", "fvg_only"):
         return find_fvgs(frame, side)
-    return find_order_blocks(frame, side, left=left)
+    if poi_kind in ("order_block", "ob_only"):
+        return find_order_blocks(frame, side, left=left)
+    if poi_kind == "ob_and_fvg":
+        combined = [*find_order_blocks(frame, side, left=left), *find_fvgs(frame, side)]
+        combined.sort(key=lambda z: pd.Timestamp(z.formed_at))
+        return combined
+    return []
 
 
 @dataclass(frozen=True)
 class EnrichedPOI:
-    """Vùng cầu/cung Luồng 1 V2 đã chấm chất lượng dòng tiền tổ chức & độ tươi (Freshness)."""
 
     zone: SMCZone
     width_atr: float
-    has_imbalance_or_disp: bool   # OB có đi kèm FVG (>=0.10 ATR) hoặc nến phá vỡ >= 1.05x ATR
-    has_ob_fvg_overlap: bool      # Hợp lưu kép OB + FVG chồng lấn
-    dr_pos: float                 # Vị trí trong Dealing Range [0.0 = Đáy, 1.0 = Đỉnh]
-    prior_touches: int            # Số đợt giá quay lại chạm vùng trước nến hiện tại
-    deep_mitigated: bool          # Đã bị chọc xuyên qua mốc cân bằng 50% (CE) ở đợt chạm trước
+    has_imbalance_or_disp: bool
+    has_ob_fvg_overlap: bool
+    dr_pos: float
+    prior_touches: int
+    deep_mitigated: bool
 
 
 X1_COMPOSITE_ZONE_KINDS: tuple[str, ...] = (
@@ -481,11 +986,6 @@ X1_COMPOSITE_ZONE_KINDS: tuple[str, ...] = (
 
 
 def allowed_l1_zone_kinds(*, ob_only: bool, composite_poi: bool = False) -> set[str] | None:
-    """Tập loại vùng cản hợp lệ cho Khe 1 (`L1 / B1 / J1 / X1`):
-    - `composite_poi=True` (`XAU X1`): nhận cả 4 mẫu tổ chức (`order_block`, `breaker_ob`, `ifvg`, `displacement_fvg`), vẫn loại `fvg` thường.
-    - `ob_only=True` (`GBP L1`, `JPY J1`): chỉ nhận `order_block`.
-    - Mặc định (`BTC B1`): nhận cả `order_block` và `fvg`.
-    """
     if composite_poi:
         return set(X1_COMPOSITE_ZONE_KINDS)
     if ob_only:
@@ -505,14 +1005,6 @@ def find_institutional_pois(
     is_counter_local: bool = False,
     discount_pullback_cap: float = 0.55,
 ) -> list[EnrichedPOI]:
-    """
-    Bộ máy lọc vùng POI chuẩn tổ chức cho Luồng 1 V2 (BTC/XAU/GBPUSD):
-      1. Institutional OB: Loại bỏ OB yếu nhích qua đỉnh nếu nhịp phá không tạo FVG hoặc nến xung lực >= 1.05 ATR.
-      2. Unbroken Fresh POI: Giữ các vùng chưa bị đóng nến xuyên thủng biên xa và chưa bị chạm lặp quá `max_prior_touches` lần
-         (mặc định không loại vùng chạm qua mốc 50% CE để đón trọn các cú khớp sâu trong lòng OB/FVG).
-      3. Smart Discount Pullback: Khi cấu trúc khung Setup đang hồi ngược chiều Macro (is_counter_local=True),
-         chỉ giữ lại các vùng nằm ở nửa chiết khấu/đầu sóng (<= 0.55 cho Buy, >= 0.45 cho Sell) để đón chân sóng gốc.
-    """
     n = len(frame)
     if n < 5:
         return []
@@ -521,7 +1013,7 @@ def find_institutional_pois(
     m = len(sub)
     atr_series = atr(sub, period=14).to_numpy(float) if m >= 14 else (sub["high"] - sub["low"]).to_numpy(float)
     valid_atrs = atr_series[pd.notna(atr_series) & (atr_series > 0)]
-    fallback_atr = float(valid_atrs[-1]) if len(valid_atrs) > 0 else max(float((sub["high"] - sub["low"]).mean()), 1e-9)
+    fallback_atr = float(valid_atrs[-1]) if len(valid_atrs) > 0 else _safe_fallback_atr(sub["high"].to_numpy(float), sub["low"].to_numpy(float))
 
     dr_win = sub.tail(45)
     dr_hi = float(dr_win["high"].max())
@@ -574,6 +1066,7 @@ def find_institutional_pois(
                 side=side,
                 kind="order_block",
                 formed_at=src_ts,
+                confirmed_at=raw_times[b_idx],
             )
         )
         local_atr = (
@@ -597,23 +1090,22 @@ def find_institutional_pois(
         ob_strong_map[src_ts] = bool(has_leg_fvg or max_body_atr >= 1.05)
 
     if composite_poi:
-        # XAU X1 (9m/45m/3h): hợp nhất 4 họ POI tổ chức (Strong OB + Breaker OB + Aligned IFVG + Aligned Disp FVG),
-        # loại bỏ FVG thường nhiễu cao; riêng IFVG & Displacement FVG chỉ kích hoạt khi Setup đồng pha Macro (!is_counter_local).
         candidate_zones: list[SMCZone] = list(raw_obs) + find_breaker_blocks(sub, side, left=left)
         if not is_counter_local:
+            atr_pd = pd.Series(atr_series, index=sub.index) if m >= 14 else None
             candidate_zones.extend(find_inversion_fvgs(sub, side))
-            candidate_zones.extend(find_displacement_fvgs(sub, side))
+            candidate_zones.extend(find_displacement_fvgs(sub, side, fvgs=raw_fvgs, atr_series=atr_pd))
     else:
         candidate_zones = raw_obs + raw_fvgs
 
     out: list[EnrichedPOI] = []
     for z in candidate_zones:
         f_ts = pd.Timestamp(z.formed_at)
-        z_idx = time_to_idx.get(f_ts, -1)
+        c_ts = pd.Timestamp(z.effective_confirmed_at)
+        z_idx = time_to_idx.get(c_ts, -1)
         if z_idx < 0 or z_idx >= m - 1:
             continue
 
-        # Không lấy vùng đã bị đóng nến xuyên thủng trên bất kỳ cây nến sau nào
         broken = False
         for k in range(z_idx + 1, m):
             if (side == "buy" and closes[k] < z.lower) or (side == "sell" and closes[k] > z.upper):
@@ -626,7 +1118,6 @@ def find_institutional_pois(
         if strong_ob_only and z.kind == "order_block" and not is_strong:
             continue
 
-        # Tìm thời điểm sóng thực sự bứt thoát khỏi biên vùng cản để bắt đầu đếm các đợt hồi về
         leave_idx = z_idx + 1
         while leave_idx < m:
             if side == "buy" and lows[leave_idx] > z.upper:
@@ -729,18 +1220,18 @@ def has_mss_displacement(
     if not direction_matches:
         return False
     body = abs(close - open_price)
-    return pd.notna(current_atr) and body + 1e-9 >= displacement_atr * current_atr
+    return math.isfinite(current_atr) and current_atr > 0 and body + 1e-9 >= displacement_atr * current_atr
 
 
 @dataclass(frozen=True)
 class LiquidityPool:
-    kind: str  # "pwh", "pwl", "pdh", "pdl", "eqh", "eql", "ny_high", "ny_low", "london_high", "london_low", "session_high", "session_low", "macro_high", "macro_low", "major_high", "major_low", "minor_high", "minor_low"
+    kind: str
     price: float
-    side: Bias  # "sell" for BSL (Highs to be swept for shorting), "buy" for SSL (Lows to be swept for longing)
+    side: Bias
     formed_at: pd.Timestamp | None = None
     touch_count: int = 1
     tolerance: float = 0.0
-    priority: int = 1  # 1 = VIP Key Liquidity, 2 = HTF Swing / Micro EQH, 3 = Internal Minor Swing
+    priority: int = 1
     tier: Literal["major", "internal", "micro"] = "major"
     name: str = ""
     score: float = 0.0
@@ -751,7 +1242,7 @@ class LiquidityPool:
 @dataclass(frozen=True)
 class SFPSweepResult:
     is_sweep: bool
-    side: Bias  # "buy" (quét đáy bật lên) hoặc "sell" (quét đỉnh sập xuống)
+    side: Bias
     swept_swing: SMCSwing | None
     sweep_price: float
     rejection_wick: float
@@ -771,19 +1262,6 @@ def find_liquidity_pools(
     allowed_tiers: tuple[str, ...] = ("major", "internal", "micro"),
     external_pools: list[LiquidityPool] | None = None,
 ) -> list[LiquidityPool]:
-    """
-    Xác định & chấm điểm định lượng hệ thống Key Liquidity đa tầng cho Swing Intraday (15m / 1h / 4h):
-      - Tier 1 (Major VIP - Base 3.0~3.2đ): External D1/W1/M1 Keys (PMH/PML, D1 Swing/FVG), PWH/PWL,
-        PDH/PDL (an toàn qua cuối tuần), NY High/Low phiên trước, EQH/EQL trên Macro (4h) & Setup (1h)
-        dùng đúng ATR của từng khung.
-      - Tier 1B (Major Session & Macro - Base 2.5~2.6đ): London High/Low (07-12 UTC), Asian High/Low (00-07 UTC),
-        Macro 4h Swings.
-      - Tier 1C (Setup Swing - Base 2.0đ): Setup 1h Swings.
-      - Tier 2 (Micro Engineered - Base 2.8đ): Micro EQH/EQL (>= 2 chạm trong dung sai ATR_15m trên khung Trigger).
-      - Tier 3 (Internal IRL - Base 0.5đ): Minor Swings đơn lẻ trên khung Trigger (chỉ dùng làm mục tiêu TP đối ứng,
-        không tự kích hoạt vào lệnh độc lập Luồng 2).
-      - Điểm thưởng hội tụ (+0.5đ `clustered`): Khi >= 2 loại mỏ cùng chiều hội tụ trong bán kính 0.25 * ATR_setup.
-    """
     pools: list[LiquidityPool] = []
     if len(frame_trigger) < 10:
         return pools
@@ -809,8 +1287,13 @@ def find_liquidity_pools(
     prior_bars = frame_trigger.iloc[:last_index]
     has_dt = "datetime" in frame_trigger.columns and not prior_bars.empty
     p_times = pd.to_datetime(prior_bars["datetime"], utc=True) if has_dt else pd.Series(dtype="datetime64[ns, UTC]")
+    p_times_ns = p_times.dt.as_unit("ns").astype("int64").to_numpy() if has_dt else np.empty(0, dtype=np.int64)
+    p_times_sorted = bool(len(p_times_ns) <= 1 or (p_times_ns[:-1] <= p_times_ns[1:]).all())
+    p_times_list = p_times.tolist() if has_dt else []
     p_closes = prior_bars["close"].to_numpy(float) if not prior_bars.empty else None
-    cur_dt = pd.to_datetime(frame_trigger.iloc[last_index]["datetime"], utc=True) if "datetime" in frame_trigger.columns else None
+    p_highs = prior_bars["high"].to_numpy(float) if not prior_bars.empty else np.empty(0, dtype=float)
+    p_lows = prior_bars["low"].to_numpy(float) if not prior_bars.empty else np.empty(0, dtype=float)
+    cur_dt = pd.to_datetime(frame_trigger["datetime"].iloc[last_index], utc=True) if "datetime" in frame_trigger.columns else None
 
     def _is_intact_since(price: float, side: Bias, since_dt: pd.Timestamp | None, tol_val: float = 0.0) -> bool:
         if p_closes is None or len(p_closes) == 0:
@@ -821,19 +1304,22 @@ def find_liquidity_pools(
                 ts_utc = ts_utc.tz_localize("UTC")
             else:
                 ts_utc = ts_utc.tz_convert("UTC")
-            idx_after = int(p_times.searchsorted(ts_utc, side="right"))
-            if idx_after >= len(p_closes):
-                return True
-            sub_c = p_closes[idx_after:]
+            ts_ns = int(ts_utc.as_unit("ns").value)
+            if p_times_sorted:
+                idx_after = int(np.searchsorted(p_times_ns, ts_ns, side="right"))
+                if idx_after >= len(p_closes):
+                    return True
+                sub_c = p_closes[idx_after:]
+            else:
+                sub_c = p_closes[p_times_ns > ts_ns]
+                if len(sub_c) == 0:
+                    return True
         else:
             sub_c = p_closes
         if side == "sell":
-            return not (sub_c > price + tol_val).any()
-        return not (sub_c < price - tol_val).any()
+            return not bool((sub_c > price + tol_val).any())
+        return not bool((sub_c < price - tol_val).any())
 
-    # ---------------------------------------------------------
-    # 0. External HTF Key Levels từ Daily Liquidity Map (PMH/PML, D1 Swing, D1 FVG/OB)
-    # ---------------------------------------------------------
     if external_pools:
         for ep in external_pools:
             if _is_intact_since(ep.price, ep.side, ep.formed_at):
@@ -854,9 +1340,6 @@ def find_liquidity_pools(
                     )
                 )
 
-    # ---------------------------------------------------------
-    # 1. Phát hiện EQH / EQL theo đúng ATR của từng khung (Macro, Setup, Trigger)
-    # ---------------------------------------------------------
     recent_trigger = prior_bars.tail(120).reset_index(drop=True) if len(prior_bars) > 120 else prior_bars.reset_index(drop=True)
     recent_setup = (
         setup_frame.tail(120).reset_index(drop=True)
@@ -881,6 +1364,8 @@ def find_liquidity_pools(
     for source_name, f, tol_f in eq_sources:
         swings = confirmed_swings(f, left=swing_left, right=swing_left)
         f_has_dt = "datetime" in f.columns
+        f_dts = f["datetime"].tolist() if f_has_dt else []
+        f_closes = f["close"].to_numpy(dtype=float) if not f_has_dt else np.empty(0, dtype=float)
         is_major_eq = (source_name in ("macro", "setup") or single_frame_mode)
         pool_tier: Literal["major", "internal", "micro"] = "major" if is_major_eq else "micro"
         base_sc = 3.2 if is_major_eq else 2.8
@@ -897,17 +1382,17 @@ def find_liquidity_pools(
                     continue
                 eq_price = max(x.price for x in cluster) if side == "sell" else min(x.price for x in cluster)
                 if f_has_dt:
-                    s1_dt = pd.Timestamp(f.iloc[cluster[0].index]["datetime"])
-                    dt_val = pd.Timestamp(f.iloc[cluster[-1].index]["datetime"])
+                    s1_dt = pd.Timestamp(f_dts[cluster[0].index])
+                    dt_val = pd.Timestamp(f_dts[cluster[-1].index])
                     if not _is_intact_since(eq_price, side, s1_dt, tol_f):
                         continue
                 else:
                     dt_val = None
-                    sub_after = f.iloc[cluster[0].index + 1 :]
-                    if not sub_after.empty:
-                        if side == "sell" and (sub_after["close"] > eq_price + tol_f).any():
+                    sub_after_c = f_closes[cluster[0].index + 1 :]
+                    if len(sub_after_c) > 0:
+                        if side == "sell" and bool((sub_after_c > eq_price + tol_f).any()):
                             continue
-                        if side == "buy" and (sub_after["close"] < eq_price - tol_f).any():
+                        if side == "buy" and bool((sub_after_c < eq_price - tol_f).any()):
                             continue
                 touches = len(cluster)
                 sc = base_sc + (0.3 if touches >= 3 else 0.0)
@@ -916,7 +1401,7 @@ def find_liquidity_pools(
                     LiquidityPool(
                         kind=pkind,
                         price=eq_price,
-                        side=side,  # type: ignore[arg-type]
+                        side=side,
                         formed_at=dt_val,
                         touch_count=touches,
                         tolerance=tol_f,
@@ -929,12 +1414,8 @@ def find_liquidity_pools(
                     )
                 )
 
-    # ---------------------------------------------------------
-    # 2. PWH / PWL, PDH / PDL (an toàn Thứ Hai) & Session High/Low (NY, London, Asian)
-    # ---------------------------------------------------------
     if cur_dt is not None and has_dt:
-        # 2A. Previous Week High / Low (PWH / PWL) từ Setup hoặc Macro frame
-        htf_for_week = setup_frame if (setup_frame is not None and len(setup_frame) >= 30) else macro_frame
+        htf_for_week = macro_frame if (macro_frame is not None and len(macro_frame) >= 30) else setup_frame
         if htf_for_week is not None and not htf_for_week.empty and "datetime" in htf_for_week.columns:
             try:
                 dt_w = pd.to_datetime(htf_for_week["datetime"], utc=True)
@@ -965,21 +1446,21 @@ def find_liquidity_pools(
             except Exception:
                 pass
 
-        # 2B. PDH / PDL & NY Session High/Low của ngày giao dịch thực tế liền trước
         if len(prior_bars) >= 16:
             try:
-                curr_date = cur_dt.floor("D")
-                p_dates = p_times.dt.floor("D")
-                date_counts = p_dates.value_counts()
-                valid_prev_dates = sorted([d for d, cnt in date_counts.items() if d < curr_date and cnt >= 8])
-                if valid_prev_dates:
-                    prev_date = valid_prev_dates[-1]
-                    prev_day_mask = (p_dates == prev_date)
-                    prev_day_bars = prior_bars[prev_day_mask]
-                    prev_day_times = p_times[prev_day_mask]
-                    pdh = float(prev_day_bars["high"].max())
-                    pdl = float(prev_day_bars["low"].min())
-                    pd_end = pd.Timestamp(prev_day_times.iloc[-1])
+                day_ns = 86_400_000_000_000
+                hr_ns = 3_600_000_000_000
+                curr_day_id = int(cur_dt.as_unit("ns").value) // day_ns
+                p_day_ids = p_times_ns // day_ns
+                p_hours = (p_times_ns % day_ns) // hr_ns
+                u_days, u_cnts = np.unique(p_day_ids, return_counts=True)
+                valid_prev_days = u_days[(u_days < curr_day_id) & (u_cnts >= 8)]
+                if len(valid_prev_days) > 0:
+                    prev_day_id = int(valid_prev_days[-1])
+                    prev_idx = np.flatnonzero(p_day_ids == prev_day_id)
+                    pdh = float(p_highs[prev_idx].max())
+                    pdl = float(p_lows[prev_idx].min())
+                    pd_end = pd.Timestamp(p_times_list[int(prev_idx[-1])])
                     if _is_intact_since(pdh, "sell", pd_end):
                         pools.append(LiquidityPool(
                             kind="pdh", price=pdh, side="sell", formed_at=pd_end,
@@ -993,12 +1474,12 @@ def find_liquidity_pools(
                             score=3.0, confluence_tags=("pdl",), source_tf="1d",
                         ))
 
-                    ny_mask = (prev_day_times.dt.hour >= 12) & (prev_day_times.dt.hour < 21)
-                    ny_bars = prev_day_bars[ny_mask]
-                    if len(ny_bars) >= 6:
-                        nyh = float(ny_bars["high"].max())
-                        nyl = float(ny_bars["low"].min())
-                        ny_end = pd.Timestamp(prev_day_times[ny_mask].iloc[-1])
+                    prev_hrs = p_hours[prev_idx]
+                    ny_idx = prev_idx[(prev_hrs >= 12) & (prev_hrs < 21)]
+                    if len(ny_idx) >= 6:
+                        nyh = float(p_highs[ny_idx].max())
+                        nyl = float(p_lows[ny_idx].min())
+                        ny_end = pd.Timestamp(p_times_list[int(ny_idx[-1])])
                         if _is_intact_since(nyh, "sell", ny_end):
                             pools.append(LiquidityPool(
                                 kind="ny_high", price=nyh, side="sell", formed_at=ny_end,
@@ -1012,18 +1493,15 @@ def find_liquidity_pools(
                                 score=3.0, confluence_tags=("ny_session",), source_tf="session",
                             ))
 
-                # 2C. Asian Range (00:00-07:00 UTC) & London Range (07:00-12:00 UTC) đã đóng trong ngày hiện tại
-                today_mask = (p_dates == curr_date)
-                today_bars = prior_bars[today_mask]
-                today_times = p_times[today_mask]
-                if not today_bars.empty:
+                today_idx = np.flatnonzero(p_day_ids == curr_day_id)
+                if len(today_idx) > 0:
+                    today_hrs = p_hours[today_idx]
                     if cur_dt.hour >= 7:
-                        asia_sub = today_bars[today_times.dt.hour < 7]
-                        asia_t = today_times[today_times.dt.hour < 7]
-                        if len(asia_sub) >= 6:
-                            a_high = float(asia_sub["high"].max())
-                            a_low = float(asia_sub["low"].min())
-                            a_end = pd.Timestamp(asia_t.iloc[-1])
+                        asia_idx = today_idx[today_hrs < 7]
+                        if len(asia_idx) >= 6:
+                            a_high = float(p_highs[asia_idx].max())
+                            a_low = float(p_lows[asia_idx].min())
+                            a_end = pd.Timestamp(p_times_list[int(asia_idx[-1])])
                             if _is_intact_since(a_high, "sell", a_end):
                                 pools.append(LiquidityPool(
                                     kind="session_high", price=a_high, side="sell", formed_at=a_end,
@@ -1037,13 +1515,11 @@ def find_liquidity_pools(
                                     score=2.5, confluence_tags=("asian_session",), source_tf="session",
                                 ))
                     if cur_dt.hour >= 12:
-                        lon_mask = (today_times.dt.hour >= 7) & (today_times.dt.hour < 12)
-                        lon_sub = today_bars[lon_mask]
-                        lon_t = today_times[lon_mask]
-                        if len(lon_sub) >= 6:
-                            l_high = float(lon_sub["high"].max())
-                            l_low = float(lon_sub["low"].min())
-                            l_end = pd.Timestamp(lon_t.iloc[-1])
+                        lon_idx = today_idx[(today_hrs >= 7) & (today_hrs < 12)]
+                        if len(lon_idx) >= 6:
+                            l_high = float(p_highs[lon_idx].max())
+                            l_low = float(p_lows[lon_idx].min())
+                            l_end = pd.Timestamp(p_times_list[int(lon_idx[-1])])
                             if _is_intact_since(l_high, "sell", l_end):
                                 pools.append(LiquidityPool(
                                     kind="london_high", price=l_high, side="sell", formed_at=l_end,
@@ -1059,9 +1535,6 @@ def find_liquidity_pools(
             except Exception:
                 pass
 
-    # ---------------------------------------------------------
-    # 3. HTF Swings tách bạch: Macro (4h - 2.5đ) & Setup (1h - 2.0đ)
-    # ---------------------------------------------------------
     for src_tag, htf_frame, base_sc, prio, k_prefix in (
         ("macro", recent_macro, 2.5, 1, "macro"),
         ("setup", recent_setup, 2.0, 2, "major"),
@@ -1069,8 +1542,9 @@ def find_liquidity_pools(
         if htf_frame is not None and not htf_frame.empty and len(htf_frame) >= 5:
             htf_swings = confirmed_swings(htf_frame, left=swing_left, right=swing_left)
             htf_has_dt = "datetime" in htf_frame.columns
+            htf_dts = htf_frame["datetime"].tolist() if htf_has_dt else []
             for s in htf_swings:
-                dt_val = pd.Timestamp(htf_frame.iloc[s.index]["datetime"]) if htf_has_dt else None
+                dt_val = pd.Timestamp(htf_dts[s.index]) if htf_has_dt else None
                 side_s: Bias = "sell" if s.kind == "high" else "buy"
                 if not _is_intact_since(s.price, side_s, dt_val):
                     continue
@@ -1091,18 +1565,17 @@ def find_liquidity_pools(
                     )
                 )
 
-    # ---------------------------------------------------------
-    # 4. Trigger TF Minor Swings (Tier: Internal - Chỉ phục vụ mục tiêu TP đối ứng)
-    # ---------------------------------------------------------
     trig_swings = confirmed_swings(recent_trigger, left=swing_left, right=swing_left)
     trig_has_dt = "datetime" in recent_trigger.columns
+    trig_dts = recent_trigger["datetime"].tolist() if trig_has_dt else []
+    trig_closes = recent_trigger["close"].to_numpy(dtype=float)
     for s in trig_swings:
-        dt_val = pd.Timestamp(recent_trigger.iloc[s.index]["datetime"]) if trig_has_dt else None
-        bars_after = recent_trigger.iloc[s.index + 1 :]
-        if not bars_after.empty:
-            if s.kind == "high" and (bars_after["close"] > s.price).any():
+        dt_val = pd.Timestamp(trig_dts[s.index]) if trig_has_dt else None
+        bars_after_c = trig_closes[s.index + 1 :]
+        if len(bars_after_c) > 0:
+            if s.kind == "high" and bool((bars_after_c > s.price).any()):
                 continue
-            if s.kind == "low" and (bars_after["close"] < s.price).any():
+            if s.kind == "low" and bool((bars_after_c < s.price).any()):
                 continue
         pools.append(
             LiquidityPool(
@@ -1120,7 +1593,6 @@ def find_liquidity_pools(
             )
         )
 
-    # Khử trùng lặp theo (kind, price) & tính điểm thưởng gom cụm (Clustered Key Liquidity)
     deduped: list[LiquidityPool] = []
     seen_levels: set[tuple[str, float]] = set()
     for p in pools:
@@ -1171,21 +1643,6 @@ def check_sfp_sweep_trigger(
     max_penetration_atr: float = 1.0,
     min_wick_body_ratio: float = 1.5,
 ) -> SFPSweepResult:
-    """Kiểm tra xem cây nến vừa đóng (last candle) có tạo mẫu hình Liquidity Sweep (SFP) chuẩn xác hay không.
-
-    Điều kiện:
-    1. BEARISH SFP (Tín hiệu SELL):
-       - Nến vừa đóng có High vượt qua đỉnh Swing High gần nhất (High > swing_high).
-       - Nhưng Close đóng tụt lại bên dưới đỉnh Swing High (Close < swing_high).
-       - Độ thò râu qua đỉnh không quá xa (High - swing_high <= max_penetration_atr * ATR) để tránh runaway breakout.
-       - Râu trên (Upper Wick) >= min_wick_body_ratio * Body (từ chối giá mạnh mẽ).
-
-    2. BULLISH SFP (Tín hiệu BUY):
-       - Nến vừa đóng có Low đâm thủng đáy Swing Low gần nhất (Low < swing_low).
-       - Nhưng Close đóng rút chân quay lại bên trên đáy Swing Low (Close > swing_low).
-       - Độ thò râu qua đáy không quá xa (swing_low - Low <= max_penetration_atr * ATR).
-       - Râu dưới (Lower Wick) >= min_wick_body_ratio * Body (lực hấp thụ mua mạnh).
-    """
     default_res = SFPSweepResult(
         is_sweep=False,
         side="buy",
@@ -1211,7 +1668,6 @@ def check_sfp_sweep_trigger(
     if current_atr <= 0:
         return default_res
 
-    # Tìm các swing đã xác nhận trước nến hiện tại
     swings = confirmed_swings(frame.iloc[:last_index], left=swing_left, right=swing_left)
     if not swings:
         return default_res
@@ -1219,7 +1675,6 @@ def check_sfp_sweep_trigger(
     high_swings = [s for s in swings if s.kind == "high"]
     low_swings = [s for s in swings if s.kind == "low"]
 
-    # 1. Kiểm tra BEARISH SFP (Sell signal)
     if high_swings:
         target_high = high_swings[-1]
         penetration = c_high - target_high.price
@@ -1236,7 +1691,6 @@ def check_sfp_sweep_trigger(
                     atr_val=current_atr,
                 )
 
-    # 2. Kiểm tra BULLISH SFP (Buy signal)
     if low_swings:
         target_low = low_swings[-1]
         penetration = target_low.price - c_low
@@ -1262,7 +1716,6 @@ def _select_opposing_pool_target(
     close_price: float,
     est_sl_dist: float,
 ) -> SMCSwing | None:
-    """Chọn mục tiêu thanh khoản đối ứng (Draw on Liquidity) tối ưu trong dải [1.5R, 2.5R]."""
     kind_target: SwingKind = "high" if bias == "buy" else "low"
     if bias == "buy":
         opp = [p for p in active_pools if p.side == "sell" and p.price > close_price]
@@ -1287,7 +1740,6 @@ def _select_opposing_pool_target(
         best = min(major_beyond, key=lambda p: abs(p.price - close_price))
         return SMCSwing(index=0, price=best.price, kind=kind_target)
 
-    # Dự phòng cho trường hợp khung đơn lẻ trong unit test (trả pool VIP đối ứng gần nhất)
     best_any = min(opp, key=lambda p: (p.priority, abs(p.price - close_price)))
     return SMCSwing(index=0, price=best_any.price, kind=kind_target)
 
@@ -1308,17 +1760,6 @@ def find_standalone_sfp_sweep(
     min_penetration_atr: float = MIN_SWEEP_PENETRATION_ATR,
     allow_counter_setup: bool = True,
 ) -> SFPSweepResult:
-    """
-    Phát hiện mô hình SFP Liquidity Sweep ĐỘC LẬP dựa trên Chấm điểm Hợp lưu Key Liquidity (Swing Intraday):
-      1. Chỉ kích hoạt trên các mỏ Key Liquidity thực thụ (`major` và `micro` EQH/EQL) có điểm hợp lưu
-         `effective_score >= min_pool_score` (mặc định 2.5đ; loại bỏ hoàn toàn quét đơn lẻ `minor_high/low`).
-      2. Hệ số bối cảnh khách quan (đã kiểm chứng trên dữ liệu thực chiến kèm ma sát spread):
-         - Cấu trúc Setup 1h đồng thuận Macro 4h (`1h_aligned`): +1.0đ; ngược chiều (`1h_counter`): -1.0đ.
-         - Khi `1h_counter`: khóa hẳn trên mã Xu hướng (`allow_counter_setup=False`), bắt buộc nến thuận chiều (`dir_ok`)
-           và chặn trần điểm cơ sở cản tĩnh `ext:*` ở `MAX_COUNTER_EXT_POOL_SCORE` (3.15đ) để không lách qua điểm phạt `-1.0`.
-         - Độ xuyên quét tối thiểu `min_penetration_atr` (`0.025x ATR`) loại bỏ các pha liếm vi mô vài cent/pip vô nghĩa.
-      3. Mục tiêu chốt lời đối ứng (`Draw on Liquidity`): ưu tiên mỏ đối diện gần nhất trong dải `[1.5R, 2.5R]`.
-    """
     default_res = SFPSweepResult(
         is_sweep=False,
         side=bias,
@@ -1346,7 +1787,6 @@ def find_standalone_sfp_sweep(
         return default_res
 
     prior_bars = frame_trigger.iloc[:last_index]
-    has_dt = "datetime" in prior_bars.columns
     is_multi_tf = (setup_frame is not None) or (macro_frame is not None)
 
     active_pools = find_liquidity_pools(
@@ -1359,7 +1799,6 @@ def find_standalone_sfp_sweep(
         external_pools=external_pools,
     )
 
-    # Tính các điểm thưởng/phạt bối cảnh đa khung thời gian (0% cảm tính, 0% nhìn trước tương lai)
     ctx_bonus = 0.0
     ctx_tags: list[str] = []
     is_counter_setup = False
@@ -1393,7 +1832,6 @@ def find_standalone_sfp_sweep(
     est_sl_dist = max(abs(c_close - sweep_extreme) + 0.45 * current_atr, 0.8 * current_atr)
     nearest_target = _select_opposing_pool_target(active_pools, bias, c_close, est_sl_dist)
 
-    # Kiểm tra quét trên các mỏ Key Liquidity hạng MAJOR thực thụ (trong đa khung, loại bỏ cả `internal` lẫn `micro` eqh/eql khung nhỏ)
     entry_pools = [
         p for p in active_pools
         if p.side == bias and (p.tier == "major" or not is_multi_tf)
@@ -1409,12 +1847,12 @@ def find_standalone_sfp_sweep(
     valid_pool_sweeps: list[tuple[LiquidityPool, float, float]] = []
     for p in entry_pools:
         if p.tier == "internal" or (is_multi_tf and p.tier != "major"):
-            continue  # mỏ minor đơn lẻ và cụm micro eqh/eql khung Trigger không làm điểm vào lệnh độc lập
+            continue
         if is_multi_tf and is_counter_setup:
             if not allow_counter_setup:
-                continue  # cấm cản tàu ngược sóng Setup 1H/45m trên nhóm tài sản Xu hướng
+                continue
             if not dir_ok:
-                continue  # cấm tuyệt đối mua trên nến đỏ / bán trên nến xanh khi đang ngược sóng Setup
+                continue
         is_ext_pool = any(str(t).startswith("ext:") for t in p.confluence_tags)
         base_p_score = (
             min(p.score, MAX_COUNTER_EXT_POOL_SCORE)
@@ -1473,9 +1911,7 @@ def find_standalone_sfp_sweep(
             liquidity_pool=best_pool,
         )
 
-    # Trong chế độ đa khung thực chiến, nếu không đạt chuẩn Key Liquidity thì dừng ngay (không fallback swing lẻ)
     if is_multi_tf:
-        # Phục vụ hiển thị trạng thái "Rình quét" trên UI: chỉ hiển thị mỏ hạng MAJOR gần nhất cùng chiều
         watch_pools = [p for p in active_pools if p.side == bias and p.tier == "major"]
         watch_pool = min(watch_pools, key=lambda p: abs(p.price - c_close)) if watch_pools else None
         watch_swing = (
@@ -1495,7 +1931,6 @@ def find_standalone_sfp_sweep(
             liquidity_pool=watch_pool,
         )
 
-    # Chế độ khung đơn (Single-frame fallback phục vụ tương thích unit test tổng hợp)
     trig_swings = confirmed_swings(prior_bars, left=swing_left, right=swing_left)
     if bias == "buy":
         intact_lows = [
@@ -1553,6 +1988,41 @@ def find_standalone_sfp_sweep(
     return default_res
 
 
+def _safe_fallback_atr(highs: np.ndarray, lows: np.ndarray) -> float:
+    diffs = np.asarray(highs, dtype=float) - np.asarray(lows, dtype=float)
+    fin = diffs[np.isfinite(diffs)]
+    if fin.size == 0:
+        return 1e-9
+    mean_v = float(np.mean(fin))
+    return mean_v if (math.isfinite(mean_v) and mean_v > 1e-9) else 1e-9
+
+
+def is_in_dead_rollover(
+    hour_utc: int,
+    minute_utc: int,
+    *,
+    start_hour_utc: int | None = None,
+    end_hour_utc: int | None = None,
+    end_minute_utc: int | None = None,
+) -> bool:
+    from .configs import (
+        DEAD_ROLLOVER_END_HOUR_UTC,
+        DEAD_ROLLOVER_END_MINUTE_UTC,
+        DEAD_ROLLOVER_START_HOUR_UTC,
+    )
+
+    st = int(DEAD_ROLLOVER_START_HOUR_UTC if start_hour_utc is None else start_hour_utc) % 24
+    en = int(DEAD_ROLLOVER_END_HOUR_UTC if end_hour_utc is None else end_hour_utc) % 24
+    en_m = int(DEAD_ROLLOVER_END_MINUTE_UTC if end_minute_utc is None else end_minute_utc)
+    hr = int(hour_utc) % 24
+    mn = int(minute_utc)
+    if st > en:
+        return hr >= st or hr < en or (hr == en and mn < en_m)
+    if st < en:
+        return (st <= hr < en) or (hr == en and mn < en_m)
+    return hr == st and mn < en_m
+
+
 def check_smart_antitrap_shield(
     symbol: str,
     side: str,
@@ -1568,45 +2038,32 @@ def check_smart_antitrap_shield(
     swing_left: int = 2,
     intact_obs: list[SMCZone] | None = None,
     setup_atr: float | None = None,
+    enable_fvg_inducement_shield: bool | None = None,
+    weekend_require_mss: bool | None = None,
 ) -> tuple[str | None, str | None]:
-    """Khiên Chống Bẫy Thông Minh (Smart Anti-Trap Shield — Mức 2 Cân Bằng Vàng):
-    Chặn đúng 3 ổ bẫy kỳ vọng âm nặng nhất đã kiểm chứng trên dữ liệu đa khung:
-      1. `dead_rollover_session` / `weekend_crypto_no_mss`: Giờ giao phiên giãn spread (21:00–23:59 UTC = 04:00–07:00 VN)
-         và phiên cuối tuần Crypto vào Luồng 1 khi chưa có MSS phá cấu trúc.
-      2. `weak_doji_vs_impulse`: Nến kích hoạt Doji mỏng (< 0.08 ATR) hoặc đóng ngược màu đối đầu trực diện
-         cây nến xung lực ngược chiều (>= 0.65 ATR hoặc sóng 3 nến >= 1.20 ATR).
-      3. `fvg_inducement_under_ob`: Bẫy mồi nhử FVG nông nằm lọt dưới chân Order Block cực trị chưa chạm
-         (SL đặt lọt lòng OB phía trên/dưới) kèm nến yếu/thiếu MSS (áp dụng cho BTC & FX, miễn trừ cho XAU/GOLD).
-
-    Trả về `(trap_code, reason)` nếu bị chặn, hoặc `(None, None)` nếu tín hiệu an toàn.
-    """
-    from .configs import (
-        DEAD_ROLLOVER_END_HOUR_UTC,
-        DEAD_ROLLOVER_END_MINUTE_UTC,
-        DEAD_ROLLOVER_START_HOUR_UTC,
-        get_symbol_profile,
-    )
+    from .configs import get_symbol_profile
 
     sym_u = str(symbol or "").strip().upper()
     side_l = str(side or "").strip().lower()
     flow_u = str(flow or "").strip().upper()
     sym_prof = get_symbol_profile(sym_u)
 
-    # 1. Cổng phiên mỏng thanh khoản (Rollover 21:00-00:29 UTC = 04:00-07:30 VN & Crypto cuối tuần thiếu MSS)
     if confirm_time is not None:
         ts = pd.Timestamp(confirm_time)
         ts_utc = ts.tz_convert("UTC") if ts.tzinfo is not None else ts.tz_localize("UTC")
         hr_utc = int(ts_utc.hour)
         mn_utc = int(ts_utc.minute)
         wd = int(ts_utc.weekday())
-        if hr_utc >= DEAD_ROLLOVER_START_HOUR_UTC or (
-            hr_utc == DEAD_ROLLOVER_END_HOUR_UTC and mn_utc < DEAD_ROLLOVER_END_MINUTE_UTC
-        ):
+        if is_in_dead_rollover(hr_utc, mn_utc):
             return (
                 "dead_rollover_session",
                 f"Khiên chống bẫy: Giờ giao phiên mỏng thanh khoản ({hr_utc:02d}:{mn_utc:02d} UTC / 04:00-07:30 VN).",
             )
-        wknd_req_mss = sym_prof.weekend_require_mss if sym_prof is not None else any(k in sym_u for k in ("BTC", "ETH"))
+        wknd_req_mss = (
+            bool(weekend_require_mss)
+            if weekend_require_mss is not None
+            else (sym_prof.weekend_require_mss if sym_prof is not None else any(k in sym_u for k in ("BTC", "ETH")))
+        )
         if wknd_req_mss and wd in (5, 6) and flow_u == "L1" and not has_mss:
             return (
                 "weekend_crypto_no_mss",
@@ -1615,7 +2072,6 @@ def check_smart_antitrap_shield(
 
     if frame_trigger is None or len(frame_trigger) < 4:
         return None, None
-
     a = float(atr_val) if (atr_val is not None and math.isfinite(atr_val) and atr_val > 0) else 0.0
     if a <= 0:
         atr_s = atr(frame_trigger, 14)
@@ -1623,7 +2079,6 @@ def check_smart_antitrap_shield(
             a = float(atr_s.iloc[-1])
     if a <= 0:
         return None, None
-
     o_last = float(frame_trigger["open"].iloc[-1])
     c_last = float(frame_trigger["close"].iloc[-1])
     o_prev = float(frame_trigger["open"].iloc[-2])
@@ -1635,18 +2090,20 @@ def check_smart_antitrap_shield(
     prev_counter_body = ((o_prev - c_prev) if side_l == "buy" else (c_prev - o_prev)) / a
     prev3_counter_move = ((c_prev3 - c_last) if side_l == "buy" else (c_last - c_prev3)) / a
 
-    # 2. Cổng nến Doji mỏng / ngược màu đối đầu xung lực ngược chiều
     if (not dir_ok or body_atr < 0.08) and (prev_counter_body >= 0.65 or prev3_counter_move >= 1.20):
         return (
             "weak_doji_vs_impulse",
             f"Khiên chống bẫy: Nến kích hoạt mỏng/ngược màu (body={body_atr:.2f} ATR) đối đầu xung lực ngược chiều ({max(prev_counter_body, prev3_counter_move):.2f} ATR).",
         )
 
-    # 3. Cổng Bẫy mồi nhử FVG nông dưới Order Block lớn (điều khiển bởi `sym_prof.enable_fvg_inducement_shield`)
     check_fvg_inducement = (
-        sym_prof.enable_fvg_inducement_shield
-        if sym_prof is not None
-        else ("XAU" not in sym_u and "GOLD" not in sym_u)
+        bool(enable_fvg_inducement_shield)
+        if enable_fvg_inducement_shield is not None
+        else (
+            sym_prof.enable_fvg_inducement_shield
+            if sym_prof is not None
+            else ("XAU" not in sym_u and "GOLD" not in sym_u)
+        )
     )
     if (
         check_fvg_inducement
@@ -1660,7 +2117,7 @@ def check_smart_antitrap_shield(
         s_sub = None
         if obs is None and setup_frame is not None and len(setup_frame) >= 10:
             s_sub = setup_frame.tail(60).reset_index(drop=True)
-            obs = find_order_blocks(s_sub, side_l, left=swing_left)  # type: ignore[arg-type]
+            obs = find_order_blocks(s_sub, side_l, left=swing_left)
         elif setup_frame is not None and not setup_frame.empty:
             s_sub = setup_frame
 
@@ -1712,3 +2169,585 @@ def check_smart_antitrap_shield(
                         )
 
     return None, None
+
+
+TrendPhaseType = Literal[
+    "ACCUMULATION_COMPRESSION",
+    "INITIATION",
+    "EXPANSION",
+    "EXHAUSTION_DISTRIBUTION",
+]
+
+BoxStatusType = Literal["ACTIVE", "BROKEN_UP", "BROKEN_DOWN"]
+
+_CONTEXT_TF_MINUTES: dict[str, float] = {
+    "1min": 1.0,
+    "1m": 1.0,
+    "2min": 2.0,
+    "2m": 2.0,
+    "3min": 3.0,
+    "3m": 3.0,
+    "4min": 4.0,
+    "4m": 4.0,
+    "5min": 5.0,
+    "5m": 5.0,
+    "6min": 6.0,
+    "6m": 6.0,
+    "9min": 9.0,
+    "9m": 9.0,
+    "10min": 10.0,
+    "10m": 10.0,
+    "12min": 12.0,
+    "12m": 12.0,
+    "15min": 15.0,
+    "15m": 15.0,
+    "20min": 20.0,
+    "20m": 20.0,
+    "30min": 30.0,
+    "30m": 30.0,
+    "45min": 45.0,
+    "45m": 45.0,
+    "1h": 60.0,
+    "2h": 120.0,
+    "3h": 180.0,
+    "4h": 240.0,
+    "6h": 360.0,
+    "8h": 480.0,
+    "12h": 720.0,
+    "1d": 1440.0,
+    "1w": 10080.0,
+    "1M": 43200.0,
+}
+
+
+@dataclass(frozen=True)
+class TrendOrigin:
+    bias: Bias | None
+    origin_price: float | None
+    origin_time: pd.Timestamp | None
+    origin_bar_idx: int | None
+    choch_bar_idx: int | None
+    leg_count: int
+    dist_from_origin_atr: float
+    origin_swept: bool
+    provisional: bool
+
+
+@dataclass(frozen=True)
+class AccumulationBox:
+    tf: str
+    tf_minutes: float
+    box_low: float
+    box_high: float
+    box_width_atr: float
+    bar_count: int
+    duration_minutes: float
+    status: BoxStatusType
+    breakout_bar_idx: int | None
+    elapsed_since_breakout_mins: float
+    effect_window_mins: float
+
+
+@dataclass(frozen=True)
+class LargestAccumulationContext:
+    largest_box: AccumulationBox | None
+    all_boxes: tuple[AccumulationBox, ...]
+    price_inside_largest: bool
+    in_effect_window: bool
+
+
+@dataclass(frozen=True)
+class MarketContextSnapshot:
+    macro_bias: Bias | None
+    setup_bias: Bias | None
+    trigger_bias: Bias | None
+    origin: TrendOrigin
+    phase: TrendPhaseType
+    ema21_stretch_atr: float
+    has_exhaustion_div: bool
+    accumulation: LargestAccumulationContext
+
+
+@dataclass(frozen=True)
+class ContextGateDecision:
+    allowed: bool
+    reason: str
+    origin_ok: bool
+    phase_ok: bool
+    accum_ok: bool
+
+
+def _context_tf_mins(tf: str) -> float:
+    raw = str(tf or "").strip()
+    if raw in _CONTEXT_TF_MINUTES:
+        return _CONTEXT_TF_MINUTES[raw]
+    low = raw.lower()
+    if low in _CONTEXT_TF_MINUTES and raw != "1M":
+        return _CONTEXT_TF_MINUTES[low]
+    return 15.0
+
+
+def _detect_trend_origin(
+    macro_df: pd.DataFrame,
+    macro_bias: Bias | None,
+    *,
+    swing_left: int = 2,
+    lookback_bars: int = 320,
+) -> TrendOrigin:
+    if macro_df.empty or len(macro_df) < max(20, swing_left * 4) or macro_bias not in ("buy", "sell"):
+        return TrendOrigin(
+            bias=macro_bias,
+            origin_price=None,
+            origin_time=None,
+            origin_bar_idx=None,
+            choch_bar_idx=None,
+            leg_count=0,
+            dist_from_origin_atr=0.0,
+            origin_swept=False,
+            provisional=False,
+        )
+
+    sub = macro_df.tail(lookback_bars).reset_index(drop=True)
+    closes = sub["close"].to_numpy(dtype=float)
+    highs = sub["high"].to_numpy(dtype=float)
+    lows = sub["low"].to_numpy(dtype=float)
+    if (
+        not np.any(np.isfinite(closes))
+        or not np.any(np.isfinite(highs))
+        or not np.any(np.isfinite(lows))
+    ):
+        return TrendOrigin(
+            bias=macro_bias,
+            origin_price=None,
+            origin_time=None,
+            origin_bar_idx=None,
+            choch_bar_idx=None,
+            leg_count=0,
+            dist_from_origin_atr=0.0,
+            origin_swept=False,
+            provisional=False,
+        )
+    atr_arr = atr(sub, period=14).to_numpy(dtype=float)
+    cur_atr = float(atr_arr[-1]) if len(atr_arr) and math.isfinite(atr_arr[-1]) and atr_arr[-1] > 0 else _safe_fallback_atr(highs, lows)
+
+    swings = confirmed_swings(sub, left=swing_left, right=swing_left)
+    sh_list = [s for s in swings if s.kind == "high"]
+    sl_list = [s for s in swings if s.kind == "low"]
+
+    origin_price: float | None = None
+    origin_idx: int | None = None
+    choch_idx: int | None = None
+    leg_count = 0
+    provisional = False
+
+    if macro_bias == "buy":
+        last_opp_break = -1
+        for i in range(len(sl_list)):
+            sw = sl_list[i]
+            after = closes[sw.index + 1 :]
+            hits = np.where(after < sw.price)[0]
+            if len(hits) > 0:
+                last_opp_break = max(last_opp_break, sw.index + 1 + int(hits[-1]))
+
+        search_start = max(0, last_opp_break - swing_left * 3) if last_opp_break >= 0 else 0
+        bos_indices: list[int] = []
+        for sh in sh_list:
+            if sh.index < search_start:
+                continue
+            after = closes[sh.index + 1 :]
+            hits = np.where(after > sh.price)[0]
+            if len(hits) > 0:
+                b_idx = sh.index + 1 + int(hits[0])
+                if not bos_indices or b_idx > bos_indices[-1]:
+                    bos_indices.append(b_idx)
+
+        if bos_indices:
+            choch_idx = bos_indices[0]
+            leg_count = len(bos_indices)
+            seg_start = max(0, search_start)
+            seg_lows = lows[seg_start : choch_idx + 1]
+            if np.any(np.isfinite(seg_lows)):
+                rel_min = int(np.nanargmin(seg_lows))
+                origin_idx = seg_start + rel_min
+                origin_price = float(lows[origin_idx])
+        elif len(sl_list) >= 1:
+            origin_idx = sl_list[-1].index
+            origin_price = float(sl_list[-1].price)
+            provisional = True
+        else:
+            origin_idx = int(np.nanargmin(lows))
+            origin_price = float(lows[origin_idx])
+            provisional = True
+        if origin_price is not None and not math.isfinite(origin_price):
+            origin_price = None
+            origin_idx = None
+
+        origin_swept = bool(
+            origin_idx is not None
+            and origin_price is not None
+            and np.any(lows[origin_idx + 1 :] < origin_price)
+            and np.all(closes[origin_idx + 1 :] >= origin_price)
+        )
+        last_close = float(closes[-1])
+        dist_atr = (
+            ((last_close - origin_price) / cur_atr)
+            if (origin_price is not None and math.isfinite(last_close) and cur_atr > 0)
+            else 0.0
+        )
+    else:
+        last_opp_break = -1
+        for i in range(len(sh_list)):
+            sw = sh_list[i]
+            after = closes[sw.index + 1 :]
+            hits = np.where(after > sw.price)[0]
+            if len(hits) > 0:
+                last_opp_break = max(last_opp_break, sw.index + 1 + int(hits[-1]))
+
+        search_start = max(0, last_opp_break - swing_left * 3) if last_opp_break >= 0 else 0
+        bos_indices = []
+        for sl in sl_list:
+            if sl.index < search_start:
+                continue
+            after = closes[sl.index + 1 :]
+            hits = np.where(after < sl.price)[0]
+            if len(hits) > 0:
+                b_idx = sl.index + 1 + int(hits[0])
+                if not bos_indices or b_idx > bos_indices[-1]:
+                    bos_indices.append(b_idx)
+
+        if bos_indices:
+            choch_idx = bos_indices[0]
+            leg_count = len(bos_indices)
+            seg_start = max(0, search_start)
+            seg_highs = highs[seg_start : choch_idx + 1]
+            if np.any(np.isfinite(seg_highs)):
+                rel_max = int(np.nanargmax(seg_highs))
+                origin_idx = seg_start + rel_max
+                origin_price = float(highs[origin_idx])
+        elif len(sh_list) >= 1:
+            origin_idx = sh_list[-1].index
+            origin_price = float(sh_list[-1].price)
+            provisional = True
+        else:
+            origin_idx = int(np.nanargmax(highs))
+            origin_price = float(highs[origin_idx])
+            provisional = True
+        if origin_price is not None and not math.isfinite(origin_price):
+            origin_price = None
+            origin_idx = None
+
+        origin_swept = bool(
+            origin_idx is not None
+            and origin_price is not None
+            and np.any(highs[origin_idx + 1 :] > origin_price)
+            and np.all(closes[origin_idx + 1 :] <= origin_price)
+        )
+        last_close = float(closes[-1])
+        dist_atr = (
+            ((origin_price - last_close) / cur_atr)
+            if (origin_price is not None and math.isfinite(last_close) and cur_atr > 0)
+            else 0.0
+        )
+
+    origin_ts = pd.Timestamp(sub.iloc[origin_idx]["datetime"]) if origin_idx is not None and "datetime" in sub.columns else None
+    return TrendOrigin(
+        bias=macro_bias,
+        origin_price=origin_price,
+        origin_time=origin_ts,
+        origin_bar_idx=origin_idx,
+        choch_bar_idx=choch_idx,
+        leg_count=leg_count,
+        dist_from_origin_atr=round(dist_atr, 3),
+        origin_swept=origin_swept,
+        provisional=provisional,
+    )
+
+
+def _detect_accumulation_box_on_frame(
+    df: pd.DataFrame,
+    tf: str,
+    *,
+    min_bars: int = 14,
+    max_scan_bars: int = 96,
+    max_box_atr: float = 2.2,
+) -> AccumulationBox | None:
+    if df.empty or len(df) < min_bars + 15:
+        return None
+    sub = df.tail(max_scan_bars).reset_index(drop=True)
+    n = len(sub)
+    closes = sub["close"].to_numpy(dtype=float)
+    highs = sub["high"].to_numpy(dtype=float)
+    lows = sub["low"].to_numpy(dtype=float)
+    atr_arr = atr(sub, period=14).to_numpy(dtype=float)
+    cur_atr = float(atr_arr[-1]) if math.isfinite(atr_arr[-1]) and atr_arr[-1] > 0 else _safe_fallback_atr(highs, lows)
+
+    best_box: AccumulationBox | None = None
+    tf_m = _context_tf_mins(tf)
+
+    for end_idx in range(n - 1, min_bars - 2, -1):
+        box_hi = float(np.max(highs[end_idx - min_bars + 1 : end_idx + 1]))
+        box_lo = float(np.min(lows[end_idx - min_bars + 1 : end_idx + 1]))
+        if not (math.isfinite(box_hi) and math.isfinite(box_lo)) or (box_hi - box_lo) > max_box_atr * cur_atr:
+            continue
+
+        start_idx = end_idx - min_bars + 1
+        while start_idx > 0:
+            prev_h = float(highs[start_idx - 1])
+            prev_l = float(lows[start_idx - 1])
+            if not (math.isfinite(prev_h) and math.isfinite(prev_l)):
+                break
+            cand_hi = max(box_hi, prev_h)
+            cand_lo = min(box_lo, prev_l)
+            if (cand_hi - cand_lo) <= max_box_atr * cur_atr:
+                box_hi = cand_hi
+                box_lo = cand_lo
+                start_idx -= 1
+            else:
+                break
+
+        bar_cnt = end_idx - start_idx + 1
+        if bar_cnt < min_bars:
+            continue
+        std_c = float(np.std(closes[start_idx : end_idx + 1]))
+        if not math.isfinite(std_c) or std_c <= 1e-9:
+            continue
+
+        box_span = max(box_hi - box_lo, 1e-9)
+        top_touches = int(np.sum(highs[start_idx : end_idx + 1] >= box_hi - 0.20 * box_span))
+        bot_touches = int(np.sum(lows[start_idx : end_idx + 1] <= box_lo + 0.20 * box_span))
+        if top_touches < 2 or bot_touches < 2:
+            continue
+
+        status: BoxStatusType = "ACTIVE"
+        brk_idx: int | None = None
+        for k in range(end_idx + 1, n):
+            if closes[k] > box_hi:
+                status = "BROKEN_UP"
+                brk_idx = k
+                break
+            if closes[k] < box_lo:
+                status = "BROKEN_DOWN"
+                brk_idx = k
+                break
+
+        duration_mins = bar_cnt * tf_m
+        elapsed_mins = ((n - 1 - brk_idx) * tf_m) if brk_idx is not None else 0.0
+        effect_mins = min(2.0 * duration_mins, max(4.0 * tf_m, 0.5 * duration_mins))
+
+        if status != "ACTIVE" and elapsed_mins > effect_mins:
+            continue
+
+        cand = AccumulationBox(
+            tf=tf,
+            tf_minutes=tf_m,
+            box_low=round(box_lo, 6),
+            box_high=round(box_hi, 6),
+            box_width_atr=round(box_span / cur_atr, 3),
+            bar_count=bar_cnt,
+            duration_minutes=duration_mins,
+            status=status,
+            breakout_bar_idx=brk_idx,
+            elapsed_since_breakout_mins=elapsed_mins,
+            effect_window_mins=effect_mins,
+        )
+        if best_box is None or cand.duration_minutes > best_box.duration_minutes:
+            best_box = cand
+        break
+
+    return best_box
+
+
+def _classify_trend_phase(
+    macro_df: pd.DataFrame,
+    macro_bias: Bias | None,
+    origin: TrendOrigin,
+    largest_box: AccumulationBox | None,
+    cur_price: float,
+) -> tuple[TrendPhaseType, float, bool]:
+    if macro_df.empty or len(macro_df) < 21:
+        return "ACCUMULATION_COMPRESSION", 0.0, False
+
+    closes = macro_df["close"].astype(float)
+    e21 = float(closes.ewm(span=21, adjust=False).mean().iloc[-1])
+    atr_val = float(atr(macro_df, period=14).iloc[-1])
+    if not math.isfinite(atr_val) or atr_val <= 0:
+        atr_val = _safe_fallback_atr(macro_df["high"].to_numpy(dtype=float), macro_df["low"].to_numpy(dtype=float))
+
+    last_close_val = float(closes.iloc[-1])
+    if not (math.isfinite(last_close_val) and math.isfinite(e21)):
+        stretch_atr = 0.0
+    elif macro_bias == "buy":
+        stretch_atr = (last_close_val - e21) / atr_val
+    elif macro_bias == "sell":
+        stretch_atr = (e21 - last_close_val) / atr_val
+    else:
+        stretch_atr = 0.0
+
+    has_div = False
+    if len(macro_df) >= 35 and macro_bias in ("buy", "sell"):
+        r_series = rsi(closes, period=14).to_numpy(dtype=float)
+        h_arr = macro_df["high"].tail(30).to_numpy(dtype=float)
+        l_arr = macro_df["low"].tail(30).to_numpy(dtype=float)
+        r_tail = r_series[-30:]
+        if np.all(np.isfinite(r_tail)):
+            mid = len(r_tail) // 2
+            if macro_bias == "buy":
+                if np.max(h_arr[mid:]) > np.max(h_arr[:mid]) and np.max(r_tail[mid:]) < np.max(r_tail[:mid]) - 3.0:
+                    has_div = True
+            else:
+                if np.min(l_arr[mid:]) < np.min(l_arr[:mid]) and np.min(r_tail[mid:]) > np.min(r_tail[:mid]) + 3.0:
+                    has_div = True
+
+    if macro_bias is None or (
+        largest_box is not None
+        and largest_box.status == "ACTIVE"
+        and largest_box.box_low <= cur_price <= largest_box.box_high
+        and origin.leg_count == 0
+    ):
+        return "ACCUMULATION_COMPRESSION", round(stretch_atr, 3), has_div
+
+    exhaustion_signals = 0
+    if stretch_atr > 2.2:
+        exhaustion_signals += 1
+    if has_div:
+        exhaustion_signals += 1
+    if origin.leg_count >= 3:
+        exhaustion_signals += 1
+
+    if origin.leg_count >= 3 and exhaustion_signals >= 2:
+        return "EXHAUSTION_DISTRIBUTION", round(stretch_atr, 3), has_div
+
+    if origin.leg_count <= 2 and abs(stretch_atr) <= 1.5:
+        return "INITIATION", round(stretch_atr, 3), has_div
+
+    return "EXPANSION", round(stretch_atr, 3), has_div
+
+
+def analyze_market_context(
+    trig_df: pd.DataFrame,
+    setup_df: pd.DataFrame,
+    macro_df: pd.DataFrame,
+    *,
+    trigger_tf: str,
+    setup_tf: str,
+    macro_tf: str,
+    swing_left: int = 2,
+    macro_swing_left: int | None = None,
+    precomputed_biases: tuple[Bias | None, Bias | None, Bias | None] | None = None,
+) -> MarketContextSnapshot:
+    m_left = int(macro_swing_left or swing_left)
+    if precomputed_biases is not None:
+        macro_bias, setup_bias, trigger_bias = precomputed_biases
+    else:
+        macro_bias = determine_structure_bias(macro_df.tail(80).reset_index(drop=True), left=m_left)
+        setup_bias = determine_structure_bias(setup_df.tail(80).reset_index(drop=True), left=swing_left)
+        trigger_bias = determine_structure_bias(trig_df.tail(80).reset_index(drop=True), left=swing_left)
+
+    origin = _detect_trend_origin(macro_df, macro_bias, swing_left=max(3, m_left))
+
+    boxes: list[AccumulationBox] = []
+    for tf_name, frame in ((macro_tf, macro_df), (setup_tf, setup_df)):
+        b = _detect_accumulation_box_on_frame(frame, tf_name, min_bars=14, max_box_atr=2.2)
+        if b is not None:
+            boxes.append(b)
+    boxes.sort(key=lambda x: x.duration_minutes, reverse=True)
+    largest_box = boxes[0] if boxes else None
+
+    cur_price = float(trig_df["close"].iloc[-1]) if not trig_df.empty else 0.0
+    price_inside = bool(
+        largest_box is not None
+        and largest_box.status == "ACTIVE"
+        and largest_box.box_low <= cur_price <= largest_box.box_high
+    )
+    in_window = bool(
+        largest_box is not None
+        and largest_box.status != "ACTIVE"
+        and largest_box.elapsed_since_breakout_mins <= largest_box.effect_window_mins
+    )
+    accum_ctx = LargestAccumulationContext(
+        largest_box=largest_box,
+        all_boxes=tuple(boxes),
+        price_inside_largest=price_inside,
+        in_effect_window=in_window,
+    )
+
+    phase, stretch_atr, has_div = _classify_trend_phase(
+        macro_df, macro_bias, origin, largest_box, cur_price
+    )
+
+    return MarketContextSnapshot(
+        macro_bias=macro_bias,
+        setup_bias=setup_bias,
+        trigger_bias=trigger_bias,
+        origin=origin,
+        phase=phase,
+        ema21_stretch_atr=stretch_atr,
+        has_exhaustion_div=has_div,
+        accumulation=accum_ctx,
+    )
+
+
+def evaluate_flow_context_gate(
+    snap: MarketContextSnapshot | None,
+    *,
+    poi_kind: str,
+    side: str,
+    trigger_tf: str,
+    enable_origin_gate: bool = True,
+    enable_phase_gate: bool = True,
+    enable_accum_gate: bool = True,
+    max_breakout_stretch_atr: float = 2.5,
+) -> ContextGateDecision:
+    if snap is None:
+        return ContextGateDecision(
+            allowed=True,
+            reason="OK",
+            origin_ok=True,
+            phase_ok=True,
+            accum_ok=True,
+        )
+    origin_ok = True
+    phase_ok = True
+    accum_ok = True
+    reasons: list[str] = []
+
+    is_breakout = poi_kind in ("range_breakout", "liq_breakout")
+    is_cont_dir = poi_kind in ("ema_pullback", "range_breakout", "liq_breakout")
+    is_sweep_rev = poi_kind in ("sfp_sweep", "key_liquidity_sfp", "v_reversal_breakout", "swing_sweep_div")
+    is_mean_rev = poi_kind == "range_mean_reversion"
+
+    if enable_origin_gate and is_mean_rev and snap.origin.leg_count >= 1:
+        origin_ok = False
+        reasons.append(f"MEAN_REV_IN_TREND(legs={snap.origin.leg_count})")
+
+    if enable_phase_gate and is_breakout:
+        if snap.ema21_stretch_atr >= max_breakout_stretch_atr or snap.ema21_stretch_atr < 0.0:
+            phase_ok = False
+            reasons.append(f"BREAKOUT_STRETCH_OUT({snap.ema21_stretch_atr:.2f}ATR)")
+
+    if enable_accum_gate and snap.accumulation.largest_box is not None:
+        lbox = snap.accumulation.largest_box
+        if is_sweep_rev:
+            if lbox.status == "ACTIVE" and snap.accumulation.price_inside_largest:
+                accum_ok = False
+                reasons.append(f"SWEEP_INSIDE_TIGHT_BOX({lbox.tf}:{lbox.bar_count}b)")
+            elif lbox.status in ("BROKEN_UP", "BROKEN_DOWN") and snap.accumulation.in_effect_window:
+                brk_side = "buy" if lbox.status == "BROKEN_UP" else "sell"
+                if side == brk_side:
+                    accum_ok = False
+                    reasons.append(f"SWEEP_ALIGN_BROKEN_BOX({lbox.tf}:{lbox.status})")
+        elif is_cont_dir:
+            if lbox.status in ("BROKEN_UP", "BROKEN_DOWN") and snap.accumulation.in_effect_window:
+                brk_side = "buy" if lbox.status == "BROKEN_UP" else "sell"
+                if side != brk_side:
+                    accum_ok = False
+                    reasons.append(f"CONT_COUNTER_BROKEN_BOX({lbox.tf}:{lbox.status})")
+
+    allowed = origin_ok and phase_ok and accum_ok
+    return ContextGateDecision(
+        allowed=allowed,
+        reason="|".join(reasons) if reasons else "OK",
+        origin_ok=origin_ok,
+        phase_ok=phase_ok,
+        accum_ok=accum_ok,
+    )

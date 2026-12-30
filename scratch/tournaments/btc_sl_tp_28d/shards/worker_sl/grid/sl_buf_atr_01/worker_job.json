@@ -1,0 +1,69 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl\\grid\\sl_buf_atr_01",
+  "point_id": "sl_buf_atr_01",
+  "param_name": "point_idx",
+  "param_value": 1.0,
+  "flows": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "B6",
+    "B7",
+    "B8",
+    "B9",
+    "B10",
+    "B11",
+    "B12"
+  ],
+  "symbols": [
+    "BTCUSDc"
+  ],
+  "overrides": {
+    "B1": {
+      "buffer_atr_mult": 0.5
+    },
+    "B2": {
+      "buffer_atr_mult": 0.34
+    },
+    "B3": {
+      "buffer_atr_mult": 0.35
+    },
+    "B4": {
+      "buffer_atr_mult": 0.39
+    },
+    "B5": {
+      "buffer_atr_mult": 0.39
+    },
+    "B6": {
+      "buffer_atr_mult": 0.35
+    },
+    "B7": {
+      "buffer_atr_mult": 0.35
+    },
+    "B8": {
+      "buffer_atr_mult": 0.55
+    },
+    "B9": {
+      "buffer_atr_mult": 0.29
+    },
+    "B10": {
+      "buffer_atr_mult": 0.39
+    },
+    "B11": {
+      "buffer_atr_mult": 0.26,
+      "buffer_cap_atr": 0.6
+    },
+    "B12": {
+      "buffer_atr_mult": 0.35,
+      "buffer_cap_atr": 0.6
+    }
+  },
+  "locked_start_utc": "2026-11-29T23:44:00+00:00",
+  "since_vn": "2026-11-30 06:44",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

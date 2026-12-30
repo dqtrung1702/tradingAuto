@@ -1,0 +1,78 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_chase_tp\\grid\\tp_rr_03",
+  "point_id": "tp_rr_03",
+  "param_name": "point_idx",
+  "param_value": 9.0,
+  "flows": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "B6",
+    "B7",
+    "B8",
+    "B9",
+    "B10",
+    "B11",
+    "B12"
+  ],
+  "symbols": [
+    "BTCUSDc"
+  ],
+  "overrides": {
+    "B1": {
+      "primary_rr": 1.48,
+      "tp_floor": 621.6
+    },
+    "B2": {
+      "primary_rr": 1.48,
+      "tp_floor": 621.6
+    },
+    "B3": {
+      "primary_rr": 1.48,
+      "tp_floor": 621.6
+    },
+    "B4": {
+      "primary_rr": 1.48,
+      "tp_floor": 621.6
+    },
+    "B5": {
+      "primary_rr": 1.48,
+      "tp_floor": 621.6
+    },
+    "B6": {
+      "primary_rr": 1.48
+    },
+    "B7": {
+      "primary_rr": 1.33,
+      "tp_floor": 505.4
+    },
+    "B8": {
+      "primary_rr": 1.25,
+      "tp_floor": 475.0
+    },
+    "B9": {
+      "primary_rr": 1.38,
+      "tp_floor": 579.6
+    },
+    "B10": {
+      "primary_rr": 1.28,
+      "tp_floor": 512.0
+    },
+    "B11": {
+      "primary_rr": 1.48,
+      "tp_floor": 621.6
+    },
+    "B12": {
+      "primary_rr": 1.48,
+      "tp_floor": 621.6
+    }
+  },
+  "locked_start_utc": "2026-11-29T23:44:00+00:00",
+  "since_vn": "2026-11-30 06:44",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

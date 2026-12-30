@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import contextlib
 import ctypes
 from dataclasses import fields, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import io
 import json
 import math
 import os
@@ -14,6 +16,7 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 from typing import Any, Callable, Sequence
 from zoneinfo import ZoneInfo
 
@@ -23,8 +26,14 @@ WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
 if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
-from app.configs import FLOW_PAPER_INITIAL_BALANCE, get_symbol_profile
+from app.configs import FLOW_PAPER_INITIAL_BALANCE, get_risk_profile, get_symbol_profile
 from app.paper_store import PaperStore
+from app.vector_core import (
+    DEFAULT_BASE_TIMEFRAMES,
+    MmapBundle,
+    VECTOR_MMAP_ENV_VAR,
+    load_merged_symbol_tensors,
+)
 from tools.radartrading_ops import (
     compare_manifests_programmatic,
     evaluate_graduation_gates,
@@ -32,11 +41,19 @@ from tools.radartrading_ops import (
     resolve_root_dir,
 )
 from tools.radartrading_ops.diagnostics import (
+    DEFAULT_MIN_SCALP_TICK_COVERAGE_PCT,
+    DEFAULT_MIN_SCALP_TICK_TRADES,
+    SCALP_TRIGGER_TIMEFRAMES,
     _compute_trade_excursion,
     _load_symbol_frames_and_streams,
+    resolve_main_ohlcv_dir,
 )
 from tools.radartrading_ops.roster_ssot import get_flow_catalog_descriptors
 from tools.radartrading_ops.safe_patch import (
+    EXPERIMENTAL_API_KEYS,
+    EXPERIMENTAL_CLEARABLE_KEYS,
+    L1_CLEARABLE_KEYS,
+    L2_CLEARABLE_KEYS,
     _seed_core_auto_state_from_profile,
     _validate_and_draft_core_auto_state,
     _validate_and_draft_experimental_config,
@@ -54,22 +71,34 @@ CANONICAL_POI_FAMILIES: tuple[str, ...] = (
     "ema",
     "div",
     "v_rev",
+    "mean_rev",
 )
 
 POI_KIND_TO_FAMILY: dict[str, str] = {
+    "smc_poi_stack": "ob",
     "ob_only": "ob",
     "ob_and_fvg": "ob",
     "composite_poi": "ob",
     "order_block": "ob",
+    "displacement_ob": "ob",
     "fvg": "ob",
+    "ifvg": "ob",
+    "bpr_fvg": "ob",
+    "displacement_fvg": "ob",
+    "ict_2022": "ob",
+    "silver_bullet": "ob",
+    "ote_confluence": "ob",
     "sfp_sweep": "sfp",
+    "key_liquidity_sfp": "sfp",
     "breaker_ob": "breaker",
+    "unicorn": "breaker",
     "liq_breakout": "liq_breakout",
     "range_breakout": "liq_breakout",
     "liq_flip_retest": "liq_flip",
     "ema_pullback": "ema",
     "swing_sweep_div": "div",
     "v_reversal_breakout": "v_rev",
+    "range_mean_reversion": "mean_rev",
 }
 
 POI_FAMILY_TUNABLE_PARAMS: dict[str, tuple[str, ...]] = {
@@ -81,6 +110,7 @@ POI_FAMILY_TUNABLE_PARAMS: dict[str, tuple[str, ...]] = {
     "ema": ("displacement_mult", "buffer_atr_mult", "max_mss_body_atr", "primary_rr", "swing_left"),
     "div": ("min_rsi_diff", "min_wick_body_ratio", "buffer_atr_mult", "max_penetration_atr", "primary_rr"),
     "v_rev": ("min_stretch_atr", "displacement_mult", "max_chase_atr", "max_macro_e21_overshoot_atr", "buffer_atr_mult"),
+    "mean_rev": ("bb_std", "min_setup_e21_stretch_atr", "max_macro_adx", "buffer_atr_mult", "primary_rr"),
 }
 
 KNOWN_SL_PATHOLOGIES: tuple[str, ...] = (
@@ -94,6 +124,8 @@ KNOWN_SL_PATHOLOGIES: tuple[str, ...] = (
 HEAVY_TICK_SYMBOL_KEYWORDS: tuple[str, ...] = ("XAU", "BTC", "GOLD")
 HEAVY_WORKER_RAM_GB = 1.8
 LIGHT_WORKER_RAM_GB = 0.8
+MMAP_HEAVY_WORKER_RAM_GB = 0.55
+MMAP_LIGHT_WORKER_RAM_GB = 0.35
 DEFAULT_MIN_HEADROOM_GB = 2.5
 MIN_PARALLEL_WORKERS = 1
 MAX_PARALLEL_WORKERS = 5
@@ -239,6 +271,8 @@ def _collect_sl_pathology_by_flow(
             "pathology_shares": {},
             "dominant_sl_pathology": None,
             "dominant_sl_share": 0.0,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0,
         }
 
     if not raw_trades:
@@ -320,6 +354,9 @@ def _collect_sl_pathology_by_flow(
         else:
             dom_name, dom_share = None, 0.0
 
+        hunt_deep_cnt = int(pool_for_dom.get("STOP_HUNT_INDUCEMENT", 0)) + int(pool_for_dom.get("DEEP_EARLY_ENTRY", 0))
+        hunt_deep_share = round(float(hunt_deep_cnt) / float(denom), 4) if denom > 0 else 0.0
+
         result[fid] = {
             "sl_count": sl_total,
             "diagnosed_sl_count": diag_total,
@@ -327,6 +364,8 @@ def _collect_sl_pathology_by_flow(
             "pathology_shares": shares,
             "dominant_sl_pathology": dom_name,
             "dominant_sl_share": dom_share,
+            "hunt_and_deep_count": hunt_deep_cnt,
+            "hunt_and_deep_share": hunt_deep_share,
         }
 
     return result
@@ -383,13 +422,25 @@ def _score_flow_optimization_priority(
         dom_path = sl_stats.get("dominant_sl_pathology")
         dom_share = float(sl_stats.get("dominant_sl_share") or 0.0)
         sl_cnt = int(sl_stats.get("sl_count") or 0)
+        dom_triggered = False
         if dom_path and dom_path != "NO_LOCAL_PRICE_PATH" and sl_cnt >= 1 and dom_share >= 0.40:
+            dom_triggered = True
             scale = 1.0 if sl_cnt >= 2 else 0.65
             add_sl = (15.0 + 15.0 * dom_share) * scale
             score += add_sl
             reasons.append(
                 f"dominant_sl_pathology={dom_path} ({dom_share * 100.0:.1f}% >= 40%, sl_n={sl_cnt}) (+{add_sl:.1f})"
             )
+
+        hunt_deep_share = float(sl_stats.get("hunt_and_deep_share") or 0.0)
+        hunt_deep_cnt = int(sl_stats.get("hunt_and_deep_count") or 0)
+        if hunt_deep_cnt >= 2 and hunt_deep_share >= 0.35:
+            if not (dom_triggered and dom_path in ("STOP_HUNT_INDUCEMENT", "DEEP_EARLY_ENTRY")):
+                add_hd = 12.0 + 12.0 * hunt_deep_share
+                score += add_hd
+                reasons.append(
+                    f"anti_hunt_exposure=STOP_HUNT+DEEP_EARLY ({hunt_deep_share * 100.0:.1f}% >= 35%, hunted_n={hunt_deep_cnt}) (+{add_hd:.1f})"
+                )
 
         if bool(sl_drift.get("alert")):
             score += 18.0
@@ -458,6 +509,8 @@ def run_scout(
             "pathology_shares": {},
             "dominant_sl_pathology": None,
             "dominant_sl_share": 0.0,
+            "hunt_and_deep_count": 0,
+            "hunt_and_deep_share": 0.0,
         }
         db_drift = flow_ssot.get("sl_drift_30d") or {}
         p_score, p_reasons = _score_flow_optimization_priority(
@@ -705,6 +758,8 @@ def _normalize_grid_points(
 
         raw_pid = str(item.get("point_id") or "").strip()
         safe_pid = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_pid) if raw_pid else f"pt_{idx + 1:02d}_{p_name}_{p_val:g}"
+        if any(existing["point_id"] == safe_pid for existing in normalized_points):
+            raise ValueError(f"Duplicate point_id '{safe_pid}' in grid specification.")
 
         cmd_val = item.get("command")
         if cmd_val is not None and not (isinstance(cmd_val, list) and all(isinstance(x, str) for x in cmd_val)):
@@ -797,8 +852,102 @@ def _apply_core_overrides_to_profile(prof: Any, slot: int, updates: dict[str, An
     return replace(prof, **patch_map) if patch_map else prof
 
 
-def _execute_isolated_worker_job(job_path: Path) -> int:
-    job = json.loads(job_path.read_text(encoding="utf-8"))
+class _InMemoryBacktestCache:
+    def __init__(self, btlp_mod: Any) -> None:
+        self._btlp = btlp_mod
+        self._ohlcv_cache: dict[tuple[str, str, str], pd.DataFrame] = {}
+        self._stream_cache: dict[tuple[str, int, str], Any] = {}
+        self._merged_frames_cache: dict[tuple[int, tuple[str, ...]], dict[str, pd.DataFrame]] = {}
+        self._news_cache: dict[tuple[str, str], list[Any]] = {}
+        self.stats: dict[str, int] = {
+            "ohlcv_loads": 0,
+            "ohlcv_hits": 0,
+            "stream_loads": 0,
+            "stream_hits": 0,
+            "merge_runs": 0,
+            "merge_hits": 0,
+            "news_loads": 0,
+            "news_hits": 0,
+        }
+        self._orig_load_frame: Any = None
+        self._orig_stream_cls: Any = None
+        self._orig_merge_ticks: Any = None
+        self._orig_merge_news: Any = None
+
+    def __enter__(self) -> _InMemoryBacktestCache:
+        from app.ohlcv_store import ParquetOHLCVStore
+
+        self._orig_load_frame = ParquetOHLCVStore.load_frame
+        self._orig_stream_cls = self._btlp.SymbolPriceStream
+        self._orig_merge_ticks = self._btlp._merge_ohlcv_from_ticks
+        self._orig_merge_news = self._btlp._merge_archived_news_windows
+
+        cache_self = self
+
+        def _cached_load_frame(store_self: ParquetOHLCVStore, tf: str, sym: str) -> pd.DataFrame:
+            key = (str(Path(store_self.base_dir).resolve()), str(tf), str(sym).strip().upper())
+            if key in cache_self._ohlcv_cache:
+                cache_self.stats["ohlcv_hits"] += 1
+                return cache_self._ohlcv_cache[key]
+            cache_self.stats["ohlcv_loads"] += 1
+            df = cache_self._orig_load_frame(store_self, tf, sym)
+            cache_self._ohlcv_cache[key] = df
+            return df
+
+        def _cached_stream_factory(symbol: str, frames: dict[str, pd.DataFrame], start_utc: pd.Timestamp, parquet_dir: Path) -> Any:
+            key = (
+                str(symbol).strip().upper(),
+                int(pd.Timestamp(start_utc).value),
+                str(Path(parquet_dir).resolve()),
+            )
+            if key in cache_self._stream_cache:
+                cache_self.stats["stream_hits"] += 1
+                return cache_self._stream_cache[key]
+            cache_self.stats["stream_loads"] += 1
+            stream_obj = cache_self._orig_stream_cls(symbol, frames, start_utc, parquet_dir)
+            cache_self._stream_cache[key] = stream_obj
+            return stream_obj
+
+        def _cached_merge_ticks(frames: dict[str, pd.DataFrame], stream: Any, tfs: set[str]) -> None:
+            key = (id(stream), tuple(sorted(str(t) for t in tfs)))
+            if key in cache_self._merged_frames_cache:
+                cache_self.stats["merge_hits"] += 1
+                frames.update(cache_self._merged_frames_cache[key])
+                return
+            cache_self.stats["merge_runs"] += 1
+            cache_self._orig_merge_ticks(frames, stream, tfs)
+            cache_self._merged_frames_cache[key] = dict(frames)
+
+        def _cached_merge_news(symbol: str, base_wins: list[Any]) -> list[Any]:
+            key = (str(symbol).strip().upper(), str(cache_self._btlp.ROOT))
+            if key in cache_self._news_cache:
+                cache_self.stats["news_hits"] += 1
+                return list(cache_self._news_cache[key])
+            cache_self.stats["news_loads"] += 1
+            merged = list(cache_self._orig_merge_news(symbol, base_wins))
+            cache_self._news_cache[key] = merged
+            return list(merged)
+
+        setattr(ParquetOHLCVStore, "load_frame", _cached_load_frame)
+        setattr(self._btlp, "SymbolPriceStream", _cached_stream_factory)
+        setattr(self._btlp, "_merge_ohlcv_from_ticks", _cached_merge_ticks)
+        setattr(self._btlp, "_merge_archived_news_windows", _cached_merge_news)
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        from app.ohlcv_store import ParquetOHLCVStore
+
+        if self._orig_load_frame is not None:
+            setattr(ParquetOHLCVStore, "load_frame", self._orig_load_frame)
+        if self._orig_stream_cls is not None:
+            setattr(self._btlp, "SymbolPriceStream", self._orig_stream_cls)
+        if self._orig_merge_ticks is not None:
+            setattr(self._btlp, "_merge_ohlcv_from_ticks", self._orig_merge_ticks)
+        if self._orig_merge_news is not None:
+            setattr(self._btlp, "_merge_archived_news_windows", self._orig_merge_news)
+
+
+def _execute_isolated_worker_job_dict(job: dict[str, Any]) -> int:
     base_root = Path(job["root_dir"]).resolve()
     out_dir = Path(job["out_dir"]).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -806,179 +955,300 @@ def _execute_isolated_worker_job(job_path: Path) -> int:
     flows: list[str] = job.get("flows") or []
     symbols: list[str] = job.get("symbols") or []
 
+    old_env_root = os.environ.get("RADARTRADING_ROOT")
+    old_env_ws = os.environ.get("RADAR_WORKSPACE_DIR")
     os.environ["RADARTRADING_ROOT"] = str(base_root)
     os.environ["RADAR_WORKSPACE_DIR"] = str(base_root)
 
     if str(WORKSPACE_ROOT / "scripts") not in sys.path:
         sys.path.insert(0, str(WORKSPACE_ROOT / "scripts"))
     import scripts.backtest_live_parity as btlp
-    from app.experimental_flows import resolve_effective_flow_configs
+    from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS, ExperimentalFlowConfig, resolve_effective_flow_configs
 
-    btlp.ROOT = base_root
-    btlp.DEFAULT_MANIFEST_DIR = base_root / "data" / "backtest_runs"
-
-    catalog = get_flow_catalog_descriptors(base_root)
-    exp_ov_by_fid: dict[str, dict[str, Any]] = {}
-    core_ov_by_sym: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
-
-    for raw_fid, upd in overrides.items():
-        fid = str(raw_fid).strip().upper()
-        if fid not in catalog:
-            raise ValueError(f"Unknown flow_id in grid override: {fid!r}")
-        desc = catalog[fid]
-        if desc["engine"] == "experimental":
-            exp_ov_by_fid[fid] = dict(upd)
-        else:
-            sym_up = str(desc["symbol"]).upper()
-            core_ov_by_sym.setdefault(sym_up, []).append((fid, int(desc["slot"]), dict(upd)))
-
-    def _patched_load_exp_configs() -> list[Any]:
-        cfgs = resolve_effective_flow_configs(root_dir=base_root)
-        patched = []
-        for cfg in cfgs:
-            fid = cfg.flow_id.upper()
-            if fid in exp_ov_by_fid:
-                patched.append(_validate_and_draft_experimental_config(cfg, exp_ov_by_fid[fid]))
-            else:
-                patched.append(cfg)
-        return patched
-
-    setattr(btlp, "_load_experimental_configs", _patched_load_exp_configs)
-
-    if core_ov_by_sym:
-        main_db = (base_root / "data" / "paper_trading.sqlite3").resolve()
-        draft_states: dict[str, Any] = {}
-        patched_profiles: dict[str, Any] = {}
-
-        if main_db.exists():
-            ro_store = PaperStore(main_db)
-        else:
-            ro_store = None
-
-        for sym_up, items in core_ov_by_sym.items():
-            base_prof = get_symbol_profile(sym_up)
-            if base_prof is None:
-                continue
-            cur_prof = base_prof
-            if ro_store is not None:
-                cur_state = _seed_core_auto_state_from_profile(base_prof.symbol, ro_store)
-            else:
-                from tools.radartrading_ops.safe_patch import PaperAutoState
-
-                cur_state = PaperAutoState(
-                    enabled=bool(base_prof.enable_luong_1),
-                    setup_json=None,
-                    baseline_date="2026-01-01",
-                    baseline_equity=Decimal(str(FLOW_PAPER_INITIAL_BALANCE)),
-                    strategy_mode="smc",
-                    timeframe_preset=base_prof.timeframe_preset,
-                    trigger_tf=base_prof.trigger_tf,
-                    setup_tf=base_prof.setup_tf,
-                    macro_tf=base_prof.macro_tf,
-                    displacement_mult=float(base_prof.default_displacement_mult),
-                    bypass_daily_loss=False,
-                    buffer_atr_mult=float(base_prof.default_buffer_atr_mult),
-                    swing_left=int(base_prof.default_swing_left),
-                    max_penetration_atr=float(base_prof.default_max_penetration_atr),
-                    min_wick_body_ratio=float(base_prof.default_min_wick_body_ratio),
-                    eqh_tolerance_atr=float(base_prof.default_eqh_tolerance_atr),
-                    l2_enabled=bool(base_prof.enable_luong_2),
-                    l2_timeframe_preset=str(base_prof.l2_timeframe_preset or base_prof.timeframe_preset),
-                    l2_trigger_tf=str(base_prof.l2_trigger_tf or base_prof.trigger_tf),
-                    l2_setup_tf=str(base_prof.l2_setup_tf or base_prof.setup_tf),
-                    l2_macro_tf=str(base_prof.l2_macro_tf or base_prof.macro_tf),
-                    l2_buffer_atr_mult=float(base_prof.l2_default_buffer_atr_mult),
-                    l2_swing_left=int(base_prof.l2_default_swing_left),
-                    l2_live_mode=bool(base_prof.l2_live_mode),
-                    l1_live_mode=bool(base_prof.l1_live_mode),
-                )
-            for fid, slot_num, upd in items:
-                cur_state = _validate_and_draft_core_auto_state(
-                    fid,
-                    slot_num,
-                    base_prof.symbol,
-                    cur_state,
-                    upd,
-                    Decimal(str(FLOW_PAPER_INITIAL_BALANCE)),
-                )
-                cur_prof = _apply_core_overrides_to_profile(cur_prof, slot_num, upd)
-            draft_states[sym_up] = cur_state
-            patched_profiles[sym_up] = cur_prof
-
-        orig_get_prof = btlp.get_symbol_profile
-
-        def _patched_get_prof(sym: str) -> Any:
-            up = str(sym or "").strip().upper()
-            if up in patched_profiles:
-                return patched_profiles[up]
-            return orig_get_prof(sym)
-
-        setattr(btlp, "get_symbol_profile", _patched_get_prof)
-
-        orig_has_auto = PaperStore.has_symbol_auto_state
-        orig_get_auto = PaperStore.get_auto_state
-
-        def _patched_has_auto(self: PaperStore, symbol: str) -> bool:
-            if Path(self.db_path).resolve() == main_db and str(symbol).strip().upper() in draft_states:
-                return True
-            return orig_has_auto(self, symbol)
-
-        def _patched_get_auto(self: PaperStore, symbol: str | None = None) -> Any:
-            if symbol and Path(self.db_path).resolve() == main_db:
-                up = str(symbol).strip().upper()
-                if up in draft_states:
-                    return draft_states[up]
-            return orig_get_auto(self, symbol)
-
-        setattr(PaperStore, "has_symbol_auto_state", _patched_has_auto)
-        setattr(PaperStore, "get_auto_state", _patched_get_auto)
-
-    before_manifests = {p.resolve() for p in out_dir.glob("run_*.json")}
-    bt_argv = ["backtest_live_parity.py", "--manifest-dir", str(out_dir)]
-    if symbols:
-        bt_argv.extend(["--symbols", ",".join(symbols)])
-    if flows:
-        bt_argv.extend(["--flows", ",".join(flows)])
-    if job.get("full"):
-        bt_argv.append("--full")
-    elif job.get("since_vn"):
-        bt_argv.extend(["--since-vn", str(job["since_vn"])])
-    elif job.get("days") is not None:
-        bt_argv.extend(["--days", str(job["days"])])
-
-    if bool(job.get("seed_carry_from_db")):
-        bt_argv.append("--seed-carry-from-db")
-
+    orig_root = btlp.ROOT
+    orig_manifest_dir = btlp.DEFAULT_MANIFEST_DIR
+    orig_load_exp = btlp._load_experimental_configs
+    orig_get_prof = btlp.get_symbol_profile
+    orig_has_auto = PaperStore.has_symbol_auto_state
+    orig_get_auto = PaperStore.get_auto_state
     old_argv = list(sys.argv)
+
     try:
+        btlp.ROOT = base_root
+        btlp.DEFAULT_MANIFEST_DIR = base_root / "data" / "backtest_runs"
+
+        catalog = get_flow_catalog_descriptors(base_root)
+        exp_ov_by_fid: dict[str, dict[str, Any]] = {}
+        core_ov_by_sym: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+        exp_base_map = {c.flow_id.upper(): c for c in DEFAULT_EXPERIMENTAL_FLOWS}
+        exp_valid_fields = {f.name for f in fields(ExperimentalFlowConfig)} - {"flow_id"}
+        core_to_exp_key = {
+            "l1_live_mode": "live_mode",
+            "l2_live_mode": "live_mode",
+            "l2_enabled": "enabled",
+            "l2_trigger_tf": "trigger_tf",
+            "l2_setup_tf": "setup_tf",
+            "l2_macro_tf": "macro_tf",
+            "l2_buffer_atr_mult": "buffer_atr_mult",
+            "l2_swing_left": "swing_left",
+            "l2_min_penetration_atr": "min_penetration_atr",
+            "l2_primary_rr": "primary_rr",
+            "l2_min_opposing_rr": "min_opposing_rr",
+            "l2_max_opposing_rr": "max_opposing_rr",
+            "l2_min_pool_score": "min_pool_score",
+            "l2_allow_counter_setup": "allow_counter_setup",
+            "l2_exclude_htf_swing": "exclude_htf_swing",
+            "l1_sl_min_dist": "sl_min_dist",
+            "l2_sl_min_dist": "sl_min_dist",
+            "l1_sl_max_dist": "sl_max_dist",
+            "l2_sl_max_dist": "sl_max_dist",
+            "l1_tp_floor": "tp_floor",
+            "l2_tp_floor": "tp_floor",
+            "l1_tp_ceiling": "tp_ceiling",
+            "l2_tp_ceiling": "tp_ceiling",
+            "l1_max_sl_atr": "max_sl_atr",
+            "l2_max_sl_atr": "max_sl_atr",
+            "l1_max_sl_chase_atr": "max_sl_chase_atr",
+            "l2_max_sl_chase_atr": "max_sl_chase_atr",
+            "l1_ob_only": "ob_only",
+            "l1_align_setup": "align_setup_bias",
+            "l1_london_ny_only": "london_ny_only",
+        }
+
+        for raw_fid, upd in overrides.items():
+            fid = str(raw_fid).strip().upper()
+            if fid not in catalog:
+                raise ValueError(f"Unknown flow_id in grid override: {fid!r}")
+            desc = catalog[fid]
+            if desc["engine"] == "experimental":
+                exp_ov_by_fid[fid] = dict(upd)
+            else:
+                slot_num = int(desc["slot"])
+                sym_up = str(desc["symbol"]).upper()
+                if fid in exp_base_map:
+                    core_slot_allowed = (
+                        {
+                            "enabled", "live_mode", "execution_mode", "requested_mode", "l1_live_mode",
+                            "trigger_tf", "setup_tf", "macro_tf", "timeframe_preset",
+                            "displacement_mult", "buffer_atr_mult", "swing_left",
+                            "max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr",
+                            "primary_rr", "max_chase_atr", "max_mss_body_atr",
+                            "sl_min_dist", "l1_sl_min_dist", "sl_max_dist", "l1_sl_max_dist",
+                            "tp_floor", "l1_tp_floor", "tp_ceiling", "l1_tp_ceiling",
+                            "max_sl_atr", "l1_max_sl_atr", "max_sl_chase_atr", "l1_max_sl_chase_atr",
+                            "ob_only", "l1_ob_only", "align_setup_bias", "l1_align_setup",
+                            "london_ny_only", "l1_london_ny_only",
+                            *(f"clear_{k}" for k in L1_CLEARABLE_KEYS),
+                            "clear_sl_min_dist", "clear_sl_max_dist", "clear_tp_floor", "clear_tp_ceiling",
+                            "clear_max_sl_atr", "clear_max_sl_chase_atr", "clear_ob_only",
+                            "clear_align_setup_bias", "clear_london_ny_only",
+                        }
+                        if slot_num == 1
+                        else {
+                            "enabled", "l2_enabled", "live_mode", "execution_mode", "requested_mode", "l2_live_mode",
+                            "trigger_tf", "l2_trigger_tf", "setup_tf", "l2_setup_tf", "macro_tf", "l2_macro_tf",
+                            "timeframe_preset", "l2_timeframe_preset", "displacement_mult",
+                            "buffer_atr_mult", "l2_buffer_atr_mult", "swing_left", "l2_swing_left",
+                            "min_penetration_atr", "l2_min_penetration_atr",
+                            "max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr",
+                            "primary_rr", "l2_primary_rr", "min_opposing_rr", "l2_min_opposing_rr",
+                            "max_opposing_rr", "l2_max_opposing_rr", "min_pool_score", "l2_min_pool_score",
+                            "allow_counter_setup", "l2_allow_counter_setup", "align_setup_bias",
+                            "exclude_htf_swing", "l2_exclude_htf_swing",
+                            "sl_min_dist", "l2_sl_min_dist", "sl_max_dist", "l2_sl_max_dist",
+                            "tp_floor", "l2_tp_floor", "tp_ceiling", "l2_tp_ceiling",
+                            "max_sl_atr", "l2_max_sl_atr", "max_sl_chase_atr", "l2_max_sl_chase_atr",
+                            *(f"clear_{k}" for k in L2_CLEARABLE_KEYS),
+                            "clear_min_pool_score", "clear_allow_counter_setup", "clear_exclude_htf_swing",
+                            "clear_sl_min_dist", "clear_sl_max_dist", "clear_tp_floor", "clear_tp_ceiling",
+                            "clear_max_sl_atr", "clear_max_sl_chase_atr",
+                        }
+                    )
+                    for uk in upd:
+                        if uk not in core_slot_allowed and uk not in EXPERIMENTAL_API_KEYS:
+                            raise ValueError(f"{fid}: unsupported update field {uk!r} for core flow slot {slot_num}.")
+                    mapped_exp_upd: dict[str, Any] = {}
+                    def_base = exp_base_map[fid]
+                    for uk, uv in upd.items():
+                        if uk in ("timeframe_preset", "l2_timeframe_preset"):
+                            continue
+                        if uk.startswith("clear_"):
+                            raw_t = uk[6:]
+                            mapped_t = core_to_exp_key.get(raw_t, raw_t)
+                            if mapped_t in EXPERIMENTAL_CLEARABLE_KEYS and bool(uv):
+                                mapped_exp_upd[f"clear_{mapped_t}"] = True
+                            elif mapped_t in ("ob_only", "align_setup_bias", "london_ny_only", "allow_counter_setup", "exclude_htf_swing") and bool(uv):
+                                mapped_exp_upd[mapped_t] = getattr(def_base, mapped_t)
+                            continue
+                        mapped_k = core_to_exp_key.get(uk, uk)
+                        if mapped_k in exp_valid_fields or mapped_k in ("execution_mode", "requested_mode"):
+                            if uv is None and mapped_k not in EXPERIMENTAL_CLEARABLE_KEYS:
+                                mapped_exp_upd[mapped_k] = getattr(def_base, mapped_k)
+                            else:
+                                mapped_exp_upd[mapped_k] = uv
+                    if mapped_exp_upd:
+                        exp_ov_by_fid[fid] = mapped_exp_upd
+                    core_upd_subset = {uk: uv for uk, uv in upd.items() if uk in core_slot_allowed}
+                    if core_upd_subset:
+                        core_ov_by_sym.setdefault(sym_up, []).append((fid, slot_num, core_upd_subset))
+                else:
+                    core_ov_by_sym.setdefault(sym_up, []).append((fid, slot_num, dict(upd)))
+
+        def _patched_load_exp_configs() -> list[Any]:
+            cfgs = resolve_effective_flow_configs(root_dir=base_root)
+            patched = []
+            for cfg in cfgs:
+                fid = cfg.flow_id.upper()
+                if fid in exp_ov_by_fid:
+                    patched.append(_validate_and_draft_experimental_config(cfg, exp_ov_by_fid[fid]))
+                else:
+                    patched.append(cfg)
+            return patched
+
+        setattr(btlp, "_load_experimental_configs", _patched_load_exp_configs)
+
+        if core_ov_by_sym:
+            main_db = (base_root / "data" / "paper_trading.sqlite3").resolve()
+            draft_states: dict[str, Any] = {}
+            patched_profiles: dict[str, Any] = {}
+
+            ro_store = PaperStore(main_db) if main_db.exists() else None
+
+            for sym_up, items in core_ov_by_sym.items():
+                base_prof = get_symbol_profile(sym_up)
+                if base_prof is None:
+                    continue
+                cur_prof = base_prof
+                if ro_store is not None:
+                    cur_state = _seed_core_auto_state_from_profile(base_prof.symbol, ro_store)
+                else:
+                    from tools.radartrading_ops.safe_patch import PaperAutoState
+
+                    cur_state = PaperAutoState(
+                        enabled=bool(base_prof.enable_luong_1),
+                        setup_json=None,
+                        baseline_date="2026-01-01",
+                        baseline_equity=Decimal(str(FLOW_PAPER_INITIAL_BALANCE)),
+                        strategy_mode="smc",
+                        timeframe_preset=base_prof.timeframe_preset,
+                        trigger_tf=base_prof.trigger_tf,
+                        setup_tf=base_prof.setup_tf,
+                        macro_tf=base_prof.macro_tf,
+                        displacement_mult=float(base_prof.default_displacement_mult),
+                        bypass_daily_loss=False,
+                        buffer_atr_mult=float(base_prof.default_buffer_atr_mult),
+                        swing_left=int(base_prof.default_swing_left),
+                        max_penetration_atr=float(base_prof.default_max_penetration_atr),
+                        min_wick_body_ratio=float(base_prof.default_min_wick_body_ratio),
+                        eqh_tolerance_atr=float(base_prof.default_eqh_tolerance_atr),
+                        l2_enabled=bool(base_prof.enable_luong_2),
+                        l2_timeframe_preset=str(base_prof.l2_timeframe_preset or base_prof.timeframe_preset),
+                        l2_trigger_tf=str(base_prof.l2_trigger_tf or base_prof.trigger_tf),
+                        l2_setup_tf=str(base_prof.l2_setup_tf or base_prof.setup_tf),
+                        l2_macro_tf=str(base_prof.l2_macro_tf or base_prof.macro_tf),
+                        l2_buffer_atr_mult=float(base_prof.l2_default_buffer_atr_mult),
+                        l2_swing_left=int(base_prof.l2_default_swing_left),
+                        l2_live_mode=bool(base_prof.l2_live_mode),
+                        l1_live_mode=bool(base_prof.l1_live_mode),
+                    )
+                for fid, slot_num, upd in items:
+                    cur_state = _validate_and_draft_core_auto_state(
+                        fid,
+                        slot_num,
+                        base_prof.symbol,
+                        cur_state,
+                        upd,
+                        Decimal(str(FLOW_PAPER_INITIAL_BALANCE)),
+                    )
+                    cur_prof = _apply_core_overrides_to_profile(cur_prof, slot_num, upd)
+                draft_states[sym_up] = cur_state
+                patched_profiles[sym_up] = cur_prof
+
+            def _patched_get_prof(sym: str) -> Any:
+                up = str(sym or "").strip().upper()
+                if up in patched_profiles:
+                    return patched_profiles[up]
+                return orig_get_prof(sym)
+
+            setattr(btlp, "get_symbol_profile", _patched_get_prof)
+
+            def _patched_has_auto(self: PaperStore, symbol: str) -> bool:
+                if Path(self.db_path).resolve() == main_db and str(symbol).strip().upper() in draft_states:
+                    return True
+                return orig_has_auto(self, symbol)
+
+            def _patched_get_auto(self: PaperStore, symbol: str | None = None) -> Any:
+                if symbol and Path(self.db_path).resolve() == main_db:
+                    up = str(symbol).strip().upper()
+                    if up in draft_states:
+                        return draft_states[up]
+                return orig_get_auto(self, symbol)
+
+            setattr(PaperStore, "has_symbol_auto_state", _patched_has_auto)
+            setattr(PaperStore, "get_auto_state", _patched_get_auto)
+
+        before_manifests = {p.resolve() for p in out_dir.glob("run_*.json")}
+        bt_argv = ["backtest_live_parity.py", "--manifest-dir", str(out_dir)]
+        if symbols:
+            bt_argv.extend(["--symbols", ",".join(symbols)])
+        if flows:
+            bt_argv.extend(["--flows", ",".join(flows)])
+        if job.get("full"):
+            bt_argv.append("--full")
+        elif job.get("since_vn"):
+            bt_argv.extend(["--since-vn", str(job["since_vn"])])
+        elif job.get("days") is not None:
+            bt_argv.extend(["--days", str(job["days"])])
+
+        if bool(job.get("seed_carry_from_db")):
+            bt_argv.append("--seed-carry-from-db")
+
         sys.argv = bt_argv
         rc = int(btlp.main() or 0)
+        if rc != 0:
+            return rc
+
+        created = [p for p in out_dir.glob("run_*.json") if p.resolve() not in before_manifests]
+        if not created:
+            created = list(out_dir.glob("run_*.json"))
+        if not created:
+            raise FileNotFoundError(f"Worker finished without writing manifest in {out_dir}")
+
+        latest_mp = sorted(created, key=lambda p: p.stat().st_mtime)[-1].resolve()
+        m_data = json.loads(latest_mp.read_text(encoding="utf-8"))
+        if job.get("locked_start_utc"):
+            m_data["start_utc"] = str(job["locked_start_utc"])
+        m_data["grid_point"] = {
+            "point_id": job["point_id"],
+            "param_name": job["param_name"],
+            "param_value": job["param_value"],
+            "flows": flows,
+            "symbols": symbols,
+            "overrides": overrides,
+        }
+        _write_json_atomic(latest_mp, m_data)
+        return 0
     finally:
         sys.argv = old_argv
+        btlp.ROOT = orig_root
+        btlp.DEFAULT_MANIFEST_DIR = orig_manifest_dir
+        setattr(btlp, "_load_experimental_configs", orig_load_exp)
+        setattr(btlp, "get_symbol_profile", orig_get_prof)
+        setattr(PaperStore, "has_symbol_auto_state", orig_has_auto)
+        setattr(PaperStore, "get_auto_state", orig_get_auto)
+        if old_env_root is None:
+            os.environ.pop("RADARTRADING_ROOT", None)
+        else:
+            os.environ["RADARTRADING_ROOT"] = old_env_root
+        if old_env_ws is None:
+            os.environ.pop("RADAR_WORKSPACE_DIR", None)
+        else:
+            os.environ["RADAR_WORKSPACE_DIR"] = old_env_ws
 
-    if rc != 0:
-        return rc
 
-    created = [p for p in out_dir.glob("run_*.json") if p.resolve() not in before_manifests]
-    if not created:
-        created = list(out_dir.glob("run_*.json"))
-    if not created:
-        raise FileNotFoundError(f"Worker finished without writing manifest in {out_dir}")
-
-    latest_mp = sorted(created, key=lambda p: p.stat().st_mtime)[-1].resolve()
-    m_data = json.loads(latest_mp.read_text(encoding="utf-8"))
-    if job.get("locked_start_utc"):
-        m_data["start_utc"] = str(job["locked_start_utc"])
-    m_data["grid_point"] = {
-        "point_id": job["point_id"],
-        "param_name": job["param_name"],
-        "param_value": job["param_value"],
-        "flows": flows,
-        "symbols": symbols,
-        "overrides": overrides,
-    }
-    _write_json_atomic(latest_mp, m_data)
-    return 0
+def _execute_isolated_worker_job(job_path: Path) -> int:
+    job = json.loads(job_path.read_text(encoding="utf-8"))
+    return _execute_isolated_worker_job_dict(job)
 
 
 def _find_point_manifest(point_dir: Path) -> Path | None:
@@ -993,6 +1263,216 @@ def _find_point_manifest(point_dir: Path) -> Path | None:
     return others[-1] if others else None
 
 
+def _export_shared_mmap_bundle(
+    base_root: Path,
+    tour_id: str,
+    symbols: list[str],
+    *,
+    locked_start_utc: str | None,
+    since_vn: str | None,
+    is_full: bool,
+    days: Any,
+    target_dir: Path | None = None,
+) -> Path | None:
+    if not symbols:
+        return None
+    main_ohlcv_dir = resolve_main_ohlcv_dir(base_root)
+    tune_ohlcv_dir = base_root / "data" / "tuning" / "ohlcv"
+    tick_dir = base_root / "data" / "parquet_ticks"
+    if not main_ohlcv_dir.exists() and not tune_ohlcv_dir.exists():
+        return None
+    try:
+        if is_full:
+            start_utc = pd.Timestamp("2026-08-15 00:00:00+00:00")
+        elif locked_start_utc:
+            start_utc = pd.Timestamp(str(locked_start_utc))
+            start_utc = start_utc.tz_localize("UTC") if start_utc.tzinfo is None else start_utc.tz_convert("UTC")
+        elif since_vn:
+            start_utc = pd.Timestamp(datetime.strptime(str(since_vn), "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)).tz_convert("UTC")
+        elif days is not None:
+            start_utc = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=float(days))
+        else:
+            start_utc = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=4.0)
+
+        tensors_by_sym: dict[str, dict[str, Any]] = {}
+        streams_by_sym: dict[str, Any] = {}
+        for raw_sym in sorted({str(s).strip() for s in symbols if str(s).strip()}):
+            sym_up = raw_sym.upper()
+            rp = get_risk_profile(raw_sym)
+            t_map, _, stream = load_merged_symbol_tensors(
+                raw_sym,
+                DEFAULT_BASE_TIMEFRAMES,
+                start_utc,
+                main_ohlcv_dir=main_ohlcv_dir,
+                tuning_ohlcv_dir=tune_ohlcv_dir,
+                parquet_ticks_dir=tick_dir,
+                spread_cost=float(rp.spread_cost),
+                slippage_cost=float(rp.slippage_cost),
+            )
+            if not t_map and stream.tick_msc.size == 0 and stream.sub_msc.size == 0:
+                continue
+            tensors_by_sym[sym_up] = t_map
+            streams_by_sym[sym_up] = stream
+        if not streams_by_sym:
+            return None
+        safe_tid = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(tour_id or "grid"))
+        bundle_dir = (
+            Path(target_dir).resolve()
+            if target_dir is not None
+            else (base_root / "scratch" / "vector_mmap" / f"{safe_tid}_{int(time.time() * 1000)}").resolve()
+        )
+        MmapBundle.export(
+            bundle_dir,
+            tensors_by_sym,
+            streams_by_sym,
+            start_utc_msc=int(start_utc.timestamp() * 1000),
+        )
+        return bundle_dir
+    except Exception:
+        return None
+
+
+def _estimate_mmap_worker_ram_gb(symbols: Sequence[str]) -> float:
+    for sym in symbols:
+        up = str(sym).strip().upper()
+        if any(k in up for k in HEAVY_TICK_SYMBOL_KEYWORDS):
+            return MMAP_HEAVY_WORKER_RAM_GB
+    return MMAP_LIGHT_WORKER_RAM_GB
+
+
+def _normalize_rejected_scalar(val: Any) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if val is None:
+        return "none"
+    txt = str(val).strip()
+    low = txt.lower()
+    if low in ("true", "false", "none", "null"):
+        return "none" if low == "null" else low
+    try:
+        num = float(txt)
+        if math.isfinite(num):
+            return f"{round(num, 6):g}"
+    except ValueError:
+        pass
+    return low
+
+
+def filter_rejected_grid_points(
+    points: list[dict[str, Any]],
+    base_root: Path,
+    *,
+    lookback_days: int = 90,
+    now_utc: datetime | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    journal_path = base_root / "data" / "research" / "research_journal.jsonl"
+    seed_path = base_root / "configs" / "flows_seed.json"
+    if not journal_path.exists() or not seed_path.exists():
+        return points, []
+    try:
+        from scripts import research_journal as rj
+
+        entries, _ = rj.load_entries(journal_path)
+        if not entries:
+            return points, []
+        current_cfgs, _, _ = rj.load_current_configs(seed_path=seed_path)
+    except Exception:
+        return points, []
+
+    ref_now = now_utc or _now_utc()
+    cutoff = ref_now - timedelta(days=max(1, int(lookback_days)))
+    cur_hashes = {
+        fid: rj.strategy_hash(cfg)
+        for fid, cfg in current_cfgs.items()
+        if isinstance(cfg, dict)
+    }
+
+    rejected_lookup: dict[tuple[str, str, str], str] = {}
+    kv_re = re.compile(
+        r"(?:([A-Za-z]\d{1,2})[\s.:]+)?([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(\[[^\]=]+\]|[^\s;)\]]+)"
+    )
+    alias_to_canon = {
+        "displacement": "displacement_mult",
+        "sl-buffer": "buffer_atr_mult",
+        "sl_buffer": "buffer_atr_mult",
+        "swing-left": "swing_left",
+        "max-penetration": "max_penetration_atr",
+        "max_penetration": "max_penetration_atr",
+        "min-wick-ratio": "min_wick_body_ratio",
+        "min_wick_ratio": "min_wick_body_ratio",
+        "eqh-tolerance": "eqh_tolerance_atr",
+        "eqh_tolerance": "eqh_tolerance_atr",
+    }
+
+    for entry in entries:
+        if str(entry.get("verdict") or "").upper() != "REJECTED":
+            continue
+        ts_e = rj._parse_ts(entry.get("logged_at_utc"))
+        if ts_e is None or ts_e < cutoff:
+            continue
+        tested_txt = str(entry.get("params_tested") or "").strip()
+        if not tested_txt or "=" not in tested_txt:
+            continue
+        e_flows = [str(f).strip().upper() for f in (entry.get("flows") or []) if str(f).strip()]
+        e_hashes = entry.get("config_hash") if isinstance(entry.get("config_hash"), dict) else {}
+        same_hash_flows = [
+            f for f in e_flows
+            if f in cur_hashes and e_hashes.get(f) and str(e_hashes.get(f)) == cur_hashes[f]
+        ]
+        if not same_hash_flows:
+            continue
+        eid = str(entry.get("id") or "")
+        for m in kv_re.finditer(tested_txt):
+            explicit_fid = (m.group(1) or "").strip().upper()
+            raw_param = m.group(2).strip()
+            canon_param = alias_to_canon.get(raw_param.lower(), raw_param)
+            raw_val_expr = m.group(3).strip()
+            if raw_val_expr.startswith("[") and raw_val_expr.endswith("]"):
+                raw_val_expr = raw_val_expr[1:-1]
+            val_tokens = [tok.strip() for tok in raw_val_expr.split(",") if tok.strip() and "=" not in tok]
+            target_fids = [explicit_fid] if explicit_fid else (same_hash_flows if len(same_hash_flows) == 1 else [])
+            for v_tok in val_tokens:
+                norm_val = _normalize_rejected_scalar(v_tok)
+                for tfid in target_fids:
+                    if tfid in same_hash_flows:
+                        rejected_lookup.setdefault((tfid, canon_param, norm_val), eid)
+
+    if not rejected_lookup:
+        return points, []
+
+    kept: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for pt in points:
+        if pt.get("command") is not None:
+            kept.append(pt)
+            continue
+        ov = pt.get("overrides") or {}
+        if not isinstance(ov, dict) or len(ov) != 1:
+            kept.append(pt)
+            continue
+        fid_only, upd_only = next(iter(ov.items()))
+        if not isinstance(upd_only, dict) or len(upd_only) != 1:
+            kept.append(pt)
+            continue
+        p_key, p_val = next(iter(upd_only.items()))
+        canon_k = alias_to_canon.get(str(p_key).lower(), str(p_key))
+        hit_eid = rejected_lookup.get((str(fid_only).upper(), canon_k, _normalize_rejected_scalar(p_val)))
+        if hit_eid:
+            skipped.append(
+                {
+                    "point_id": pt.get("point_id"),
+                    "flow": str(fid_only).upper(),
+                    "param_name": canon_k,
+                    "param_value": p_val,
+                    "rejected_journal_id": hit_eid,
+                    "config_hash": cur_hashes.get(str(fid_only).upper()),
+                }
+            )
+        else:
+            kept.append(pt)
+    return kept, skipped
+
+
 def run_grid(
     spec_path: Path | str,
     *,
@@ -1001,6 +1481,10 @@ def run_grid(
     headroom_gb: float | None = None,
     poll_interval_sec: float = 0.08,
     ram_probe_fn: Callable[[], float] | None = None,
+    in_memory: bool | None = None,
+    skip_known_rejected: bool | None = None,
+    mmap_dir: Path | str | None = None,
+    persist_mmap: bool = False,
 ) -> dict[str, Any]:
     base_root = resolve_root_dir(root_dir)
     sp = Path(spec_path)
@@ -1014,6 +1498,14 @@ def run_grid(
 
     catalog = get_flow_catalog_descriptors(base_root)
     all_flows, all_syms, points = _normalize_grid_points(spec, catalog)
+    eff_skip_rejected = (
+        bool(skip_known_rejected)
+        if skip_known_rejected is not None
+        else bool(spec.get("skip_known_rejected", True))
+    )
+    skipped_rejected: list[dict[str, Any]] = []
+    if eff_skip_rejected and points:
+        points, skipped_rejected = filter_rejected_grid_points(points, base_root)
     locked_start_utc, since_vn, is_full = _resolve_locked_window_args(spec)
 
     tour_id = str(spec.get("tournament_id") or f"grid_{_now_utc():%Y%m%dT%H%M%SZ}").strip()
@@ -1047,6 +1539,11 @@ def run_grid(
         max_workers_cap=eff_max_cap,
     )
 
+    use_in_memory = bool(in_memory) if in_memory is not None else bool(spec.get("in_memory", False))
+    all_builtin = all(pt["command"] is None for pt in points)
+    execution_mode = "in_memory" if (use_in_memory and all_builtin) else "subprocess"
+    cache_stats: dict[str, int] | None = None
+
     pending_queue = list(enumerate(points))
     active_procs: list[dict[str, Any]] = []
     completed_records: list[dict[str, Any]] = []
@@ -1054,7 +1551,111 @@ def run_grid(
     peak_concurrent = 0
     throttle_events = 0
 
-    while pending_queue or active_procs:
+    if execution_mode == "in_memory":
+        if str(WORKSPACE_ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(WORKSPACE_ROOT / "scripts"))
+        import scripts.backtest_live_parity as btlp
+
+        peak_concurrent = 1 if points else 0
+        with _InMemoryBacktestCache(btlp) as mem_cache:
+            for order_idx, next_pt in pending_queue:
+                pt_dir = (grid_dir / next_pt["point_id"]).resolve()
+                pt_dir.mkdir(parents=True, exist_ok=True)
+                log_file = pt_dir / "worker.log"
+                next_ram_gb = estimate_worker_ram_gb(next_pt["symbols"] or all_syms)
+                cur_avail_gb = float(probe())
+                ram_samples.append(round(cur_avail_gb, 3))
+                job_dict = {
+                    "root_dir": str(base_root),
+                    "out_dir": str(pt_dir),
+                    "point_id": next_pt["point_id"],
+                    "param_name": next_pt["param_name"],
+                    "param_value": next_pt["param_value"],
+                    "flows": next_pt["flows"],
+                    "symbols": next_pt["symbols"],
+                    "overrides": next_pt["overrides"],
+                    "locked_start_utc": locked_start_utc,
+                    "since_vn": since_vn,
+                    "full": is_full,
+                    "days": spec.get("days"),
+                    "seed_carry_from_db": bool(spec.get("seed_carry_from_db", False)),
+                }
+                _write_json_atomic(pt_dir / "worker_job.json", job_dict)
+                started_mono = time.monotonic()
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                rc = 0
+                try:
+                    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                        rc = int(_execute_isolated_worker_job_dict(job_dict))
+                except Exception:
+                    rc = 1
+                    err_buf.write(traceback.format_exc())
+                dur_sec = round(time.monotonic() - started_mono, 3)
+                log_file.write_text(
+                    out_buf.getvalue() + ("\n--- STDERR ---\n" + err_buf.getvalue() if err_buf.getvalue() else ""),
+                    encoding="utf-8",
+                )
+                mp = _find_point_manifest(pt_dir) if rc == 0 else None
+                completed_records.append(
+                    {
+                        "order_index": order_idx,
+                        "point_id": next_pt["point_id"],
+                        "param_name": next_pt["param_name"],
+                        "param_value": next_pt["param_value"],
+                        "flows": next_pt["flows"],
+                        "symbols": next_pt["symbols"],
+                        "worker_ram_est_gb": next_ram_gb,
+                        "launched_avail_ram_gb": round(cur_avail_gb, 3),
+                        "computed_limit_at_launch": 1,
+                        "exit_code": int(rc),
+                        "duration_sec": dur_sec,
+                        "point_dir": str(pt_dir),
+                        "manifest_path": str(mp) if mp is not None else None,
+                        "log_path": str(log_file),
+                    }
+                )
+            cache_stats = dict(mem_cache.stats)
+        pending_queue = []
+
+    shared_mmap_dir: Path | None = None
+    owns_shared_mmap = False
+    raw_mmap_arg = mmap_dir if mmap_dir is not None else spec.get("mmap_dir")
+    eff_persist_mmap = bool(persist_mmap) or bool(spec.get("persist_mmap", False))
+    if execution_mode == "subprocess" and all_builtin and points and bool(spec.get("shared_mmap", True)):
+        if raw_mmap_arg:
+            cand_mmap = Path(str(raw_mmap_arg))
+            cand_mmap = cand_mmap.resolve() if cand_mmap.is_absolute() else (base_root / cand_mmap).resolve()
+            if (cand_mmap / "manifest.json").exists():
+                shared_mmap_dir = cand_mmap
+                owns_shared_mmap = False
+            else:
+                exported_dir = _export_shared_mmap_bundle(
+                    base_root,
+                    tour_id,
+                    all_syms,
+                    locked_start_utc=locked_start_utc,
+                    since_vn=since_vn,
+                    is_full=is_full,
+                    days=spec.get("days"),
+                    target_dir=cand_mmap,
+                )
+                shared_mmap_dir = exported_dir
+                owns_shared_mmap = not eff_persist_mmap
+        else:
+            shared_mmap_dir = _export_shared_mmap_bundle(
+                base_root,
+                tour_id,
+                all_syms,
+                locked_start_utc=locked_start_utc,
+                since_vn=since_vn,
+                is_full=is_full,
+                days=spec.get("days"),
+            )
+            owns_shared_mmap = not eff_persist_mmap
+
+    try:
+      while pending_queue or active_procs:
         still_running: list[dict[str, Any]] = []
         for slot in active_procs:
             proc: subprocess.Popen[str] = slot["proc"]
@@ -1062,11 +1663,13 @@ def run_grid(
             if rc is None:
                 still_running.append(slot)
                 continue
-            out_txt, err_txt = proc.communicate()
-            slot["log_file"].write_text(
-                (out_txt or "") + ("\n--- STDERR ---\n" + err_txt if err_txt else ""),
-                encoding="utf-8",
-            )
+            log_fh = slot.get("log_fh")
+            if log_fh is not None:
+                try:
+                    log_fh.close()
+                except Exception:
+                    pass
+                slot["log_fh"] = None
             dur_sec = round(time.monotonic() - float(slot["started_mono"]), 3)
             mp = _find_point_manifest(slot["point_dir"]) if rc == 0 else None
             if rc == 0 and mp is not None:
@@ -1107,7 +1710,11 @@ def run_grid(
         launched_in_tick = False
         while pending_queue:
             order_idx, next_pt = pending_queue[0]
-            next_ram_gb = estimate_worker_ram_gb(next_pt["symbols"] or all_syms)
+            next_ram_gb = (
+                _estimate_mmap_worker_ram_gb(next_pt["symbols"] or all_syms)
+                if shared_mmap_dir is not None
+                else estimate_worker_ram_gb(next_pt["symbols"] or all_syms)
+            )
             cur_avail_gb = float(probe())
             ram_samples.append(round(cur_avail_gb, 3))
             live_limit = compute_memory_aware_worker_limit(
@@ -1145,6 +1752,8 @@ def run_grid(
             env["RADARTRADING_ROOT"] = str(base_root)
             env["RADAR_WORKSPACE_DIR"] = str(base_root)
             env["PYTHONIOENCODING"] = "utf-8"
+            if shared_mmap_dir is not None:
+                env[VECTOR_MMAP_ENV_VAR] = str(shared_mmap_dir)
 
             if next_pt["command"] is not None:
                 fmt_vars = {
@@ -1186,22 +1795,29 @@ def run_grid(
                     str(job_file),
                 ]
 
-            proc = subprocess.Popen(
-                cmd,
-                cwd=str(base_root),
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            log_fh = log_file.open("w", encoding="utf-8", errors="replace")
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(base_root),
+                    env=env,
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            except Exception:
+                log_fh.close()
+                raise
             active_procs.append(
                 {
                     "order_index": order_idx,
                     "point": next_pt,
                     "point_dir": pt_dir,
                     "log_file": log_file,
+                    "log_fh": log_fh,
                     "proc": proc,
                     "worker_ram_gb": next_ram_gb,
                     "launched_avail_ram_gb": round(cur_avail_gb, 3),
@@ -1214,6 +1830,34 @@ def run_grid(
 
         if active_procs and not launched_in_tick:
             time.sleep(max(0.01, float(poll_interval_sec)))
+    finally:
+        for slot in active_procs:
+            proc = slot.get("proc")
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        for slot in active_procs:
+            proc = slot.get("proc")
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.wait(timeout=3.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+            log_fh = slot.get("log_fh")
+            if log_fh is not None:
+                try:
+                    log_fh.close()
+                except Exception:
+                    pass
+                slot["log_fh"] = None
+        if shared_mmap_dir is not None and owns_shared_mmap:
+            MmapBundle.cleanup(shared_mmap_dir)
 
     completed_records.sort(key=lambda r: int(r["order_index"]))
     failed = [r for r in completed_records if int(r["exit_code"]) != 0 or not r["manifest_path"]]
@@ -1228,6 +1872,8 @@ def run_grid(
         "since_vn": since_vn,
         "flows": all_flows,
         "symbols": all_syms,
+        "execution_mode": execution_mode,
+        "in_memory_cache": cache_stats,
         "memory_semaphore": {
             "source": init_mem_info.get("source"),
             "initial_available_ram_gb": round(init_avail_gb, 3),
@@ -1243,6 +1889,9 @@ def run_grid(
         "total_points": len(completed_records),
         "succeeded_points": len(completed_records) - len(failed),
         "failed_points": len(failed),
+        "skipped_known_rejected_count": len(skipped_rejected),
+        "skipped_known_rejected": skipped_rejected,
+        "shared_mmap_dir": str(shared_mmap_dir) if (shared_mmap_dir is not None and not owns_shared_mmap) else None,
         "all_succeeded": len(failed) == 0,
         "points": completed_records,
     }
@@ -1410,7 +2059,9 @@ def evaluate_plateau_series(evaluated_points: list[dict[str, Any]], *, min_span:
     for pt in deduped:
         ab = pt["ab_comparison"]
         window_ok = bool(pt["window_aligned"])
-        no_tail_creep = bool(ab.get("no_new_tail_sl_creep", ab["sl_drift"]["no_new_tail_sl_creep"]))
+        no_tail_creep = bool(
+            ab["no_new_tail_sl_creep"] if "no_new_tail_sl_creep" in ab else ab["sl_drift"]["no_new_tail_sl_creep"]
+        )
         is_member = bool(
             window_ok
             and ab["net_r_improved"]
@@ -1478,8 +2129,11 @@ def evaluate_plateau_series(evaluated_points: list[dict[str, Any]], *, min_span:
             plateau_mean_dnet = 0.0
 
         window_ok = bool(pt["window_aligned"])
-        no_tail_creep = bool(ab.get("no_new_tail_sl_creep", ab["sl_drift"]["no_new_tail_sl_creep"]))
-        all_5_pass = bool(window_ok and ab["all_gates_passed"] and no_tail_creep and plateau_pass)
+        no_tail_creep = bool(
+            ab["no_new_tail_sl_creep"] if "no_new_tail_sl_creep" in ab else ab["sl_drift"]["no_new_tail_sl_creep"]
+        )
+        tick_cov_ok = bool(pt.get("tick_coverage_ok", True))
+        all_5_pass = bool(window_ok and ab["all_gates_passed"] and no_tail_creep and plateau_pass and tick_cov_ok)
 
         failed_gates: list[str] = []
         if not window_ok:
@@ -1496,9 +2150,16 @@ def evaluate_plateau_series(evaluated_points: list[dict[str, Any]], *, min_span:
             failed_gates.append("gate_no_new_tail_sl_creep")
         if not plateau_pass:
             failed_gates.append(f"gate_5_plateau ({plateau_status})")
+        if not tick_cov_ok:
+            failed_gates.append(
+                f"gate_scalp_tick_coverage ({float(pt.get('tick_coverage_pct', 0.0)):.1f}%, "
+                f"tick_n={int(pt.get('tick_n', 0))})"
+            )
 
         if all_5_pass:
             verdict = "APPROVED"
+        elif not tick_cov_ok and bool(window_ok and ab["all_gates_passed"] and no_tail_creep and plateau_pass):
+            verdict = "REJECTED_LOW_TICK_COVERAGE"
         elif plateau_status == "REJECTED_SPIKE":
             verdict = "REJECTED_SPIKE"
         else:
@@ -1549,8 +2210,8 @@ def render_referee_markdown(report: dict[str, Any]) -> str:
                 "",
                 f"## Lưới Tham số `{p_name}` (Sắp xếp tăng dần $p_1 < p_2 < \\dots < p_m$)",
                 "",
-                "| Giá trị | n (Cand) | Net R | dNet R | PF | MaxDD | Rej Exp | WF (H1/H2) | SL Drift (Tail) | Span | Cổng Plateau | Kết luận |",
-                "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+                "| Giá trị | n (Cand) | Tick% | Net R | dNet R | PF | MaxDD | Rej Exp | WF (H1/H2) | SL Drift (Tail) | Span | Cổng Plateau | Kết luận |",
+                "| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
             ]
         )
         for pt in series:
@@ -1568,8 +2229,11 @@ def render_referee_markdown(report: dict[str, Any]) -> str:
                 if int(ab["removed"]["n"]) == 0
                 else f"{float(ab['removed']['exp_r']):+.3f}R"
             )
+            tick_cov_pct = float(pt.get("tick_coverage_pct", cm.get("tick_coverage_pct", 0.0)))
+            tick_cov_ok = bool(pt.get("tick_coverage_ok", True))
+            tick_txt = f"{tick_cov_pct:.0f}%" if tick_cov_ok else f"{tick_cov_pct:.0f}% (LOW)"
             lines.append(
-                f"| `{pt['param_value']:g}` | {cm['n']} | `{cm['net_r']:+.2f}R` | `{ab['delta_net_r']:+.2f}R` | "
+                f"| `{pt['param_value']:g}` | {cm['n']} | `{tick_txt}` | `{cm['net_r']:+.2f}R` | `{ab['delta_net_r']:+.2f}R` | "
                 f"`{cm['pf']:.2f}` | `{cm['mdd_r']:.2f}R` | `{rej_txt}` | `{wf_txt}` | `{drift_txt}` | "
                 f"{pt['contiguous_span_len']} | `{pt['plateau_status']}` | **{pt['verdict']}** |"
             )
@@ -1601,6 +2265,8 @@ def run_referee(
     flows: set[str] | Sequence[str] | str | None = None,
     param_name: str | None = None,
     min_plateau_span: int = MIN_PLATEAU_SPAN,
+    min_scalp_tick_coverage_pct: float = DEFAULT_MIN_SCALP_TICK_COVERAGE_PCT,
+    min_scalp_tick_trades: int = DEFAULT_MIN_SCALP_TICK_TRADES,
     out_json: Path | str | None = None,
     out_md: Path | str | None = None,
     root_dir: Path | str | None = None,
@@ -1625,7 +2291,30 @@ def run_referee(
     else:
         flows_set = None
 
+    roster_flows = get_flows_roster_ssot(root_dir=base_root).get("flows") or {}
     raw_candidates = _discover_grid_candidates(gd, flows=flows_set, param_name=param_name)
+
+    eval_flow_ids: set[str] = set(flows_set or ())
+    if not eval_flow_ids:
+        for cand in raw_candidates:
+            try:
+                m_obj = json.loads(Path(cand["manifest_path"]).read_text(encoding="utf-8"))
+                for tr in m_obj.get("trades") or []:
+                    fid_t = str(tr.get("flow_id") or "").strip().upper()
+                    if fid_t:
+                        eval_flow_ids.add(fid_t)
+            except Exception:
+                pass
+
+    scalp_flows_in_eval: list[str] = []
+    for fid_e in sorted(eval_flow_ids):
+        r_entry = roster_flows.get(fid_e)
+        if r_entry is None:
+            continue
+        trig_e = str((r_entry.get("timeframes") or {}).get("trigger_tf") or "").strip().lower()
+        if trig_e in SCALP_TRIGGER_TIMEFRAMES:
+            scalp_flows_in_eval.append(fid_e)
+    is_scalp_eval = len(scalp_flows_in_eval) > 0
 
     grouped_raw: dict[str, list[dict[str, Any]]] = {}
     for cand in raw_candidates:
@@ -1633,6 +2322,15 @@ def run_referee(
         b_start = cmp_res.get("baseline_start_utc")
         c_start = cmp_res.get("candidate_start_utc")
         window_ok = True if (b_start is None or c_start is None) else bool(b_start == c_start)
+        cand_n = int(cmp_res["candidate"]["n"])
+        cand_tick_n = int(cmp_res["candidate"].get("tick_n", 0))
+        cand_tick_cov_pct = float(cmp_res["candidate"].get("tick_coverage_pct", 0.0))
+        tick_cov_ok = True
+        if is_scalp_eval and cand_n >= int(min_scalp_tick_trades):
+            tick_cov_ok = (
+                cand_tick_cov_pct >= float(min_scalp_tick_coverage_pct)
+                and cand_tick_n >= int(min_scalp_tick_trades)
+            )
         grouped_raw.setdefault(str(cand["param_name"]), []).append(
             {
                 "point_id": cand["point_id"],
@@ -1640,6 +2338,10 @@ def run_referee(
                 "param_value": float(cand["param_value"]),
                 "manifest_path": str(cand["manifest_path"]),
                 "window_aligned": window_ok,
+                "is_scalp_tf": is_scalp_eval,
+                "tick_n": cand_tick_n,
+                "tick_coverage_pct": cand_tick_cov_pct,
+                "tick_coverage_ok": tick_cov_ok,
                 "ab_comparison": cmp_res,
             }
         )
@@ -1671,6 +2373,9 @@ def run_referee(
                     "candidate_pf": ab["candidate"]["pf"],
                     "candidate_mdd_r": ab["candidate"]["mdd_r"],
                     "candidate_n": ab["candidate"]["n"],
+                    "tick_n": int(pt.get("tick_n", 0)),
+                    "tick_coverage_pct": float(pt.get("tick_coverage_pct", 0.0)),
+                    "tick_coverage_ok": bool(pt.get("tick_coverage_ok", True)),
                     "saved_sl": ab["removed"]["saved_sl"],
                     "clipped_win": ab["removed"]["clipped_win"],
                     "rejected_exp_r": ab["removed"]["exp_r"],
@@ -1751,6 +2456,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_grid.add_argument("--spec", required=True)
     p_grid.add_argument("--max-workers", type=int, default=None)
     p_grid.add_argument("--headroom-gb", type=float, default=None)
+    p_grid.add_argument("--in-memory", action="store_true", default=None)
+    p_grid.add_argument("--include-known-rejected", action="store_true")
+    p_grid.add_argument("--mmap-dir", default=None)
+    p_grid.add_argument("--persist-mmap", action="store_true")
 
     p_ref = sub.add_parser("referee")
     p_ref.add_argument("--baseline", required=True)
@@ -1799,12 +2508,22 @@ def main(argv: list[str] | None = None) -> int:
             root_dir=eff_root,
             max_workers=args.max_workers,
             headroom_gb=args.headroom_gb,
+            in_memory=True if args.in_memory else None,
+            skip_known_rejected=False if args.include_known_rejected else None,
+            mmap_dir=args.mmap_dir,
+            persist_mmap=bool(args.persist_mmap),
         )
         sem = summary["memory_semaphore"]
+        cache_info = summary.get("in_memory_cache")
+        cache_tag = (
+            f" | cache_hits(stream={cache_info['stream_hits']},ohlcv={cache_info['ohlcv_hits']})"
+            if isinstance(cache_info, dict)
+            else ""
+        )
         print(
-            f"=== QUANT TOURNAMENT GRID | points={summary['succeeded_points']}/{summary['total_points']} | "
+            f"=== QUANT TOURNAMENT GRID | mode={summary['execution_mode']} | points={summary['succeeded_points']}/{summary['total_points']} | "
             f"avail_ram={sem['initial_available_ram_gb']}GB | safe_limit={sem['initial_safe_worker_limit']} | "
-            f"peak_workers={sem['peak_concurrent_workers']} | summary={summary['summary_path']} ==="
+            f"peak_workers={sem['peak_concurrent_workers']}{cache_tag} | summary={summary['summary_path']} ==="
         )
         return 0 if summary["all_succeeded"] else 1
 

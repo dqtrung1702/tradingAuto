@@ -15,14 +15,12 @@
     </section>
 
     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap:14px; align-items:start;">
-      <!-- CỘT TRÁI: KEY LEVELS & AVOID ZONES CỦA SYMBOL ĐANG CHỌN -->
       <section class="card">
         <div class="section-title" id="planSymbolLevelsTitle" style="margin-bottom:8px;">🎯 Mốc Key Liquidity của Symbol</div>
         <div class="muted" style="font-size:12px; margin-bottom:10px;">
-          Phục vụ trực tiếp cho <b>Luồng 2 (Liquidity Sweep &amp; Đón đầu TP)</b>, <b>🎯 Điểm Tựa Vòng Lặp Đầu Tuần</b> và <b>Khiên Tin Đỏ 24/7</b> (Luồng 1 chỉ tránh cực trị Tháng <code>PMH/PML &lt; 0.6R</code> để ăn trọn sóng Breakout). Mốc <b>📌 Thủ công</b> luôn được bảo toàn!
+          Phục vụ trực tiếp cho <b>toàn bộ 34 luồng giao dịch ngang hàng</b> (tự động cộng điểm thanh khoản vào các luồng SFP/Breakout, tránh cực trị Tháng <code>PMH/PML &lt; 0.6R</code>, và kích hoạt <b>Khiên Tin Đỏ 24/7</b>). Mốc <b>📌 Thủ công</b> luôn được bảo toàn!
         </div>
 
-        <!-- Form thêm nhanh Key Level -->
         <div style="background:rgba(23,32,61,0.55); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end;">
           <label class="paper-field" style="flex:1 1 140px;">Vai trò cản
             <select id="planNewSide">
@@ -60,7 +58,6 @@
           </table>
         </div>
 
-        <!-- Khối Vùng Hạn Chế / Cấm Giao Dịch (Avoid Zones) -->
         <div style="border-top:1px solid var(--border); margin-top:16px; padding-top:12px;">
           <div class="section-title" style="font-size:13.5px; margin-bottom:6px;">🚧 Vùng Nhiễu / Hạn chế giao dịch (Avoid Zones)</div>
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin-bottom:8px;">
@@ -73,7 +70,7 @@
             <label class="paper-field" style="width:115px;">Mức siết
               <select id="planAzScore">
                 <option value="3.5">Siết chuẩn 3.5đ</option>
-                <option value="9.9">⛔ Cấm hẳn L2 (9.9đ)</option>
+                <option value="9.9">⛔ Cấm hẳn SFP (9.9đ)</option>
               </select>
             </label>
             <label class="paper-field" style="flex:1 1 130px;">Lý do
@@ -85,16 +82,14 @@
         </div>
       </section>
 
-      <!-- CỘT PHẢI: KHIÊN CHẮN TIN ĐỎ & HẸN GIỜ KHÓA LỆNH -->
       <section class="card">
         <div class="section-title" style="margin-bottom:8px;">🛡️ Khiên Chắn Tin Đỏ &amp; Khóa Mở Lệnh Khẩn Cấp</div>
         <div class="muted" style="font-size:12px; margin-bottom:10px;">
           Trong khung giờ hiệu lực: <b>Tự khóa mở lệnh mới</b> cho các cặp chứa đồng tiền đó, đồng thời kích hoạt <b>Pre-News Shield</b> (lệnh Auto đang lãi &ge; +0.35R tự động kéo SL về Hòa vốn ngay!).
         </div>
 
-        <!-- Hàng Khóa Nhanh 1-Click -->
-        <div style="background:rgba(139,26,50,0.22); border:1px solid rgba(201,51,82,0.48); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
-          <div style="font-weight:700; color:#f5a3b7; font-size:12.5px; margin-bottom:8px;">⚡ KHÓA KHẨN CẤP 1-CLICK (Bắt đầu ngay lập tức)</div>
+        <div style="background:rgba(91,33,182,0.24); border:1px solid rgba(167,139,250,0.48); border-radius:10px; padding:10px 12px; margin-bottom:12px;">
+          <div style="font-weight:700; color:#ddd6fe; font-size:12.5px; margin-bottom:8px;">⚡ KHÓA KHẨN CẤP 1-CLICK (Bắt đầu ngay lập tức)</div>
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
             <select id="planQuickNewsCcy" style="padding:6px 10px; border-radius:8px; border:1px solid var(--border); background:#070b18; color:#e8edf8;">
               <option value="ALL">🌐 Toàn bộ 7 mã (ALL)</option>
@@ -110,7 +105,6 @@
           </div>
         </div>
 
-        <!-- Hẹn giờ Khóa Tin theo giờ VN -->
         <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end;">
           <label class="paper-field" style="flex:1 1 150px;">Tên sự kiện / Tin tức
             <input type="text" id="planNewsTitle" placeholder="VD: Phát biểu Chủ tịch Fed" />

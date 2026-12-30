@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from app import notifier
 from app.config import Settings
@@ -183,7 +182,7 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIn("Paper Trade • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="paper_J1_USDJPYC"))
 
             msg_j1 = notifier.format_position_opened_message(pos_jpy, origin="auto_j1")
-            self.assertIn("Strong Order Block Retest", msg_j1)
+            self.assertIn("Range Mean-Reversion (Hồi Biên Độ)", msg_j1)
             self.assertIn("30min/1h/4h", msg_j1)
             self.assertIn("Chuẩn sát Backtest 1:1", msg_j1)
 
@@ -194,14 +193,13 @@ class PeriodicNotifierTests(unittest.TestCase):
 
             msg_b3 = notifier.format_position_opened_message(pos_btc, origin="auto_b3")
             self.assertIn("OB Breaker Retest", msg_b3)
-            self.assertIn("9min/20min/4h", msg_b3)
-            self.assertIn("Độ nhạy Trung bình", msg_b3)
+            self.assertIn("5min/15min/1h", msg_b3)
+            self.assertIn("Nhạy trượt Entry đầu nến", msg_b3)
 
             msg_manual = notifier.format_position_opened_message(pos_iso, origin="manual")
             self.assertNotIn("Nhóm khớp lệnh:", msg_manual)
 
     def test_legacy_price_plan_alert_removed_and_map_plan_update_notifies(self) -> None:
-        # Đảm bảo nhánh thông báo Kế hoạch giá cũ (L3 -> L4) đã bị loại bỏ hoàn toàn
         self.assertFalse(hasattr(notifier, "check_and_dispatch_l4_plan_alert"))
         self.assertFalse(hasattr(notifier, "format_smc_plan_alert_message"))
         self.assertFalse(hasattr(notifier, "_find_matching_plan_items"))
@@ -267,7 +265,6 @@ class PeriodicNotifierTests(unittest.TestCase):
         sample_map = copy.deepcopy(MOCK_LIQUIDITY_MAP)
         sample_map["macro_summary"] = "Bản đồ thanh khoản ca Âu"
 
-        # 1. Tất cả symbol dùng chung 1 (token, chat_id) -> chỉ gửi đúng 1 bản tổng hợp (không spam lặp 2-7 lần)
         same_settings = Settings(
             _env_file=None,
             telegram_bot_token="SAME_TOK",
@@ -286,9 +283,8 @@ class PeriodicNotifierTests(unittest.TestCase):
                 self.assertEqual(len(sent1), 1)
                 self.assertEqual(mock_dispatch.call_count, 1)
 
-                # Gọi lại với nội dung y hệt (chỉ đổi generated_at) -> chống trùng chặn hoàn toàn
                 sample_map["generated_at"] = "2026-12-09T12:00:00+00:00"
-                notifier.reset_smc_plan_alert_cache()  # Xóa RAM nhưng file digest vẫn còn
+                notifier.reset_smc_plan_alert_cache()
                 sent_dup = notifier.notify_liquidity_map_updated(
                     same_settings, sample_map, source="Automation", digest_state_path=st_file
                 )
@@ -305,7 +301,6 @@ class PeriodicNotifierTests(unittest.TestCase):
                 self.assertIn("3590", sent_new[0])
                 self.assertEqual(mock_dispatch.call_count, 2)
 
-        # 2. Khi các mã cấu hình kênh Telegram riêng biệt -> kênh mặc định nhận full map, kênh riêng nhận đúng mã đó
         notifier.reset_smc_plan_alert_cache()
         split_settings = Settings(
             _env_file=None,
@@ -322,7 +317,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             routes = [(c.kwargs["token"], c.kwargs["chat_id"]) for c in mock_dispatch.call_args_list]
             self.assertEqual(routes, [("DEF_TOK", 999), ("XAU_TOK", 222), ("BTC_TOK", 111)])
 
-            # Sửa thủ công riêng 1 mã XAUUSDc trên Web UI -> chỉ bắn vào kênh XAU
             mock_dispatch.reset_mock()
             notifier.notify_liquidity_map_updated(
                 split_settings, sample_map, source="Chỉnh sửa Key Level (Web UI)", changed_symbol="XAUUSDc"
@@ -397,7 +391,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertEqual(call_kwargs.get("token"), "XAU_TOKEN_CB")
             self.assertEqual(call_kwargs.get("chat_id"), 777888)
 
-            # Duplicate on same bar_time is suppressed
             msg_dup = notifier.notify_circuit_breaker_blocked(
                 settings,
                 symbol="XAUUSDc",
@@ -413,7 +406,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIsNone(msg_dup)
             self.assertEqual(mock_dispatch.call_count, 1)
 
-            # New bar_time dispatches normally
             msg_next = notifier.notify_circuit_breaker_blocked(
                 settings,
                 symbol="XAUUSDc",
@@ -453,7 +445,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             patch("app.smc_auto.tuning_journal.append_event"),
             patch.object(notifier, "notify_circuit_breaker_blocked") as mock_cb_notify,
         ):
-            # 1. Blocked by circuit_breaker -> sends Telegram notification
             engine._ready_to_open = ("buy", Decimal("3588.72"), Decimal("3637.12"))
             engine._ready_ctx = {
                 "symbol": "XAUUSDc",
@@ -470,7 +461,6 @@ class PeriodicNotifierTests(unittest.TestCase):
                 engine._try_entry(quote)
             mock_cb_notify.assert_called_once()
 
-            # 2. Blocked by daily_loss -> does NOT call circuit breaker notification
             mock_cb_notify.reset_mock()
             engine._ready_to_open = ("buy", Decimal("3588.72"), Decimal("3637.12"))
             engine._ready_ctx = {"symbol": "XAUUSDc", "flow": "L1", "side": "buy"}
@@ -510,7 +500,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             mock_dispatch.assert_called_once()
 
     def test_position_closed_message_distinguishes_trailing_profit_and_break_even(self) -> None:
-        # 1. Trailing profit lock (stop_loss reason on MT5, but SL moved deep into profit & PnL > 0)
         pos_trail = SimpleNamespace(
             position_id="78362989",
             symbol="BTCUSDc",
@@ -531,7 +520,6 @@ class PeriodicNotifierTests(unittest.TestCase):
         self.assertNotIn("Cắt lỗ (Stop Loss)", msg_trail)
         self.assertIn("+$2.17", msg_trail)
 
-        # 2. Break-Even (+0.60 offset on XAU, tiny positive PnL)
         pos_be = SimpleNamespace(
             position_id="78900001",
             symbol="XAUUSDc",
@@ -551,7 +539,6 @@ class PeriodicNotifierTests(unittest.TestCase):
         self.assertIn("Hòa vốn (Break-Even)", msg_be)
         self.assertNotIn("Cắt lỗ (Stop Loss)", msg_be)
 
-        # 3. Genuine Stop Loss (PnL < 0)
         pos_sl = SimpleNamespace(
             position_id="78728570",
             symbol="XAUUSDc",

@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import logging
-import os
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -17,7 +15,6 @@ except Exception:  # pragma: no cover - optional
     mt5 = None  # type: ignore
 
 from .config import Settings
-from .parquet_store import ParquetTickStore, downsample_per_second_extremes
 
 logger = logging.getLogger(__name__)
 
@@ -82,16 +79,52 @@ _MT5_TIMEFRAME_MAP: dict[str, int] = {
     "1M": 49153,      # mt5.TIMEFRAME_MN1
 }
 
-# 2 khung nến tùy chỉnh (resample từ nến MT5 nhỏ hơn)
 _CUSTOM_RESAMPLE_MAP: dict[str, tuple[str, str, int]] = {
-    "9min": ("1min", "9min", 9),     # Resample 9 nến 1m thành 1 nến 9m
-    "45min": ("15min", "45min", 3),  # Resample 3 nến 15m thành 1 nến 45m
+    "9min": ("3min", "9min", 3),
+    "45min": ("15min", "45min", 3),
 }
 
 ALL_23_TIMEFRAMES: list[str] = [
     "1min", "2min", "3min", "4min", "5min", "6min", "9min", "10min", "12min", "15min",
     "20min", "30min", "45min", "1h", "2h", "3h", "4h", "6h", "8h", "12h", "1d", "1w", "1M"
 ]
+
+
+def _clamp_mt5_bar_count(api: Any, requested: int) -> int:
+    req = max(1, int(requested))
+    try:
+        ti = api.terminal_info() if hasattr(api, "terminal_info") else None
+        max_bars = getattr(ti, "maxbars", None)
+        if isinstance(max_bars, int) and not isinstance(max_bars, bool) and max_bars > 1:
+            return min(req, max_bars - 1)
+    except Exception:
+        pass
+    return req
+
+
+def bars_for_days(timeframe: str, days: int) -> int:
+    d = max(1, int(days))
+    tf = (timeframe or "1min").strip()
+    if tf == "1M":
+        return max(60, int(d / 28) + 24)
+    if tf.endswith("M") and tf[:-1].isdigit():
+        months = max(1, int(tf[:-1]))
+        return max(60, int(d / (28 * months)) + 24)
+    low = tf.lower()
+    if low in ("1w", "w1", "1week", "week"):
+        return max(104, int(d / 7) + 52)
+    if low in ("1d", "d1", "1day", "day"):
+        return d + 60
+    if low.endswith("h") and low[:-1].isdigit():
+        mins = max(60, int(low[:-1]) * 60)
+        return int((d + 14) * 1440 / mins)
+    if low.endswith("min") and low[:-3].isdigit():
+        mins = max(1, int(low[:-3]))
+        return int((d + 14) * 1440 / mins)
+    if low.endswith("m") and low[:-1].isdigit():
+        mins = max(1, int(low[:-1]))
+        return int((d + 14) * 1440 / mins)
+    return 500
 
 
 def _rates_to_dataframe(rates: Any) -> pd.DataFrame:
@@ -111,7 +144,6 @@ def _rates_to_dataframe(rates: Any) -> pd.DataFrame:
 
 
 def _resample_rates_frame(df_base: pd.DataFrame, target_tf: str) -> pd.DataFrame:
-    """Resample nến OHLCV sang khung thời gian mục tiêu (ví dụ 9min hoặc 45min)."""
     if df_base.empty:
         return df_base
     df = df_base.copy().set_index("datetime")
@@ -124,7 +156,16 @@ def _resample_rates_frame(df_base: pd.DataFrame, target_tf: str) -> pd.DataFrame
         "volume_real": "sum",
         "tick_count": "sum",
     }
-    return df.resample(target_tf).agg(agg).dropna(subset=["close"]).reset_index()
+    res = df.resample(target_tf).agg(agg).dropna(subset=["close"]).reset_index()
+    if len(res) > 1:
+        first_base_dt = df_base["datetime"].iloc[0]
+        first_bucket_dt = res["datetime"].iloc[0]
+        if first_base_dt > first_bucket_dt:
+            res = res.iloc[1:].reset_index(drop=True)
+    return res
+
+
+MT5_IPC_LOCK = threading.RLock()
 
 
 class MT5Feed:
@@ -137,7 +178,7 @@ class MT5Feed:
         self._selected_symbols: set[str] = set()
         self._symbol_names: dict[str, str] = {}
         self._last_lag_warn_mono: dict[str, float] = {}
-        self._mt5_lock = threading.RLock()
+        self._mt5_lock = MT5_IPC_LOCK
 
     def _require_mt5(self) -> Any:
         if self.mt5 is None:  # pragma: no cover - optional dependency
@@ -294,7 +335,8 @@ class MT5Feed:
 
             if tf_norm in _MT5_TIMEFRAME_MAP:
                 mt5_code = _MT5_TIMEFRAME_MAP[tf_norm]
-                raw = api.copy_rates_from_pos(canonical, mt5_code, 0, count)
+                req_cnt = _clamp_mt5_bar_count(api, count)
+                raw = api.copy_rates_from_pos(canonical, mt5_code, 0, req_cnt)
                 if raw is None or len(raw) == 0:
                     return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "volume", "volume_real", "tick_count"])
                 return _rates_to_dataframe(raw)
@@ -302,7 +344,7 @@ class MT5Feed:
             if tf_norm in _CUSTOM_RESAMPLE_MAP:
                 base_tf, target_rule, mult = _CUSTOM_RESAMPLE_MAP[tf_norm]
                 mt5_code = _MT5_TIMEFRAME_MAP[base_tf]
-                base_cnt = min(60_000, max(count * mult + 50, 500))
+                base_cnt = _clamp_mt5_bar_count(api, max(count * mult + 50, 500))
                 raw_base = api.copy_rates_from_pos(canonical, mt5_code, 0, base_cnt)
                 df_base = _rates_to_dataframe(raw_base)
                 return _resample_rates_frame(df_base, target_rule).tail(count).reset_index(drop=True)
@@ -314,15 +356,17 @@ class MT5Feed:
         symbol: str,
         ohlcv_dir: str = "data/ohlcv",
         count: int = 500,
+        *,
+        days: Optional[int] = None,
     ) -> dict[str, int]:
-        """Kéo đủ cả 23 timeframes (21 khung MT5 + 9m & 45m) và lưu vào ParquetOHLCVStore."""
         from .ohlcv_store import ParquetOHLCVStore
 
         store = ParquetOHLCVStore(ohlcv_dir)
         results: dict[str, int] = {}
         for tf in ALL_23_TIMEFRAMES:
             try:
-                frame = self.fetch_rates(symbol, tf, count=count)
+                eff_cnt = max(count, bars_for_days(tf, days)) if days is not None else count
+                frame = self.fetch_rates(symbol, tf, count=eff_cnt)
                 if frame is not None and not frame.empty:
                     results[tf] = store.merge_frame(tf, symbol, frame)
                 else:

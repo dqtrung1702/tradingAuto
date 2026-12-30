@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RadarTrading • Monthly Audit — Kiểm Toán Chiến Lược Hàng Tháng</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <!-- {{STYLES}} -->
+  <style>
+    .ma-flags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 12px;
+    }
+    .ma-flag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      background: rgba(251, 113, 133, 0.16);
+      border: 1px solid rgba(251, 113, 133, 0.50);
+      color: #fecdd3;
+    }
+    .ma-flag.ok {
+      background: rgba(52, 211, 153, 0.16);
+      border-color: rgba(52, 211, 153, 0.48);
+      color: #a7f3d0;
+    }
+    .ma-verdict {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .ma-verdict.promote { background: rgba(52, 211, 153, 0.20); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.55); }
+    .ma-verdict.demote  { background: rgba(251, 113, 133, 0.22); color: #fecdd3; border: 1px solid rgba(251, 113, 133, 0.60); }
+    .ma-verdict.hold    { background: rgba(251, 191, 36, 0.16); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.48); }
+    .ma-verdict.wait    { background: rgba(129, 140, 248, 0.16); color: #ddd6fe; border: 1px solid rgba(129, 140, 248, 0.42); }
+    .ma-md-body {
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--text);
+    }
+    .ma-md-body h1, .ma-md-body h2, .ma-md-body h3 {
+      font-family: var(--font-serif);
+      color: var(--gold-soft);
+      margin: 18px 0 8px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid rgba(129, 140, 248, 0.28);
+    }
+    .ma-md-body h1 { font-size: 21px; margin-top: 4px; }
+    .ma-md-body h2 { font-size: 18px; }
+    .ma-md-body h3 { font-size: 15.5px; border-bottom: none; color: #c4b5fd; }
+    .ma-md-body p, .ma-md-body li { color: var(--text); }
+    .ma-md-body ul, .ma-md-body ol { margin: 6px 0 12px; padding-left: 20px; }
+    .ma-md-body blockquote {
+      margin: 10px 0;
+      padding: 8px 14px;
+      border-left: 3px solid var(--accent);
+      background: rgba(129, 140, 248, 0.10);
+      border-radius: 4px;
+    }
+    .ma-md-body code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: rgba(129, 140, 248, 0.16);
+      color: #ddd6fe;
+    }
+    .ma-md-body pre {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      overflow-x: auto;
+    }
+    .ma-md-body pre code { background: transparent; padding: 0; }
+    .ma-md-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 16px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .ma-md-body th, .ma-md-body td {
+      padding: 7px 9px;
+      border-bottom: 1px solid rgba(129, 140, 248, 0.22);
+      text-align: left;
+      white-space: nowrap;
+    }
+    .ma-md-body th {
+      color: var(--gold-soft);
+      font-size: 11px;
+      text-transform: uppercase;
+      background: rgba(67, 56, 202, 0.34);
+    }
+    .ma-md-table-wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+      <span class="oriental-seal" title="RadarTrading • Monthly Strategy Audit">福</span>
+      <div class="title">RadarTrading · Monthly Audit — Kiểm Toán Chiến Lược Hàng Tháng</div>
+      <div class="tu-quy-strip" title="Kiểm toán chiến lược &amp; duyệt cập nhật Backtest-first">
+        <span>📅 30 Ngày</span>·<span>🛡️ Kiểm toán &amp; Backtest-first</span>·<span>⚖️ Paper ⇄ Live</span>
+      </div>
+    </div>
+    <div class="badge-row">
+      <a href="/" class="pill" style="text-decoration:none; color:#ede9fe; border-color:rgba(167,139,250,0.68); background:rgba(79,70,229,0.45);">← Bảng điều khiển chính</a>
+      <a href="/support" class="pill" style="text-decoration:none; color:#ddd6fe; border-color:rgba(129,140,248,0.55); background:rgba(67,56,202,0.32);">🛠️ Support</a>
+      <span class="pill" id="maGeneratedBadge">Cập nhật: -</span>
+      <span class="pill" id="maWindowBadge">Kỳ: 30 ngày</span>
+    </div>
+  </header>
+
+  <nav class="screen-nav" id="maScreenNav" aria-label="Chuyển màn hình Báo cáo Tháng">
+    <button type="button" class="screen-tab active" data-tab="overview">
+      <span>📊 1. Tổng quan &amp; Sức khỏe 7 Mã</span>
+      <span class="screen-tab-badge">KPI &amp; Biểu đồ</span>
+    </button>
+    <button type="button" class="screen-tab" data-tab="scorecard">
+      <span>⚖️ 2. Cổng Paper ⇄ Live (34 Luồng)</span>
+      <span class="screen-tab-badge" id="maScoreBadge">34 luồng</span>
+    </button>
+    <button type="button" class="screen-tab" data-tab="regime">
+      <span>🛡️ 3. Khiên Anti-Trap &amp; Regime Nhóm 2</span>
+    </button>
+    <button type="button" class="screen-tab" data-tab="markdown">
+      <span>📜 4. Toàn văn Báo cáo &amp; Đề xuất R&amp;D</span>
+    </button>
+
+    <div style="margin-left:auto; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <select id="maFileSelect" class="pill" style="background:var(--bg-deep); color:var(--text); cursor:pointer;">
+        <option value="monthly_strategy_audit_latest.md">Báo cáo mới nhất (latest)</option>
+      </select>
+      <button type="button" id="maToggleLlmBtn" class="paper-button" style="padding:6px 12px;">🤖 AI: agy CLI</button>
+      <button type="button" id="maRunDailyAiBtn" class="paper-button primary" style="padding:6px 12px;" title="Gọi agy CLI phân tích &amp; thẩm định kết quả Daily mới nhất (Read-Only, không tự đổi tham số)">⚡ AI Daily</button>
+      <button type="button" id="maRunAuditBtn" class="paper-button" style="padding:6px 12px;">🔄 Chạy Số liệu (30d)</button>
+      <button type="button" id="maRunAiAuditBtn" class="paper-button primary" style="padding:6px 12px;">🤖 Chạy + AI Phân tích (Mục 8)</button>
+    </div>
+  </nav>
+
+  <div id="maLlmPanel" style="display:none; width:75%; margin:0 auto 14px auto; position:relative; z-index:2;">
+    <div class="card">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div class="section-title" style="margin:0; font-size:16px;">🤖 Cấu hình <code>agy</code> CLI cho Báo cáo Tháng (Lưu local trong <code>data/llm_settings.json</code>)</div>
+        <span class="pill" id="maLlmKeyStatus">Trạng thái: Sẵn sàng (agy CLI)</span>
+      </div>
+      <div style="display:grid; grid-template-columns:minmax(240px, 1fr) auto; gap:10px; align-items:end;">
+        <label class="paper-field">Model
+          <input type="text" id="maLlmModel" value="gemini-4-carbon" placeholder="gemini-4-carbon" />
+        </label>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" id="maSaveLlmBtn" class="paper-button primary">💾 Lưu cấu hình</button>
+        </div>
+      </div>
+      <div id="maLlmFeedback" class="muted" style="font-size:12px; margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <div class="screen-panel active" id="ma-tab-overview">
+    <div class="grid">
+      <div class="card">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <div class="section-title" style="margin:0;">📊 Tổng kết Kiểm toán Chiến lược 30 Ngày</div>
+            <div class="muted" style="font-size:12px; margin-top:2px;">Nguồn dữ liệu: <code>data/tuning/monthly_audit_summary.json</code> &amp; <code>reports/monthly_strategy_audit_latest.md</code></div>
+          </div>
+          <div id="maStatusText" class="muted" style="font-size:12px;"></div>
+        </div>
+        <div class="rpt-kpi-grid" id="maKpiGrid"></div>
+        <div class="ma-flags" id="maFlagsBox"></div>
+      </div>
+
+      <div class="rpt-charts-grid">
+        <div class="card">
+          <div class="rpt-chart-head">
+            <div class="section-title" style="margin:0;">💹 Net PnL 30 Ngày theo Mã (USC)</div>
+            <div class="muted rpt-chart-meta" id="maSymbolChartMeta">-</div>
+          </div>
+          <div class="rpt-chart-wrap"><canvas id="maChartSymbol" class="rpt-chart-canvas"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="rpt-chart-head">
+            <div class="section-title" style="margin:0;">🎯 Cơ cấu Thoát lệnh Auto SMC</div>
+            <div class="muted rpt-chart-meta" id="maExitChartMeta">-</div>
+          </div>
+          <div class="rpt-chart-wrap"><canvas id="maChartExit" class="rpt-chart-canvas"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title" style="margin-bottom:10px;">🧭 Sức khỏe Thực chiến 7 Mã (Live MT5)</div>
+        <div style="overflow-x:auto;">
+          <table class="paper-table">
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Vai trò &amp; TF</th>
+                <th>Tham số SMC</th>
+                <th>Số lệnh</th>
+                <th>Win%</th>
+                <th>PF</th>
+                <th>Payoff</th>
+                <th>TP / Trail / BE / SL</th>
+                <th>MaxDD</th>
+                <th>Net PnL</th>
+              </tr>
+            </thead>
+            <tbody id="maSymbolBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="screen-panel" id="ma-tab-scorecard">
+    <div class="grid">
+      <div class="card">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div class="section-title" style="margin:0;">⚖️ Bảng điểm Cổng Chuyển đổi Paper ⇄ Live</div>
+          <div class="rpt-filter-group" id="maScoreFilterBar">
+            <button type="button" class="rpt-chip active" data-filter="all">Tất cả (34)</button>
+            <button type="button" class="rpt-chip" data-filter="live">🔴 THẬT</button>
+            <button type="button" class="rpt-chip" data-filter="paper">🧪 MÔ PHỎNG</button>
+            <button type="button" class="rpt-chip" data-filter="alert">⚠️ Cần chú ý / Ứng viên</button>
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px 14px; padding:9px 12px; margin-bottom:12px; border-radius:8px; border:1px solid rgba(129,140,248,0.28); background:rgba(15,23,42,0.55); font-size:12px; color:#cbd5e1;">
+          <span><strong style="color:#4ade80;">🟢 Đủ chuẩn bật THẬT</strong>: Mô phỏng ≥15 lệnh, PF ≥ 1.30, lãi dương, DD ≤12%, SL &lt;60%.</span>
+          <span><strong style="color:#fb7185;">🔴 Gợi ý hạ về MÔ PHỎNG</strong>: Thật ≥10 lệnh và PF &lt; 0.85 hoặc lỗ kèm SL ≥ 65%.</span>
+          <span><strong style="color:#fbbf24;">🟡 MT5 Thật ít mẫu</strong>: Chưa đủ 8 lệnh thật để kết luận.</span>
+          <span><strong style="color:#93c5fd;">✅ Giữ MT5 Thật ổn định</strong>: Hiệu suất lệnh thật đang ổn định.</span>
+          <span><strong style="color:#c4b5fd;">⏳ Tích lũy mẫu / Giữ Mô phỏng</strong>: Chưa đủ điều kiện nâng lên thật.</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="paper-table">
+            <thead>
+              <tr>
+                <th>Mã &amp; Luồng</th>
+                <th>Chế độ</th>
+                <th>Live 30d (n · WR% · PF · Net)</th>
+                <th>Paper Cô lập 30d (n · WR% · PF · MaxDD · Net)</th>
+                <th>Độ dốc SL (Drift)</th>
+                <th>Phán quyết Cổng</th>
+              </tr>
+            </thead>
+            <tbody id="maScoreBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="screen-panel" id="ma-tab-regime">
+    <div class="grid">
+      <div class="card">
+        <div class="section-title" style="margin-bottom:10px;">🛡️ Bảng điểm Khiên Anti-Trap theo Mã</div>
+        <div style="overflow-x:auto;">
+          <table class="paper-table">
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Tổng chặn</th>
+                <th>Saved SL</th>
+                <th>Clipped Win</th>
+                <th>Hiệu quả Ròng (R)</th>
+                <th>Đánh giá</th>
+              </tr>
+            </thead>
+            <tbody id="maShieldBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title" style="margin-bottom:10px;">📐 Hiệu chuẩn Chế độ Biến động Nhóm 2 (Rolling ATR 15m 25d)</div>
+        <div style="overflow-x:auto;">
+          <table class="paper-table">
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Ref ATR15m</th>
+                <th>Rolling Med / P85</th>
+                <th>Scale</th>
+                <th>Biên SL/TP động (Min–Max)</th>
+                <th>Phân bổ Chạm biên (Floor / Struct / Ceil)</th>
+                <th>Khuyến nghị</th>
+              </tr>
+            </thead>
+            <tbody id="maRegimeBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="screen-panel" id="ma-tab-markdown">
+    <div class="grid">
+      <div class="card" id="maDailyAiCard" style="display:none;">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+          <div class="section-title" style="margin:0; font-size:16px;">⚡ Phân tích Daily AI (Read-Only — đã nối vào <code>reports/tuning_journal.md</code>)</div>
+          <span class="pill" id="maDailyAiMeta">-</span>
+        </div>
+        <div class="ma-md-body" id="maDailyAiBody"></div>
+      </div>
+
+      <div class="card" id="maApproveCard">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+          <div>
+            <div class="section-title" style="margin:0; font-size:16.5px;">✅ Phê duyệt Hiệu chỉnh AI Đề xuất &amp; Khởi động lại App</div>
+            <div class="muted" style="font-size:12px; margin-top:2px;">Chỉ áp dụng cấu hình an toàn (<code>plan_overrides</code> &amp; <code>Paper ⇄ Live</code>), tự động backup trước khi ghi.</div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button type="button" id="maApproveRestartBtn" class="paper-button primary">✅ Approve &amp; Restart App</button>
+          </div>
+        </div>
+        <div id="maPatchSummary" class="muted" style="font-size:12.5px; margin-bottom:8px;">Chưa có block hiệu chỉnh tự động (<code>json:radartrading_patch</code>) trong báo cáo đang xem. Bạn vẫn có thể nhập JSON thủ công bên dưới nếu muốn.</div>
+        <textarea id="maPatchJson" rows="6" style="width:100%; background:var(--bg-deep); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:10px; font-family:var(--font-mono); font-size:12px; resize:vertical;" placeholder='{"summary": "...", "plan_overrides": {}, "flow_mode_changes": []}'></textarea>
+        <div id="maApproveFeedback" class="muted" style="font-size:12.5px; margin-top:8px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="ma-md-body" id="maMarkdownBody">Đang tải báo cáo tháng...</div>
+      </div>
+    </div>
+  </div>
+
+  <canvas id="bgFireworks" aria-hidden="true"></canvas>
+  <div class='tet-lion-bg' aria-hidden='true'><div class='lion-flip'><img class='lion-head-bob' src='/static/img/lion.png?v=2' alt='' style='width:100%; height:auto; display:block;' /></div></div>
+
+  <script src="/static/js/fireworks_bg.js"></script>
+  <script src="/static/js/lion_follow.js"></script>
+  <!-- {{SCRIPTS}} -->
+</body>
+</html>

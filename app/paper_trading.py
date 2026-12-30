@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
 
@@ -27,7 +27,7 @@ SUPPORTED_TRADE_CALC_MODES = frozenset(
 
 
 class PaperTradingError(ValueError):
-    """Raised when a quote, symbol, or simulated order is not supported."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,7 @@ class SymbolSpec:
 class PaperAccount:
     balance: Decimal
     leverage: Decimal
+    currency: str = "USD"
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,7 @@ class PaperTrade:
     closed_at_msc: int
     reason: ExitReason
     realized_pnl: Decimal
+    pnl_currency: str | None = field(default=None, compare=False)
 
 
 def entry_price(side: Side, quote: Quote) -> Decimal:
@@ -106,6 +108,7 @@ def validate_open_order(
     spec: SymbolSpec,
     margin_available: Decimal,
     margin_to_usd: Decimal,
+    leverage: Decimal = PAPER_LEVERAGE,
 ) -> None:
     _validate_side(side)
     _validate_quote(quote)
@@ -125,7 +128,7 @@ def validate_open_order(
 
     _validate_positive_finite(margin_available, "Available margin", allow_zero=True)
     required = required_margin(
-        spec, executable_entry, volume, PAPER_LEVERAGE, margin_to_usd,
+        spec, executable_entry, volume, leverage, margin_to_usd,
     )
     if required > margin_available:
         raise PaperTradingError("Insufficient virtual margin for this position.")

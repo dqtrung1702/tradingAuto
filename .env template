@@ -1,6 +1,6 @@
 DATA_PROVIDER=mt5
-# Chế độ Paper / Live được cấu hình ĐỘC LẬP cho từng luồng (X1/L1/B1/J1, L2/B2, L8..L10, B3, B4, B6, B7, T1, U1) qua UI/API/DB.
-# Mỗi luồng ở chế độ Paper chạy trên file SQLite cô lập riêng (l1_<sym>, l2_<sym>, l8..l10, btc_b3,b4,b6,b7, ustec_t1, usoil_u1),
+# Chế độ Paper / Live được cấu hình ĐỘC LẬP cho từng luồng (X1..X11, B1..B12, G1, G2, G4, E1..E3, J1, T1, O1..O3 và luồng độc lập BOSS) qua UI/API/DB.
+# Mỗi luồng ở chế độ Paper chạy trên file SQLite cô lập riêng (data/<prefix>_<flow_id>_paper_trading.sqlite3),
 # không dùng chung data/paper_trading.sqlite3 của dịch vụ Live MT5. Luồng bật LIVE khi MT5 chưa sẵn sàng sẽ BLOCKED.
 # Xem mục "Chế độ thực thi hiệu lực" trong docs/OPERATION.md.
 
@@ -24,9 +24,26 @@ TELEGRAM_CHAT_ID_USOIL=your_usoil_chat_id
 # MT5_TERMINAL_PATH=C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe
 # BRIDGE_API_KEY=your_secret_bridge_key
 
-# Thời gian lưu trữ dữ liệu Parquet ticks & OHLCV (ngày)
-RETENTION_DAYS=90
-# Khóa cho API thay đổi trạng thái (POST/PUT/DELETE) khi gọi từ IP không phải loopback (header X-Radar-Key). Để trống = chặn hoàn toàn từ xa.
+# Thời gian lưu trữ dữ liệu Parquet ticks & OHLCV (ngày — 366 = 1 năm)
+RETENTION_DAYS=366
+# Khóa cho API thay đổi trạng thái (POST/PUT/DELETE) khi gọi từ IP không phải loopback hoặc qua proxy Tailscale Serve (header X-Radar-Key). Để trống = chặn hoàn toàn từ xa nếu không đặt RADAR_REMOTE_PIN.
 # API_KEY=
-# Tự gắn SL/TP cho lệnh mở tay thiếu SL/TP (false = không đụng lệnh tay)
-# PROTECT_MANUAL_POSITIONS=true
+# Mã PIN đăng nhập Web UI từ xa (khi bật Tailscale Serve)
+# RADAR_REMOTE_PIN=
+# Magic Number định danh lệnh Live của bot trên MT5
+# LIVE_MAGIC_NUMBER=888999
+# Tự gắn SL/TP cho lệnh mở tay thiếu SL/TP (mặc định false = lệnh tay độc lập 100%, bot không can thiệp)
+# PROTECT_MANUAL_POSITIONS=false
+# Thư mục cache MmapBundle zero-copy tùy chọn cho backtest lặp / quét lưới (app/vector_core)
+# RADAR_VECTOR_MMAP_DIR=scratch/vector_mmap
+# Tùy chọn ghi đè Web host/port, DB mặc định và file log vận hành
+# RADAR_HOST=127.0.0.1
+# RADAR_PORT=8000
+# PAPER_DB_PATH=data/paper_trading.sqlite3
+# RADAR_APP_LOG_FILE=logs/app.log
+# Tắt ghi file log vận hành (true/false; mặc định false)
+# RADAR_DISABLE_FILE_LOG=false
+# Tùy chọn nâng cao (test / override đường dẫn workspace & API URL nội bộ)
+# RADAR_WORKSPACE_DIR=
+# RADARTRADING_ROOT=
+# RADAR_API_URL=http://127.0.0.1:8000

@@ -96,7 +96,7 @@ def main() -> int:
                     sliced[tf] = pd.DataFrame()
                 else:
                     sliced[tf] = df[df["datetime"] <= ts_utc].reset_index(drop=True)
-            symbols_data[sym] = extract_symbol_map(sym, sliced)
+            symbols_data[sym] = extract_symbol_map(sym, sliced, as_of_utc=ts_utc)
 
         payload = {
             "schema_version": 1,

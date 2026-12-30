@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 
 from app.config import Settings
 from app.live_trading import LiveMT5TradingService
-from app.market_data import MT5MarketDataService
 from app.paper_store import PaperStore
 from app.paper_trading import PaperTradingError, Quote, SymbolSpec
 
@@ -89,7 +88,6 @@ class TestLiveTrading(unittest.TestCase):
     def test_initialize_and_recovery(self, mock_mt5):
         mock_mt5.ORDER_TYPE_BUY = 0
         mock_mt5.ORDER_TYPE_SELL = 1
-        # Giả lập tài khoản Exness
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=12345678,
             company="Exness Technologies Ltd",
@@ -101,11 +99,10 @@ class TestLiveTrading(unittest.TestCase):
             margin_level=5252.5,
             currency="USD",
         )
-        # Giả lập 1 vị thế live đang mở sẵn trên MT5
         mock_pos = SimpleNamespace(
             ticket=999111,
             symbol="BTCUSDc",
-            type=0,  # ORDER_TYPE_BUY
+            type=0,
             volume=0.01,
             price_open=90000.0,
             sl=89500.0,
@@ -119,7 +116,6 @@ class TestLiveTrading(unittest.TestCase):
 
         self.assertTrue(service._initialized)
         self.assertIn(999111, service._tracked_positions)
-        # Kiểm tra đồng bộ vào SQLite store
         open_positions = self.store.get_open_positions()
         pos_in_store = next((p for p in open_positions if p.position_id == "999111"), None)
         self.assertIsNotNone(pos_in_store)
@@ -176,7 +172,6 @@ class TestLiveTrading(unittest.TestCase):
         mock_mt5.TRADE_RETCODE_DONE = 10009
         mock_mt5.ORDER_TIME_GTC = 0
 
-        # Giả lập mt5.order_send thành công
         mock_mt5.order_send.return_value = SimpleNamespace(
             retcode=10009,
             order=888123,
@@ -187,8 +182,6 @@ class TestLiveTrading(unittest.TestCase):
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
         service.initialize()
 
-        # Mở lệnh BUY BTCUSDc với Entry ~90001, SL 89001 (khoảng cách 1000 USD)
-        # Rủi ro cố định $10 => Lot = 10 / 1000 = 0.01 lot
         pos = service.open_position_with_risk(
             symbol="BTCUSDc",
             side="buy",
@@ -202,16 +195,14 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(pos.stop_loss, Decimal("89001.00"))
         self.assertEqual(pos.take_profit, Decimal("92001.00"))
 
-        # Xác minh tham số gửi vào mt5.order_send
         mock_mt5.order_send.assert_called_once()
         req = mock_mt5.order_send.call_args[0][0]
-        self.assertEqual(req["action"], 1)  # TRADE_ACTION_DEAL
+        self.assertEqual(req["action"], 1)
         self.assertEqual(req["symbol"], "BTCUSDc")
         self.assertEqual(req["magic"], 888999)
         self.assertEqual(req["sl"], 89001.0)
         self.assertEqual(req["tp"], 92001.0)
 
-        # Xác minh vị thế đã lưu vào SQLite & gửi notify
         self.assertTrue(any(p.position_id == "888123" for p in self.store.get_open_positions()))
         mock_notify.assert_called_once()
 
@@ -230,8 +221,6 @@ class TestLiveTrading(unittest.TestCase):
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
         service._initialized = True
 
-        # Vị thế BUY BTC: Entry 90000, SL 89000 (khoảng cách 1000)
-        # Khi giá lên >= 91200 (1.2R), Break-Even dời SL lên 90025.00
         live_pos = SimpleNamespace(
             ticket=555666,
             symbol="BTCUSDc",
@@ -241,25 +230,23 @@ class TestLiveTrading(unittest.TestCase):
             sl=89000.0,
             tp=93000.0,
             time_msc=1700000000000,
+            magic=888999,
         )
         mock_mt5.positions_get.return_value = (live_pos,)
         mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, comment="Modified")
 
-        # Tick ở 91050 (1.05R < 1.2R) chưa kích hoạt Break-Even sớm
         tick_early = Quote("BTCUSDc", 1700000030000, Decimal("91050.00"), Decimal("91051.00"), '{"time_msc": 1700000030000}')
         service.process_tick(tick_early)
         mock_mt5.order_send.assert_not_called()
 
-        # Tick đưa giá lên 91250 (vượt 1.2R = 91200) -> kích hoạt dời SL về hòa vốn
         tick = Quote("BTCUSDc", 1700000060000, Decimal("91250.00"), Decimal("91251.00"), '{"time_msc": 1700000060000}')
         service.process_tick(tick)
 
-        # Kiểm tra lệnh dời SL trên MT5 server
         mock_mt5.order_send.assert_called_once()
         modify_req = mock_mt5.order_send.call_args[0][0]
-        self.assertEqual(modify_req["action"], 6)  # TRADE_ACTION_SLTP
+        self.assertEqual(modify_req["action"], 6)
         self.assertEqual(modify_req["position"], 555666)
-        self.assertEqual(modify_req["sl"], 90025.0)  # Entry + BE buffer 25 USD (chống giãn spread)
+        self.assertEqual(modify_req["sl"], 90025.0)
         mock_notify.assert_called_once()
 
     @patch("app.live_trading.notify_position_closed")
@@ -269,8 +256,6 @@ class TestLiveTrading(unittest.TestCase):
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
         service._initialized = True
 
-        # Đăng ký 1 vị thế đang track
-        pos_obj = DummyMarketData()
         from app.paper_trading import PaperPosition
         position = PaperPosition(
             position_id="333444",
@@ -289,9 +274,7 @@ class TestLiveTrading(unittest.TestCase):
             "be_done": False,
         }
 
-        # Sàn MT5 thông báo: vị thế 333444 không còn trong positions_get (đã đóng do chạm TP)
         mock_mt5.positions_get.return_value = ()
-        # Giả lập lịch sử deal đóng
         mock_mt5.history_deals_get.return_value = (
             SimpleNamespace(price=90000.0, profit=0.0),
             SimpleNamespace(price=92000.0, profit=20.0, time_msc=1700000100000),
@@ -300,9 +283,7 @@ class TestLiveTrading(unittest.TestCase):
         tick = Quote("BTCUSDc", 1700000100000, Decimal("92000.00"), Decimal("92001.00"), '{"time_msc": 1700000100000}')
         service.process_tick(tick)
 
-        # Xác minh vị thế được gỡ khỏi _tracked_positions
         self.assertNotIn(333444, service._tracked_positions)
-        # Xác minh lưu vào store và gửi telegram
         closed_trades = self.store.get_history()
         self.assertEqual(len(closed_trades), 1)
         self.assertEqual(closed_trades[0].reason, "take_profit")
@@ -325,7 +306,7 @@ class TestLiveTrading(unittest.TestCase):
         live_pos = SimpleNamespace(
             ticket=777888,
             symbol="BTCUSDc",
-            type=0,  # BUY
+            type=0,
             volume=0.01,
             price_open=90000.0,
             sl=89000.0,
@@ -349,16 +330,14 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(trade.reason, "manual")
         self.assertEqual(trade.realized_pnl, Decimal("5.0"))
 
-        # Xác minh gửi lệnh đóng đối ứng (SELL)
         req = mock_mt5.order_send.call_args[0][0]
         self.assertEqual(req["action"], 1)
         self.assertEqual(req["position"], 777888)
-        self.assertEqual(req["type"], 1)  # ORDER_TYPE_SELL
+        self.assertEqual(req["type"], 1)
 
     @patch("app.live_trading.notify_position_opened")
     @patch("app.live_trading.mt5")
     def test_open_position_with_risk_cent_account(self, mock_mt5, mock_notify):
-        # Tài khoản Cent (USC): 100,000 USC = 1,000 USD
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=443010499,
             company="Exness",
@@ -383,8 +362,6 @@ class TestLiveTrading(unittest.TestCase):
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
         service._initialized = True
 
-        # Entry 90001.0, SL 89001.0 -> Risk per lot = 1000 USD * 1 contract = 1000 USD
-        # Với equity 100,000 USC = 1,000 USD, risk 2% = 20 USD -> Volume đúng là 0.02 lot (không phải 2.00 lot)
         pos = service.open_position_with_risk(
             symbol="BTCUSDc",
             side="buy",
@@ -523,7 +500,6 @@ class TestLiveTrading(unittest.TestCase):
     def test_auto_sl_for_underwater_manual_buy_stays_below_current_bid(self, mock_mt5):
         mock_mt5.ORDER_TYPE_BUY = 0
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
-        # Lệnh BUY mở ở 3684.27 nhưng giá hiện tại đã giảm về 3672.64 (đang gồng âm ~11.6 giá)
         underwater_pos = SimpleNamespace(
             ticket=77793214,
             symbol="XAUUSDc",
@@ -541,7 +517,6 @@ class TestLiveTrading(unittest.TestCase):
         )
         self.assertTrue(auto_sl)
         self.assertTrue(auto_tp)
-        # SL bắt buộc phải thấp hơn giá bid hiện tại ít nhất min_dist (6.0 USD) để không dính lỗi Invalid stops 10016
         self.assertLessEqual(new_sl, Decimal("3666.64"))
         self.assertGreater(new_tp, Decimal("3684.27"))
 
@@ -553,7 +528,7 @@ class TestLiveTrading(unittest.TestCase):
             SimpleNamespace(
                 ticket=912345,
                 symbol="XAUUSDc",
-                type=2,  # BUY LIMIT
+                type=2,
                 volume_current=0.10,
                 price_open=3650.00,
                 sl=3640.00,
@@ -581,7 +556,6 @@ class TestLiveTrading(unittest.TestCase):
         from app.paper_trading import PaperPosition, PaperTrade
         from app.smc_auto import SMCAutoEngine
 
-        # 2 lệnh thua liên tiếp nhưng origin = 'manual' trên BTCUSDc -> KHÔNG kích hoạt Circuit Breaker
         for idx, pid in enumerate(("m1", "m2"), start=1):
             p = PaperPosition(
                 position_id=pid,
@@ -606,7 +580,6 @@ class TestLiveTrading(unittest.TestCase):
                 ),
             )
 
-        # Đồng thời mở 1 lệnh tay đang chạy trên XAUUSDc
         xau_manual = PaperPosition(
             position_id="m_xau_open",
             symbol="XAUUSDc",
@@ -631,7 +604,6 @@ class TestLiveTrading(unittest.TestCase):
         btc_engine._baseline_equity = Decimal("1000")
         btc_quote = self.market_data.get_latest_quote("BTCUSDc")
         btc_engine._last_quote = btc_quote
-        # BTCUSDc KHÔNG bị dính Circuit Breaker từ 2 lệnh manual SL, và KHÔNG bị chặn bởi lệnh tay của XAUUSDc
         self.assertIsNone(btc_engine._entry_gate_reason(btc_quote))
 
         xau_engine = SMCAutoEngine(self.store, self.market_data, self.settings, exec_mock, symbol="XAUUSDc")
@@ -659,7 +631,6 @@ class TestLiveTrading(unittest.TestCase):
         service._initialized = True
         service._initial_sync_done = True
 
-        # Chuẩn bị frame 15m tăng mạnh cho XAUUSDc
         rows = []
         for i in range(16):
             o = 2600.0 + i * 0.5
@@ -671,7 +642,6 @@ class TestLiveTrading(unittest.TestCase):
             rows.append({"datetime": pd.Timestamp("2026-11-27 08:00:00+00:00") + pd.Timedelta(minutes=15 * i), "open": o, "high": h, "low": l, "close": c})
         service._cached_15m_frames["xauusdc"] = (9999999999.0, pd.DataFrame(rows))
 
-        # Lệnh Auto BUY XAUUSDc: Entry 2600, đã dời BE (SL=2600.60), TP1=2618.00
         auto_pos = SimpleNamespace(
             ticket=881122,
             symbol="XAUUSDc",
@@ -706,14 +676,13 @@ class TestLiveTrading(unittest.TestCase):
         }
         mock_mt5.positions_get.return_value = (auto_pos,)
 
-        # Giá đạt 2616.00 (~88.9% tới TP 2618) -> Chốt 50% (0.02 lot) tại TP1 + Nới TP & khóa lãi SL rộng rãi cho 0.03 lot còn lại
         tick = Quote("XAUUSDc", 1700000090000, Decimal("2616.00"), Decimal("2616.25"), '{"time_msc": 1700000090000}')
         with patch.object(service, "_opposing_htf_levels", return_value=[]):
             service.process_tick(tick)
 
         self.assertEqual(mock_mt5.order_send.call_count, 2)
         part_req = mock_mt5.order_send.call_args_list[0][0][0]
-        self.assertEqual(part_req["action"], 1)  # TRADE_ACTION_DEAL partial close
+        self.assertEqual(part_req["action"], 1)
         self.assertEqual(part_req["position"], 881122)
         self.assertAlmostEqual(part_req["volume"], 0.02, places=4)
 
@@ -721,7 +690,6 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(req["action"], 6)
         self.assertEqual(req["position"], 881122)
         self.assertGreaterEqual(req["tp"], 2627.0)
-        # SL khóa lãi 45% quãng TP (= 2608.10) với khoảng thở rộng cho 0.03 lot còn lại
         self.assertGreaterEqual(req["sl"], 2608.0)
         self.assertLess(req["sl"], 2612.0)
         self.assertEqual(service._tracked_positions[881122]["tp_extensions"], 1)
@@ -748,7 +716,6 @@ class TestLiveTrading(unittest.TestCase):
         service._initialized = True
         service._initial_sync_done = True
 
-        # Frame có râu trên từ chối mạnh -> Momentum TP extension bị từ chối, chuyển sang Khóa lãi phòng thủ
         rows = []
         for i in range(16):
             o = 2600.0 + i * 0.5
@@ -784,7 +751,6 @@ class TestLiveTrading(unittest.TestCase):
         self.assertAlmostEqual(def_req["tp"], 2618.00, places=2)
         mock_def_notify.assert_called_once()
 
-        # Khi vị thế đóng hoàn toàn sau 2 lần chốt từng phần (156 USC + 290 USC = 446 USC = 4.46 USD):
         mock_mt5.positions_get.return_value = ()
         mock_mt5.history_deals_get.return_value = (
             SimpleNamespace(entry=0, volume=1.0, price=2600.00, profit=0.0, time_msc=1700000000000),
@@ -808,7 +774,6 @@ class TestLiveTrading(unittest.TestCase):
         service._initialized = True
         service._initial_sync_done = True
 
-        # Giả lập ticket #78097762 từng bị ghi nhầm vào closed_trades nhưng trên MT5 vẫn đang mở
         pos = PaperPosition(
             position_id="78097762",
             symbol="BTCUSDc",
@@ -833,7 +798,6 @@ class TestLiveTrading(unittest.TestCase):
         )
         self.assertEqual(len(self.store.get_open_positions()), 0)
 
-        # Khi MT5 trả về vị thế #78097762 đang mở -> phải tự động khôi phục lại vào open_positions
         mt5_pos = SimpleNamespace(
             ticket=78097762,
             symbol="BTCUSDc",
@@ -851,7 +815,6 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(len(self.store.get_open_positions()), 1)
         self.assertEqual(self.store.get_open_positions()[0].position_id, "78097762")
 
-        # Nếu MT5 IPC bị nghẽn tạm thời (positions_get trả về None) -> KHÔNG được đóng giả vị thế
         mock_mt5.positions_get.return_value = None
         tick = Quote("BTCUSDc", 1700000060000, Decimal("61600.00"), Decimal("61601.00"), "{}")
         service.process_tick(tick)
@@ -862,7 +825,6 @@ class TestLiveTrading(unittest.TestCase):
 
     @patch("app.live_trading.mt5")
     def test_deal_profit_conversion_usc_to_usd(self, mock_mt5):
-        # Khi tài khoản là Cent (USC), profit từ MT5 phải được chia cho 100
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=443010499,
             currency="USC",
@@ -875,7 +837,6 @@ class TestLiveTrading(unittest.TestCase):
         pnl_profit = service._convert_deal_profit_to_usd(Decimal("1546.02"))
         self.assertEqual(pnl_profit, Decimal("15.4602"))
 
-        # Khi tài khoản là USD, giữ nguyên
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=12345678,
             currency="USD",
@@ -901,7 +862,6 @@ class TestLiveTrading(unittest.TestCase):
         self.store.open_position(pos, origin="auto_smc")
         self.assertEqual(len(self.store.get_open_positions()), 1)
 
-        # MT5 không còn vị thế mở nào
         mock_mt5.positions_get.return_value = ()
         mock_mt5.history_deals_get.return_value = (
             SimpleNamespace(ticket=62985744, price=58617.25, profit=0.0, time_msc=1795605842961, reason=0),
@@ -912,7 +872,6 @@ class TestLiveTrading(unittest.TestCase):
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
         open_rows = service.open_positions()
 
-        # Phải tự động đồng bộ và xóa khỏi danh sách mở
         self.assertEqual(len(open_rows), 0)
         self.assertEqual(len(self.store.get_open_positions()), 0)
         self.assertEqual(len(self.store.get_history()), 1)
@@ -966,12 +925,11 @@ class TestLiveTrading(unittest.TestCase):
         service = LiveMT5TradingService(self.market_data, self.settings, self.store)
         service.initialize()
 
-        t0 = 1_700_006_400_000  # 2023-11-15 00:00:00 UTC
+        t0 = 1_700_006_400_000
         self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t0, Decimal("2600.00"), Decimal("2600.30"), "{}")
         mock_mt5.positions_get.return_value = ()
         mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, order=1001, price=2600.30, comment="OK")
 
-        # 1. L3 mở lệnh BUY đầu tiên -> Thành công và lưu đúng origin='auto_l3'
         p1 = service.open_position_with_risk("XAUUSDc", "buy", Decimal("2590.30"), Decimal("2618.30"), origin="auto_l3")
         self.assertEqual(self.store.get_position_origin(p1.position_id), "auto_l3")
         mt5_p1 = SimpleNamespace(
@@ -981,8 +939,6 @@ class TestLiveTrading(unittest.TestCase):
         mt5_open = [mt5_p1]
         mock_mt5.positions_get.side_effect = lambda *a, **k: tuple(mt5_open)
 
-        # 2. Các luồng khác ĐỘC LẬP hoàn toàn: ngay 5 phút sau, L1/L9/L10 cùng chiều BUY vẫn mở được
-        #    (không có trần cùng chiều, không khóa chống nhồi 30 phút, không có trần tổng)
         t1 = t0 + 5 * 60_000
         self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t1, Decimal("2600.00"), Decimal("2600.30"), "{}")
         tickets = {"auto_smc": 1002, "auto_l9": 1003, "auto_l10": 1004}
@@ -995,18 +951,15 @@ class TestLiveTrading(unittest.TestCase):
                 sl=2590.30, tp=2618.30, time_msc=t1, magic=888999, comment=f"SMC_{orig}",
             ))
 
-        # 3. Cùng một luồng (L3) cố mở thêm lệnh thứ 2 -> bị chặn (1 luồng = 1 lệnh)
         with self.assertRaisesRegex(PaperTradingError, "auto_l3 đã có vị thế"):
             service.open_position_with_risk("XAUUSDc", "buy", Decimal("2590.30"), Decimal("2618.30"), origin="auto_l3")
 
-        # 4. Lệnh L3 đóng lỗ -60 USD (= -3.0R với 1R = 2% * 1000 = 20 USD) -> chỉ ngắt mạch ngày RIÊNG luồng L3
         self.store.close_position("1001", PaperTrade(p1, Decimal("2590.30"), t1 + 60_000, "stop_loss", Decimal("-60.0")))
         mt5_open.remove(mt5_p1)
         t4 = t0 + 120 * 60_000
         self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t4, Decimal("2590.00"), Decimal("2590.30"), "{}")
         with self.assertRaisesRegex(PaperTradingError, "Ngắt mạch ngày luồng auto_l3"):
             service.open_position_with_risk("XAUUSDc", "sell", Decimal("2600.00"), Decimal("2570.00"), origin="auto_l3")
-        # Luồng L2 chưa lỗ -> vẫn mở bình thường dù L3 đang bị ngắt mạch
         mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, order=1005, price=2590.00, comment="OK")
         p_l2 = service.open_position_with_risk("XAUUSDc", "sell", Decimal("2600.00"), Decimal("2570.00"), origin="auto_l2")
         self.assertEqual(self.store.get_position_origin(p_l2.position_id), "auto_l2")
@@ -1028,13 +981,11 @@ class TestLiveTrading(unittest.TestCase):
         self.market_data._quotes["xauusdc"] = Quote("XAUUSDc", t0, Decimal("2600.00"), Decimal("2600.30"), "{}")
         mock_mt5.order_send.reset_mock()
 
-        # positions_get() -> None (lỗi IPC) => phải chặn, không gọi order_send
         mock_mt5.positions_get.return_value = None
         with self.assertRaisesRegex(PaperTradingError, "truy vấn"):
             service.open_position_with_risk("XAUUSDc", "buy", Decimal("2590.30"), Decimal("2618.30"), origin="auto_l4")
         mock_mt5.order_send.assert_not_called()
 
-        # positions_get() -> () (không có vị thế) => lệnh hợp lệ vẫn qua guard
         mock_mt5.positions_get.return_value = ()
         mock_mt5.order_send.return_value = SimpleNamespace(retcode=10009, order=2001, price=2600.30, comment="OK")
         p = service.open_position_with_risk("XAUUSDc", "buy", Decimal("2590.30"), Decimal("2618.30"), origin="auto_l4")
@@ -1066,7 +1017,6 @@ class TestLiveTrading(unittest.TestCase):
         mock_mt5.ORDER_TYPE_BUY = 0
         mock_mt5.TRADE_ACTION_SLTP = 6
         mock_mt5.TRADE_RETCODE_DONE = 10009
-        # Lần 1: partial OK; lần 2: sửa SL/TP bị broker từ chối
         mock_mt5.order_send.side_effect = [
             SimpleNamespace(retcode=10009, comment="Partial OK"),
             SimpleNamespace(retcode=10016, comment="Invalid stops"),
@@ -1233,7 +1183,6 @@ class TestLiveTrading(unittest.TestCase):
         )
         mock_mt5.positions_get.return_value = ()
 
-        # 1) None / rỗng / chỉ có entry deal -> TUYỆT ĐỐI KHÔNG đóng với PnL = 0
         for incomplete_deals in (
             None,
             (),
@@ -1247,7 +1196,6 @@ class TestLiveTrading(unittest.TestCase):
             self.assertIn(551100, service.status()["pending_reconcile_tickets"])
             mock_close_notify.assert_not_called()
 
-        # 2) Ngay khi MT5 trả đủ cặp deal mở + thoát -> đóng 1 lần duy nhất với PnL thật & xóa khỏi pending queue
         mock_mt5.history_deals_get.return_value = (
             SimpleNamespace(entry=0, volume=0.02, price=2650.0, profit=0.0, time_msc=1700000000000),
             SimpleNamespace(entry=1, volume=0.02, price=2666.0, profit=320.0, time_msc=1700000100000, reason=5),
@@ -1281,7 +1229,6 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(req["comment"], "SMC_manual")
         self.assertEqual(self.store.get_position_origin(pos.position_id), "manual")
 
-        # Sau khi sync từ MT5 (kể cả comment="SMC_manual" với magic=888999 cũ) -> vẫn là manual và chặn Auto
         lp_manual = SimpleNamespace(
             ticket=777101, symbol="XAUUSDc", type=0, volume=0.01,
             price_open=2600.30, price_current=2601.00, sl=2590.30, tp=2616.30,
@@ -1309,7 +1256,6 @@ class TestLiveTrading(unittest.TestCase):
             now_ref_msc=1700000050000, risk_equity=Decimal("1000"),
         )
 
-        # Ngược lại, lệnh Auto bị broker đổi comment sau Partial TP1 nhưng còn magic=888999 & lưu DB -> vẫn giữ origin auto_l4
         from app.paper_trading import PaperPosition
         self.store.upsert_live_position(
             PaperPosition("777202", "XAUUSDc", "buy", Decimal("0.01"), Decimal("2600"), Decimal("2590"), Decimal("2620"), 1700000000000, Decimal("0")),
@@ -1329,7 +1275,6 @@ class TestLiveTrading(unittest.TestCase):
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=12345678, company="Exness", equity=1000.0, balance=1000.0, currency="USD"
         )
-        # Lệnh tay đã có sẵn SL/TP và đang lãi +90% TP (> BE 1.2R & >= 85% TP)
         manual_tp_near = SimpleNamespace(
             ticket=777303, symbol="XAUUSDc", type=0, volume=0.04,
             price_open=2600.00, price_current=2614.50, sl=2590.00, tp=2616.00,
@@ -1356,14 +1301,12 @@ class TestLiveTrading(unittest.TestCase):
         service._initialized = True
         day_start = (1700000000000 // 86_400_000) * 86_400_000
 
-        # 3 lệnh lỗ -10 USD (-1R trên $1000) của auto_l4 XAUUSDc nằm ngoài top 200 gần nhất
         for idx in range(3):
             pid = f"loss-l4-{idx}"
             pos = PaperPosition(pid, "XAUUSDc", "buy", Decimal("0.01"), Decimal("2600"), Decimal("2590"), Decimal("2616"), day_start + 1000 + idx, Decimal("0"))
             self.store.upsert_live_position(pos, origin="auto_l4")
             self.store.close_position(pid, PaperTrade(pos, Decimal("2590"), day_start + 5000 + idx, "stop_loss", Decimal("-20.0")))
 
-        # Chèn 205 lệnh đóng mới hơn của EURUSDc để đẩy 3 lệnh của auto_l4 ra khỏi LIMIT 200
         for j in range(205):
             pid = f"noise-eur-{j}"
             pos = PaperPosition(pid, "EURUSDc", "buy", Decimal("0.01"), Decimal("1.1000"), Decimal("1.0900"), Decimal("1.1160"), day_start + 10_000 + j, Decimal("0"))
@@ -1388,7 +1331,7 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(service._equivalent_origins("auto_g1", "GBPUSDc"), {"auto_g1", "auto_l1", "auto_smc"})
         self.assertEqual(service._equivalent_origins("auto_e1", "EURUSDc"), {"auto_e1", "auto_l2"})
         raw_jpy = SimpleNamespace(ticket=991100, symbol="USDJPYc", comment="", magic=service.magic)
-        self.assertEqual(service._position_origin(raw_jpy), "auto_j1")
+        self.assertEqual(service._position_origin(raw_jpy), "auto_l2")
         raw_xau = SimpleNamespace(ticket=991101, symbol="XAUUSDc", comment="", magic=service.magic)
         self.assertEqual(service._position_origin(raw_xau), "auto_x1")
         raw_gbp = SimpleNamespace(ticket=991102, symbol="GBPUSDc", comment="", magic=service.magic)
@@ -1409,7 +1352,6 @@ class TestLiveTrading(unittest.TestCase):
         self.market_data.settings.parquet_dir = str(parquet_dir)
         tick_store = ParquetTickStore(str(parquet_dir))
 
-        # Ghi tick sát trước 07:00:00 VN cho BTCUSDc & XAUUSDc
         tick_store.append_ticks_sync(
             [
                 {
@@ -1435,7 +1377,6 @@ class TestLiveTrading(unittest.TestCase):
             ]
         )
 
-        # Trên tài khoản Cent (USC), XAUUSDc contract_size=1.0 USD/oz, BTCUSDc contract_size=0.01 USD/pt
         self.market_data._specs["btcusdc"] = SymbolSpec(
             symbol="BTCUSDc",
             digits=2,
@@ -1472,15 +1413,6 @@ class TestLiveTrading(unittest.TestCase):
         mock_mt5.DEAL_ENTRY_INOUT = 2
         mock_mt5.DEAL_ENTRY_OUT_BY = 3
 
-        # Kịch bản:
-        # - Tại 07:00 VN: Balance thực tế = 5,000 USC.
-        #   + Vị thế #101 (BTCUSDc BUY 0.10 lot @ 50,000 mở lúc 06:30): tại 07:00 bid=50,100 -> lãi nổi +0.10 * 100 * 0.01 = +$0.10 = +10.00 USC.
-        #     Đến 07:45 chốt 50% (0.05 lot) lãi +15.00 USC, hiện còn mở 0.05 lot.
-        #   + Vị thế #102 (XAUUSDc BUY 1.00 lot @ 2,600 mở lúc 06:20): tại 07:00 bid=2,596 -> lỗ nổi -1.00 * 4 * 1.0 = -$4.00 = -400.00 USC.
-        #     Đến 07:30 chạm SL đóng toàn bộ lỗ -600.00 USC.
-        #   + Vị thế #103 mở lúc 08:00 và chạm SL lúc 08:20 lỗ -450.00 USC (không mở tại 07:00).
-        # -> Balance hiện tại lúc 09:00 = 5,000 + 15 - 600 - 450 = 3,965.00 USC; Equity hiện tại = 3,950.00 USC.
-        # -> Equity ĐÚNG tại checkpoint 07:00 phải là: 5,000 + 10 - 400 = 4,610.00 USC (KHÔNG PHẢI 3,950 USC!).
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=778899,
             currency="USC",
@@ -1488,7 +1420,6 @@ class TestLiveTrading(unittest.TestCase):
             equity=3950.00,
         )
 
-        # Hiện tại chỉ còn #101 mở 0.05 lot và #104 mở mới sau 07:00 (lúc 08:40)
         mock_mt5.positions_get.return_value = (
             SimpleNamespace(
                 ticket=101,
@@ -1593,7 +1524,6 @@ class TestLiveTrading(unittest.TestCase):
         self.assertEqual(reconstructed, Decimal("4610.00"))
         self.assertNotEqual(reconstructed, service.current_equity())
 
-        # Đã lưu bền vững vào live_session_checkpoints để các mã khác / lần restart sau đọc trực tiếp
         saved_cp = self.store.get_live_session_checkpoint(boundary_msc, account_login=778899)
         self.assertIsNotNone(saved_cp)
         assert saved_cp is not None
@@ -1628,7 +1558,6 @@ class TestLiveTrading(unittest.TestCase):
         service._initialized = True
         service._initial_sync_done = True
 
-        # 1) Tick online bước qua mốc 14:00:00 VN -> tự động lưu checkpoint 5,200.00 USC
         q_before = Quote("BTCUSDc", boundary_msc - 500, Decimal("50000"), Decimal("50001"), "c0")
         q_after = Quote("BTCUSDc", boundary_msc + 400, Decimal("50002"), Decimal("50003"), "c1")
         service.process_tick(q_before)
@@ -1639,7 +1568,6 @@ class TestLiveTrading(unittest.TestCase):
         assert saved is not None
         self.assertEqual(saved["equity"], Decimal("5200.00"))
 
-        # Sau đó lúc 15:00 tài khoản bị lỗ còn 4,700 USC -> equity_at(14:00) vẫn trả đúng 5,200 USC
         mock_mt5.account_info.return_value = SimpleNamespace(
             login=990011,
             currency="USC",
@@ -1648,13 +1576,11 @@ class TestLiveTrading(unittest.TestCase):
         )
         self.assertEqual(service.equity_at(boundary_msc), Decimal("5200.00"))
 
-        # 2) Fail-closed: ở mốc 19:00 chưa có snapshot lưu sẵn, nếu history_deals_get lỗi (None) -> ném lỗi, KHÔNG trả 4,700 USC
         next_boundary_msc = int(datetime(2026, 12, 8, 19, 0, tzinfo=hcm).timestamp() * 1000)
         mock_mt5.history_deals_get.return_value = None
         with self.assertRaises(TradingUnavailableError):
             service.equity_at(next_boundary_msc)
 
-        # 3) Fail-closed: có vị thế mở tại 19:00 nhưng không có tick lịch sử ở cả Parquet lẫn copy_ticks_range -> ném lỗi
         mock_mt5.history_deals_get.return_value = ()
         mock_mt5.copy_ticks_range.return_value = ()
         mock_mt5.positions_get.return_value = (
@@ -1779,6 +1705,141 @@ class TestLiveTrading(unittest.TestCase):
             if missing:
                 violations[str(py_file.relative_to(repo_root))] = missing
         self.assertEqual(violations, {})
+
+    @patch("app.live_trading.time.sleep")
+    @patch("app.live_trading.mt5")
+    def test_send_mt5_market_order_reanchors_sl_tp_on_requote_retry(self, mock_mt5, _mock_sleep):
+        mock_mt5.ORDER_TYPE_BUY = 0
+        mock_mt5.ORDER_TYPE_SELL = 1
+        mock_mt5.TRADE_ACTION_DEAL = 1
+        mock_mt5.TRADE_RETCODE_DONE = 10009
+        mock_mt5.ORDER_TIME_GTC = 0
+        mock_mt5.symbol_info.return_value = SimpleNamespace(filling_mode=2)
+
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        sent_requests = []
+
+        def _fake_send(req):
+            sent_requests.append(dict(req))
+            if len(sent_requests) % 2 == 1:
+                return SimpleNamespace(retcode=10004, comment="Requote")
+            return SimpleNamespace(retcode=10009, order=100 + len(sent_requests), price=req["price"], comment="OK")
+
+        mock_mt5.order_send.side_effect = _fake_send
+        mock_mt5.symbol_info_tick.return_value = SimpleNamespace(ask=45825.29, bid=45818.89)
+        pos_buy = service._send_mt5_market_order(
+            symbol="BTCUSDc",
+            side="buy",
+            volume=Decimal("0.23"),
+            entry=Decimal("45836.27"),
+            snapped_sl=Decimal("45472.26"),
+            snapped_tp=Decimal("46442.96"),
+            origin="auto_b5",
+        )
+        self.assertEqual(len(sent_requests), 2)
+        self.assertAlmostEqual(sent_requests[1]["price"], 45825.29, places=2)
+        self.assertAlmostEqual(sent_requests[1]["sl"], 45461.28, places=2)
+        self.assertAlmostEqual(sent_requests[1]["tp"], 46431.98, places=2)
+        self.assertEqual(pos_buy.stop_loss, Decimal("45461.28"))
+        self.assertEqual(pos_buy.take_profit, Decimal("46431.98"))
+        self.assertEqual(
+            service._tracked_positions[int(pos_buy.position_id)]["initial_risk"],
+            Decimal("364.01"),
+        )
+
+        mock_mt5.symbol_info_tick.return_value = SimpleNamespace(ask=45835.00, bid=45830.00)
+        service._send_mt5_market_order(
+            symbol="BTCUSDc",
+            side="sell",
+            volume=Decimal("0.20"),
+            entry=Decimal("45820.00"),
+            snapped_sl=Decimal("46184.00"),
+            snapped_tp=Decimal("45213.30"),
+            origin="auto_b5",
+        )
+        self.assertEqual(len(sent_requests), 4)
+        self.assertAlmostEqual(sent_requests[3]["price"], 45830.00, places=2)
+        self.assertAlmostEqual(sent_requests[3]["sl"], 46194.00, places=2)
+        self.assertAlmostEqual(sent_requests[3]["tp"], 45223.30, places=2)
+
+    @patch("app.live_trading.mt5")
+    def test_process_tick_logs_order_send_failures_for_be_partial_extend_and_defensive_lock(self, mock_mt5):
+        from app.lifecycle_contract import ACTION_DEFENSIVE_LOCK, ACTION_EXTEND, NearTpDecision
+
+        mock_mt5.ORDER_TYPE_BUY = 0
+        mock_mt5.ORDER_TYPE_SELL = 1
+        mock_mt5.TRADE_ACTION_DEAL = 1
+        mock_mt5.TRADE_ACTION_SLTP = 6
+        mock_mt5.TRADE_RETCODE_DONE = 10009
+        mock_mt5.ORDER_TIME_GTC = 0
+        mock_mt5.symbol_info.return_value = SimpleNamespace(filling_mode=2)
+        mock_mt5.last_error.return_value = (1, "AutoTrading disabled")
+
+        service = LiveMT5TradingService(self.market_data, self.settings, self.store)
+        service._initialized = True
+        pos = SimpleNamespace(
+            ticket=168736745,
+            symbol="XAUUSDc",
+            type=1,
+            volume=0.07,
+            price_open=3639.724,
+            sl=3650.750,
+            tp=3624.839,
+            time_msc=1797854702304,
+            magic=888999,
+            comment="SMC_auto_x2",
+        )
+        mock_mt5.positions_get.return_value = [pos]
+        mock_mt5.order_send.side_effect = [
+            SimpleNamespace(retcode=10027, comment="AutoTrading disabled by client"),
+            SimpleNamespace(retcode=10030, comment="Unsupported filling mode"),
+            SimpleNamespace(retcode=10016, comment="Invalid stops"),
+        ]
+
+        extend_decision = NearTpDecision(
+            action=ACTION_EXTEND,
+            new_sl=Decimal("3629.60"),
+            new_tp=Decimal("3614.92"),
+            note="Nấc 1/3",
+            partial_volume=Decimal("0.03"),
+            remaining_volume=Decimal("0.04"),
+        )
+        q1 = Quote("XAUUSDc", 1797860743000, Decimal("3625.671"), Decimal("3625.871"), "{}")
+        with (
+            patch.object(service, "_get_cached_15m_frame", return_value=SimpleNamespace(empty=False)),
+            patch.object(service, "_opposing_htf_levels", return_value=()),
+            patch("app.live_trading.decide_near_tp_action", return_value=extend_decision),
+            self.assertLogs("app.live_trading", level="WARNING") as logs_ext,
+        ):
+            service.process_tick(q1)
+
+        joined_ext = "\n".join(logs_ext.output)
+        self.assertIn("Dời SL về hòa vốn thất bại cho Ticket #168736745", joined_ext)
+        self.assertIn("retcode=10027", joined_ext)
+        self.assertIn("Chốt lời từng phần 50% thất bại cho Ticket #168736745", joined_ext)
+        self.assertIn("retcode=10030", joined_ext)
+        self.assertIn("Nới TP & khóa lãi SL thất bại cho Ticket #168736745", joined_ext)
+        self.assertIn("retcode=10016", joined_ext)
+
+        mock_mt5.order_send.side_effect = [None, None]
+        defensive_decision = NearTpDecision(
+            action=ACTION_DEFENSIVE_LOCK,
+            new_sl=Decimal("3634.00"),
+            new_tp=None,
+            note="Khóa lãi phòng thủ 38%",
+        )
+        q2 = Quote("XAUUSDc", 1797860754000, Decimal("3625.671"), Decimal("3625.871"), "{}")
+        with (
+            patch.object(service, "_get_cached_15m_frame", return_value=SimpleNamespace(empty=False)),
+            patch.object(service, "_opposing_htf_levels", return_value=()),
+            patch("app.live_trading.decide_near_tp_action", return_value=defensive_decision),
+            self.assertLogs("app.live_trading", level="WARNING") as logs_def,
+        ):
+            service.process_tick(q2)
+
+        joined_def = "\n".join(logs_def.output)
+        self.assertIn("Khóa lãi phòng thủ thất bại cho Ticket #168736745", joined_def)
+        self.assertIn("retcode=-1", joined_def)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@
               📊 Báo cáo Hiệu suất Giao dịch — <span id="rptSymbolTitle">XAUUSDc</span>
             </div>
             <div class="muted" style="font-size:12px; margin-top:3px;">
-              Tổng hợp tách bạch tài khoản <strong>Live MT5 (Cent)</strong> &amp; các luồng <strong>Paper Đối chứng</strong> · Cập nhật: <span id="rptUpdatedAt">-</span>
+              Tổng hợp tách bạch tài khoản <strong>Live MT5 (Cent · quy đổi USD)</strong> &amp; các luồng <strong>Paper Đối chứng (USD)</strong> · Cập nhật: <span id="rptUpdatedAt">-</span>
             </div>
           </div>
 
@@ -27,11 +27,51 @@
               <button type="button" class="rpt-chip" data-mode="paper">🧪 Paper</button>
             </div>
 
+            <div class="rpt-filter-group" id="rptOriginBar" aria-label="Nguồn vào lệnh">
+              <button type="button" class="rpt-chip active" data-origin="all">Tất cả lệnh</button>
+              <button type="button" class="rpt-chip" data-origin="auto">🤖 Lệnh Tự động</button>
+              <button type="button" class="rpt-chip" data-origin="manual">✋ Lệnh Tay</button>
+            </div>
+
             <button type="button" id="refreshReportBtn" class="paper-button" style="padding:6px 12px;">↻ Làm mới</button>
           </div>
         </div>
 
         <div class="rpt-kpi-grid" id="rptKpiGrid"></div>
+      </div>
+
+      <div class="rpt-charts-grid">
+        <div class="card">
+          <div class="rpt-chart-head">
+            <div class="section-title" style="margin:0;">📈 Đường cong Vốn (Equity &amp; Drawdown)</div>
+            <div class="muted rpt-chart-meta" id="rptEquityMeta">-</div>
+          </div>
+          <div class="rpt-chart-wrap"><canvas id="rptChartEquity" class="rpt-chart-canvas"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="rpt-chart-head">
+            <div class="section-title" style="margin:0;">📅 Biểu đồ PnL theo Ngày (Giờ VN)</div>
+            <div class="muted rpt-chart-meta" id="rptDailyMeta">-</div>
+          </div>
+          <div class="rpt-chart-wrap"><canvas id="rptChartDaily" class="rpt-chart-canvas"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="rpt-chart-head">
+            <div class="section-title" style="margin:0;">🎯 Tỷ trọng Kết cục Đóng lệnh</div>
+            <div class="muted rpt-chart-meta" id="rptOutcomeMeta">-</div>
+          </div>
+          <div class="rpt-chart-wrap"><canvas id="rptChartOutcome" class="rpt-chart-canvas"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="rpt-chart-head">
+            <div class="section-title" style="margin:0;">⚡ So sánh Net PnL theo Luồng</div>
+            <div class="muted rpt-chart-meta" id="rptFlowMeta">-</div>
+          </div>
+          <div class="rpt-chart-wrap"><canvas id="rptChartFlow" class="rpt-chart-canvas"></canvas></div>
+        </div>
       </div>
 
       <div class="rpt-two-col">
@@ -61,8 +101,8 @@
                 <th>Win%</th>
                 <th>PF</th>
                 <th>Kết cục (TP / TR / BE / SL)</th>
-                <th>MaxDD</th>
-                <th>Net PnL</th>
+                <th>MaxDD (USD)</th>
+                <th>Net PnL (USD)</th>
               </tr>
             </thead>
             <tbody id="rptFlowBody"></tbody>
@@ -71,7 +111,11 @@
       </div>
 
       <div class="card" id="rptOpenCard" style="display:none;">
-        <div class="section-title" style="margin-bottom:10px;">🟢 Vị thế <span class="rpt-sym-inline">XAUUSDc</span> Đang Mở (<span id="rptOpenCount">0</span>)</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+          <div class="section-title" style="margin:0;">🟢 Vị thế <span class="rpt-sym-inline">XAUUSDc</span> Đang Mở (<span id="rptOpenCount">0</span>)</div>
+          <button type="button" class="paper-button" id="rptEvalAllOpenBtn" style="padding:5px 11px; font-size:12px;">🤖 AI Đánh giá đóng tất cả mã này</button>
+        </div>
+        <div id="rptCloseEvalFeedback" style="font-size:12.5px; margin-bottom:8px;"></div>
         <div style="overflow-x:auto;">
           <table class="paper-table">
             <thead>
@@ -84,6 +128,7 @@
                 <th>Entry</th>
                 <th>SL</th>
                 <th>TP</th>
+                <th>Hành động</th>
               </tr>
             </thead>
             <tbody id="rptOpenBody"></tbody>
@@ -103,9 +148,9 @@
                 <th>Chiều</th>
                 <th>Lot</th>
                 <th>Entry → Exit</th>
-                <th>Kết cục</th>
+                <th>Kết cục &amp; Lý do đóng</th>
                 <th>Thời lượng</th>
-                <th>PnL</th>
+                <th>PnL (USD)</th>
               </tr>
             </thead>
             <tbody id="rptTradesBody"></tbody>

@@ -1,0 +1,39 @@
+=== A/B BACKTEST LIVE-PARITY & ANTI-OVERFIT VERIFICATION ===
+Baseline : run_20261222T142654Z_b36d8a2c.json (start_utc=2026-06-25T14:26:19.050450+00:00)
+Candidate: run_20261222T194713Z_136aa7eb.json (start_utc=2026-06-25T14:26:19.050450+00:00)
+
+Metric                   |     Baseline |    Candidate |        Delta
+--------------------------------------------------------------------
+Closed Trades (n)        |           20 |           19 |           -1
+Net R (Flow Sum)         |      +10.34R |       +8.72R |       -1.62R
+Profit Factor (PF)       |         2.48 |         2.25 |        -0.23
+Win Rate (%)             |        55.0% |        52.6% |        -2.4%
+Raw SL Rate (%)          |        35.0% |        36.8% |        +1.8%
+Expectancy (R/trade)     |      +0.517R |      +0.459R |      -0.058R
+Max Drawdown (R)         |        2.00R |        2.00R |       +0.00R
+Portfolio Net R          |      +10.34R |       +8.72R |       -1.62R
+Portfolio Return (%)     |       +22.1% |       +18.2% |        -3.8%
+Portfolio MaxDD (%)      |         4.0% |         4.0% |        +0.0%
+
+--- WALK-FORWARD & SUBSET STABILITY (Split=2026-09-24 04:07 UTC) ---
+  Walk-Forward Half-1  | Base: n=  8, Net=  +0.33R, PF=1.08, WR=37.5% | Cand: n=  8, Net=  +0.33R, PF=1.08, WR=37.5% | dNet= +0.00R
+  Walk-Forward Half-2  | Base: n= 12, Net= +10.00R, PF=4.33, WR=66.7% | Cand: n= 11, Net=  +8.38R, PF=3.79, WR=63.6% | dNet= -1.62R
+  Tick-Exact Only      | Base: n= 20, Net= +10.34R, PF=2.48, WR=55.0% | Cand: n= 19, Net=  +8.72R, PF=2.25, WR=52.6% | dNet= -1.62R
+  BUY Side             | Base: n=  4, Net=  +7.92R, PF=99.00, WR=100.0% | Cand: n=  3, Net=  +6.30R, PF=99.00, WR=100.0% | dNet= -1.62R
+  SELL Side            | Base: n= 16, Net=  +2.42R, PF=1.35, WR=43.8% | Cand: n= 16, Net=  +2.42R, PF=1.35, WR=43.8% | dNet= +0.00R
+
+--- TRADE-LEVEL MARGINALATTRIBUTION (AGENTS.md 2.2 & 2.3) ---
+  Removed (Filtered Out) : n=  1 | Saved SL=  0 | Clipped Win=  1 | BE= 0 | Rejected Net=+1.62R | Rejected Expectancy=+1.619R
+  Added (New/Shifted)    : n=  0 | Added Win=  0 | Added SL=  0 | Added Net=+0.00R | Added Expectancy=+0.000R
+  Matched Entries        : n= 19 (modified exit/sizing=  0, dNet=+0.00R)
+
+--- ROLLING SL DRIFT & TAIL CREEP COMPARISON ---
+  Baseline  : Status=STABLE              | Prior->Tail=35.7%->33.3% (d= -2.4%) | Slope= -1.84%/d | TailStreak=1t/1d
+  Candidate : Status=STABLE              | Prior->Tail=38.5%->33.3% (d= -5.2%) | Slope= -1.70%/d | TailStreak=2t/2d
+
+--- QUANT GOVERNANCE GATES ---
+  [1] Net R Improved              : FAIL (+10.34R -> +8.72R)
+  [2] MaxDD Not Degraded          : PASS (2.00R -> 2.00R)
+  [3] Rejected Expectancy < 0     : FAIL (Exp=+1.619R, SavedSL=0 vs ClippedWin=1)
+  [4] Walk-Forward H1 & H2 Stable : FAIL
+  [5] No New Tail SL Creep        : PASS (STABLE -> STABLE)

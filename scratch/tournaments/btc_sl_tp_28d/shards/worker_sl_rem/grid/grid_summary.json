@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "tournament_id": "btc_28d_worker_sl_rem",
+  "generated_at_utc": "2026-12-28T00:38:34+00:00",
+  "spec_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid_spec.json",
+  "grid_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid",
+  "locked_start_utc": "2026-11-29T23:44:00+00:00",
+  "since_vn": "2026-11-30 06:44",
+  "flows": [
+    "B1",
+    "B10",
+    "B11",
+    "B12",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "B6",
+    "B7",
+    "B8",
+    "B9"
+  ],
+  "symbols": [
+    "BTCUSDc"
+  ],
+  "execution_mode": "in_memory",
+  "in_memory_cache": {
+    "ohlcv_loads": 26,
+    "ohlcv_hits": 26,
+    "stream_loads": 1,
+    "stream_hits": 1,
+    "merge_runs": 1,
+    "merge_hits": 1,
+    "news_loads": 1,
+    "news_hits": 1
+  },
+  "memory_semaphore": {
+    "source": "win32_GlobalMemoryStatusEx",
+    "initial_available_ram_gb": 4.818,
+    "min_available_ram_gb": 4.273,
+    "max_available_ram_gb": 4.818,
+    "headroom_gb": 2.5,
+    "worst_worker_ram_est_gb": 1.8,
+    "initial_safe_worker_limit": 1,
+    "max_workers_cap": 5,
+    "peak_concurrent_workers": 1,
+    "throttle_wait_ticks": 0
+  },
+  "total_points": 2,
+  "succeeded_points": 2,
+  "failed_points": 0,
+  "skipped_known_rejected_count": 0,
+  "skipped_known_rejected": [],
+  "shared_mmap_dir": null,
+  "all_succeeded": true,
+  "points": [
+    {
+      "order_index": 0,
+      "point_id": "sl_max_atr_04",
+      "param_name": "point_idx",
+      "param_value": 10.0,
+      "flows": [
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9",
+        "B10",
+        "B11",
+        "B12"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.818,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 135.0,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid\\sl_max_atr_04",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid\\sl_max_atr_04\\run_20261228T003621Z_6e6549fd.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid\\sl_max_atr_04\\worker.log"
+    },
+    {
+      "order_index": 1,
+      "point_id": "sl_max_atr_05",
+      "param_name": "point_idx",
+      "param_value": 11.0,
+      "flows": [
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9",
+        "B10",
+        "B11",
+        "B12"
+      ],
+      "symbols": [
+        "BTCUSDc"
+      ],
+      "worker_ram_est_gb": 1.8,
+      "launched_avail_ram_gb": 4.273,
+      "computed_limit_at_launch": 1,
+      "exit_code": 0,
+      "duration_sec": 132.906,
+      "point_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid\\sl_max_atr_05",
+      "manifest_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid\\sl_max_atr_05\\run_20261228T003834Z_6ed36d5f.json",
+      "log_path": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\shards\\worker_sl_rem\\grid\\sl_max_atr_05\\worker.log"
+    }
+  ]
+}

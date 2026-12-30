@@ -1,0 +1,67 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_btc\\axis_a_03",
+  "point_id": "axis_a_03",
+  "param_name": "point_idx",
+  "param_value": 3.0,
+  "flows": [
+    "B1",
+    "B10",
+    "B11",
+    "B12",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "B6",
+    "B7",
+    "B8",
+    "B9"
+  ],
+  "symbols": [
+    "BTCUSDc"
+  ],
+  "overrides": {
+    "B1": {
+      "displacement_mult": 0.72
+    },
+    "B10": {
+      "min_setup_e21_stretch_atr": 1.05
+    },
+    "B11": {
+      "displacement_mult": 0.47
+    },
+    "B12": {
+      "displacement_mult": 0.5
+    },
+    "B2": {
+      "displacement_mult": 0.42
+    },
+    "B3": {
+      "displacement_mult": 0.52
+    },
+    "B4": {
+      "min_stretch_atr": 0.8
+    },
+    "B5": {
+      "min_rsi_diff": 1.8
+    },
+    "B6": {
+      "displacement_mult": 0.52
+    },
+    "B7": {
+      "displacement_mult": 0.42
+    },
+    "B8": {
+      "min_wick_body_ratio": 1.13
+    },
+    "B9": {
+      "displacement_mult": 0.42
+    }
+  },
+  "locked_start_utc": "2026-11-12T00:28:00+00:00",
+  "since_vn": "2026-11-12 07:28",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

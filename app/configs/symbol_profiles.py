@@ -60,6 +60,7 @@ class SymbolStrategyProfile:
     l1_composite_poi: bool = False       # Hợp nhất 4 họ POI tổ chức (Strong OB + Breaker OB + Aligned IFVG + Aligned Disp FVG — XAU X1)
     l1_align_setup: bool = False         # Bắt buộc cấu trúc Setup TF đồng pha Macro TF trước khi bóp cò L1 (chống bắt dao rơi trên BTC)
     l1_london_ny_only: bool = False      # Chỉ mở lệnh L1 trong cửa sổ Âu–Mỹ mở sớm (06:00–20:00 UTC = 13:00–03:00 VN)
+    l1_trigger_invalidation: bool = False
     l1_max_macro_e21_counter_atr: float | None = None  # Khiên chống cản tàu EMA21 Macro cho L1 (chặn SELL khi C_macro > EMA21 + k*ATR, chặn BUY khi C_macro < EMA21 - k*ATR)
     allow_l2_counter_setup: bool = True  # Cho phép L2 quét ngược cấu trúc Setup (tắt trên mã Trend có L1: BTC/XAU/GBPUSD)
     # Tham số mặc định độc lập cho Luồng 2 (nếu None sẽ kế thừa khung thời gian gốc của mã)
@@ -119,6 +120,7 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         default_primary_rr=1.6,
         l1_ob_only=False,
         l1_align_setup=True,             # 5m/1h/4h sw=3 align(1h==4h) disp=0.80 SL=[420..1000]
+        l1_trigger_invalidation=True,
         l1_max_macro_e21_counter_atr=0.25,  # Khiên EMA21_4H (0.25x ATR_4H) chống cản tàu (WR=70.6%, PF=3.51, DD=2.0R, +25.13R)
         allow_l2_counter_setup=False,
         l2_timeframe_preset="5m_15m_4h",
@@ -168,8 +170,9 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         default_eqh_tolerance_atr=0.12,
         telegram_route_key="xau",
         default_primary_rr=1.6,
-        l1_default_max_chase_atr=2.5,    # Chặn đuổi xa > 2.5x ATR_5m khỏi OB 1h
-        l1_ob_only=True,                 # X1 chỉ đánh Strong Order Block thuần (Breaker OB đã tách thành luồng XAU X4)
+        l1_default_max_chase_atr=2.0,
+        l1_ob_only=True,
+        l1_align_setup=True,
         l1_composite_poi=False,          # Tách Composite: X1=OB (15 lệnh PF=3.49) + X4=Breaker (14 lệnh PF=3.56); bỏ IFVG/Disp FVG 5m (âm trên Tick)
         l1_london_ny_only=True,          # Khóa sáng Á (07:30-12:59 VN), mở từ tiền-London 13:00 VN (06:00-20:00 UTC)
         allow_l2_counter_setup=True,
@@ -178,7 +181,7 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         l2_setup_tf="1h",
         l2_macro_tf="4h",
         l2_default_buffer_atr_mult=0.55,
-        l2_default_swing_left=3,
+        l2_default_swing_left=4,
         l2_default_primary_rr=1.6,
         l2_default_min_penetration_atr=0.04,
         l2_default_min_pool_score=3.0,
@@ -212,6 +215,7 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         telegram_route_key="gbp",
         l1_default_max_chase_atr=1.75,
         l1_ob_only=True,                 # Cable L1 chỉ đánh Strong Order Block (6/6 Win vs FVG thua 75% sau spread)
+        l1_trigger_invalidation=True,
         allow_l2_counter_setup=False,
     ),
     "EURUSDc": SymbolStrategyProfile(
@@ -237,6 +241,7 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         l2_london_ny_only=True,              # Chỉ đánh phiên Âu–Mỹ (06–20 UTC) trên 30m/1h/4h (+3.65R, PF=1.33, DD=2.6R)
         l1_live_mode=False,
         l2_live_mode=True,
+        allow_l2_counter_setup=False,
     ),
     "USDJPYc": SymbolStrategyProfile(
         symbol="USDJPYc",
@@ -246,7 +251,7 @@ SYMBOL_STRATEGY_PROFILES: dict[str, SymbolStrategyProfile] = {
         trigger_tf="30min",
         setup_tf="1h",
         macro_tf="4h",
-        enable_luong_1=True,                 # Chuyên biệt L1 Strong OB Aligned (30m/1h/4h, LDN/NY 06–20 UTC)
+        enable_luong_1=False,
         enable_luong_2=False,                # Đã loại bỏ hoàn toàn L2 SFP trên USDJPYc
         is_24_7=False,
         enable_fvg_inducement_shield=False,  # L1 chỉ đánh Strong Order Block

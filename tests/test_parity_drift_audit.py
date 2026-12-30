@@ -412,7 +412,7 @@ class ParityDriftAuditTests(unittest.TestCase):
                     tick_exact=False,
                 ),
                 _bt_trade(
-                    flow_id="X2",
+                    flow_id="X1",
                     symbol="XAUUSDc",
                     side="sell",
                     entry_utc="2026-12-10T13:30:00+00:00",
@@ -972,6 +972,135 @@ class ParityDriftAuditTests(unittest.TestCase):
             )
             self.assertEqual(rc_non_strict, 0)
 
+    def test_backtest_events_outside_observed_db_coverage_are_data_scope_gates(self) -> None:
+        manifest = {
+            "schema_version": 1,
+            "run_id": "old_backtest",
+            "start_utc": "2026-01-01T00:00:00+00:00",
+            "trades": [
+                _bt_trade(
+                    flow_id="B1",
+                    symbol="BTCUSDc",
+                    side="buy",
+                    entry_utc="2026-01-02T01:00:00+00:00",
+                    exit_utc="2026-01-02T02:00:00+00:00",
+                    entry=90000.0,
+                    sl=89500.0,
+                    tp=91000.0,
+                    outcome="TP",
+                    r_mult=1.5,
+                ),
+                _bt_trade(
+                    flow_id="B1",
+                    symbol="BTCUSDc",
+                    side="buy",
+                    entry_utc="2026-12-10T01:00:00+00:00",
+                    exit_utc="2026-12-10T02:00:00+00:00",
+                    entry=100000.0,
+                    sl=99500.0,
+                    tp=101000.0,
+                    outcome="TP",
+                    r_mult=1.5,
+                ),
+            ],
+        }
+        db_trades = [
+            {
+                "position_id": "recent_b1",
+                "flow_id": "B1",
+                "symbol": "BTCUSDc",
+                "side": "buy",
+                "entry_utc": "2026-12-10T01:00:00+00:00",
+                "exit_utc": "2026-12-10T02:00:00+00:00",
+                "entry": 100000.0,
+                "sl": 99500.0,
+                "tp": 101000.0,
+                "exit_px": 101000.0,
+                "outcome": "TP",
+                "r_mult": 1.5,
+            }
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = classify_parity_drift(manifest, db_trades, root_dir=Path(tmp))
+        self.assertEqual(report["summary"]["counts"]["LOGIC_PARITY_ALERT"], 0)
+        self.assertEqual(report["summary"]["counts"]["BT_ONLY_DATA_OR_GATE"], 1)
+        self.assertTrue(report["items"][0]["sub_category"].startswith("DB_WINDOW_OUT_OF_SCOPE"))
+
+    def _coverage_manifest_and_db(self, bt_entry_utc: str, bt_exit_utc: str) -> tuple[dict, list]:
+        manifest = {
+            "schema_version": 1,
+            "run_id": "coverage_case",
+            "start_utc": "2026-12-01T00:00:00+00:00",
+            "trades": [
+                _bt_trade(
+                    flow_id="B1",
+                    symbol="BTCUSDc",
+                    side="buy",
+                    entry_utc=bt_entry_utc,
+                    exit_utc=bt_exit_utc,
+                    entry=100000.0,
+                    sl=99500.0,
+                    tp=101000.0,
+                    outcome="TP",
+                    r_mult=1.5,
+                ),
+                _bt_trade(
+                    flow_id="B1",
+                    symbol="BTCUSDc",
+                    side="buy",
+                    entry_utc="2026-12-10T02:00:00+00:00",
+                    exit_utc="2026-12-10T03:00:00+00:00",
+                    entry=100000.0,
+                    sl=99500.0,
+                    tp=101000.0,
+                    outcome="TP",
+                    r_mult=1.5,
+                ),
+            ],
+        }
+        db_trades = [
+            {
+                "position_id": "only_db",
+                "flow_id": "B1",
+                "symbol": "BTCUSDc",
+                "side": "buy",
+                "entry_utc": "2026-12-10T02:00:00+00:00",
+                "exit_utc": "2026-12-10T03:00:00+00:00",
+                "entry": 100000.0,
+                "sl": 99500.0,
+                "tp": 101000.0,
+                "exit_px": 101000.0,
+                "outcome": "TP",
+                "r_mult": 1.5,
+            }
+        ]
+        return manifest, db_trades
+
+    def test_missed_trade_after_last_db_trade_stays_logic_alert(self) -> None:
+        manifest, db_trades = self._coverage_manifest_and_db(
+            "2026-12-10T20:00:00+00:00", "2026-12-10T21:00:00+00:00"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            report = classify_parity_drift(manifest, db_trades, root_dir=Path(tmp))
+        self.assertEqual(report["summary"]["counts"]["LOGIC_PARITY_ALERT"], 1)
+
+    def test_missed_trade_shortly_before_first_db_trade_stays_logic_alert(self) -> None:
+        manifest, db_trades = self._coverage_manifest_and_db(
+            "2026-12-10T00:30:00+00:00", "2026-12-10T01:30:00+00:00"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            report = classify_parity_drift(manifest, db_trades, root_dir=Path(tmp))
+        self.assertEqual(report["summary"]["counts"]["LOGIC_PARITY_ALERT"], 1)
+
+    def test_gap_exactly_at_threshold_is_not_excused(self) -> None:
+        manifest, db_trades = self._coverage_manifest_and_db(
+            "2026-12-03T02:00:00+00:00", "2026-12-03T03:00:00+00:00"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            report = classify_parity_drift(manifest, db_trades, root_dir=Path(tmp))
+        self.assertEqual(report["summary"]["counts"]["LOGIC_PARITY_ALERT"], 1)
+
     def test_run_backtest_cli_invocation_and_fail_closed_missing_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1034,7 +1163,7 @@ class ParityDriftAuditTests(unittest.TestCase):
                 stop_loss=162.180,
                 take_profit=161.458,
                 opened_utc="2026-12-16T15:00:06+00:00",
-                origin="auto_l1",
+                origin="exp_J1",
             )
 
             manifest_p = _write_manifest(
@@ -1162,6 +1291,172 @@ class ParityDriftAuditTests(unittest.TestCase):
             self.assertEqual(rep["summary"]["counts"]["BT_ONLY_DATA_OR_GATE"], 2)
             self.assertEqual(rep["summary"]["counts"]["LOGIC_PARITY_ALERT"], 1)
             self.assertEqual(rep["logic_parity_alerts"][0]["flow_id"], "X4")
+
+    def test_config_and_storage_audit_detects_hash_match_and_mismatch(self) -> None:
+        from app.effective_config import resolve_effective_config_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir(parents=True, exist_ok=True)
+            (root / "configs").mkdir(parents=True, exist_ok=True)
+            snap = resolve_effective_config_snapshot(
+                db_path=root / "data" / "paper_trading.sqlite3",
+                root_dir=root,
+            )
+
+            m_match = _write_manifest(
+                root / "scratch" / "run_match.json",
+                [],
+                extra={"effective_config": {"config_hash": snap.config_hash}},
+            )
+            rep_match = run_parity_drift_audit(manifest_path=m_match, root_dir=root, flows={"X2"})
+            audit_ok = rep_match["config_and_storage_audit"]
+            self.assertTrue(audit_ok["config_hash_match"])
+            self.assertFalse(audit_ok["degraded"])
+            self.assertFalse(audit_ok["has_storage_collisions"])
+
+            m_mismatch = _write_manifest(
+                root / "scratch" / "run_mismatch.json",
+                [],
+                extra={"effective_config": {"config_hash": "stale_hash_000"}},
+            )
+            rep_mismatch = run_parity_drift_audit(manifest_path=m_mismatch, root_dir=root, flows={"X2"})
+            self.assertFalse(rep_mismatch["config_and_storage_audit"]["config_hash_match"])
+
+            m_absent = _write_manifest(root / "scratch" / "run_absent.json", [])
+            rep_absent = run_parity_drift_audit(manifest_path=m_absent, root_dir=root, flows={"X2"})
+            self.assertIsNone(rep_absent["config_and_storage_audit"]["config_hash_match"])
+
+    def test_backtest_default_parity_flows_covers_all_ssot_flows(self) -> None:
+        from app.configs import LIVE_SYMBOLS, core_slot_flow_id, get_symbol_profile
+        from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS
+        from scripts.backtest_live_parity import _default_parity_flows
+
+        flows = _default_parity_flows()
+        self.assertEqual(len(flows), len(set(flows)))
+        expected = set()
+        for sym in LIVE_SYMBOLS:
+            prof = get_symbol_profile(sym)
+            if prof is None:
+                continue
+            if prof.enable_luong_1:
+                expected.add(core_slot_flow_id(sym, 1))
+            if prof.enable_luong_2:
+                expected.add(core_slot_flow_id(sym, 2))
+        for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
+            expected.add(cfg.flow_id.strip().upper())
+
+        self.assertEqual(set(flows), expected)
+        for required in ("B8", "B9", "B10", "G4", "O3"):
+            self.assertIn(required, flows)
+
+    def test_estimate_closed_r_mult_prefers_tp_price_space_over_mismatched_one_r_unit(self) -> None:
+        import sqlite3
+        from tools.parity_drift_audit import _estimate_closed_r_mult
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        row_sell = conn.execute("SELECT 1 AS dummy").fetchone()
+        r_sell = _estimate_closed_r_mult(
+            row_keys=set(row_sell.keys()),
+            row=row_sell,
+            side="sell",
+            entry_px=3641.708,
+            sl_px=3621.695,
+            tp_px=3605.7,
+            exit_px=3625.084,
+            realized_pnl=160.6927,
+            one_r_unit=1.0,
+            primary_rr=1.8,
+        )
+        self.assertAlmostEqual(r_sell, 0.831, places=2)
+
+        r_buy = _estimate_closed_r_mult(
+            row_keys=set(row_sell.keys()),
+            row=row_sell,
+            side="buy",
+            entry_px=3600.0,
+            sl_px=3620.0,
+            tp_px=3636.0,
+            exit_px=3616.624,
+            realized_pnl=166.24,
+            one_r_unit=1.0,
+            primary_rr=1.8,
+        )
+        self.assertAlmostEqual(r_buy, 0.831, places=2)
+        conn.close()
+
+    def test_db_only_trade_before_config_ledger_or_tf_migration_is_not_logic_parity_alert(self) -> None:
+        from app.config_ledger import append_config_ledger_entry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            main_db = data_dir / "paper_trading.sqlite3"
+            _insert_db_closed_trade(
+                main_db,
+                position_id="b8_before_ui_tf_change",
+                symbol="BTCUSDc",
+                side="sell",
+                entry_price=47076.0,
+                stop_loss=47300.0,
+                take_profit=46700.0,
+                exit_price=47300.0,
+                opened_utc="2026-12-24T00:30:03+00:00",
+                closed_utc="2026-12-24T02:10:00+00:00",
+                reason="stop_loss",
+                realized_pnl=-100.0,
+                origin="auto_b8",
+            )
+            _insert_db_closed_trade(
+                main_db,
+                position_id="x5_genuinely_unexplained_db_only",
+                symbol="XAUUSDc",
+                side="buy",
+                entry_price=3620.0,
+                stop_loss=3605.0,
+                take_profit=3645.0,
+                exit_price=3605.0,
+                opened_utc="2026-12-24T09:00:02+00:00",
+                closed_utc="2026-12-24T11:00:00+00:00",
+                reason="stop_loss",
+                realized_pnl=-80.0,
+                origin="auto_l2",
+            )
+
+            append_config_ledger_entry(
+                flow_id="B8",
+                symbol="BTCUSDc",
+                old_cfg={"flow_id": "B8", "symbol": "BTCUSDc", "trigger_tf": "5min", "setup_tf": "15min", "macro_tf": "1h"},
+                new_cfg={"flow_id": "B8", "symbol": "BTCUSDc", "trigger_tf": "3min", "setup_tf": "9min", "macro_tf": "45min"},
+                actor="webapp_runtime",
+                api_synced=True,
+                data_dir_or_db=main_db,
+                now_utc=datetime(2026, 12, 24, 15, 28, 39, tzinfo=timezone.utc),
+            )
+
+            manifest_p = _write_manifest(
+                root / "scratch" / "run_db_only_mig.json",
+                [],
+                start_utc="2026-12-24T00:00:00+00:00",
+                extra={
+                    "generated_at_utc": "2026-12-24T21:10:00+00:00",
+                    "config_snapshot": {
+                        "experimental_flows": {
+                            "B8": {"symbol": "BTCUSDc", "trigger_tf": "3min", "setup_tf": "9min", "macro_tf": "45min"},
+                            "X5": {"symbol": "XAUUSDc", "trigger_tf": "15min", "setup_tf": "1h", "macro_tf": "4h"},
+                        }
+                    },
+                },
+            )
+            rep = run_parity_drift_audit(manifest_path=manifest_p, root_dir=root, flows={"B8", "X5"})
+            by_flow = {it["flow_id"]: it for it in rep["items"]}
+            self.assertEqual(by_flow["B8"]["category"], "BT_ONLY_DATA_OR_GATE")
+            self.assertEqual(by_flow["B8"]["sub_category"], "DB_ONLY_CONFIG_MIGRATED")
+            self.assertEqual(rep["per_flow"]["B8"]["LOGIC_PARITY_ALERT"], 0)
+            self.assertEqual(by_flow["X5"]["category"], "LOGIC_PARITY_ALERT")
+            self.assertEqual(by_flow["X5"]["sub_category"], "DB_ONLY_UNEXPLAINED")
+            self.assertEqual(rep["summary"]["counts"]["LOGIC_PARITY_ALERT"], 1)
 
 
 if __name__ == "__main__":

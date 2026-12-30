@@ -7,6 +7,7 @@ from typing import Iterable, Sequence
 from .configs import (
     core_slot_flow_id,
     core_slot_paper_db_relpath,
+    get_symbol_profile,
     symbol_short_prefix,
 )
 from .experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS, resolve_effective_flow_configs
@@ -26,9 +27,16 @@ class FlowStorageIdentity:
     mode: str
     db_path: Path
 
+    def __post_init__(self) -> None:
+        norm = str(self.mode or "").strip().lower()
+        if norm not in (MODE_PAPER, MODE_LIVE):
+            raise ValueError(f"Unsupported storage mode: {self.mode!r}")
+        if norm != self.mode:
+            object.__setattr__(self, "mode", norm)
+
     @property
     def key(self) -> tuple[str, str, str]:
-        return (self.symbol.upper(), self.flow_id.upper(), self.mode)
+        return (self.symbol.strip().upper(), self.flow_id.strip().upper(), self.mode.strip().lower())
 
     def to_manifest(self) -> dict[str, str]:
         return {
@@ -46,14 +54,10 @@ def resolve_flow_db_path(
     *,
     effective_configs: Sequence | None = None,
 ) -> Path | None:
-    fid = str(flow_id).strip().upper()
-    for slot in (1, 2):
-        if fid in (core_slot_flow_id(symbol, slot), f"L{slot}"):
-            cand = data_dir / Path(core_slot_paper_db_relpath(symbol, slot)).name
-            if cand.exists():
-                return cand
-            legacy = data_dir / f"l{slot}_{symbol.lower()}_paper_trading.sqlite3"
-            return legacy if legacy.exists() else cand
+    sym_clean = str(symbol or "").strip()
+    fid = str(flow_id or "").strip().upper()
+    if not sym_clean or not fid:
+        return None
     configs = (
         effective_configs
         if effective_configs is not None
@@ -61,12 +65,31 @@ def resolve_flow_db_path(
     )
     for cfg in configs:
         if cfg.flow_id.upper() == fid:
-            return data_dir / Path(cfg.db_path).name
+            cand = data_dir / Path(cfg.db_path).name
+            if cand.exists() or cfg.poi_kind not in ("smc_poi_stack", "key_liquidity_sfp"):
+                return cand
+            slot = 1 if cfg.poi_kind == "smc_poi_stack" else 2
+            if fid != core_slot_flow_id(sym_clean, slot).upper():
+                return cand
+            legacy = data_dir / f"l{slot}_{sym_clean.lower()}_paper_trading.sqlite3"
+            return legacy if legacy.exists() else cand
+    prof = get_symbol_profile(sym_clean)
+    for slot in (1, 2):
+        if prof is not None and ((slot == 1 and not prof.enable_luong_1) or (slot == 2 and not prof.enable_luong_2)):
+            continue
+        if fid in (core_slot_flow_id(sym_clean, slot), f"L{slot}"):
+            cand = data_dir / Path(core_slot_paper_db_relpath(sym_clean, slot)).name
+            if cand.exists():
+                return cand
+            legacy = data_dir / f"l{slot}_{sym_clean.lower()}_paper_trading.sqlite3"
+            return legacy if legacy.exists() else cand
     for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
         if cfg.flow_id.upper() == fid:
             return data_dir / Path(cfg.db_path).name
-    if len(fid) >= 2 and fid[1:].isdigit():
-        return data_dir / f"{symbol_short_prefix(symbol).lower()}_{fid.lower()}_paper_trading.sqlite3"
+    if len(fid) >= 2 and fid[0].isascii() and fid[0].isalpha() and fid[1:].isascii() and fid[1:].isdigit():
+        pfx = symbol_short_prefix(sym_clean).strip().lower()
+        if pfx:
+            return data_dir / f"{pfx}_{fid.lower()}_paper_trading.sqlite3"
     return None
 
 
@@ -78,11 +101,14 @@ def resolve_flow_storage_identity(
     mode: str = MODE_PAPER,
     effective_configs: Sequence | None = None,
 ) -> FlowStorageIdentity | None:
+    mode_norm = str(mode or "").strip().lower()
+    if mode_norm not in (MODE_PAPER, MODE_LIVE):
+        raise ValueError(f"Unsupported storage mode: {mode!r}")
     path = resolve_flow_db_path(symbol, flow_id, data_dir, effective_configs=effective_configs)
     if path is None:
         return None
     return FlowStorageIdentity(
-        symbol=symbol, flow_id=str(flow_id).strip().upper(), mode=mode, db_path=path
+        symbol=str(symbol).strip(), flow_id=str(flow_id).strip().upper(), mode=mode_norm, db_path=path
     )
 
 

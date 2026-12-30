@@ -33,7 +33,7 @@ class EffectiveConfigSnapshotTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / "data").mkdir()
         self.db = self.root / "data" / "paper_trading.sqlite3"
-        self.json_path = self.root / "configs" / "experimental_flows_config.json"
+        self.json_path = self.root / "configs" / "flows_seed.json"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -65,7 +65,7 @@ class EffectiveConfigSnapshotTests(unittest.TestCase):
         x2 = s.get("X2")
         self.assertEqual(x2.config.primary_rr, 2.5)
         self.assertEqual(x2.source_of("primary_rr"), ec.SOURCE_SQLITE)
-        self.assertEqual(x2.source_of("enabled"), ec.SOURCE_DEFAULT)
+        self.assertEqual(x2.source_of("enabled"), ec.SOURCE_JSON)
         expected = resolve_effective_flow_configs(db_path=self.db, root_dir=self.root)
         self.assertEqual([asdict(c) for c in s.configs], [asdict(c) for c in expected])
 

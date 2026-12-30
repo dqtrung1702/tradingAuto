@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
 import time
 from typing import Any, Iterator, Literal, Sequence
 
@@ -28,9 +29,9 @@ _POSITION_COLUMNS = (
 def _is_supported_position_origin(origin: str) -> bool:
     if not isinstance(origin, str):
         return False
-    if origin in ("manual", "auto_smc"):
+    if origin in ("manual", "auto_smc", "flow_BOSS"):
         return True
-    if origin.startswith(("auto_l", "auto_b", "auto_j", "auto_t", "auto_u", "auto_x", "auto_e", "auto_g")) and origin[6:].isdigit():
+    if origin.startswith(("auto_l", "auto_b", "auto_j", "auto_t", "auto_u", "auto_o", "auto_x", "auto_e", "auto_g")) and origin[6:].isdigit():
         return True
     return False
 
@@ -53,7 +54,6 @@ class PaperAutoState:
     max_penetration_atr: float = 1.0
     min_wick_body_ratio: float = 1.2
     eqh_tolerance_atr: float = 0.12
-    # Tham số độc lập hoàn toàn cho Luồng 2 (Behavioral Key Liquidity Sweep)
     l2_enabled: bool = True
     l2_timeframe_preset: str = "3m_9m_1h"
     l2_trigger_tf: str = "3min"
@@ -69,7 +69,6 @@ class PaperAutoState:
     l2_allow_counter_setup: bool | None = None
     l2_live_mode: bool | None = None
     l1_live_mode: bool | None = None
-    # Override tham số L1/B1 & L2/B2 (None = dùng mặc định từ SymbolStrategyProfile / strategy_constants)
     primary_rr: float | None = None
     max_chase_atr: float | None = None
     max_mss_body_atr: float | None = None
@@ -187,7 +186,6 @@ def _ensure_l2_auto_state_columns(
     table_name: str,
     existing_cols: set[str],
 ) -> None:
-    """Thêm các cột tham số độc lập Luồng 2 nếu bảng cũ chưa có và đồng bộ giá trị khởi tạo từ L1."""
     first_l2_migration = "l2_trigger_tf" not in existing_cols
     for col_name, col_def in _L2_AUTO_STATE_COLUMNS:
         if col_name not in existing_cols:
@@ -207,15 +205,46 @@ def _ensure_l2_auto_state_columns(
 
 
 _WAL_ANCHORS: dict[str, sqlite3.Connection] = {}
+_WAL_ANCHORS_LOCK = threading.RLock()
+
+
+_LIFECYCLE_DDL = """
+CREATE TABLE IF NOT EXISTS paper_position_lifecycle (
+    position_id TEXT PRIMARY KEY,
+    initial_volume TEXT,
+    partial_volume TEXT NOT NULL DEFAULT '0',
+    partial_realized_pnl TEXT NOT NULL DEFAULT '0',
+    partial_exit_value TEXT NOT NULL DEFAULT '0',
+    partial_closed_at_msc INTEGER,
+    partial_tp_done INTEGER NOT NULL DEFAULT 0,
+    tp_extensions INTEGER NOT NULL DEFAULT 0,
+    defensive_locked INTEGER NOT NULL DEFAULT 0,
+    initial_risk TEXT
+)
+"""
+
+_CLOSE_NOTES_DDL = """
+CREATE TABLE IF NOT EXISTS paper_trade_close_notes (
+    position_id TEXT PRIMARY KEY,
+    close_source TEXT NOT NULL DEFAULT 'manual',
+    close_reason_code TEXT,
+    close_note TEXT NOT NULL,
+    ai_score REAL,
+    review_id TEXT,
+    model TEXT,
+    closed_at_msc INTEGER NOT NULL
+)
+"""
 
 
 def _close_all_wal_anchors() -> None:
-    for conn in list(_WAL_ANCHORS.values()):
-        try:
-            conn.close()
-        except Exception:
-            pass
-    _WAL_ANCHORS.clear()
+    with _WAL_ANCHORS_LOCK:
+        for conn in list(_WAL_ANCHORS.values()):
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _WAL_ANCHORS.clear()
 
 
 atexit.register(_close_all_wal_anchors)
@@ -226,8 +255,6 @@ class PaperStore:
         self.db_path = Path(db_path)
 
     def _ensure_wal_anchor(self) -> None:
-        """Giữ 1 kết nối nhàn rỗi cho DB trong thư mục data/ để SQLite không xóa/tạo lại file -wal/-shm
-        sau mỗi câu truy vấn (ngăn Windows Defender MsMpEng & Explorer Desktop ngốn 100% CPU)."""
         if self.db_path == Path(":memory:"):
             return
         try:
@@ -235,11 +262,12 @@ class PaperStore:
             tmp_root = str(Path(tempfile.gettempdir()).resolve())
             if resolved.lower().startswith(tmp_root.lower()):
                 return
-            if resolved not in _WAL_ANCHORS:
-                anchor = sqlite3.connect(resolved, timeout=15, isolation_level=None, check_same_thread=False)
-                anchor.execute("PRAGMA journal_mode = WAL")
-                anchor.execute("PRAGMA wal_autocheckpoint = 1000")
-                _WAL_ANCHORS[resolved] = anchor
+            with _WAL_ANCHORS_LOCK:
+                if resolved not in _WAL_ANCHORS:
+                    anchor = sqlite3.connect(resolved, timeout=15, isolation_level=None, check_same_thread=False)
+                    anchor.execute("PRAGMA journal_mode = WAL")
+                    anchor.execute("PRAGMA wal_autocheckpoint = 1000")
+                    _WAL_ANCHORS[resolved] = anchor
         except Exception:
             pass
 
@@ -256,6 +284,13 @@ class PaperStore:
             if self.db_path != Path(":memory:"):
                 connection.execute("PRAGMA synchronous = NORMAL")
             yield connection
+        except Exception:
+            if connection.in_transaction:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            raise
         finally:
             connection.close()
 
@@ -263,10 +298,25 @@ class PaperStore:
         self,
         initial_balance: Decimal = Decimal("500"),
         leverage: int = 200,
+        currency: str = "USD",
+    ) -> None:
+        with _WAL_ANCHORS_LOCK:
+            self._initialize_impl(
+                initial_balance=initial_balance,
+                leverage=leverage,
+                currency=currency,
+            )
+
+    def _initialize_impl(
+        self,
+        initial_balance: Decimal = Decimal("500"),
+        leverage: int = 200,
+        currency: str = "USD",
     ) -> None:
         _require_positive_decimal(initial_balance, "Initial balance")
         if isinstance(leverage, bool) or not isinstance(leverage, int) or leverage <= 0:
             raise PaperTradingError("Virtual leverage must be a positive integer.")
+        ccy_norm = str(currency or "USD").strip().upper() or "USD"
 
         with self._connection() as connection:
             if self.db_path != Path(":memory:"):
@@ -279,10 +329,27 @@ class PaperStore:
                     CREATE TABLE IF NOT EXISTS paper_account (
                         id INTEGER PRIMARY KEY CHECK (id = 1),
                         balance TEXT NOT NULL,
-                        leverage TEXT NOT NULL
+                        leverage TEXT NOT NULL,
+                        currency TEXT NOT NULL DEFAULT 'USD'
                     )
                     """
                 )
+                account_cols = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(paper_account)").fetchall()
+                }
+                if "currency" not in account_cols:
+                    connection.execute(
+                        "ALTER TABLE paper_account ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'"
+                    )
+                    is_isolated_db = (
+                        self.db_path != Path(":memory:")
+                        and self.db_path.name.strip().lower() != "paper_trading.sqlite3"
+                    )
+                    if is_isolated_db:
+                        connection.execute(
+                            "UPDATE paper_account SET currency = 'USC' WHERE id = 1 AND CAST(balance AS REAL) >= 500.0"
+                        )
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS open_positions (
@@ -313,10 +380,17 @@ class PaperStore:
                         exit_price TEXT NOT NULL,
                         closed_at_msc INTEGER NOT NULL,
                         reason TEXT NOT NULL CHECK (reason IN ('manual', 'stop_loss', 'take_profit')),
-                        realized_pnl TEXT NOT NULL
+                        realized_pnl TEXT NOT NULL,
+                        pnl_currency TEXT
                     )
                     """
                 )
+                closed_cols = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(closed_trades)").fetchall()
+                }
+                if "pnl_currency" not in closed_cols:
+                    connection.execute("ALTER TABLE closed_trades ADD COLUMN pnl_currency TEXT")
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS tick_cursors (
@@ -536,14 +610,25 @@ class PaperStore:
                     )
                     """
                 )
+                connection.execute(_LIFECYCLE_DDL)
+                connection.execute(_CLOSE_NOTES_DDL)
                 account = connection.execute(
                     "SELECT id FROM paper_account WHERE id = 1"
                 ).fetchone()
                 if account is None:
                     connection.execute(
-                        "INSERT INTO paper_account (id, balance, leverage) VALUES (1, ?, ?)",
-                        (str(initial_balance), str(leverage)),
+                        "INSERT INTO paper_account (id, balance, leverage, currency) VALUES (1, ?, ?, ?)",
+                        (str(initial_balance), str(leverage), ccy_norm),
                     )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_closed_trades_closed_at ON closed_trades(closed_at_msc)"
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_closed_trades_opened_at ON closed_trades(opened_at_msc)"
+                )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_open_positions_opened_at ON open_positions(opened_at_msc)"
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -551,12 +636,30 @@ class PaperStore:
 
     def get_account(self) -> PaperAccount:
         with self._connection() as connection:
-            row = connection.execute(
-                "SELECT balance, leverage FROM paper_account WHERE id = 1"
-            ).fetchone()
+            cols = {
+                r["name"]
+                for r in connection.execute("PRAGMA table_info(paper_account)").fetchall()
+            }
+            if "currency" in cols:
+                row = connection.execute(
+                    "SELECT balance, leverage, currency FROM paper_account WHERE id = 1"
+                ).fetchone()
+            else:
+                row = connection.execute(
+                    "SELECT balance, leverage FROM paper_account WHERE id = 1"
+                ).fetchone()
         if row is None:
             raise PaperTradingError("Paper trading account has not been initialized.")
-        return PaperAccount(balance=Decimal(row["balance"]), leverage=Decimal(row["leverage"]))
+        ccy_val = (
+            str(row["currency"] or "USD").strip().upper()
+            if "currency" in row.keys() and row["currency"]
+            else "USD"
+        )
+        return PaperAccount(
+            balance=Decimal(row["balance"]),
+            leverage=Decimal(row["leverage"]),
+            currency=ccy_val or "USD",
+        )
 
     def get_open_positions(self) -> list[PaperPosition]:
         with self._connection() as connection:
@@ -615,29 +718,32 @@ class PaperStore:
     def get_position_origins_bulk(
         self, position_ids: Sequence[str]
     ) -> dict[str, str]:
-        """Truy vấn origin cho cả danh sách `position_ids` chỉ trong 1 kết nối SQLite duy nhất."""
         unique_ids = [str(pid) for pid in dict.fromkeys(position_ids) if pid]
         if not unique_ids:
             return {}
-        placeholders = ",".join("?" for _ in unique_ids)
+        chunk_size = 400
         out: dict[str, str] = {}
         with self._connection() as connection:
-            owner_rows = connection.execute(
-                f"SELECT position_id, origin FROM paper_position_owners WHERE position_id IN ({placeholders})",
-                tuple(unique_ids),
-            ).fetchall()
-            for r in owner_rows:
-                out[str(r["position_id"])] = str(r["origin"])
+            for start in range(0, len(unique_ids), chunk_size):
+                batch = unique_ids[start : start + chunk_size]
+                placeholders = ",".join("?" for _ in batch)
+                owner_rows = connection.execute(
+                    f"SELECT position_id, origin FROM paper_position_owners WHERE position_id IN ({placeholders})",
+                    tuple(batch),
+                ).fetchall()
+                for r in owner_rows:
+                    out[str(r["position_id"])] = str(r["origin"])
             missing = [pid for pid in unique_ids if pid not in out]
-            if missing:
-                miss_ph = ",".join("?" for _ in missing)
+            for start in range(0, len(missing), chunk_size):
+                miss_batch = missing[start : start + chunk_size]
+                miss_ph = ",".join("?" for _ in miss_batch)
                 leg_rows = connection.execute(
                     f"""
                     SELECT position_id FROM open_positions WHERE position_id IN ({miss_ph})
                     UNION
                     SELECT position_id FROM closed_trades WHERE position_id IN ({miss_ph})
                     """,
-                    tuple(missing) + tuple(missing),
+                    tuple(miss_batch) + tuple(miss_batch),
                 ).fetchall()
                 for r in leg_rows:
                     out[str(r["position_id"])] = "legacy"
@@ -647,30 +753,32 @@ class PaperStore:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("History limit must be a positive integer.")
         with self._connection() as connection:
+            ct_cols = {
+                str(r["name"])
+                for r in connection.execute("PRAGMA table_info(closed_trades)").fetchall()
+            }
+            ccy_sel = ", pnl_currency" if "pnl_currency" in ct_cols else ""
             rows = connection.execute(
-                """
-                SELECT position_id, symbol, side, volume, entry_price, stop_loss,
-                       take_profit, opened_at_msc, margin_used, exit_price,
-                       closed_at_msc, reason, realized_pnl
-                FROM closed_trades
-                ORDER BY closed_at_msc DESC, rowid DESC
-                LIMIT ?
-                """,
+                f"SELECT position_id, symbol, side, volume, entry_price, stop_loss, "
+                f"take_profit, opened_at_msc, margin_used, exit_price, "
+                f"closed_at_msc, reason, realized_pnl{ccy_sel} "
+                f"FROM closed_trades ORDER BY closed_at_msc DESC, rowid DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         return [_trade_from_row(row) for row in rows]
 
     def get_history_closed_since(self, closed_at_msc: int) -> list[PaperTrade]:
         with self._connection() as connection:
+            ct_cols = {
+                str(r["name"])
+                for r in connection.execute("PRAGMA table_info(closed_trades)").fetchall()
+            }
+            ccy_sel = ", pnl_currency" if "pnl_currency" in ct_cols else ""
             rows = connection.execute(
-                """
-                SELECT position_id, symbol, side, volume, entry_price, stop_loss,
-                       take_profit, opened_at_msc, margin_used, exit_price,
-                       closed_at_msc, reason, realized_pnl
-                FROM closed_trades
-                WHERE closed_at_msc >= ?
-                ORDER BY closed_at_msc, rowid
-                """,
+                f"SELECT position_id, symbol, side, volume, entry_price, stop_loss, "
+                f"take_profit, opened_at_msc, margin_used, exit_price, "
+                f"closed_at_msc, reason, realized_pnl{ccy_sel} "
+                f"FROM closed_trades WHERE closed_at_msc >= ? ORDER BY closed_at_msc, rowid",
                 (closed_at_msc,),
             ).fetchall()
         return [_trade_from_row(row) for row in rows]
@@ -698,7 +806,7 @@ class PaperStore:
             return False
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT 1 FROM paper_symbol_auto_state WHERE symbol = ? LIMIT 1",
+                "SELECT 1 FROM paper_symbol_auto_state WHERE LOWER(symbol) = LOWER(?) LIMIT 1",
                 (sym_clean,),
             ).fetchone()
         return row is not None
@@ -709,17 +817,13 @@ class PaperStore:
             if symbol and symbol.strip():
                 sym_clean = symbol.strip()
                 row = connection.execute(
-                    "SELECT * FROM paper_symbol_auto_state WHERE symbol = ?",
+                    "SELECT * FROM paper_symbol_auto_state WHERE LOWER(symbol) = LOWER(?)",
                     (sym_clean,),
                 ).fetchone()
                 if row is None:
-                    has_any_sym = connection.execute(
-                        "SELECT 1 FROM paper_symbol_auto_state LIMIT 1"
+                    row = connection.execute(
+                        "SELECT * FROM paper_auto_state WHERE id = 1"
                     ).fetchone()
-                    if has_any_sym is None:
-                        row = connection.execute(
-                            "SELECT * FROM paper_auto_state WHERE id = 1"
-                        ).fetchone()
             else:
                 row = connection.execute(
                     "SELECT * FROM paper_auto_state WHERE id = 1"
@@ -835,6 +939,14 @@ class PaperStore:
             v = getattr(state, attr, None)
             return None if v is None else int(bool(v))
 
+        def _num_f(attr: str, default: float) -> float:
+            v = getattr(state, attr, None)
+            return float(default) if v is None else float(v)
+
+        def _num_i(attr: str, default: int) -> int:
+            v = getattr(state, attr, None)
+            return int(default) if v is None else int(v)
+
         common_params = (
             int(state.enabled),
             state.setup_json,
@@ -845,24 +957,24 @@ class PaperStore:
             getattr(state, "trigger_tf", "3min") or "3min",
             getattr(state, "setup_tf", "9min") or "9min",
             getattr(state, "macro_tf", "1h") or "1h",
-            float(getattr(state, "displacement_mult", 0.5) or 0.5),
+            _num_f("displacement_mult", 0.5),
             int(getattr(state, "bypass_daily_loss", False) or False),
-            float(getattr(state, "buffer_atr_mult", 0.8) or 0.8),
-            int(getattr(state, "swing_left", 2) or 2),
-            float(getattr(state, "max_penetration_atr", 1.0) or 1.0),
-            float(getattr(state, "min_wick_body_ratio", 1.2) or 1.2),
-            float(getattr(state, "eqh_tolerance_atr", 0.12) or 0.12),
+            _num_f("buffer_atr_mult", 0.8),
+            _num_i("swing_left", 2),
+            _num_f("max_penetration_atr", 1.0),
+            _num_f("min_wick_body_ratio", 1.2),
+            _num_f("eqh_tolerance_atr", 0.12),
             int(bool(getattr(state, "l2_enabled", True))),
             getattr(state, "l2_timeframe_preset", None) or getattr(state, "timeframe_preset", "3m_9m_1h") or "3m_9m_1h",
             getattr(state, "l2_trigger_tf", None) or getattr(state, "trigger_tf", "3min") or "3min",
             getattr(state, "l2_setup_tf", None) or getattr(state, "setup_tf", "9min") or "9min",
             getattr(state, "l2_macro_tf", None) or getattr(state, "macro_tf", "1h") or "1h",
-            float(getattr(state, "l2_buffer_atr_mult", 0.8) or 0.8),
-            int(getattr(state, "l2_swing_left", 2) or 2),
-            float(getattr(state, "l2_min_penetration_atr", 0.025) or 0.025),
-            float(getattr(state, "l2_primary_rr", 1.6) or 1.6),
-            float(getattr(state, "l2_min_opposing_rr", 1.3) or 1.3),
-            float(getattr(state, "l2_max_opposing_rr", 2.0) or 2.0),
+            _num_f("l2_buffer_atr_mult", 0.8),
+            _num_i("l2_swing_left", 2),
+            _num_f("l2_min_penetration_atr", 0.025),
+            _num_f("l2_primary_rr", 1.6),
+            _num_f("l2_min_opposing_rr", 1.3),
+            _num_f("l2_max_opposing_rr", 2.0),
             None if l2_pool_score_val is None else float(l2_pool_score_val),
             None if l2_counter_val is None else int(bool(l2_counter_val)),
             None if l2_live_val is None else int(bool(l2_live_val)),
@@ -936,7 +1048,6 @@ class PaperStore:
         return out
 
     def get_experimental_flow_configs_version(self) -> tuple[int, int]:
-        """Trả `(max_updated_at_msc, row_count)` để phát hiện thay đổi tức thì không cần restart."""
         with self._connection() as connection:
             exists = connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'experimental_flow_configs'"
@@ -956,7 +1067,6 @@ class PaperStore:
         config_dict: dict[str, Any],
         updated_at_msc: int | None = None,
     ) -> int:
-        """Lưu cấu hình 1 luồng chuyên biệt vào SQLite với `updated_at_msc` tăng đơn điệu."""
         fid = flow_id.strip().upper()
         payload = json.dumps(config_dict, ensure_ascii=False)
         with self._connection() as connection:
@@ -1016,7 +1126,6 @@ class PaperStore:
         configs: dict[str, dict[str, Any]],
         updated_at_msc: int | None = None,
     ) -> int:
-        """Lưu toàn bộ cấu hình các luồng chuyên biệt vào SQLite trong 1 transaction nguyên tử."""
         if not configs:
             return 0
         with self._connection() as connection:
@@ -1079,31 +1188,52 @@ class PaperStore:
         self,
         new_balance: Decimal = Decimal("500"),
         baseline_date: str | None = None,
+        currency: str | None = None,
     ) -> None:
-        """Đặt lại số dư tài khoản về new_balance (500 USD) và cập nhật baseline_equity về new_balance."""
         with self._connection() as connection:
-            connection.execute(
-                "UPDATE paper_account SET balance = ? WHERE id = 1",
-                (str(new_balance),),
-            )
-            if baseline_date:
-                connection.execute(
-                    "UPDATE paper_auto_state SET baseline_equity = ?, baseline_date = ? WHERE id = 1",
-                    (str(new_balance), baseline_date),
-                )
-                connection.execute(
-                    "UPDATE paper_symbol_auto_state SET baseline_equity = ?, baseline_date = ?",
-                    (str(new_balance), baseline_date),
-                )
-            else:
-                connection.execute(
-                    "UPDATE paper_auto_state SET baseline_equity = ? WHERE id = 1",
-                    (str(new_balance),),
-                )
-                connection.execute(
-                    "UPDATE paper_symbol_auto_state SET baseline_equity = ?",
-                    (str(new_balance),),
-                )
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if currency is not None:
+                    acc_cols = {
+                        r["name"]
+                        for r in connection.execute("PRAGMA table_info(paper_account)").fetchall()
+                    }
+                    if "currency" not in acc_cols:
+                        connection.execute(
+                            "ALTER TABLE paper_account ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'"
+                        )
+                    ccy_norm = str(currency).strip().upper() or "USD"
+                    connection.execute(
+                        "UPDATE paper_account SET balance = ?, currency = ? WHERE id = 1",
+                        (str(new_balance), ccy_norm),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE paper_account SET balance = ? WHERE id = 1",
+                        (str(new_balance),),
+                    )
+                if baseline_date:
+                    connection.execute(
+                        "UPDATE paper_auto_state SET baseline_equity = ?, baseline_date = ? WHERE id = 1",
+                        (str(new_balance), baseline_date),
+                    )
+                    connection.execute(
+                        "UPDATE paper_symbol_auto_state SET baseline_equity = ?, baseline_date = ?",
+                        (str(new_balance), baseline_date),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE paper_auto_state SET baseline_equity = ? WHERE id = 1",
+                        (str(new_balance),),
+                    )
+                    connection.execute(
+                        "UPDATE paper_symbol_auto_state SET baseline_equity = ?",
+                        (str(new_balance),),
+                    )
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
 
     def open_position(
         self,
@@ -1160,7 +1290,8 @@ class PaperStore:
     def update_position_protection(
         self, position_id: str, stop_loss: Decimal, take_profit: Decimal
     ) -> None:
-        """Cập nhật đồng bộ SL và TP cho vị thế Live (cho phép >= 0 khi đồng bộ từ MT5)."""
+        _require_non_negative_decimal(stop_loss, "Stop Loss")
+        _require_positive_decimal(take_profit, "Take Profit")
         with self._connection() as connection:
             connection.execute(
                 "UPDATE open_positions SET stop_loss = ?, take_profit = ? WHERE position_id = ?",
@@ -1175,9 +1306,15 @@ class PaperStore:
         realized_partial_pnl: Decimal,
         stop_loss: Decimal,
         take_profit: Decimal,
+        partial_exit_price: Decimal | None = None,
+        partial_closed_at_msc: int | None = None,
     ) -> None:
-        """Hạch toán chốt lời một phần vị thế (giảm volume đang mở, cập nhật SL/TP mới và cộng lãi đã chốt vào balance)."""
         _require_positive_decimal(remaining_volume, "Remaining volume")
+        _require_finite_decimal(realized_partial_pnl, "Realized partial PnL")
+        _require_non_negative_decimal(stop_loss, "Stop Loss")
+        _require_positive_decimal(take_profit, "Take Profit")
+        if partial_exit_price is not None:
+            _require_positive_decimal(partial_exit_price, "Partial exit price")
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -1186,12 +1323,14 @@ class PaperStore:
                     "SELECT balance FROM paper_account WHERE id = 1"
                 ).fetchone()
                 row = connection.execute(
-                    "SELECT volume, margin_used FROM open_positions WHERE position_id = ?",
+                    "SELECT volume, margin_used, entry_price FROM open_positions WHERE position_id = ?",
                     (position_id,),
                 ).fetchone()
                 if row is None or acc_row is None:
                     raise PaperTradingError("Open position was not found for partial close.")
                 old_vol = Decimal(row["volume"])
+                if remaining_volume >= old_vol:
+                    raise PaperTradingError("Remaining volume must be strictly less than open volume for partial close.")
                 old_margin = Decimal(row["margin_used"])
                 new_margin = (
                     (old_margin * remaining_volume / old_vol)
@@ -1217,25 +1356,157 @@ class PaperStore:
                     "UPDATE paper_account SET balance = ? WHERE id = 1",
                     (str(new_balance),),
                 )
+                closed_vol = old_vol - remaining_volume
+                exit_px = (
+                    Decimal(row["entry_price"]) if partial_exit_price is None else Decimal(partial_exit_price)
+                )
+                at_msc = int(partial_closed_at_msc) if partial_closed_at_msc else int(time.time() * 1000)
+                connection.execute(_LIFECYCLE_DDL)
+                connection.execute(_CLOSE_NOTES_DDL)
+                prev = connection.execute(
+                    "SELECT * FROM paper_position_lifecycle WHERE position_id = ?",
+                    (position_id,),
+                ).fetchone()
+                if prev is None:
+                    connection.execute(
+                        """
+                        INSERT INTO paper_position_lifecycle (
+                            position_id, initial_volume, partial_volume, partial_realized_pnl,
+                            partial_exit_value, partial_closed_at_msc, partial_tp_done
+                        ) VALUES (?, ?, ?, ?, ?, ?, 1)
+                        """,
+                        (
+                            position_id,
+                            str(old_vol),
+                            str(closed_vol),
+                            str(realized_partial_pnl),
+                            str(closed_vol * exit_px),
+                            at_msc,
+                        ),
+                    )
+                else:
+                    init_vol = prev["initial_volume"] if prev["initial_volume"] else str(old_vol)
+                    connection.execute(
+                        """
+                        UPDATE paper_position_lifecycle
+                        SET initial_volume = ?, partial_volume = ?, partial_realized_pnl = ?,
+                            partial_exit_value = ?, partial_closed_at_msc = ?, partial_tp_done = 1
+                        WHERE position_id = ?
+                        """,
+                        (
+                            init_vol,
+                            str(Decimal(prev["partial_volume"]) + closed_vol),
+                            str(Decimal(prev["partial_realized_pnl"]) + realized_partial_pnl),
+                            str(Decimal(prev["partial_exit_value"]) + closed_vol * exit_px),
+                            at_msc,
+                            position_id,
+                        ),
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+
+    def get_position_lifecycle(self, position_id: str) -> dict[str, Any] | None:
+        try:
+            with self._connection() as connection:
+                row = connection.execute(
+                    "SELECT * FROM paper_position_lifecycle WHERE position_id = ?",
+                    (position_id,),
+                ).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        if row is None:
+            return None
+        risk_raw = row["initial_risk"]
+        return {
+            "partial_tp_done": bool(row["partial_tp_done"]),
+            "tp_extensions": int(row["tp_extensions"] or 0),
+            "defensive_locked": bool(row["defensive_locked"]),
+            "initial_risk": Decimal(risk_raw) if risk_raw else None,
+            "partial_realized_pnl": Decimal(row["partial_realized_pnl"]),
+            "partial_closed_at_msc": row["partial_closed_at_msc"],
+        }
+
+    def save_position_lifecycle(
+        self,
+        position_id: str,
+        *,
+        tp_extensions: int | None = None,
+        defensive_locked: bool | None = None,
+        initial_risk: Decimal | None = None,
+        partial_tp_done: bool | None = None,
+    ) -> None:
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(_LIFECYCLE_DDL)
+                connection.execute(_CLOSE_NOTES_DDL)
+                connection.execute(
+                    "INSERT OR IGNORE INTO paper_position_lifecycle (position_id) VALUES (?)",
+                    (position_id,),
+                )
+                if tp_extensions is not None:
+                    connection.execute(
+                        "UPDATE paper_position_lifecycle SET tp_extensions = ? WHERE position_id = ?",
+                        (int(tp_extensions), position_id),
+                    )
+                if defensive_locked is not None:
+                    connection.execute(
+                        "UPDATE paper_position_lifecycle SET defensive_locked = ? WHERE position_id = ?",
+                        (1 if defensive_locked else 0, position_id),
+                    )
+                if initial_risk is not None:
+                    connection.execute(
+                        "UPDATE paper_position_lifecycle SET initial_risk = ? WHERE position_id = ?",
+                        (str(initial_risk), position_id),
+                    )
+                if partial_tp_done is not None:
+                    connection.execute(
+                        "UPDATE paper_position_lifecycle SET partial_tp_done = ? WHERE position_id = ?",
+                        (1 if partial_tp_done else 0, position_id),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def partial_pnl_adjustment_after(self, timestamp_msc: int) -> Decimal:
+        try:
+            with self._connection() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT l.partial_realized_pnl AS pp, l.partial_closed_at_msc AS tp,
+                           c.closed_at_msc AS tc, (o.position_id IS NOT NULL) AS is_open
+                    FROM paper_position_lifecycle l
+                    LEFT JOIN closed_trades c ON c.position_id = l.position_id
+                    LEFT JOIN open_positions o ON o.position_id = l.position_id
+                    WHERE l.partial_closed_at_msc IS NOT NULL
+                    """
+                ).fetchall()
+        except sqlite3.OperationalError:
+            return Decimal("0")
+        adjustment = Decimal("0")
+        for row in rows:
+            pp = Decimal(row["pp"])
+            tp = int(row["tp"])
+            if row["tc"] is not None:
+                if int(row["tc"]) > timestamp_msc and tp <= timestamp_msc:
+                    adjustment -= pp
+            elif row["is_open"] and tp > timestamp_msc:
+                adjustment += pp
+        return adjustment
 
     def upsert_live_position(
         self,
         position: PaperPosition,
         origin: str = "manual",
     ) -> bool:
-        """Đồng bộ vị thế thực từ MT5 vào SQLite (cho phép nhiều lệnh manual/auto cùng tồn tại).
-        Trả về True nếu đây là vị thế mới được thêm lần đầu vào open_positions.
-        """
         if not position.position_id or not position.symbol:
             raise PaperTradingError("Position must include an ID and symbol.")
         if not _is_supported_position_origin(origin):
             raise PaperTradingError(f"Unsupported live position origin: {origin!r}.")
         with self._connection() as connection:
-            # Fast-path chỉ đọc (không khóa ghi BEGIN IMMEDIATE) khi vị thế đang mở không thay đổi thông số
             existing_ro = connection.execute(
                 """
                 SELECT p.volume, p.entry_price, p.stop_loss, p.take_profit,
@@ -1266,24 +1537,30 @@ class PaperStore:
                     (position.position_id,),
                 ).fetchone()
                 if in_closed is not None:
-                    # Nếu MT5 xác nhận ticket này ĐANG MỞ thật sự trên sàn (bản ghi closed trước đó là giả/lỗi sync),
-                    # tự động gỡ bản ghi đóng giả và khôi phục lại vào open_positions.
                     connection.execute(
                         "DELETE FROM closed_trades WHERE position_id = ?",
                         (position.position_id,),
                     )
+                    partial_realized = Decimal("0")
                     try:
-                        acc = connection.execute(
-                            "SELECT balance FROM paper_account WHERE id = 1"
+                        lc_row = connection.execute(
+                            "SELECT partial_volume, partial_realized_pnl FROM paper_position_lifecycle WHERE position_id = ?",
+                            (position.position_id,),
                         ).fetchone()
-                        if acc is not None:
-                            restored_bal = Decimal(acc["balance"]) - Decimal(in_closed["realized_pnl"])
-                            connection.execute(
-                                "UPDATE paper_account SET balance = ? WHERE id = 1",
-                                (str(restored_bal),),
-                            )
-                    except Exception:
-                        pass
+                        if lc_row is not None and Decimal(lc_row["partial_volume"]) > Decimal("0"):
+                            partial_realized = Decimal(lc_row["partial_realized_pnl"])
+                    except sqlite3.OperationalError:
+                        partial_realized = Decimal("0")
+                    acc = connection.execute(
+                        "SELECT balance FROM paper_account WHERE id = 1"
+                    ).fetchone()
+                    if acc is not None:
+                        close_delta = Decimal(in_closed["realized_pnl"]) - partial_realized
+                        restored_bal = Decimal(acc["balance"]) - close_delta
+                        connection.execute(
+                            "UPDATE paper_account SET balance = ? WHERE id = 1",
+                            (str(restored_bal),),
+                        )
 
                 existing = connection.execute(
                     "SELECT stop_loss, take_profit, volume, entry_price FROM open_positions WHERE position_id = ?",
@@ -1329,7 +1606,16 @@ class PaperStore:
                 connection.rollback()
                 raise
 
-    def close_position(self, position_id: str, trade: PaperTrade) -> None:
+    def close_position(
+        self,
+        position_id: str,
+        trade: PaperTrade,
+        *,
+        aggregate_partial: bool = True,
+        close_note: str | None = None,
+        close_meta: dict[str, Any] | None = None,
+        pnl_currency: str | None = None,
+    ) -> None:
         if trade.position.position_id != position_id:
             raise PaperTradingError("Closed trade does not match the requested position.")
         if not isinstance(trade.realized_pnl, Decimal) or not trade.realized_pnl.is_finite():
@@ -1354,15 +1640,58 @@ class PaperStore:
                     )
                     raise PaperTradingError(message)
                 stored_position = _position_from_row(row)
-                if stored_position != trade.position:
+                if (
+                    stored_position.position_id != trade.position.position_id
+                    or stored_position.symbol != trade.position.symbol
+                    or stored_position.side != trade.position.side
+                    or stored_position.opened_at_msc != trade.position.opened_at_msc
+                    or stored_position.entry_price != trade.position.entry_price
+                ):
                     raise PaperTradingError("Closed trade does not match the stored position.")
 
-                account = connection.execute(
-                    "SELECT balance FROM paper_account WHERE id = 1"
-                ).fetchone()
+                acc_cols = {
+                    r["name"]
+                    for r in connection.execute("PRAGMA table_info(paper_account)").fetchall()
+                }
+                if "currency" in acc_cols:
+                    account = connection.execute(
+                        "SELECT balance, currency FROM paper_account WHERE id = 1"
+                    ).fetchone()
+                else:
+                    account = connection.execute(
+                        "SELECT balance FROM paper_account WHERE id = 1"
+                    ).fetchone()
                 if account is None:
                     raise PaperTradingError("Paper trading account has not been initialized.")
-                new_balance = Decimal(account["balance"]) + trade.realized_pnl
+                eff_pnl_ccy = str(
+                    pnl_currency
+                    or (account["currency"] if "currency" in account.keys() else None)
+                    or "USD"
+                ).strip().upper() or "USD"
+                recorded_position = trade.position
+                recorded_exit = trade.exit_price
+                recorded_pnl = trade.realized_pnl
+                try:
+                    lifecycle = connection.execute(
+                        "SELECT * FROM paper_position_lifecycle WHERE position_id = ?",
+                        (position_id,),
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    lifecycle = None
+                balance_delta = trade.realized_pnl
+                if lifecycle is not None and Decimal(lifecycle["partial_volume"]) > Decimal("0"):
+                    if aggregate_partial:
+                        partial_vol = Decimal(lifecycle["partial_volume"])
+                        runner_vol = trade.position.volume
+                        total_vol = runner_vol + partial_vol
+                        recorded_position = replace(trade.position, volume=total_vol)
+                        recorded_exit = (
+                            trade.exit_price * runner_vol + Decimal(lifecycle["partial_exit_value"])
+                        ) / total_vol
+                        recorded_pnl = trade.realized_pnl + Decimal(lifecycle["partial_realized_pnl"])
+                    else:
+                        balance_delta = trade.realized_pnl - Decimal(lifecycle["partial_realized_pnl"])
+                new_balance = Decimal(account["balance"]) + balance_delta
                 connection.execute(
                     "UPDATE paper_account SET balance = ? WHERE id = 1",
                     (str(new_balance),),
@@ -1371,24 +1700,191 @@ class PaperStore:
                     "DELETE FROM open_positions WHERE position_id = ?",
                     (position_id,),
                 )
+                closed_cols = {
+                    r["name"]
+                    for r in connection.execute("PRAGMA table_info(closed_trades)").fetchall()
+                }
+                if "pnl_currency" in closed_cols:
+                    connection.execute(
+                        f"""
+                        INSERT INTO closed_trades (
+                            {_POSITION_COLUMNS}, exit_price, closed_at_msc, reason, realized_pnl, pnl_currency
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        _position_values(recorded_position)
+                        + (
+                            str(recorded_exit),
+                            trade.closed_at_msc,
+                            trade.reason,
+                            str(recorded_pnl),
+                            eff_pnl_ccy,
+                        ),
+                    )
+                else:
+                    connection.execute(
+                        f"""
+                        INSERT INTO closed_trades (
+                            {_POSITION_COLUMNS}, exit_price, closed_at_msc, reason, realized_pnl
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        _position_values(recorded_position)
+                        + (
+                            str(recorded_exit),
+                            trade.closed_at_msc,
+                            trade.reason,
+                            str(recorded_pnl),
+                        ),
+                    )
+                meta_dict = close_meta if isinstance(close_meta, dict) else {}
+                eff_note = str(close_note if close_note is not None else meta_dict.get("close_note") or "").strip()
+                if eff_note or meta_dict:
+                    connection.execute(_CLOSE_NOTES_DDL)
+                    src_val = str(meta_dict.get("close_source") or "manual").strip() or "manual"
+                    code_val = str(meta_dict.get("close_reason_code") or "").strip() or None
+                    rev_id_val = str(meta_dict.get("review_id") or "").strip() or None
+                    model_val = str(meta_dict.get("model") or "").strip() or None
+                    raw_sc = meta_dict.get("ai_score")
+                    sc_val: float | None = None
+                    if raw_sc is not None:
+                        try:
+                            sc_val = float(raw_sc)
+                        except (TypeError, ValueError):
+                            sc_val = None
+                    connection.execute(
+                        """
+                        INSERT INTO paper_trade_close_notes (
+                            position_id, close_source, close_reason_code, close_note,
+                            ai_score, review_id, model, closed_at_msc
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(position_id) DO UPDATE SET
+                            close_source = excluded.close_source,
+                            close_reason_code = excluded.close_reason_code,
+                            close_note = excluded.close_note,
+                            ai_score = excluded.ai_score,
+                            review_id = excluded.review_id,
+                            model = excluded.model,
+                            closed_at_msc = excluded.closed_at_msc
+                        """,
+                        (
+                            str(position_id),
+                            src_val,
+                            code_val,
+                            eff_note or (code_val or src_val),
+                            sc_val,
+                            rev_id_val,
+                            model_val,
+                            int(trade.closed_at_msc),
+                        ),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def save_close_note(
+        self,
+        position_id: str,
+        *,
+        close_note: str,
+        close_source: str = "manual",
+        close_reason_code: str | None = None,
+        ai_score: float | None = None,
+        review_id: str | None = None,
+        model: str | None = None,
+        closed_at_msc: int | None = None,
+    ) -> None:
+        pid = str(position_id or "").strip()
+        note_clean = str(close_note or "").strip()
+        if not pid or not note_clean:
+            return
+        eff_msc = int(closed_at_msc) if closed_at_msc is not None else int(time.time() * 1000)
+        sc_val: float | None = None
+        if ai_score is not None:
+            try:
+                sc_val = float(ai_score)
+            except (TypeError, ValueError):
+                sc_val = None
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(_CLOSE_NOTES_DDL)
                 connection.execute(
-                    f"""
-                    INSERT INTO closed_trades (
-                        {_POSITION_COLUMNS}, exit_price, closed_at_msc, reason, realized_pnl
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                    INSERT INTO paper_trade_close_notes (
+                        position_id, close_source, close_reason_code, close_note,
+                        ai_score, review_id, model, closed_at_msc
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(position_id) DO UPDATE SET
+                        close_source = excluded.close_source,
+                        close_reason_code = excluded.close_reason_code,
+                        close_note = excluded.close_note,
+                        ai_score = excluded.ai_score,
+                        review_id = excluded.review_id,
+                        model = excluded.model,
+                        closed_at_msc = excluded.closed_at_msc
                     """,
-                    _position_values(trade.position)
-                    + (
-                        str(trade.exit_price),
-                        trade.closed_at_msc,
-                        trade.reason,
-                        str(trade.realized_pnl),
+                    (
+                        pid,
+                        str(close_source or "manual").strip() or "manual",
+                        str(close_reason_code).strip() if close_reason_code else None,
+                        note_clean,
+                        sc_val,
+                        str(review_id).strip() if review_id else None,
+                        str(model).strip() if model else None,
+                        eff_msc,
                     ),
                 )
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
+
+    def get_close_note(self, position_id: str) -> dict[str, Any] | None:
+        pid = str(position_id or "").strip()
+        if not pid:
+            return None
+        return self.get_close_notes_bulk([pid]).get(pid)
+
+    def get_close_notes_bulk(
+        self, position_ids: Sequence[str]
+    ) -> dict[str, dict[str, Any]]:
+        unique_ids = [str(pid).strip() for pid in dict.fromkeys(position_ids) if str(pid or "").strip()]
+        if not unique_ids:
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        chunk_size = 400
+        try:
+            with self._connection() as connection:
+                has_tbl = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_trade_close_notes'"
+                ).fetchone()
+                if has_tbl is None:
+                    return {}
+                for start in range(0, len(unique_ids), chunk_size):
+                    batch = unique_ids[start : start + chunk_size]
+                    ph = ",".join("?" for _ in batch)
+                    rows = connection.execute(
+                        f"""
+                        SELECT position_id, close_source, close_reason_code, close_note,
+                               ai_score, review_id, model, closed_at_msc
+                        FROM paper_trade_close_notes
+                        WHERE position_id IN ({ph})
+                        """,
+                        tuple(batch),
+                    ).fetchall()
+                    for r in rows:
+                        out[str(r["position_id"])] = {
+                            "close_source": str(r["close_source"] or "manual"),
+                            "close_reason_code": str(r["close_reason_code"]) if r["close_reason_code"] else None,
+                            "close_note": str(r["close_note"] or ""),
+                            "ai_score": float(r["ai_score"]) if r["ai_score"] is not None else None,
+                            "review_id": str(r["review_id"]) if r["review_id"] else None,
+                            "model": str(r["model"]) if r["model"] else None,
+                            "closed_at_msc": int(r["closed_at_msc"] or 0),
+                        }
+        except sqlite3.OperationalError:
+            return {}
+        return out
 
     def get_tick_cursor(self, symbol: str) -> str | None:
         with self._connection() as connection:
@@ -1606,15 +2102,28 @@ def _position_from_row(row: sqlite3.Row) -> PaperPosition:
 
 
 def _trade_from_row(row: sqlite3.Row) -> PaperTrade:
+    raw_ccy = row["pnl_currency"] if "pnl_currency" in row.keys() else None
+    clean_ccy = str(raw_ccy).strip().upper() if raw_ccy else None
     return PaperTrade(
         position=_position_from_row(row),
         exit_price=Decimal(row["exit_price"]),
         closed_at_msc=int(row["closed_at_msc"]),
         reason=row["reason"],
         realized_pnl=Decimal(row["realized_pnl"]),
+        pnl_currency=clean_ccy,
     )
 
 
 def _require_positive_decimal(value: Decimal, label: str) -> None:
     if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
         raise PaperTradingError(f"{label} must be a positive finite decimal value.")
+
+
+def _require_non_negative_decimal(value: Decimal, label: str) -> None:
+    if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+        raise PaperTradingError(f"{label} must be a non-negative finite decimal value.")
+
+
+def _require_finite_decimal(value: Decimal, label: str) -> None:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise PaperTradingError(f"{label} must be a finite decimal value.")

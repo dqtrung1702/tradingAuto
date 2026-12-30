@@ -1,16 +1,9 @@
-"""REST API quản lý & chỉnh sửa trực tiếp Bản đồ Plan Thanh khoản + Khiên Tin Đỏ trên giao diện App 1 (RadarTrading Core).
-
-Mọi thao tác thêm / sửa / bật-tắt / xóa của người dùng được gắn cờ `"manual": True` (Ghim thủ công 📌),
-được lưu nguyên tử xuống `data/daily_liquidity_map.json`, hot-reload vào Engine ngay lập tức (`0ms`),
-và được bảo vệ không bị ghi đè khi Automation tự tính lại đầu mỗi phiên!
-"""
-
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
-from pathlib import Path
+import math
 from typing import Any, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -57,9 +50,7 @@ def _atomic_save_map(
     if not data.get("generated_at"):
         data["generated_at"] = data["updated_at"]
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(target)
+    liquidity_context.atomic_write_json(target, data)
     loaded = liquidity_context.load_liquidity_map(force=True)
     if target.resolve() == _REAL_MAP_PATH:
         try:
@@ -158,7 +149,7 @@ class DeleteNewsIndexRequest(BaseModel):
 
 
 @router.get("")
-async def get_plan(symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
+def get_plan(symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
     data = liquidity_context.load_liquidity_map()
     if not data:
         data = {
@@ -201,98 +192,115 @@ async def get_plan(symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
     }
 
 
+def _load_map_for_mutation() -> dict[str, Any]:
+    try:
+        return json.loads(json.dumps(liquidity_context.load_map_or_raise()))
+    except liquidity_context.LiquidityMapReadError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.post("/key-level")
-async def upsert_key_level(req: UpsertKeyLevelRequest) -> dict[str, Any]:
-    if req.price <= 0:
-        raise HTTPException(status_code=400, detail="Mức giá Key Level phải lớn hơn 0.")
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
-    kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
+def upsert_key_level(req: UpsertKeyLevelRequest) -> dict[str, Any]:
+    if not math.isfinite(req.price) or req.price <= 0:
+        raise HTTPException(status_code=400, detail="Mức giá Key Level phải là số hữu hạn và lớn hơn 0.")
+    if not math.isfinite(req.base_score) or req.base_score < 0:
+        raise HTTPException(status_code=400, detail="Điểm base_score phải là số hữu hạn không âm.")
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
 
-    px = _round_for_symbol(sym_key, req.price)
-    req_kind = req.kind.strip().lower() or "custom_key"
-    is_pers = bool(req.persistent_sr) if req.persistent_sr is not None else (req_kind == "weekly_sr_anchor")
-    side_tag = "BSL Kháng cự" if req.side == "sell" else "SSL Hỗ trợ"
-    if is_pers:
-        default_prefix = "🎯 Điểm Tựa Tuần"
-    elif req_kind == "daily_sr_anchor":
-        default_prefix = "🎯 Điểm Tựa Ngày"
-    else:
-        default_prefix = "📌 Thủ công"
-    lbl = req.label.strip() or f"{default_prefix} {side_tag} ({px:g})"
-    item: dict[str, Any] = {
-        "id": str(uuid4())[:8],
-        "kind": req_kind,
-        "side": req.side,
-        "price": px,
-        "source_tf": "manual",
-        "base_score": round(max(1.0, min(5.0, float(req.base_score))), 2),
-        "formed_at": datetime.now(timezone.utc).isoformat(),
-        "label": lbl,
-        "manual": True,
-        "enabled": bool(req.enabled),
-        "persistent_sr": is_pers,
-        "touch_count": max(1, int(req.touch_count)) if req.touch_count is not None else (2 if is_pers else 1),
-    }
+        px = _round_for_symbol(sym_key, req.price)
+        req_kind = req.kind.strip().lower() or "custom_key"
+        is_pers = bool(req.persistent_sr) if req.persistent_sr is not None else (req_kind == "weekly_sr_anchor")
+        side_tag = "BSL Kháng cự" if req.side == "sell" else "SSL Hỗ trợ"
+        if is_pers:
+            default_prefix = "🎯 Điểm Tựa Tuần"
+        elif req_kind == "daily_sr_anchor":
+            default_prefix = "🎯 Điểm Tựa Ngày"
+        else:
+            default_prefix = "📌 Thủ công"
+        lbl = req.label.strip() or f"{default_prefix} {side_tag} ({px:g})"
+        item: dict[str, Any] = {
+            "id": str(uuid4())[:8],
+            "kind": req_kind,
+            "side": req.side,
+            "price": px,
+            "source_tf": "manual",
+            "base_score": round(max(1.0, min(5.0, float(req.base_score))), 2),
+            "formed_at": datetime.now(timezone.utc).isoformat(),
+            "label": lbl,
+            "manual": True,
+            "enabled": bool(req.enabled),
+            "persistent_sr": is_pers,
+            "touch_count": max(1, int(req.touch_count)) if req.touch_count is not None else (2 if is_pers else 1),
+        }
 
-    if req.index is not None and 0 <= req.index < len(kls):
-        old = kls[req.index]
-        item["id"] = old.get("id") or item["id"]
-        if req.kind == "custom_key" and old.get("kind") and old.get("kind") != "custom_key":
-            item["kind"] = old["kind"]
-        if req.persistent_sr is None and "persistent_sr" in old:
-            item["persistent_sr"] = bool(old["persistent_sr"])
-        if req.touch_count is None and "touch_count" in old:
-            item["touch_count"] = int(old["touch_count"])
-        if old.get("source_tf") and old.get("source_tf") != "manual" and not old.get("manual"):
-            item["source_tf"] = old["source_tf"]
-        # Nếu sửa giá một mốc Auto gốc, ghi mốc cũ vào hidden_auto_keys để lần rebuild sau không mọc lại bản sao cũ
-        if not old.get("manual") and _round_for_symbol(sym_key, float(old.get("price", 0.0))) != px:
-            hidden = bucket.setdefault("hidden_auto_keys", [])
-            hidden.append({"kind": old.get("kind", ""), "price": old.get("price", 0.0)})
-        kls[req.index] = item
-    else:
-        kls.insert(0, item)
+        if req.index is not None and 0 <= req.index < len(kls):
+            old = kls[req.index]
+            item["id"] = old.get("id") or item["id"]
+            if req.kind == "custom_key" and old.get("kind") and old.get("kind") != "custom_key":
+                item["kind"] = old["kind"]
+            if req.persistent_sr is None and "persistent_sr" in old:
+                item["persistent_sr"] = bool(old["persistent_sr"])
+            if req.touch_count is None and "touch_count" in old:
+                item["touch_count"] = int(old["touch_count"])
+            if old.get("source_tf") and old.get("source_tf") != "manual" and not old.get("manual"):
+                item["source_tf"] = old["source_tf"]
+            if not old.get("manual") and _round_for_symbol(sym_key, float(old.get("price", 0.0))) != px:
+                hidden = bucket.setdefault("hidden_auto_keys", [])
+                hidden.append({"kind": old.get("kind", ""), "price": old.get("price", 0.0)})
+            kls[req.index] = item
+        else:
+            kls.insert(0, item)
 
-    _atomic_save_map(data, notify_source="Chỉnh sửa Key Level (Web UI)", changed_symbol=sym_key)
-    return await get_plan(sym_key)
+        _atomic_save_map(data, notify_source="Chỉnh sửa Key Level (Web UI)", changed_symbol=sym_key)
+    return get_plan(sym_key)
 
 
 @router.post("/key-level/toggle")
-async def toggle_key_level(req: LevelIndexRequest) -> dict[str, Any]:
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
-    kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
-    if not (0 <= req.index < len(kls)):
-        raise HTTPException(status_code=404, detail="Không tìm thấy mốc thanh khoản cần bật/tắt.")
-    cur = bool(kls[req.index].get("enabled", True))
-    kls[req.index]["enabled"] = (not cur) if req.enabled is None else bool(req.enabled)
-    kls[req.index]["manual"] = True  # Đánh dấu ghim để giữ trạng thái bật/tắt khi auto-rebuild
-    _atomic_save_map(data, notify_source="Bật/Tắt Key Level (Web UI)", changed_symbol=sym_key)
-    return await get_plan(sym_key)
+def toggle_key_level(req: LevelIndexRequest) -> dict[str, Any]:
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
+        if not (0 <= req.index < len(kls)):
+            raise HTTPException(status_code=404, detail="Không tìm thấy mốc thanh khoản cần bật/tắt.")
+        cur = bool(kls[req.index].get("enabled", True))
+        kls[req.index]["enabled"] = (not cur) if req.enabled is None else bool(req.enabled)
+        kls[req.index]["manual"] = True
+        _atomic_save_map(data, notify_source="Bật/Tắt Key Level (Web UI)", changed_symbol=sym_key)
+    return get_plan(sym_key)
 
 
 @router.post("/key-level/delete")
-async def delete_key_level(req: LevelIndexRequest) -> dict[str, Any]:
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
-    kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
-    if not (0 <= req.index < len(kls)):
-        raise HTTPException(status_code=404, detail="Không tìm thấy mốc thanh khoản cần xóa.")
-    removed = kls.pop(req.index)
-    if not removed.get("manual"):
-        hidden = bucket.setdefault("hidden_auto_keys", [])
-        hidden.append({"kind": removed.get("kind", ""), "price": removed.get("price", 0.0)})
-    _atomic_save_map(data, notify_source="Xóa Key Level (Web UI)", changed_symbol=sym_key)
-    return await get_plan(sym_key)
+def delete_key_level(req: LevelIndexRequest) -> dict[str, Any]:
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
+        if not (0 <= req.index < len(kls)):
+            raise HTTPException(status_code=404, detail="Không tìm thấy mốc thanh khoản cần xóa.")
+        removed = kls.pop(req.index)
+        if not removed.get("manual"):
+            hidden = bucket.setdefault("hidden_auto_keys", [])
+            hidden.append({"kind": removed.get("kind", ""), "price": removed.get("price", 0.0)})
+        _atomic_save_map(data, notify_source="Xóa Key Level (Web UI)", changed_symbol=sym_key)
+    return get_plan(sym_key)
+
+
+def _restore_hidden_sync(symbol: str) -> str:
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        sym_key, bucket = _ensure_symbol_bucket(data, symbol.strip())
+        bucket["hidden_auto_keys"] = []
+        _atomic_save_map(data)
+        return sym_key
 
 
 @router.post("/restore-hidden")
 async def restore_hidden_auto_levels(request: Request, symbol: str = Query(...)) -> dict[str, Any]:
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    sym_key, bucket = _ensure_symbol_bucket(data, symbol.strip())
-    bucket["hidden_auto_keys"] = []
-    _atomic_save_map(data)
+    sym_key = await asyncio.to_thread(_restore_hidden_sync, symbol)
     return await _do_rebuild_plan(
         sym_key,
         getattr(request.app.state, "market_data", None),
@@ -301,46 +309,54 @@ async def restore_hidden_auto_levels(request: Request, symbol: str = Query(...))
 
 
 @router.post("/avoid-zone")
-async def add_avoid_zone(req: UpsertAvoidZoneRequest) -> dict[str, Any]:
+def add_avoid_zone(req: UpsertAvoidZoneRequest) -> dict[str, Any]:
+    if not math.isfinite(req.lower) or not math.isfinite(req.upper):
+        raise HTTPException(status_code=400, detail="Khoảng giá Avoid Zone phải là số hữu hạn.")
+    if not math.isfinite(req.min_pool_score) or req.min_pool_score < 0:
+        raise HTTPException(status_code=400, detail="Điểm min_pool_score phải là số hữu hạn không âm.")
     lo, hi = min(req.lower, req.upper), max(req.lower, req.upper)
     if lo <= 0 or hi <= lo:
         raise HTTPException(status_code=400, detail="Khoảng giá Avoid Zone không hợp lệ (cần Giá dưới < Giá trên).")
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
-    az_list: list[dict[str, Any]] = bucket.setdefault("avoid_zones", [])
-    az_list.insert(0, {
-        "lower": _round_for_symbol(sym_key, lo),
-        "upper": _round_for_symbol(sym_key, hi),
-        "min_pool_score": round(float(req.min_pool_score), 2),
-        "reason": req.reason.strip() or "📌 Vùng hạn chế thủ công",
-        "manual": True,
-        "enabled": True,
-    })
-    _atomic_save_map(data, notify_source="Thêm Vùng Avoid Zone (Web UI)", changed_symbol=sym_key)
-    return await get_plan(sym_key)
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        az_list: list[dict[str, Any]] = bucket.setdefault("avoid_zones", [])
+        az_list.insert(0, {
+            "lower": _round_for_symbol(sym_key, lo),
+            "upper": _round_for_symbol(sym_key, hi),
+            "min_pool_score": round(float(req.min_pool_score), 2),
+            "reason": req.reason.strip() or "📌 Vùng hạn chế thủ công",
+            "manual": True,
+            "enabled": True,
+        })
+        _atomic_save_map(data, notify_source="Thêm Vùng Avoid Zone (Web UI)", changed_symbol=sym_key)
+    return get_plan(sym_key)
 
 
 @router.post("/avoid-zone/delete")
-async def delete_avoid_zone(req: DeleteAvoidZoneRequest) -> dict[str, Any]:
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
-    az_list: list[dict[str, Any]] = bucket.setdefault("avoid_zones", [])
-    if 0 <= req.index < len(az_list):
-        az_list.pop(req.index)
-        _atomic_save_map(data, notify_source="Xóa Vùng Avoid Zone (Web UI)", changed_symbol=sym_key)
-    return await get_plan(sym_key)
+def delete_avoid_zone(req: DeleteAvoidZoneRequest) -> dict[str, Any]:
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        az_list: list[dict[str, Any]] = bucket.setdefault("avoid_zones", [])
+        if 0 <= req.index < len(az_list):
+            az_list.pop(req.index)
+            _atomic_save_map(data, notify_source="Xóa Vùng Avoid Zone (Web UI)", changed_symbol=sym_key)
+    return get_plan(sym_key)
 
 
 @router.post("/news-blackout")
-async def add_news_blackout(req: AddNewsBlackoutRequest, symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
+def add_news_blackout(req: AddNewsBlackoutRequest, symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
     now_utc = datetime.now(timezone.utc)
     if req.duration_minutes is not None and req.duration_minutes > 0:
         start_dt = now_utc - timedelta(seconds=30)
         end_dt = now_utc + timedelta(minutes=int(req.duration_minutes))
     elif req.start_vn and req.end_vn:
         try:
-            s_local = datetime.fromisoformat(req.start_vn.strip()).replace(tzinfo=HCM)
-            e_local = datetime.fromisoformat(req.end_vn.strip()).replace(tzinfo=HCM)
+            s_parsed = datetime.fromisoformat(req.start_vn.strip())
+            e_parsed = datetime.fromisoformat(req.end_vn.strip())
+            s_local = s_parsed.replace(tzinfo=HCM) if s_parsed.tzinfo is None else s_parsed
+            e_local = e_parsed.replace(tzinfo=HCM) if e_parsed.tzinfo is None else e_parsed
             start_dt = s_local.astimezone(timezone.utc)
             end_dt = e_local.astimezone(timezone.utc)
         except ValueError as exc:
@@ -352,38 +368,52 @@ async def add_news_blackout(req: AddNewsBlackoutRequest, symbol: str = Query(def
         raise HTTPException(status_code=400, detail="Giờ kết thúc phải lớn hơn Giờ bắt đầu.")
 
     ccys = sorted({c.strip().upper() for c in req.currencies if c.strip()}) or ["ALL"]
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    wins: list[dict[str, Any]] = data.setdefault("news_blackout_windows", [])
-    wins.append({
-        "title": req.title.strip() or f"📌 Khóa Tin Thủ Công ({','.join(ccys)})",
-        "currencies": ccys,
-        "start_utc": start_dt.isoformat(),
-        "end_utc": end_dt.isoformat(),
-        "source": "manual_user_pin",
-        "manual": True,
-        "enabled": True,
-    })
-    wins.sort(key=lambda x: str(x.get("start_utc", "")))
-    _atomic_save_map(data, notify_source="Thêm Khóa Tin Đỏ (Web UI)", changed_symbol="NEWS")
-    return await get_plan(symbol)
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        wins: list[dict[str, Any]] = data.setdefault("news_blackout_windows", [])
+        wins.append({
+            "title": req.title.strip() or f"📌 Khóa Tin Thủ Công ({','.join(ccys)})",
+            "currencies": ccys,
+            "start_utc": start_dt.isoformat(),
+            "end_utc": end_dt.isoformat(),
+            "source": "manual_user_pin",
+            "manual": True,
+            "enabled": True,
+        })
+        wins.sort(key=lambda x: str(x.get("start_utc", "")))
+        _atomic_save_map(data, notify_source="Thêm Khóa Tin Đỏ (Web UI)", changed_symbol="NEWS")
+    return get_plan(symbol)
 
 
 @router.post("/news-blackout/delete")
-async def delete_news_blackout(req: DeleteNewsIndexRequest, symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
-    data = json.loads(json.dumps(liquidity_context.load_liquidity_map() or {}))
-    field = "thin_liquidity_windows" if req.window_type == "thin" else "news_blackout_windows"
-    wins: list[dict[str, Any]] = data.setdefault(field, [])
-    if 0 <= req.index < len(wins):
-        wins.pop(req.index)
-        _atomic_save_map(data, notify_source="Xóa Khóa Tin Đỏ (Web UI)", changed_symbol="NEWS")
-    return await get_plan(symbol)
+def delete_news_blackout(req: DeleteNewsIndexRequest, symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
+    with liquidity_context._MAP_WRITE_LOCK:
+        data = _load_map_for_mutation()
+        field = "thin_liquidity_windows" if req.window_type == "thin" else "news_blackout_windows"
+        wins: list[dict[str, Any]] = data.setdefault(field, [])
+        if 0 <= req.index < len(wins):
+            wins.pop(req.index)
+            _atomic_save_map(data, notify_source="Xóa Khóa Tin Đỏ (Web UI)", changed_symbol="NEWS")
+    return get_plan(symbol)
 
 
 @router.post("/rebuild")
 async def rebuild_plan(request: Request, symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
-    """Tính lại toàn bộ Plan 7 mã ngay từ App 1 (kết hợp nến MT5 live + lịch kinh tế tự động),
-    NHƯNG bảo toàn 100% các mốc và khung giờ có gắn cờ `📌 Thủ công`!"""
     return await _do_rebuild_plan(symbol, getattr(request.app.state, "market_data", None))
+
+
+def _keep_unexpired_windows(windows: Any, ref_now: datetime) -> list[dict[str, Any]]:
+    if not isinstance(windows, list):
+        return []
+    kept: list[dict[str, Any]] = []
+    for w in windows:
+        if not isinstance(w, dict):
+            continue
+        e_dt = liquidity_context._to_utc_dt(w.get("end_utc") or w.get("end"))
+        if e_dt is not None and e_dt < ref_now:
+            continue
+        kept.append(dict(w))
+    return kept
 
 
 def rebuild_all_symbols_plan_sync(
@@ -404,7 +434,19 @@ def rebuild_all_symbols_plan_sync(
     data_dir = liquidity_context.DEFAULT_MAP_PATH.parent
     existing = liquidity_context.load_liquidity_map(force=True)
     if refresh_calendar:
-        ev_info = fetch_and_update_events(data_dir)
+        try:
+            ev_info = fetch_and_update_events(data_dir, now_utc=ref_now)
+        except TypeError:
+            ev_info = fetch_and_update_events(data_dir)
+        if isinstance(ev_info, dict) and ev_info.get("ok") is False and isinstance(existing, dict):
+            preserved_news = _keep_unexpired_windows(existing.get("news_blackout_windows"), ref_now)
+            preserved_thin = _keep_unexpired_windows(existing.get("thin_liquidity_windows"), ref_now)
+            ev_info = {
+                **ev_info,
+                "macro_summary": existing.get("macro_summary") or ev_info.get("macro_summary", ""),
+                "news_blackout_windows": preserved_news or list(ev_info.get("news_blackout_windows") or []),
+                "thin_liquidity_windows": preserved_thin or list(ev_info.get("thin_liquidity_windows") or []),
+            }
     else:
         ev_info = {
             "macro_summary": existing.get("macro_summary", ""),
@@ -444,13 +486,15 @@ def rebuild_all_symbols_plan_sync(
         "thin_liquidity_windows": ev_info.get("thin_liquidity_windows", []),
         "symbols": symbols_data,
     }
-    merged = liquidity_context.merge_preserving_manual_plan(existing, fresh, now_utc=ref_now)
-    return _atomic_save_map(
-        merged,
-        notify_source=notify_source,
-        archive_source=archive_source,
-        skip_if_unchanged=skip_if_unchanged,
-    )
+    with liquidity_context._MAP_WRITE_LOCK:
+        existing = liquidity_context.load_map_or_raise()
+        merged = liquidity_context.merge_preserving_manual_plan(existing, fresh, now_utc=ref_now)
+        return _atomic_save_map(
+            merged,
+            notify_source=notify_source,
+            archive_source=archive_source,
+            skip_if_unchanged=skip_if_unchanged,
+        )
 
 
 async def _do_rebuild_plan(
@@ -464,4 +508,4 @@ async def _do_rebuild_plan(
         market_data,
         notify_source=notify_source,
     )
-    return await get_plan(symbol)
+    return await asyncio.to_thread(get_plan, symbol)

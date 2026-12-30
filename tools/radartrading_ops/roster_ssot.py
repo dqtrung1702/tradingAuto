@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -20,7 +18,9 @@ from app.configs import (
     core_slot_paper_db_relpath,
     get_symbol_profile,
     is_forex_l2_only_symbol,
+    normalize_closed_trade_pnl,
 )
+from app.effective_config import resolve_effective_config_snapshot
 from app.experimental_flows import (
     DEFAULT_EXPERIMENTAL_FLOWS,
     ExperimentalFlowConfig,
@@ -28,11 +28,13 @@ from app.experimental_flows import (
     _merge_flow_config,
     read_db_flow_overrides_readonly,
 )
+from app.flow_storage_identity import find_storage_collisions, resolve_flow_storage_identity
 from app.sl_drift import compute_rolling_sl_drift, format_sl_drift_badge
 from app.smc_risk import classify_close_outcome
 
 DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
 SL_DRIFT_LOOKBACK_DAYS = 30
+_CENT_CURRENCIES: frozenset[str] = frozenset({"USC", "CENT", "CENTS", "EUC"})
 
 LEGACY_EXPERIMENTAL_ORIGIN_ALIASES: dict[str, tuple[str, ...]] = {
     "X6": ("auto_x6", "auto_l8"),
@@ -123,12 +125,25 @@ def get_flow_catalog_descriptors(root_dir: Path | str | None = None) -> dict[str
     main_db = base_root / "data" / "paper_trading.sqlite3"
     json_ov = _load_legacy_json_flow_overrides(base_root)
     db_ov = read_db_flow_overrides_readonly(main_db)
-    merged_ov = {**json_ov, **db_ov}
+    merged_ov: dict[str, dict[str, Any]] = {}
+    for fid_k in set(json_ov) | set(db_ov):
+        j_sub = json_ov.get(fid_k)
+        d_sub = db_ov.get(fid_k)
+        merged_ov[fid_k] = {
+            **(j_sub if isinstance(j_sub, dict) else {}),
+            **(d_sub if isinstance(d_sub, dict) else {}),
+        }
 
     catalog = _core_flow_descriptors()
     for base_cfg in DEFAULT_EXPERIMENTAL_FLOWS:
         fid = base_cfg.flow_id.upper()
         eff_cfg = _merge_flow_config(base_cfg, merged_ov.get(fid))
+        if fid in catalog:
+            catalog[fid]["base_exp_config"] = base_cfg
+            catalog[fid]["effective_exp_config"] = eff_cfg
+            catalog[fid]["json_override"] = json_ov.get(fid)
+            catalog[fid]["db_override"] = db_ov.get(fid)
+            continue
         origins = set(LEGACY_EXPERIMENTAL_ORIGIN_ALIASES.get(fid, (f"auto_{fid.lower()}",)))
         origins.add(f"auto_{fid.lower()}")
         catalog[fid] = {
@@ -155,6 +170,112 @@ def _format_db_label(db_path: Path, base_root: Path) -> str:
         return resolved.as_posix()
 
 
+def _preload_shared_db_snapshot_readonly(
+    main_db: Path,
+    base_root: Path,
+    *,
+    eff_cutoff_msc: int,
+) -> dict[str, Any] | None:
+    conn = _connect_readonly(main_db)
+    if conn is None:
+        return None
+    try:
+        tables = _table_names(conn)
+        origins_map = _read_origins_map(conn, tables)
+        partial_done_map, close_notes_map, acct_ccy_hint = _read_close_outcome_aux_maps(
+            conn, tables, is_shared_db=True
+        )
+        sym_states: dict[str, dict[str, Any]] = {}
+        if "paper_symbol_auto_state" in tables:
+            for r in conn.execute("SELECT * FROM paper_symbol_auto_state").fetchall():
+                sym = str(r["symbol"] or "").strip().upper()
+                if sym:
+                    sym_states[sym] = {k: r[k] for k in r.keys()}
+        shared_balance = _read_account_balance_readonly(conn, tables, -1.0, is_shared_db=True)
+        open_tables: list[list[dict[str, Any]]] = []
+        for pos_tbl in ("open_positions", "paper_positions"):
+            if pos_tbl not in tables:
+                continue
+            cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({pos_tbl})").fetchall()}
+            if "position_id" not in cols:
+                continue
+            open_tables.append([{k: r[k] for k in r.keys()} for r in conn.execute(f"SELECT * FROM {pos_tbl}").fetchall()])
+        hist_tables: list[list[dict[str, Any]]] = []
+        for hist_tbl in ("closed_trades", "paper_trade_history"):
+            if hist_tbl not in tables:
+                continue
+            cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({hist_tbl})").fetchall()}
+            if "closed_at_msc" not in cols:
+                continue
+            rows = conn.execute(
+                f"SELECT * FROM {hist_tbl} WHERE closed_at_msc >= ? ORDER BY closed_at_msc ASC",
+                (eff_cutoff_msc,),
+            ).fetchall()
+            hist_tables.append([{k: r[k] for k in r.keys()} for r in rows])
+        return {
+            "db_label": _format_db_label(main_db, base_root),
+            "origins_map": origins_map,
+            "partial_done_map": partial_done_map,
+            "close_notes_map": close_notes_map,
+            "acct_ccy_hint": acct_ccy_hint,
+            "sym_states": sym_states,
+            "shared_balance": shared_balance if shared_balance > 0 else None,
+            "open_tables": open_tables,
+            "hist_tables": hist_tables,
+        }
+    finally:
+        conn.close()
+
+
+def _filter_open_positions_from_rows(
+    open_tables: list[list[dict[str, Any]]],
+    *,
+    db_label: str,
+    origins_map: dict[str, str],
+    is_shared_db: bool,
+    flow_id: str,
+    flow_symbol: str,
+    matching_origins: set[str],
+) -> list[dict[str, Any]]:
+    seen_ids: set[str] = set()
+    results: list[dict[str, Any]] = []
+    default_iso_origin = f"auto_{flow_id.lower()}"
+    for rows in open_tables:
+        for r in rows:
+            pid = str(r.get("position_id") or "").strip()
+            if not pid or pid in seen_ids:
+                continue
+            sym = str(r["symbol"] if ("symbol" in r and r["symbol"] is not None) else flow_symbol).strip()
+            inline_orig = str(r["origin"]).strip() if ("origin" in r and r["origin"] is not None) else ""
+            orig = inline_orig or origins_map.get(pid, "" if is_shared_db else default_iso_origin)
+            orig_low = orig.lower()
+            if is_shared_db:
+                if orig_low not in matching_origins:
+                    continue
+                if sym and sym.upper() != flow_symbol.upper():
+                    continue
+            else:
+                if orig_low == "manual":
+                    continue
+                if sym and sym.upper() != flow_symbol.upper():
+                    continue
+            seen_ids.add(pid)
+            results.append(
+                {
+                    "db_file": db_label,
+                    "position_id": pid,
+                    "symbol": sym,
+                    "side": str(r["side"] if ("side" in r and r["side"] is not None) else "").lower(),
+                    "volume": float(r["volume"]) if ("volume" in r and r["volume"] is not None) else 0.0,
+                    "entry_price": float(r["entry_price"]) if ("entry_price" in r and r["entry_price"] is not None) else 0.0,
+                    "stop_loss": float(r["stop_loss"]) if ("stop_loss" in r and r["stop_loss"] is not None) else 0.0,
+                    "take_profit": float(r["take_profit"]) if ("take_profit" in r and r["take_profit"] is not None) else 0.0,
+                    "origin": orig or default_iso_origin,
+                }
+            )
+    return results
+
+
 def _read_open_positions_from_db(
     db_path: Path,
     base_root: Path,
@@ -163,61 +284,42 @@ def _read_open_positions_from_db(
     flow_id: str,
     flow_symbol: str,
     matching_origins: set[str],
+    shared_snapshot: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    if is_shared_db and shared_snapshot is not None:
+        return _filter_open_positions_from_rows(
+            shared_snapshot["open_tables"],
+            db_label=shared_snapshot["db_label"],
+            origins_map=shared_snapshot["origins_map"],
+            is_shared_db=True,
+            flow_id=flow_id,
+            flow_symbol=flow_symbol,
+            matching_origins=matching_origins,
+        )
     conn = _connect_readonly(db_path)
     if conn is None:
         return []
     try:
         tables = _table_names(conn)
         origins_map = _read_origins_map(conn, tables)
-        seen_ids: set[str] = set()
-        results: list[dict[str, Any]] = []
         db_label = _format_db_label(db_path, base_root)
-        default_iso_origin = f"auto_{flow_id.lower()}"
-
+        open_tables: list[list[dict[str, Any]]] = []
         for pos_tbl in ("open_positions", "paper_positions"):
             if pos_tbl not in tables:
                 continue
             cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({pos_tbl})").fetchall()}
             if "position_id" not in cols:
                 continue
-            rows = conn.execute(f"SELECT * FROM {pos_tbl}").fetchall()
-            for r in rows:
-                pid = str(r["position_id"] or "").strip()
-                if not pid or pid in seen_ids:
-                    continue
-                row_keys = set(r.keys())
-                sym = str(r["symbol"] if "symbol" in row_keys and r["symbol"] is not None else flow_symbol).strip()
-                inline_orig = str(r["origin"]).strip() if ("origin" in row_keys and r["origin"] is not None) else ""
-                orig = inline_orig or origins_map.get(pid, "" if is_shared_db else default_iso_origin)
-                orig_low = orig.lower()
-
-                if is_shared_db:
-                    if orig_low not in matching_origins:
-                        continue
-                    if sym and sym.upper() != flow_symbol.upper():
-                        continue
-                else:
-                    if orig_low == "manual":
-                        continue
-                    if sym and sym.upper() != flow_symbol.upper():
-                        continue
-
-                seen_ids.add(pid)
-                results.append(
-                    {
-                        "db_file": db_label,
-                        "position_id": pid,
-                        "symbol": sym,
-                        "side": str(r["side"] if "side" in row_keys and r["side"] is not None else "").lower(),
-                        "volume": float(r["volume"]) if ("volume" in row_keys and r["volume"] is not None) else 0.0,
-                        "entry_price": float(r["entry_price"]) if ("entry_price" in row_keys and r["entry_price"] is not None) else 0.0,
-                        "stop_loss": float(r["stop_loss"]) if ("stop_loss" in row_keys and r["stop_loss"] is not None) else 0.0,
-                        "take_profit": float(r["take_profit"]) if ("take_profit" in row_keys and r["take_profit"] is not None) else 0.0,
-                        "origin": orig or default_iso_origin,
-                    }
-                )
-        return results
+            open_tables.append([{k: r[k] for k in r.keys()} for r in conn.execute(f"SELECT * FROM {pos_tbl}").fetchall()])
+        return _filter_open_positions_from_rows(
+            open_tables,
+            db_label=db_label,
+            origins_map=origins_map,
+            is_shared_db=is_shared_db,
+            flow_id=flow_id,
+            flow_symbol=flow_symbol,
+            matching_origins=matching_origins,
+        )
     finally:
         conn.close()
 
@@ -245,14 +347,16 @@ def check_open_positions_for_flow(
     flow_id: str,
     *,
     root_dir: Path | None = None,
+    catalog: dict[str, dict[str, Any]] | None = None,
+    shared_snapshot: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     fid = str(flow_id or "").strip().upper()
     base_root = resolve_root_dir(root_dir)
-    catalog = get_flow_catalog_descriptors(base_root)
-    if fid not in catalog:
+    eff_catalog = catalog if catalog is not None else get_flow_catalog_descriptors(base_root)
+    if fid not in eff_catalog:
         raise ValueError(f"Unknown flow_id: {fid!r}")
 
-    desc = catalog[fid]
+    desc = eff_catalog[fid]
     main_db = (base_root / "data" / "paper_trading.sqlite3").resolve()
     positions: list[dict[str, Any]] = []
     seen_pairs: set[tuple[str, str]] = set()
@@ -264,6 +368,7 @@ def check_open_positions_for_flow(
         flow_id=fid,
         flow_symbol=desc["symbol"],
         matching_origins=desc["matching_origins"],
+        shared_snapshot=shared_snapshot,
     ):
         pair = (item["db_file"], item["position_id"])
         if pair not in seen_pairs:
@@ -307,35 +412,219 @@ def _read_symbol_auto_states_readonly(main_db: Path) -> dict[str, dict[str, Any]
         conn.close()
 
 
-def _read_account_balance_readonly(conn: sqlite3.Connection, tables: set[str], fallback_balance: float) -> float:
+def _read_account_balance_readonly(
+    conn: sqlite3.Connection,
+    tables: set[str],
+    fallback_balance: float,
+    *,
+    is_shared_db: bool = False,
+) -> float:
     if "live_session_checkpoints" in tables:
+        cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(live_session_checkpoints)").fetchall()}
+        ccy_col = "account_currency" if "account_currency" in cols else ("currency" if "currency" in cols else None)
+        select_ccy = f", {ccy_col}" if ccy_col is not None else ""
+        order_clause = "ORDER BY boundary_msc DESC"
+        if "recorded_at_msc" in cols:
+            order_clause += ", recorded_at_msc DESC"
         row = conn.execute(
-            "SELECT equity, balance FROM live_session_checkpoints ORDER BY boundary_msc DESC, recorded_at_msc DESC LIMIT 1"
+            f"SELECT equity, balance{select_ccy} FROM live_session_checkpoints {order_clause} LIMIT 1"
         ).fetchone()
         if row is not None:
+            row_keys = set(row.keys())
+            ccy = str(row[ccy_col] or "USD").strip().upper() if (ccy_col and ccy_col in row_keys) else "USD"
+            scale = 100.0 if ccy in _CENT_CURRENCIES else 1.0
             for col in ("equity", "balance"):
-                try:
-                    val = float(row[col])
-                    if val > 0:
-                        return val
-                except (TypeError, ValueError):
-                    continue
+                if col in row_keys and row[col] is not None:
+                    try:
+                        val = float(row[col]) / scale
+                        if val > 0:
+                            return val
+                    except (TypeError, ValueError):
+                        continue
     if "paper_account" in tables:
-        row = conn.execute("SELECT balance FROM paper_account WHERE id = 1").fetchone()
-        if row is not None:
+        pa_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(paper_account)").fetchall()}
+        sel_ccy = ", currency" if "currency" in pa_cols else ""
+        row = conn.execute(f"SELECT balance{sel_ccy} FROM paper_account WHERE id = 1").fetchone()
+        if row is not None and row["balance"] is not None:
             try:
                 val = float(row["balance"])
+                pa_ccy = str(row["currency"] or "").strip().upper() if "currency" in pa_cols else ""
                 if val > 0:
+                    if (
+                        pa_ccy in _CENT_CURRENCIES
+                        or (is_shared_db and val >= 10_000.0)
+                        or (not is_shared_db and val >= 500.0)
+                    ):
+                        val = val / 100.0
                     return val
             except (TypeError, ValueError):
                 pass
     return float(fallback_balance)
 
 
+def _read_close_outcome_aux_maps(
+    conn: sqlite3.Connection,
+    tables: set[str],
+    *,
+    is_shared_db: bool,
+) -> tuple[dict[str, bool], dict[str, str], str | None]:
+    partial_done_map: dict[str, bool] = {}
+    if "paper_position_lifecycle" in tables:
+        lc_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(paper_position_lifecycle)").fetchall()}
+        if {"position_id", "partial_tp_done"}.issubset(lc_cols):
+            for r in conn.execute("SELECT position_id, partial_tp_done FROM paper_position_lifecycle").fetchall():
+                if r["partial_tp_done"]:
+                    partial_done_map[str(r["position_id"])] = True
+    close_notes_map: dict[str, str] = {}
+    if "paper_trade_close_notes" in tables:
+        cn_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(paper_trade_close_notes)").fetchall()}
+        if {"position_id", "close_note"}.issubset(cn_cols):
+            for r in conn.execute("SELECT position_id, close_note FROM paper_trade_close_notes").fetchall():
+                if r["close_note"]:
+                    close_notes_map[str(r["position_id"])] = str(r["close_note"])
+    acct_ccy_hint: str | None = None
+    if "paper_account" in tables:
+        pa_cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(paper_account)").fetchall()}
+        sel_pa = "SELECT balance" + (", currency" if "currency" in pa_cols else "") + " FROM paper_account WHERE id = 1"
+        pa_row = conn.execute(sel_pa).fetchone()
+        if pa_row is not None:
+            pa_bal_val = 0.0
+            if pa_row["balance"] is not None:
+                try:
+                    pa_bal_val = float(pa_row["balance"])
+                except (TypeError, ValueError):
+                    pa_bal_val = 0.0
+            if "currency" in pa_cols and pa_row["currency"] and str(pa_row["currency"]).strip().upper() in _CENT_CURRENCIES:
+                acct_ccy_hint = str(pa_row["currency"]).strip().upper()
+            elif not is_shared_db and pa_bal_val >= 500.0:
+                acct_ccy_hint = "USC"
+            elif "currency" in pa_cols and pa_row["currency"]:
+                acct_ccy_hint = str(pa_row["currency"]).strip().upper()
+    return partial_done_map, close_notes_map, acct_ccy_hint
+
+
 def _empty_sl_drift_with_badge() -> dict[str, Any]:
     d = compute_rolling_sl_drift([], include_daily_series=False)
     d["badge"] = format_sl_drift_badge(d)
     return d
+
+
+def _compute_today_stats_from_hist_tables(
+    hist_tables: list[list[dict[str, Any]]],
+    *,
+    origins_map: dict[str, str],
+    ref_balance: float,
+    is_shared_db: bool,
+    flow_symbol: str,
+    matching_origins: set[str],
+    day_start_msc: int,
+    drift_cutoff_msc: int | None,
+    partial_done_map: dict[str, bool] | None = None,
+    close_notes_map: dict[str, str] | None = None,
+    acct_ccy_hint: str | None = None,
+) -> tuple[float, int, dict[str, Any]]:
+    one_r = max(ref_balance * float(TRADE_RISK_FRACTION), 1e-9)
+    seen_ids: set[str] = set()
+    total_r = 0.0
+    closed_cnt = 0
+    drift_records: list[dict[str, Any]] = []
+    p_map = partial_done_map or {}
+    cn_map = close_notes_map or {}
+
+    for rows in hist_tables:
+        for r in rows:
+            pid = str(r["position_id"] if ("position_id" in r and r["position_id"] is not None) else "").strip()
+            if pid and pid in seen_ids:
+                continue
+            sym = str(r["symbol"] if ("symbol" in r and r["symbol"] is not None) else flow_symbol).strip()
+            if sym and sym.upper() != flow_symbol.upper():
+                continue
+            inline_orig = str(r["origin"]).strip() if ("origin" in r and r["origin"] is not None) else ""
+            orig = (inline_orig or origins_map.get(pid, "")).lower()
+            if is_shared_db:
+                if orig not in matching_origins:
+                    continue
+            else:
+                if orig == "manual":
+                    continue
+
+            if pid:
+                seen_ids.add(pid)
+            cl_msc = int(r["closed_at_msc"])
+            entry_px = (
+                float(r["entry_price"])
+                if ("entry_price" in r and r["entry_price"] is not None)
+                else (float(r["entry"]) if ("entry" in r and r["entry"] is not None) else 0.0)
+            )
+            sl_px = (
+                float(r["stop_loss"])
+                if ("stop_loss" in r and r["stop_loss"] is not None)
+                else (float(r["sl"]) if ("sl" in r and r["sl"] is not None) else 0.0)
+            )
+            exit_px = (
+                float(r["exit_price"])
+                if ("exit_price" in r and r["exit_price"] is not None)
+                else (float(r["exit_px"]) if ("exit_px" in r and r["exit_px"] is not None) else entry_px)
+            )
+            vol_val = float(r["volume"]) if ("volume" in r and r["volume"] is not None) else 0.0
+            raw_pnl_val = float(r["realized_pnl"]) if ("realized_pnl" in r and r["realized_pnl"] is not None) else 0.0
+            row_pnl_ccy = (
+                str(r["pnl_currency"]).strip()
+                if ("pnl_currency" in r and r["pnl_currency"] is not None)
+                else None
+            )
+            pnl_usd_dec, _, _ = normalize_closed_trade_pnl(
+                raw_pnl_val,
+                pnl_currency=row_pnl_ccy,
+                symbol=sym or flow_symbol,
+                entry_price=entry_px,
+                exit_price=exit_px,
+                volume=vol_val,
+                is_isolated_paper=not is_shared_db,
+                account_currency_hint=acct_ccy_hint,
+            )
+            pnl_val = float(pnl_usd_dec)
+
+            if "outcome" in r and r["outcome"] is not None and str(r["outcome"]).strip():
+                sem_outcome = str(r["outcome"]).strip().upper()
+            else:
+                side_s = str(r["side"] if ("side" in r and r["side"] is not None) else "").strip().lower()
+                reason_s = str(r["reason"] if ("reason" in r and r["reason"] is not None) else "manual").strip().lower()
+                row_cn = (
+                    str(r["close_note"]).strip()
+                    if ("close_note" in r and r["close_note"] is not None and str(r["close_note"]).strip())
+                    else cn_map.get(pid)
+                )
+                sem_outcome = classify_close_outcome(
+                    reason_s,
+                    pnl_usd_dec,
+                    side=side_s,
+                    entry_price=entry_px,
+                    stop_loss=sl_px,
+                    exit_price=exit_px,
+                    symbol=sym or flow_symbol,
+                    close_note=row_cn,
+                    partial_tp_done=bool(p_map.get(pid)),
+                ).upper()
+
+            if drift_cutoff_msc is None or cl_msc >= drift_cutoff_msc:
+                drift_records.append({"closed_at_msc": cl_msc, "outcome": sem_outcome})
+
+            if cl_msc >= day_start_msc:
+                closed_cnt += 1
+                if "r_mult" in r and r["r_mult"] is not None:
+                    total_r += float(r["r_mult"])
+                elif "realized_pnl" in r and r["realized_pnl"] is not None:
+                    total_r += pnl_val / one_r
+
+    sl_drift = compute_rolling_sl_drift(
+        drift_records,
+        time_key="closed_at_msc",
+        outcome_key="outcome",
+        include_daily_series=False,
+    )
+    sl_drift["badge"] = format_sl_drift_badge(sl_drift)
+    return round(total_r, 3), closed_cnt, sl_drift
 
 
 def _compute_today_stats_for_flow(
@@ -347,22 +636,36 @@ def _compute_today_stats_for_flow(
     fallback_balance: float,
     day_start_msc: int,
     drift_cutoff_msc: int | None = None,
+    shared_snapshot: dict[str, Any] | None = None,
 ) -> tuple[float, int, dict[str, Any]]:
+    if is_shared_db and shared_snapshot is not None:
+        sb = shared_snapshot["shared_balance"]
+        eff_bal = float(sb) if sb is not None else float(fallback_balance)
+        return _compute_today_stats_from_hist_tables(
+            shared_snapshot["hist_tables"],
+            origins_map=shared_snapshot["origins_map"],
+            ref_balance=eff_bal,
+            is_shared_db=True,
+            flow_symbol=flow_symbol,
+            matching_origins=matching_origins,
+            day_start_msc=day_start_msc,
+            drift_cutoff_msc=drift_cutoff_msc,
+            partial_done_map=shared_snapshot.get("partial_done_map"),
+            close_notes_map=shared_snapshot.get("close_notes_map"),
+            acct_ccy_hint=shared_snapshot.get("acct_ccy_hint"),
+        )
     conn = _connect_readonly(db_path)
     if conn is None:
         return 0.0, 0, _empty_sl_drift_with_badge()
     try:
         tables = _table_names(conn)
         origins_map = _read_origins_map(conn, tables)
-        ref_balance = _read_account_balance_readonly(conn, tables, fallback_balance)
-        one_r = max(ref_balance * float(TRADE_RISK_FRACTION), 1e-9)
-
+        partial_done_map, close_notes_map, acct_ccy_hint = _read_close_outcome_aux_maps(
+            conn, tables, is_shared_db=is_shared_db
+        )
+        ref_balance = _read_account_balance_readonly(conn, tables, fallback_balance, is_shared_db=is_shared_db)
         eff_cutoff_msc = min(day_start_msc, drift_cutoff_msc) if drift_cutoff_msc is not None else day_start_msc
-        seen_ids: set[str] = set()
-        total_r = 0.0
-        closed_cnt = 0
-        drift_records: list[dict[str, Any]] = []
-
+        hist_tables: list[list[dict[str, Any]]] = []
         for hist_tbl in ("closed_trades", "paper_trade_history"):
             if hist_tbl not in tables:
                 continue
@@ -373,70 +676,20 @@ def _compute_today_stats_for_flow(
                 f"SELECT * FROM {hist_tbl} WHERE closed_at_msc >= ? ORDER BY closed_at_msc ASC",
                 (eff_cutoff_msc,),
             ).fetchall()
-            for r in rows:
-                row_keys = set(r.keys())
-                pid = str(r["position_id"] if "position_id" in row_keys and r["position_id"] is not None else "").strip()
-                if pid and pid in seen_ids:
-                    continue
-                sym = str(r["symbol"] if "symbol" in row_keys and r["symbol"] is not None else flow_symbol).strip()
-                if sym and sym.upper() != flow_symbol.upper():
-                    continue
-                inline_orig = str(r["origin"]).strip() if ("origin" in row_keys and r["origin"] is not None) else ""
-                orig = (inline_orig or origins_map.get(pid, "")).lower()
-                if is_shared_db:
-                    if orig not in matching_origins:
-                        continue
-                else:
-                    if orig == "manual":
-                        continue
-
-                if pid:
-                    seen_ids.add(pid)
-                cl_msc = int(r["closed_at_msc"])
-                pnl_val = float(r["realized_pnl"]) if ("realized_pnl" in row_keys and r["realized_pnl"] is not None) else 0.0
-
-                if "outcome" in row_keys and r["outcome"] is not None and str(r["outcome"]).strip():
-                    sem_outcome = str(r["outcome"]).strip().upper()
-                else:
-                    side_s = str(r["side"] if "side" in row_keys and r["side"] is not None else "").strip().lower()
-                    entry_px = (
-                        float(r["entry_price"])
-                        if ("entry_price" in row_keys and r["entry_price"] is not None)
-                        else (float(r["entry"]) if ("entry" in row_keys and r["entry"] is not None) else 0.0)
-                    )
-                    sl_px = (
-                        float(r["stop_loss"])
-                        if ("stop_loss" in row_keys and r["stop_loss"] is not None)
-                        else (float(r["sl"]) if ("sl" in row_keys and r["sl"] is not None) else 0.0)
-                    )
-                    reason_s = str(r["reason"] if "reason" in row_keys and r["reason"] is not None else "manual").strip().lower()
-                    sem_outcome = classify_close_outcome(
-                        reason_s,
-                        Decimal(str(pnl_val)),
-                        side=side_s,
-                        entry_price=entry_px,
-                        stop_loss=sl_px,
-                        symbol=sym or flow_symbol,
-                    ).upper()
-
-                if drift_cutoff_msc is None or cl_msc >= drift_cutoff_msc:
-                    drift_records.append({"closed_at_msc": cl_msc, "outcome": sem_outcome})
-
-                if cl_msc >= day_start_msc:
-                    closed_cnt += 1
-                    if "r_mult" in row_keys and r["r_mult"] is not None:
-                        total_r += float(r["r_mult"])
-                    elif "realized_pnl" in row_keys and r["realized_pnl"] is not None:
-                        total_r += pnl_val / one_r
-
-        sl_drift = compute_rolling_sl_drift(
-            drift_records,
-            time_key="closed_at_msc",
-            outcome_key="outcome",
-            include_daily_series=False,
+            hist_tables.append([{k: r[k] for k in r.keys()} for r in rows])
+        return _compute_today_stats_from_hist_tables(
+            hist_tables,
+            origins_map=origins_map,
+            ref_balance=ref_balance,
+            is_shared_db=is_shared_db,
+            flow_symbol=flow_symbol,
+            matching_origins=matching_origins,
+            day_start_msc=day_start_msc,
+            drift_cutoff_msc=drift_cutoff_msc,
+            partial_done_map=partial_done_map,
+            close_notes_map=close_notes_map,
+            acct_ccy_hint=acct_ccy_hint,
         )
-        sl_drift["badge"] = format_sl_drift_badge(sl_drift)
-        return round(total_r, 3), closed_cnt, sl_drift
     finally:
         conn.close()
 
@@ -464,18 +717,51 @@ def _resolve_exp_param_source(
         if not _values_equal(db_val, default_val) or not _values_equal(db_val, lower_val):
             return "sqlite_override"
         return "code_default"
-    if not isinstance(db_ov, dict) and isinstance(json_ov, dict) and raw_key in json_ov:
+    if isinstance(json_ov, dict) and raw_key in json_ov:
         if not _values_equal(json_ov[raw_key], default_val):
             return "json_seed"
     return "code_default"
 
 
-def _resolve_core_param_source(row: dict[str, Any] | None, col_name: str | None, eff_val: Any, default_val: Any) -> str:
-    if row is None or col_name is None or col_name not in row or row[col_name] is None:
-        return "code_default"
-    if not _values_equal(eff_val, default_val):
-        return "sqlite_override"
-    return "code_default"
+def _cast_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(int(val))
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("1", "true", "yes", "on", "live"):
+            return True
+        if s in ("0", "false", "no", "off", "paper", ""):
+            return False
+    return bool(val)
+
+
+def _resolve_unified_core_value(
+    *,
+    exp_key: str,
+    default_val: Any,
+    cast_fn: Any,
+    json_ov: dict[str, Any] | None,
+    db_ov: dict[str, Any] | None,
+    row: dict[str, Any] | None,
+    row_col: str | None = None,
+    row_transform: Any = None,
+) -> tuple[Any, str]:
+    if isinstance(db_ov, dict) and exp_key in db_ov and db_ov[exp_key] is not None:
+        val = cast_fn(db_ov[exp_key])
+        return val, _resolve_exp_param_source(exp_key, default_val, json_ov, db_ov)
+    if row is not None and row_col is not None and row_col in row and row[row_col] is not None:
+        raw_row_val = row[row_col]
+        if not (isinstance(raw_row_val, str) and not raw_row_val.strip()):
+            val = row_transform(raw_row_val) if row_transform is not None else cast_fn(raw_row_val)
+            src = "sqlite_override" if not _values_equal(val, default_val) else "code_default"
+            return val, src
+    if isinstance(json_ov, dict) and exp_key in json_ov and json_ov[exp_key] is not None:
+        val = cast_fn(json_ov[exp_key])
+        src = "json_seed" if not _values_equal(val, default_val) else "code_default"
+        return val, src
+    return default_val, "code_default"
 
 
 def _build_core_flow_entry(
@@ -485,123 +771,360 @@ def _build_core_flow_entry(
     main_db: Path,
     day_start_msc: int,
     drift_cutoff_msc: int,
+    *,
+    catalog: dict[str, dict[str, Any]] | None = None,
+    shared_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     fid = desc["flow_id"]
     sym = desc["symbol"]
     slot = desc["slot"]
     prof = desc["profile"]
+    base_exp: ExperimentalFlowConfig | None = desc.get("base_exp_config")
+    eff_exp: ExperimentalFlowConfig | None = desc.get("effective_exp_config")
+    json_ov: dict[str, Any] | None = desc.get("json_override")
+    db_ov: dict[str, Any] | None = desc.get("db_override")
 
     if slot == 1:
         def_enabled = bool(prof.enable_luong_1)
-        raw_en = bool(int(row["enabled"])) if (row and row.get("enabled") is not None) else def_enabled
-        eff_enabled = raw_en and def_enabled
+        is_paused = bool(row and str(row.get("strategy_mode") or "").strip().lower() == "paused")
+        eff_enabled, src_enabled = _resolve_unified_core_value(
+            exp_key="enabled",
+            default_val=def_enabled,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="enabled",
+            row_transform=lambda v: _cast_bool(v) and def_enabled and not is_paused,
+        )
 
         def_live = bool(prof.l1_live_mode) and def_enabled
-        raw_live = bool(int(row["l1_live_mode"])) if (row and row.get("l1_live_mode") is not None) else bool(prof.l1_live_mode)
-        eff_live = raw_live and def_enabled
+        eff_live, src_live = _resolve_unified_core_value(
+            exp_key="live_mode",
+            default_val=def_live,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l1_live_mode",
+            row_transform=lambda v: _cast_bool(v) and def_enabled,
+        )
 
         l1_comp = bool(getattr(prof, "l1_composite_poi", False))
         def_ob_only = bool(prof.l1_ob_only)
-        eff_ob_only = bool(int(row["l1_ob_only"])) if (row and row.get("l1_ob_only") is not None) else def_ob_only
-        poi_kind = "composite_poi" if l1_comp else ("ob_only" if eff_ob_only else "ob_and_fvg")
+        eff_comp, _ = _resolve_unified_core_value(
+            exp_key="composite_poi",
+            default_val=l1_comp,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=None,
+        )
+        eff_ob_only, _ = _resolve_unified_core_value(
+            exp_key="ob_only",
+            default_val=def_ob_only,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l1_ob_only",
+        )
+        poi_kind = "composite_poi" if eff_comp else ("ob_only" if eff_ob_only else "ob_and_fvg")
 
-        def_trig, def_setup, def_macro = prof.trigger_tf, prof.setup_tf, prof.macro_tf
-        eff_trig = str(row["trigger_tf"]) if (row and row.get("trigger_tf")) else def_trig
-        eff_setup = str(row["setup_tf"]) if (row and row.get("setup_tf")) else def_setup
-        eff_macro = str(row["macro_tf"]) if (row and row.get("macro_tf")) else def_macro
+        def_trig, def_setup, def_macro = str(prof.trigger_tf), str(prof.setup_tf), str(prof.macro_tf)
+        eff_trig, src_trig = _resolve_unified_core_value(
+            exp_key="trigger_tf",
+            default_val=def_trig,
+            cast_fn=str,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="trigger_tf",
+        )
+        eff_setup, src_setup = _resolve_unified_core_value(
+            exp_key="setup_tf",
+            default_val=def_setup,
+            cast_fn=str,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="setup_tf",
+        )
+        eff_macro, src_macro = _resolve_unified_core_value(
+            exp_key="macro_tf",
+            default_val=def_macro,
+            cast_fn=str,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="macro_tf",
+        )
 
         def_sw = int(prof.default_swing_left)
-        eff_sw = int(row["swing_left"]) if (row and row.get("swing_left") is not None) else def_sw
+        eff_sw, src_sw = _resolve_unified_core_value(
+            exp_key="swing_left",
+            default_val=def_sw,
+            cast_fn=int,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="swing_left",
+        )
 
         def_disp = float(prof.default_displacement_mult)
-        eff_disp = float(row["displacement_mult"]) if (row and row.get("displacement_mult") is not None) else def_disp
+        eff_disp, src_disp = _resolve_unified_core_value(
+            exp_key="displacement_mult",
+            default_val=def_disp,
+            cast_fn=float,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="displacement_mult",
+        )
 
         def_buf = float(prof.default_buffer_atr_mult)
-        eff_buf = float(row["buffer_atr_mult"]) if (row and row.get("buffer_atr_mult") is not None) else def_buf
+        eff_buf, src_buf = _resolve_unified_core_value(
+            exp_key="buffer_atr_mult",
+            default_val=def_buf,
+            cast_fn=float,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="buffer_atr_mult",
+        )
 
         def_rr = float(prof.default_primary_rr or PRIMARY_RR)
-        eff_rr = float(row["primary_rr"]) if (row and row.get("primary_rr") is not None) else def_rr
+        eff_rr, src_rr = _resolve_unified_core_value(
+            exp_key="primary_rr",
+            default_val=def_rr,
+            cast_fn=float,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="primary_rr",
+        )
 
         def_chase = float(prof.l1_default_max_chase_atr if prof.l1_default_max_chase_atr is not None else L1_MAX_CHASE_ATR)
-        eff_chase = float(row["max_chase_atr"]) if (row and row.get("max_chase_atr") is not None) else def_chase
+        eff_chase, src_chase = _resolve_unified_core_value(
+            exp_key="max_chase_atr",
+            default_val=def_chase,
+            cast_fn=float,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="max_chase_atr",
+        )
 
         def_align = bool(prof.l1_align_setup)
-        eff_align = bool(int(row["l1_align_setup"])) if (row and row.get("l1_align_setup") is not None) else def_align
+        eff_align, src_align = _resolve_unified_core_value(
+            exp_key="align_setup_bias",
+            default_val=def_align,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l1_align_setup",
+        )
 
         def_lon_ny = bool(prof.l1_london_ny_only)
-        eff_lon_ny = bool(int(row["l1_london_ny_only"])) if (row and row.get("l1_london_ny_only") is not None) else def_lon_ny
+        eff_lon_ny, src_lon_ny = _resolve_unified_core_value(
+            exp_key="london_ny_only",
+            default_val=def_lon_ny,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l1_london_ny_only",
+        )
 
         sources = {
-            "enabled": _resolve_core_param_source(row, "enabled", eff_enabled, def_enabled),
-            "requested_mode": _resolve_core_param_source(row, "l1_live_mode", eff_live, def_live),
-            "trigger_tf": _resolve_core_param_source(row, "trigger_tf", eff_trig, def_trig),
-            "setup_tf": _resolve_core_param_source(row, "setup_tf", eff_setup, def_setup),
-            "macro_tf": _resolve_core_param_source(row, "macro_tf", eff_macro, def_macro),
+            "enabled": src_enabled,
+            "requested_mode": src_live,
+            "trigger_tf": src_trig,
+            "setup_tf": src_setup,
+            "macro_tf": src_macro,
             "htf_bias_tf": "code_default",
-            "swing_left": _resolve_core_param_source(row, "swing_left", eff_sw, def_sw),
-            "displacement_mult": _resolve_core_param_source(row, "displacement_mult", eff_disp, def_disp),
-            "buffer_atr_mult": _resolve_core_param_source(row, "buffer_atr_mult", eff_buf, def_buf),
-            "primary_rr": _resolve_core_param_source(row, "primary_rr", eff_rr, def_rr),
-            "max_chase_atr": _resolve_core_param_source(row, "max_chase_atr", eff_chase, def_chase),
-            "align_setup_bias": _resolve_core_param_source(row, "l1_align_setup", eff_align, def_align),
-            "london_ny_only": _resolve_core_param_source(row, "l1_london_ny_only", eff_lon_ny, def_lon_ny),
+            "swing_left": src_sw,
+            "displacement_mult": src_disp,
+            "buffer_atr_mult": src_buf,
+            "primary_rr": src_rr,
+            "max_chase_atr": src_chase,
+            "align_setup_bias": src_align,
+            "london_ny_only": src_lon_ny,
         }
     else:
         def_enabled = bool(prof.enable_luong_2)
-        raw_en = bool(int(row["l2_enabled"])) if (row and row.get("l2_enabled") is not None) else def_enabled
-        eff_enabled = raw_en and def_enabled
+        eff_enabled, src_enabled = _resolve_unified_core_value(
+            exp_key="enabled",
+            default_val=def_enabled,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_enabled",
+            row_transform=lambda v: _cast_bool(v) and def_enabled,
+        )
 
         def_live = bool(prof.l2_live_mode) and def_enabled
-        raw_live = bool(int(row["l2_live_mode"])) if (row and row.get("l2_live_mode") is not None) else bool(prof.l2_live_mode)
-        eff_live = raw_live and def_enabled
+        eff_live, src_live = _resolve_unified_core_value(
+            exp_key="live_mode",
+            default_val=def_live,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_live_mode",
+            row_transform=lambda v: _cast_bool(v) and def_enabled,
+        )
 
         poi_kind = "sfp_sweep"
 
         def_trig = str(prof.l2_trigger_tf or prof.trigger_tf)
         def_setup = str(prof.l2_setup_tf or prof.setup_tf)
         def_macro = str(prof.l2_macro_tf or prof.macro_tf)
-        eff_trig = str(row["l2_trigger_tf"]) if (row and row.get("l2_trigger_tf")) else def_trig
-        eff_setup = str(row["l2_setup_tf"]) if (row and row.get("l2_setup_tf")) else def_setup
-        eff_macro = str(row["l2_macro_tf"]) if (row and row.get("l2_macro_tf")) else def_macro
+        eff_trig, src_trig = _resolve_unified_core_value(
+            exp_key="trigger_tf",
+            default_val=def_trig,
+            cast_fn=str,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_trigger_tf",
+        )
+        eff_setup, src_setup = _resolve_unified_core_value(
+            exp_key="setup_tf",
+            default_val=def_setup,
+            cast_fn=str,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_setup_tf",
+        )
+        eff_macro, src_macro = _resolve_unified_core_value(
+            exp_key="macro_tf",
+            default_val=def_macro,
+            cast_fn=str,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_macro_tf",
+        )
 
         def_sw = int(prof.l2_default_swing_left or prof.default_swing_left)
-        eff_sw = int(row["l2_swing_left"]) if (row and row.get("l2_swing_left") is not None) else def_sw
+        eff_sw, src_sw = _resolve_unified_core_value(
+            exp_key="swing_left",
+            default_val=def_sw,
+            cast_fn=int,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_swing_left",
+        )
 
         def_disp = float(prof.default_displacement_mult)
-        eff_disp = float(row["displacement_mult"]) if (row and row.get("displacement_mult") is not None) else def_disp
+        eff_disp, src_disp = _resolve_unified_core_value(
+            exp_key="displacement_mult",
+            default_val=def_disp,
+            cast_fn=float,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="displacement_mult",
+        )
 
         def_buf = float(prof.l2_default_buffer_atr_mult or prof.default_buffer_atr_mult)
-        eff_buf = float(row["l2_buffer_atr_mult"]) if (row and row.get("l2_buffer_atr_mult") is not None) else def_buf
+        eff_buf, src_buf = _resolve_unified_core_value(
+            exp_key="buffer_atr_mult",
+            default_val=def_buf,
+            cast_fn=float,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_buffer_atr_mult",
+        )
 
         def_rr = float(prof.l2_default_primary_rr or PRIMARY_RR)
-        eff_rr = float(row["l2_primary_rr"]) if (row and row.get("l2_primary_rr") is not None) else def_rr
+        eff_rr, src_rr = _resolve_unified_core_value(
+            exp_key="primary_rr",
+            default_val=def_rr,
+            cast_fn=float,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_primary_rr",
+        )
 
-        eff_chase = None
+        if base_exp is not None:
+            def_chase_l2 = float(base_exp.max_chase_atr)
+            eff_chase, src_chase = _resolve_unified_core_value(
+                exp_key="max_chase_atr",
+                default_val=def_chase_l2,
+                cast_fn=float,
+                json_ov=json_ov,
+                db_ov=db_ov,
+                row=None,
+            )
+        else:
+            eff_chase, src_chase = None, "code_default"
 
         def_align = not bool(prof.allow_l2_counter_setup)
-        eff_align = (not bool(int(row["l2_allow_counter_setup"]))) if (row and row.get("l2_allow_counter_setup") is not None) else def_align
+        eff_align, src_align = _resolve_unified_core_value(
+            exp_key="align_setup_bias",
+            default_val=def_align,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=row,
+            row_col="l2_allow_counter_setup",
+            row_transform=lambda v: not _cast_bool(v),
+        )
 
         def_lon_ny = bool(prof.l2_london_ny_only)
-        eff_lon_ny = def_lon_ny
+        eff_lon_ny, src_lon_ny = _resolve_unified_core_value(
+            exp_key="london_ny_only",
+            default_val=def_lon_ny,
+            cast_fn=_cast_bool,
+            json_ov=json_ov,
+            db_ov=db_ov,
+            row=None,
+        )
 
         sources = {
-            "enabled": _resolve_core_param_source(row, "l2_enabled", eff_enabled, def_enabled),
-            "requested_mode": _resolve_core_param_source(row, "l2_live_mode", eff_live, def_live),
-            "trigger_tf": _resolve_core_param_source(row, "l2_trigger_tf", eff_trig, def_trig),
-            "setup_tf": _resolve_core_param_source(row, "l2_setup_tf", eff_setup, def_setup),
-            "macro_tf": _resolve_core_param_source(row, "l2_macro_tf", eff_macro, def_macro),
+            "enabled": src_enabled,
+            "requested_mode": src_live,
+            "trigger_tf": src_trig,
+            "setup_tf": src_setup,
+            "macro_tf": src_macro,
             "htf_bias_tf": "code_default",
-            "swing_left": _resolve_core_param_source(row, "l2_swing_left", eff_sw, def_sw),
-            "displacement_mult": _resolve_core_param_source(row, "displacement_mult", eff_disp, def_disp),
-            "buffer_atr_mult": _resolve_core_param_source(row, "l2_buffer_atr_mult", eff_buf, def_buf),
-            "primary_rr": _resolve_core_param_source(row, "l2_primary_rr", eff_rr, def_rr),
-            "max_chase_atr": "code_default",
-            "align_setup_bias": _resolve_core_param_source(row, "l2_allow_counter_setup", eff_align, def_align),
-            "london_ny_only": "code_default",
+            "swing_left": src_sw,
+            "displacement_mult": src_disp,
+            "buffer_atr_mult": src_buf,
+            "primary_rr": src_rr,
+            "max_chase_atr": src_chase,
+            "align_setup_bias": src_align,
+            "london_ny_only": src_lon_ny,
         }
 
+    eff_htf_bias = eff_exp.htf_bias_tf if eff_exp is not None else None
+    htf_bias_src = (
+        _resolve_exp_param_source(
+            "htf_bias_tf",
+            base_exp.htf_bias_tf,
+            json_ov,
+            db_ov,
+        )
+        if base_exp is not None
+        else "code_default"
+    )
+    sources["htf_bias_tf"] = htf_bias_src
+
     req_mode = "LIVE" if eff_live else "PAPER"
-    open_pos = check_open_positions_for_flow(fid, root_dir=base_root)
+    open_pos = check_open_positions_for_flow(
+        fid,
+        root_dir=base_root,
+        catalog=catalog,
+        shared_snapshot=shared_snapshot,
+    )
 
     if req_mode == "LIVE":
         today_r, today_cnt, sl_drift_30d = _compute_today_stats_for_flow(
@@ -612,6 +1135,7 @@ def _build_core_flow_entry(
             fallback_balance=float(FLOW_PAPER_INITIAL_BALANCE),
             day_start_msc=day_start_msc,
             drift_cutoff_msc=drift_cutoff_msc,
+            shared_snapshot=shared_snapshot,
         )
     else:
         iso_candidates = _resolve_isolated_db_candidates(base_root, desc)
@@ -637,7 +1161,7 @@ def _build_core_flow_entry(
             "trigger_tf": eff_trig,
             "setup_tf": eff_setup,
             "macro_tf": eff_macro,
-            "htf_bias_tf": None,
+            "htf_bias_tf": eff_htf_bias,
         },
         "key_params": {
             "swing_left": eff_sw,
@@ -662,6 +1186,9 @@ def _build_experimental_flow_entry(
     main_db: Path,
     day_start_msc: int,
     drift_cutoff_msc: int,
+    *,
+    catalog: dict[str, dict[str, Any]] | None = None,
+    shared_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     fid = desc["flow_id"]
     base_cfg: ExperimentalFlowConfig = desc["base_config"]
@@ -687,7 +1214,12 @@ def _build_experimental_flow_entry(
     }
 
     req_mode = "LIVE" if bool(eff_cfg.live_mode) else "PAPER"
-    open_pos = check_open_positions_for_flow(fid, root_dir=base_root)
+    open_pos = check_open_positions_for_flow(
+        fid,
+        root_dir=base_root,
+        catalog=catalog,
+        shared_snapshot=shared_snapshot,
+    )
 
     if req_mode == "LIVE":
         today_r, today_cnt, sl_drift_30d = _compute_today_stats_for_flow(
@@ -698,6 +1230,7 @@ def _build_experimental_flow_entry(
             fallback_balance=float(eff_cfg.initial_balance),
             day_start_msc=day_start_msc,
             drift_cutoff_msc=drift_cutoff_msc,
+            shared_snapshot=shared_snapshot,
         )
     else:
         iso_candidates = _resolve_isolated_db_candidates(base_root, desc)
@@ -751,7 +1284,26 @@ def get_flows_roster_ssot(*, root_dir: Path | None = None) -> dict[str, Any]:
     drift_cutoff_msc = int((now_utc - timedelta(days=SL_DRIFT_LOOKBACK_DAYS)).timestamp() * 1000)
 
     catalog = get_flow_catalog_descriptors(base_root)
-    sym_states = _read_symbol_auto_states_readonly(main_db)
+    eff_cutoff_msc = min(day_start_msc, drift_cutoff_msc)
+    shared_snapshot = _preload_shared_db_snapshot_readonly(main_db, base_root, eff_cutoff_msc=eff_cutoff_msc)
+    sym_states = shared_snapshot["sym_states"] if shared_snapshot is not None else _read_symbol_auto_states_readonly(main_db)
+    eff_snapshot = resolve_effective_config_snapshot(db_path=main_db, root_dir=base_root)
+    eff_configs = eff_snapshot.configs
+    data_dir = (base_root / "data").resolve()
+    storage_identities = []
+    for desc in catalog.values():
+        ident = resolve_flow_storage_identity(
+            str(desc["symbol"]),
+            str(desc["flow_id"]),
+            data_dir,
+            effective_configs=eff_configs,
+        )
+        if ident is not None:
+            storage_identities.append(ident)
+    raw_collisions = find_storage_collisions(storage_identities)
+    storage_collisions = {
+        k: [list(item) for item in v] for k, v in raw_collisions.items()
+    }
 
     flows_out: dict[str, dict[str, Any]] = {}
     live_count = 0
@@ -769,7 +1321,12 @@ def get_flows_roster_ssot(*, root_dir: Path | None = None) -> dict[str, Any]:
                 main_db,
                 day_start_msc,
                 drift_cutoff_msc,
+                catalog=catalog,
+                shared_snapshot=shared_snapshot,
             )
+            eff_flow = eff_snapshot.get(fid)
+            if eff_flow is not None:
+                entry["ignored_override_keys"] = list(eff_flow.ignored_override_keys)
         else:
             entry = _build_experimental_flow_entry(
                 desc,
@@ -777,7 +1334,12 @@ def get_flows_roster_ssot(*, root_dir: Path | None = None) -> dict[str, Any]:
                 main_db,
                 day_start_msc,
                 drift_cutoff_msc,
+                catalog=catalog,
+                shared_snapshot=shared_snapshot,
             )
+            eff_flow = eff_snapshot.get(fid)
+            if eff_flow is not None:
+                entry["ignored_override_keys"] = list(eff_flow.ignored_override_keys)
 
         flows_out[fid] = entry
         if entry["requested_mode"] == "LIVE":
@@ -800,5 +1362,12 @@ def get_flows_roster_ssot(*, root_dir: Path | None = None) -> dict[str, Any]:
         "total_open_positions": len(unique_open_keys),
         "creeping_sl_flows": creeping_sl_flows,
         "watch_sl_flows": watch_sl_flows,
+        "effective_config": {
+            "schema_version": eff_snapshot.schema_version,
+            "config_hash": eff_snapshot.config_hash,
+            "degraded": eff_snapshot.degraded,
+            "degraded_reasons": list(eff_snapshot.degraded_reasons),
+        },
+        "storage_collisions": storage_collisions,
         "flows": flows_out,
     }

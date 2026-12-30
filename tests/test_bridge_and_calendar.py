@@ -293,8 +293,8 @@ class BridgeAndCalendarTests(unittest.TestCase):
             mgr = ExperimentalFlowManager(
                 md,
                 settings,
-                config_path=cfg_dir / "experimental_flows_config.json",
-                btc_config_path=cfg_dir / "btc_flows_config.json",
+                config_path=cfg_dir / "flows_seed.json",
+                btc_config_path=cfg_dir / "flows_seed.json",
                 extra_config_path=cfg_dir / "extra_flows_config.json",
                 config_store=store,
                 live_executor=MagicMock(),
@@ -343,7 +343,7 @@ class BridgeAndCalendarTests(unittest.TestCase):
                 full_payload[b.flow_id] = asdict(_merge_flow_config(b, ov))
             store_a.save_all_experimental_flow_configs(full_payload)
 
-            (root_a / "configs" / "experimental_flows_config.json").write_text(
+            (root_a / "configs" / "flows_seed.json").write_text(
                 json.dumps({"X6": {"live_mode": True, "trigger_tf": "15min"}}),
                 encoding="utf-8",
             )
@@ -398,7 +398,7 @@ class BridgeAndCalendarTests(unittest.TestCase):
             )
             self.assertEqual(_count_db_flow_rows(db_b), 1)
 
-            (root_b / "configs" / "experimental_flows_config.json").write_text(
+            (root_b / "configs" / "flows_seed.json").write_text(
                 json.dumps(
                     {
                         "X6": {
@@ -413,13 +413,6 @@ class BridgeAndCalendarTests(unittest.TestCase):
                             for b in DEFAULT_EXPERIMENTAL_FLOWS
                             if b.symbol == "XAUUSDc" and b.flow_id != "X6"
                         },
-                    }
-                ),
-                encoding="utf-8",
-            )
-            (root_b / "configs" / "btc_flows_config.json").write_text(
-                json.dumps(
-                    {
                         "B2": {"live_mode": True, "trigger_tf": "15min"},
                         "B5": {"enabled": False, "db_path": str(root_b / "data" / "json_b5.sqlite3")},
                         **{
@@ -727,6 +720,144 @@ class BridgeAndCalendarTests(unittest.TestCase):
         self.assertIn("map_plan=unchanged", cm3.output[0])
         self.assertNotEqual(hb3, hb2)
         self.assertEqual(reb3, hb3)
+
+    def test_add_news_blackout_preserves_explicit_timezone_offset(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app import liquidity_context, plan_api
+
+        with tempfile.TemporaryDirectory() as tmp:
+            map_path = Path(tmp) / "daily_liquidity_map.json"
+            map_path.write_text('{"schema_version": 1, "symbols": {}, "news_blackout_windows": []}', encoding="utf-8")
+            with (
+                patch.object(liquidity_context, "DEFAULT_MAP_PATH", map_path),
+                patch.object(plan_api, "_REAL_MAP_PATH", map_path.resolve()),
+                patch.object(plan_api, "notify_liquidity_map_updated"),
+            ):
+                req = plan_api.AddNewsBlackoutRequest(
+                    title="FOMC",
+                    currencies=["USD"],
+                    start_vn="2026-12-21T19:00:00+00:00",
+                    end_vn="2026-12-21T20:00:00+00:00",
+                )
+                plan_api.add_news_blackout(req, symbol="XAUUSDc")
+                saved = liquidity_context.load_liquidity_map(force=True)
+            wins = saved["news_blackout_windows"]
+            self.assertEqual(len(wins), 1)
+            self.assertEqual(wins[0]["start_utc"], "2026-12-21T19:00:00+00:00")
+            self.assertEqual(wins[0]["end_utc"], "2026-12-21T20:00:00+00:00")
+
+    def test_bridge_rejects_proxied_request_when_bridge_api_key_unset(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.sqlite3"
+            store = PaperStore(db_path)
+            store.initialize()
+            test_app = FastAPI()
+            test_app.state.paper_store = store
+            test_app.include_router(bridge_router)
+            client = TestClient(test_app)
+
+            with (
+                patch("app.bridge_api.get_settings", return_value=SimpleNamespace(bridge_api_key="")),
+                patch.dict("os.environ", {"BRIDGE_API_KEY": ""}, clear=False),
+            ):
+                r_local = client.get("/api/bridge/status")
+                self.assertEqual(r_local.status_code, 200)
+
+                r_proxied_ff = client.get("/api/bridge/status", headers={"X-Forwarded-For": "100.88.1.2"})
+                self.assertEqual(r_proxied_ff.status_code, 403)
+
+                r_proxied_fh = client.post(
+                    "/api/bridge/smc-params",
+                    headers={"X-Forwarded-Host": "radar.tailnet.ts.net"},
+                    json={"symbol": "XAUUSDc", "displacement_mult": 0.9, "log_cooldown": False},
+                )
+                self.assertEqual(r_proxied_fh.status_code, 403)
+
+            with (
+                patch("app.bridge_api.get_settings", return_value=SimpleNamespace(bridge_api_key="sec-123")),
+                patch.dict("os.environ", {"BRIDGE_API_KEY": "sec-123"}, clear=False),
+            ):
+                r_auth = client.get(
+                    "/api/bridge/status",
+                    headers={"X-Forwarded-For": "100.88.1.2", "X-Bridge-Key": "sec-123"},
+                )
+                self.assertEqual(r_auth.status_code, 200)
+
+    def test_ui_datetime_synced_to_utc_plus_7(self) -> None:
+        import os
+        import shutil
+        import subprocess
+        from app.main import load_index_html, load_monthly_audit_html, load_xau_dashboard_html
+
+        index_html = load_index_html()
+        dash_html = load_xau_dashboard_html()
+        audit_html = load_monthly_audit_html()
+
+        self.assertIn("Asia/Ho_Chi_Minh", index_html)
+        self.assertIn("formatChartCrosshairTimeVn", index_html)
+        self.assertIn("formatChartTickMarkVn", index_html)
+        self.assertNotIn("toLocaleString('vi-VN')", index_html)
+
+        self.assertIn("Asia/Ho_Chi_Minh", dash_html)
+        self.assertIn("fmtDateTimeVn(r.reviewed_at)", dash_html)
+        self.assertIn("<th>Thời gian (VN)</th>", dash_html)
+        self.assertIn("fmtUtcHourRangeToVn", dash_html)
+        self.assertIn("fmtSessionWindowLabelVn", dash_html)
+        self.assertNotIn("String(r.reviewed_at || '').replace('T', ' ').slice(0, 19)", dash_html)
+
+        self.assertIn("Asia/Ho_Chi_Minh", audit_html)
+        self.assertIn("fmtDateTimeVn(s.generated_at)", audit_html)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            return
+        js_check = """
+const fs = require('fs');
+const assert = require('assert');
+function extractFns(path, names) {
+  const src = fs.readFileSync(path, 'utf8');
+  const matches = src.match(/function (parseUtcDate|getVnDateParts|fmtTimeVn|fmtDateTimeVn|toUtcEpochSec|formatChartCrosshairTimeVn|formatChartTickMarkVn|utcHourToVn|vnHourToUtc|fmtUtcHourRangeToVn|fmtSessionWindowLabelVn)\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}/g) || [];
+  const wrapped = 'const VN_TIME_ZONE = "Asia/Ho_Chi_Minh";\\n' + matches.join('\\n') + '\\nreturn {' + names.join(',') + '};';
+  return new Function(wrapped)();
+}
+const appFns = extractFns('app/static/js/app.js', ['parseUtcDate','fmtDateTimeVn','toUtcEpochSec','formatChartCrosshairTimeVn','formatChartTickMarkVn']);
+assert.strictEqual(appFns.fmtDateTimeVn('2026-12-27T17:00:00Z'), '28/12/2026 00:00:00');
+assert.strictEqual(appFns.fmtDateTimeVn('2026-12-27 17:00:00'), '28/12/2026 00:00:00');
+assert.strictEqual(appFns.fmtDateTimeVn('2026-12-27T13:58:14+00:00'), '27/12/2026 20:58:14');
+assert.strictEqual(appFns.fmtDateTimeVn(''), '-');
+const ts = appFns.toUtcEpochSec('2026-12-27T17:30:00Z');
+assert.strictEqual(appFns.formatChartCrosshairTimeVn(ts), '28/12/2026 00:30');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 3), '00:30');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 2), '28/12');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 1), '12/2026');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 0), '2026');
+
+const xauFns = extractFns('app/static/js/xau_app.js', ['fmtTimeVn','fmtDateTimeVn','utcHourToVn','vnHourToUtc','fmtUtcHourRangeToVn','fmtSessionWindowLabelVn']);
+assert.strictEqual(xauFns.fmtDateTimeVn('2026-12-27T13:58:14.123456+00:00'), '27/12/2026 20:58:14');
+assert.strictEqual(xauFns.fmtTimeVn(Date.parse('2026-12-27T17:05:00Z')), '28/12 00:05');
+assert.strictEqual(xauFns.utcHourToVn(6), 13);
+assert.strictEqual(xauFns.utcHourToVn(20), 3);
+assert.strictEqual(xauFns.vnHourToUtc(13), 6);
+assert.strictEqual(xauFns.vnHourToUtc(3), 20);
+assert.strictEqual(xauFns.fmtUtcHourRangeToVn('21:00-00:29 UTC'), '04:00–07:29 VN (UTC+7)');
+assert.strictEqual(xauFns.fmtUtcHourRangeToVn('14:00-21:00 UTC'), '21:00–04:00 VN (UTC+7)');
+assert.strictEqual(xauFns.fmtSessionWindowLabelVn('Phiên Á (22:00–07:00 UTC) & Cuối tuần'), 'Phiên Á (05:00–14:00 VN, UTC+7) & Cuối tuần');
+assert.strictEqual(xauFns.fmtSessionWindowLabelVn('Âu–Mỹ (06:00–20:00 UTC) (13:00–03:00 VN)'), 'Âu–Mỹ (13:00–03:00 VN, UTC+7)');
+assert.strictEqual(xauFns.fmtSessionWindowLabelVn('06:00–20:00 UTC (13:00–03:00 VN)'), '13:00–03:00 VN (UTC+7)');
+
+const maFns = extractFns('app/static/js/monthly_audit.js', ['fmtDateTimeVn']);
+assert.strictEqual(maFns.fmtDateTimeVn('2026-12-27T17:00:00Z'), '28/12/2026 00:00:00');
+assert.strictEqual(maFns.fmtDateTimeVn('2026-12-27 17:00:00'), '28/12/2026 00:00:00');
+"""
+        env = dict(os.environ)
+        env["TZ"] = "UTC"
+        res = subprocess.run([node_bin, "-e", js_check], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
 
 if __name__ == "__main__":

@@ -374,6 +374,132 @@ class PaperTradingRuleTests(unittest.TestCase):
             self.assertAlmostEqual(float(closed_paper.position.stop_loss), bt_sim["final_sl"], places=5)
             self.assertAlmostEqual(float(closed_paper.position.take_profit), bt_sim["final_tp"], places=5)
 
+    def test_paper_lot_sizing_matches_live_cent_and_backtest_parity(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from app.configs import FLOW_PAPER_INITIAL_BALANCE, TRADE_RISK_FRACTION
+        from app.experimental_flows import ExperimentalFlowConfig
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+        from app.smc_risk import size_volume_for_risk
+        from scripts.backtest_live_parity import _estimate_position_volume
+
+        self.assertEqual(FLOW_PAPER_INITIAL_BALANCE, 40.0)
+        self.assertEqual(ExperimentalFlowConfig(flow_id="X9", name="X9", poi_kind="unicorn").initial_balance, 40.0)
+
+        xau_spec = paper_trading.SymbolSpec(
+            symbol="XAUUSDc",
+            digits=2,
+            tick_size=D("0.01"),
+            volume_min=D("0.01"),
+            volume_max=D("100.0"),
+            volume_step=D("0.01"),
+            contract_size=D("1.0"),
+            currency_base="XAU",
+            currency_profit="USD",
+            currency_margin="USD",
+            trade_calc_mode=paper_trading.TRADE_CALC_MODE_CFD,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = PaperStore(Path(tmp) / "xau_paper.sqlite3")
+            store.initialize(initial_balance=D(str(FLOW_PAPER_INITIAL_BALANCE)), leverage=500)
+            q = paper_trading.Quote(
+                "XAUUSDc", 1_797_185_000_000, D("3641.50"), D("3641.70"), '{"time_msc":1797185000000}'
+            )
+            md = MagicMock()
+            md.connected = True
+            md.settings = SimpleNamespace(symbol="XAUUSDc", ohlcv_dir=tmp, parquet_dir=tmp, protect_manual_positions=False)
+            md.get_symbols.return_value = [xau_spec]
+            md.get_latest_quote.return_value = q
+            md.get_quote_age_seconds.return_value = 0.5
+            svc = PaperTradingService(store, md, isolated_paper_label="X9")
+            svc._specs = {"xauusdc": xau_spec}
+            svc._selected_symbol = "XAUUSDc"
+            svc.recovery_complete = True
+            svc.save_auto_state = MagicMock()
+            svc._require_daily_loss_allowed = MagicMock()
+            pos = svc.open_position_with_risk("XAUUSDc", "sell", D("3652.70"), D("3623.70"))
+
+            live_cent_vol = size_volume_for_risk(
+                "sell", D("3641.50"), D("3652.70"), D("4000.0") / D("100"),
+                TRADE_RISK_FRACTION, xau_spec, D("1"),
+            )
+            self.assertEqual(pos.volume, live_cent_vol)
+            self.assertEqual(pos.volume, D("0.07"))
+
+            bt_paper_vol = _estimate_position_volume("XAUUSDc", "sell", 3641.50, 3652.70, live_cent_mode=False)
+            bt_live_vol = _estimate_position_volume("XAUUSDc", "sell", 3641.50, 3652.70, live_cent_mode=True)
+            self.assertEqual(bt_paper_vol, bt_live_vol)
+            self.assertEqual(bt_paper_vol, D("0.07"))
+
+    def test_paper_usc_account_currency_sizing_and_pnl_match_usd(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+
+        xau_spec = paper_trading.SymbolSpec(
+            symbol="XAUUSDc",
+            digits=2,
+            tick_size=D("0.01"),
+            volume_min=D("0.01"),
+            volume_max=D("100.0"),
+            volume_step=D("0.01"),
+            contract_size=D("1.0"),
+            currency_base="XAU",
+            currency_profit="USD",
+            currency_margin="USD",
+            trade_calc_mode=paper_trading.TRADE_CALC_MODE_CFD,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            usd_store = PaperStore(Path(tmp) / "usd.sqlite3")
+            usd_store.initialize(initial_balance=D("40.0"), leverage=500)
+            usc_store = PaperStore(Path(tmp) / "usc.sqlite3")
+            usc_store.initialize(initial_balance=D("4000.0"), leverage=500)
+
+            q = paper_trading.Quote(
+                "XAUUSDc", 1_797_185_000_000, D("3641.50"), D("3641.70"), '{"time_msc":1797185000000}'
+            )
+            md = MagicMock()
+            md.connected = True
+            md.settings = SimpleNamespace(symbol="XAUUSDc", ohlcv_dir=tmp, parquet_dir=tmp, protect_manual_positions=False)
+            md.get_symbols.return_value = [xau_spec]
+            md.get_latest_quote.return_value = q
+            md.get_quote_age_seconds.return_value = 0.5
+
+            usd_svc = PaperTradingService(usd_store, md, isolated_paper_label="X9_USD", account_currency="USD")
+            usc_svc = PaperTradingService(usc_store, md, isolated_paper_label="X9_USC", account_currency="USC")
+            for svc in (usd_svc, usc_svc):
+                svc._specs = {"xauusdc": xau_spec}
+                svc._selected_symbol = "XAUUSDc"
+                svc.recovery_complete = True
+                svc.save_auto_state = MagicMock()
+                svc._require_daily_loss_allowed = MagicMock()
+
+            pos_usd = usd_svc.open_position_with_risk("XAUUSDc", "sell", D("3652.70"), D("3623.70"))
+            pos_usc = usc_svc.open_position_with_risk("XAUUSDc", "sell", D("3652.70"), D("3623.70"))
+
+            self.assertEqual(pos_usd.volume, D("0.07"))
+            self.assertEqual(pos_usc.volume, D("0.07"))
+            self.assertEqual(pos_usc.margin_used, pos_usd.margin_used * D("100"))
+
+            q_tp = paper_trading.Quote(
+                "XAUUSDc", 1_797_185_060_000, D("3623.50"), D("3623.70"), '{"time_msc":1797185060000}'
+            )
+            md.get_latest_quote.return_value = q_tp
+            usd_svc.process_tick(q_tp)
+            usc_svc.process_tick(q_tp)
+
+            t_usd = usd_store.get_history(limit=1)[0]
+            t_usc = usc_store.get_history(limit=1)[0]
+            self.assertEqual(t_usc.realized_pnl, t_usd.realized_pnl * D("100"))
+            self.assertEqual(usc_store.get_account().balance, usd_store.get_account().balance * D("100"))
+            self.assertEqual(usc_svc.status()["account_currency"], "USC")
+
 
 if __name__ == "__main__":
     unittest.main()

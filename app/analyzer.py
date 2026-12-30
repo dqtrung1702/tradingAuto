@@ -27,12 +27,16 @@ logger = logging.getLogger(__name__)
 def _tf_to_timedelta(tf: str) -> timedelta:
     tf_clean = (tf or "").strip()
     tf_lower = tf_clean.lower()
-    if tf_clean.endswith("M") or tf_lower in ("1month", "1mo", "1mon", "month", "monthly"):
+    if tf_clean.endswith("M") and tf_clean[:-1].isdigit():
+        return pd.to_timedelta(f"{30 * int(tf_clean[:-1])}D")
+    if tf_clean == "M" or tf_lower in ("1month", "1mo", "1mon", "month", "monthly", "mn1"):
         return pd.to_timedelta("30D")
     if tf_lower in ("1w", "w", "1week"):
         return pd.to_timedelta("7D")
-    if tf_lower in ("1day", "1d", "d", "1D"):
+    if tf_lower in ("1day", "1d", "d"):
         return pd.to_timedelta("1D")
+    if tf_lower.endswith("m") and not tf_lower.endswith("min") and tf_lower[:-1].isdigit():
+        return pd.to_timedelta(f"{int(tf_lower[:-1])}min")
     try:
         return pd.to_timedelta(tf_clean)
     except Exception:
@@ -57,11 +61,11 @@ def load_ticks_window(settings: Settings, *, symbol: Optional[str] = None, days:
 
 
 def _is_fresh(tf: str, frame: pd.DataFrame, settings: Settings, latest_tick_msc: Optional[int]) -> bool:
-    """Kiểm tra cache OHLCV có đủ mới và đủ độ phủ không."""
     if frame is None or frame.empty or "datetime" not in frame.columns:
         return False
-    tf_low = tf.lower()
-    if tf_low in ("1w", "w", "1m", "m", "1month", "1d", "1day", "d"):
+    tf_raw = (tf or "").strip()
+    tf_low = tf_raw.lower()
+    if tf_raw.endswith("M") or tf_low in ("1w", "w", "1week", "1month", "1mo", "1mon", "month", "monthly", "1d", "1day", "d"):
         min_bars = 4
     elif tf_low in ("2h", "3h", "4h", "6h"):
         min_bars = 8
@@ -175,8 +179,8 @@ def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> 
         for tf in missing_tfs:
             logger.info("Resample OHLCV vì cache thiếu/stale | tf=%s", tf)
             res = resample_ticks(df_ticks, tf)
-            ohlcv_store.save_frame(tf, sym, res)
-            frames[tf] = res
+            ohlcv_store.merge_frame(tf, sym, res)
+            frames[tf] = ohlcv_store.load_frame(tf, sym)
     else:
         # Chỉ cần đọc 1 ngày tick gần nhất để làm mới cây nến cuối và volatility forecast
         df_ticks = load_ticks_window(settings, symbol=sym, days=1)
@@ -234,7 +238,8 @@ def liquidity_pools(settings: Settings, *, symbol: Optional[str] = None, timefra
                 return pd.DataFrame()
             f_raw = resample_ticks(df_ticks_cache, target_tf)
             if not f_raw.empty:
-                ohlcv_store.save_frame(target_tf, sym, f_raw)
+                ohlcv_store.merge_frame(target_tf, sym, f_raw)
+                f_raw = ohlcv_store.load_frame(target_tf, sym)
         else:
             f_raw = _refresh_frame_with_latest_ticks(
                 target_tf, f_raw, settings, sym, latest_tick_msc, tick_store, ohlcv_store

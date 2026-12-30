@@ -18,41 +18,71 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 from app.config import get_settings
-from app.ohlcv_store import ParquetOHLCVStore
 from app.sl_drift import compute_rolling_sl_drift
-from backtest_live_parity import SymbolPriceStream
+from app.vector_core import (
+    compute_vector_metrics,
+    lifecycle_mfe_floor as _vc_lifecycle_mfe_floor,
+    load_merged_symbol_frames as _vc_load_merged_symbol_frames,
+)
+from app.vector_core.event_jump import _compute_single_path_excursion as _vc_compute_single_path_excursion
+from backtest_live_parity import SymbolPriceStream, _ensure_tf_frame
+from tools.radartrading_ops.diagnostics import (
+    ANTI_HUNT_FLAG_WEIGHTS,
+    _slice_closed_bars_no_lookahead,
+    compute_anti_hunt_forensics,
+)
+from tools.radartrading_ops.roster_ssot import get_flows_roster_ssot
+
+ALL_AUTOPSY_TFS: tuple[str, ...] = (
+    "1min",
+    "3min",
+    "5min",
+    "9min",
+    "15min",
+    "20min",
+    "30min",
+    "45min",
+    "1h",
+    "2h",
+    "3h",
+    "4h",
+    "1d",
+)
+
+
+def _load_ssot_flow_ids(root_dir: Path = ROOT) -> list[str]:
+    seed_path = root_dir / "configs" / "flows_seed.json"
+    if seed_path.is_file():
+        try:
+            raw = json.loads(seed_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw:
+                ids = [str(k).strip().upper() for k in raw.keys() if str(k).strip()]
+                if ids:
+                    return ids
+        except Exception:
+            pass
+    from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS
+
+    return [str(c.flow_id).strip().upper() for c in DEFAULT_EXPERIMENTAL_FLOWS]
 
 
 def _load_symbol_streams(symbols: list[str], start_utc: pd.Timestamp) -> dict[str, SymbolPriceStream]:
     settings = get_settings()
-    store = ParquetOHLCVStore(str(ROOT / settings.ohlcv_dir))
-    tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
+    main_ohlcv_dir = ROOT / settings.ohlcv_dir
+    tune_ohlcv_dir = ROOT / "data" / "tuning" / "ohlcv"
     parquet_dir = ROOT / settings.parquet_dir
-    all_tfs = ("1min", "3min", "5min", "9min", "15min", "30min", "1h", "4h")
+    all_tfs = ALL_AUTOPSY_TFS
     streams: dict[str, SymbolPriceStream] = {}
     for sym in sorted(set(symbols)):
-        frames: dict[str, pd.DataFrame] = {}
-        for tf in all_tfs:
-            df_main = store.load_frame(tf, sym)
-            df_tune = tuning_store.load_frame(tf, sym)
-            if not df_main.empty and not df_tune.empty:
-                merged = pd.concat(
-                    [
-                        df_tune.assign(datetime=pd.to_datetime(df_tune["datetime"], format="ISO8601", utc=True)),
-                        df_main.assign(datetime=pd.to_datetime(df_main["datetime"], format="ISO8601", utc=True)),
-                    ],
-                    ignore_index=True,
-                )
-                frames[tf] = (
-                    merged.drop_duplicates("datetime", keep="last")
-                    .sort_values("datetime", kind="mergesort")
-                    .reset_index(drop=True)
-                )
-            elif not df_main.empty:
-                frames[tf] = df_main
-            else:
-                frames[tf] = df_tune
-        streams[sym] = SymbolPriceStream(sym, frames, start_utc, parquet_dir)
+        frames = _vc_load_merged_symbol_frames(
+            sym,
+            all_tfs,
+            main_ohlcv_dir=main_ohlcv_dir,
+            tuning_ohlcv_dir=tune_ohlcv_dir,
+        )
+        stream_obj = SymbolPriceStream(sym, frames, start_utc, parquet_dir)
+        stream_obj._autopsy_frames = frames
+        streams[sym] = stream_obj
     return streams
 
 
@@ -70,24 +100,10 @@ def _session_bucket(ts: pd.Timestamp) -> str:
 def _group_stats(df: pd.DataFrame) -> dict[str, Any]:
     if df.empty:
         return {"n": 0, "net_r": 0.0, "pf": 0.0, "wr_pct": 0.0, "sl_pct": 0.0, "exp_r": 0.0, "max_dd_r": 0.0}
-    r = df["r_mult"].astype(float)
-    wins = float(r[r > 0].sum())
-    losses = float(-r[r < 0].sum())
-    pf = round(wins / losses, 2) if losses > 1e-9 else (99.0 if wins > 0 else 0.0)
-    eq = r.cumsum()
-    mdd = float((eq.cummax() - eq).max()) if len(eq) else 0.0
-    oc = df["outcome"].astype(str).str.upper()
-    sl_cnt = int((oc == "SL").sum())
-    win_cnt = int(oc.isin(["TP", "TRAIL"]).sum())
-    return {
-        "n": int(len(df)),
-        "net_r": round(float(r.sum()), 2),
-        "pf": pf,
-        "wr_pct": round(win_cnt / len(df) * 100.0, 1),
-        "sl_pct": round(sl_cnt / len(df) * 100.0, 1),
-        "exp_r": round(float(r.mean()), 3),
-        "max_dd_r": round(mdd, 2),
-    }
+    return compute_vector_metrics(
+        df["r_mult"].to_numpy(dtype=np.float64),
+        df["outcome"].tolist(),
+    )
 
 
 def _canonical_note(note: Any) -> str:
@@ -109,15 +125,7 @@ def _canonical_lifecycle(note: Any) -> str:
 
 
 def _lifecycle_mfe_floor(note: str, r_mult: float, tp_rr: float) -> float:
-    floor_r = max(0.0, r_mult)
-    up = note.upper()
-    if "BE1.2R" in up:
-        floor_r = max(floor_r, 1.2)
-    if "PART50%" in up or "DEFLOCK" in up or "EXT1" in up:
-        floor_r = max(floor_r, round(0.85 * tp_rr, 3))
-    if "PRENEWS" in up:
-        floor_r = max(floor_r, 0.35)
-    return floor_r
+    return _vc_lifecycle_mfe_floor(note, r_mult, tp_rr)
 
 
 def _enrich_excursions(trades_df: pd.DataFrame, streams: dict[str, SymbolPriceStream]) -> pd.DataFrame:
@@ -129,101 +137,31 @@ def _enrich_excursions(trades_df: pd.DataFrame, streams: dict[str, SymbolPriceSt
 
     for row in trades_df.itertuples(index=False):
         sym = str(row.symbol)
-        side = str(row.side).lower()
         entry = float(row.entry)
         sl = float(row.sl)
         tp = float(getattr(row, "tp", entry))
         risk = max(float(getattr(row, "risk", 0.0) or abs(entry - sl)), 1e-9)
-        tp_rr = abs(tp - entry) / risk if risk > 0 else 1.5
         lc_raw = str(getattr(row, "lifecycle_note", "") or "")
-        mfe_floor = _lifecycle_mfe_floor(lc_raw, float(row.r_mult), tp_rr)
-        outcome = str(row.outcome).upper()
         en_msc = int(row.entry_utc.timestamp() * 1000)
-        ex_msc = int(row.exit_utc.timestamp() * 1000)
-        dur_days = max(2, int(np.ceil((ex_msc - en_msc) / 86_400_000.0)) + 2)
-
-        stream = streams.get(sym)
-        if stream is None:
-            mfe_list.append(round(mfe_floor, 3))
-            mae_list.append(1.0 if outcome == "SL" else 0.0)
-            post_1r_list.append(False)
-            post_extra_mae_list.append(0.0)
-            sl_class_list.append("NO_LOCAL_PRICE_PATH" if outcome == "SL" else "")
-            continue
-
-        t_arr, bid_arr, ask_arr, _ = stream.slice_after(en_msc - 1000, max_days=dur_days)
-        px_arr = bid_arr if side == "buy" else ask_arr
-
-        if len(t_arr) > 0:
-            i0 = int(np.searchsorted(t_arr, en_msc, side="left"))
-            i1 = int(np.searchsorted(t_arr, ex_msc, side="right"))
-            in_px = px_arr[i0:i1]
-        else:
-            in_px = np.empty(0, dtype=np.float64)
-
-        has_in_path = len(in_px) > 0
-        if has_in_path:
-            if side == "buy":
-                mfe_r = max(mfe_floor, (float(np.max(in_px)) - entry) / risk)
-                mae_r = max(0.0, (entry - float(np.min(in_px))) / risk)
-            else:
-                mfe_r = max(mfe_floor, (entry - float(np.min(in_px))) / risk)
-                mae_r = max(0.0, (float(np.max(in_px)) - entry) / risk)
-        else:
-            mfe_r = mfe_floor
-            mae_r = 1.0 if outcome == "SL" else 0.0
-
-        if outcome == "SL":
-            mae_r = max(mae_r, 1.0)
-
-        reached_1r = False
-        extra_mae = 0.0
-        sl_bucket = ""
-
-        if outcome == "SL":
-            horizon_12h = ex_msc + 12 * 3_600_000
-            if len(t_arr) > 0:
-                p0 = int(np.searchsorted(t_arr, ex_msc, side="right"))
-                p1 = int(np.searchsorted(t_arr, horizon_12h, side="right"))
-                post_px = px_arr[p0:p1]
-            else:
-                post_px = np.empty(0, dtype=np.float64)
-
-            if not has_in_path and len(post_px) == 0:
-                sl_bucket = "NO_LOCAL_PRICE_PATH"
-            else:
-                if len(post_px) > 0:
-                    if side == "buy":
-                        hits = np.nonzero(post_px >= entry + 1.0 * risk)[0]
-                        if len(hits) > 0:
-                            reached_1r = True
-                            k = int(hits[0])
-                            extra_mae = max(0.0, (sl - float(np.min(post_px[: k + 1]))) / risk)
-                        else:
-                            extra_mae = max(0.0, (sl - float(np.min(post_px))) / risk)
-                    else:
-                        hits = np.nonzero(post_px <= entry - 1.0 * risk)[0]
-                        if len(hits) > 0:
-                            reached_1r = True
-                            k = int(hits[0])
-                            extra_mae = max(0.0, (float(np.max(post_px[: k + 1])) - sl) / risk)
-                        else:
-                            extra_mae = max(0.0, (float(np.max(post_px)) - sl) / risk)
-
-                if reached_1r and extra_mae <= 0.75 and mfe_r < 0.65:
-                    sl_bucket = "STOP_HUNT_INDUCEMENT"
-                elif mfe_r >= 0.65:
-                    sl_bucket = "GIVEBACK_OPPOSING_BARRIER"
-                elif reached_1r and extra_mae > 0.75:
-                    sl_bucket = "DEEP_EARLY_ENTRY"
-                else:
-                    sl_bucket = "WRONG_BIAS_OR_CHASE"
-
-        mfe_list.append(round(mfe_r, 3))
-        mae_list.append(round(mae_r, 3))
-        post_1r_list.append(reached_1r)
-        post_extra_mae_list.append(round(extra_mae, 3))
-        sl_class_list.append(sl_bucket)
+        ex_msc = max(en_msc, int(row.exit_utc.timestamp() * 1000))
+        res = _vc_compute_single_path_excursion(
+            en_msc=en_msc,
+            ex_msc=ex_msc,
+            is_buy=(str(row.side).lower() == "buy"),
+            entry=entry,
+            sl=sl,
+            tp=tp,
+            risk=risk,
+            r_mult=float(row.r_mult),
+            outcome=str(row.outcome).upper(),
+            lifecycle_note=lc_raw,
+            stream=streams.get(sym),
+        )
+        mfe_list.append(float(res["mfe_r"]))
+        mae_list.append(float(res["mae_r"]))
+        post_1r_list.append(bool(res["post_sl_1r_12h"]))
+        post_extra_mae_list.append(float(res["post_sl_extra_mae_r"]))
+        sl_class_list.append(str(res["sl_pathology"]))
 
     out = trades_df.copy()
     out["mfe_r"] = mfe_list
@@ -232,6 +170,153 @@ def _enrich_excursions(trades_df: pd.DataFrame, streams: dict[str, SymbolPriceSt
     out["post_sl_extra_mae_r"] = post_extra_mae_list
     out["sl_pathology"] = sl_class_list
     return out
+
+
+def _enrich_anti_hunt(
+    trades_df: pd.DataFrame,
+    streams: dict[str, Any],
+    roster_flows: dict[str, dict[str, Any]],
+) -> pd.DataFrame:
+    scores: list[int] = []
+    tiers: list[str] = []
+    flags_list: list[list[str]] = []
+    clamped_list: list[bool] = []
+    magnet_cnt_list: list[int] = []
+    belly_cnt_list: list[int] = []
+    cold_entry_list: list[bool] = []
+
+    for row in trades_df.itertuples(index=False):
+        sym = str(row.symbol)
+        fid = str(getattr(row, "flow_id", "") or "").strip().upper()
+        stream_obj = streams.get(sym)
+        sym_frames = getattr(stream_obj, "_autopsy_frames", None) if stream_obj is not None else None
+        f_meta = roster_flows.get(fid) or {}
+        tfs = f_meta.get("timeframes") or {}
+        trig_tf = str(tfs.get("trigger_tf") or "5min")
+        setup_tf = str(tfs.get("setup_tf") or "1h")
+        macro_tf = str(tfs.get("macro_tf") or "4h")
+        sw_left = int((f_meta.get("key_params") or {}).get("swing_left") or 2)
+
+        if isinstance(sym_frames, dict) and sym_frames:
+            for tf_k in (trig_tf, setup_tf, macro_tf):
+                _ensure_tf_frame(sym_frames, tf_k)
+            entry_ts = pd.Timestamp(row.entry_utc)
+            c_trig = _slice_closed_bars_no_lookahead(sym_frames.get(trig_tf, pd.DataFrame()), trig_tf, entry_ts)
+            c_setup = _slice_closed_bars_no_lookahead(sym_frames.get(setup_tf, pd.DataFrame()), setup_tf, entry_ts)
+            c_macro = _slice_closed_bars_no_lookahead(sym_frames.get(macro_tf, pd.DataFrame()), macro_tf, entry_ts)
+            fh = compute_anti_hunt_forensics(
+                causal_trig=c_trig,
+                causal_setup=c_setup,
+                causal_macro=c_macro,
+                setup_tf=setup_tf,
+                macro_tf=macro_tf,
+                entry_utc=entry_ts,
+                trade_side=str(row.side),
+                entry=float(row.entry),
+                sl=float(row.sl),
+                swing_left=sw_left,
+            )
+        else:
+            fh = compute_anti_hunt_forensics(
+                causal_trig=pd.DataFrame(),
+                causal_setup=pd.DataFrame(),
+                causal_macro=pd.DataFrame(),
+                setup_tf=setup_tf,
+                macro_tf=macro_tf,
+                entry_utc=pd.Timestamp(row.entry_utc),
+                trade_side=str(row.side),
+                entry=float(row.entry),
+                sl=float(row.sl),
+                swing_left=sw_left,
+            )
+
+        vflags = list(fh["vulnerability_flags"])
+        scores.append(int(fh["exposure_score"]))
+        tiers.append(str(fh["exposure_tier"]))
+        flags_list.append(vflags)
+        clamped_list.append(bool(fh["mid_air_clamped_sl"]))
+        magnet_cnt_list.append(len(fh["unswept_magnets"]))
+        belly_cnt_list.append(len(fh["poi_belly_traps"]))
+        cold_entry_list.append("PRE_SWEEP_COLD_ENTRY" in vflags)
+
+    out = trades_df.copy()
+    out["anti_hunt_score"] = scores
+    out["anti_hunt_tier"] = tiers
+    out["anti_hunt_flags"] = flags_list
+    out["mid_air_clamped_sl"] = clamped_list
+    out["unswept_magnet_cnt"] = magnet_cnt_list
+    out["poi_belly_trap_cnt"] = belly_cnt_list
+    out["pre_sweep_cold_entry"] = cold_entry_list
+    return out
+
+
+def _build_anti_hunt_summary(closed: pd.DataFrame) -> dict[str, Any]:
+    if closed.empty or "anti_hunt_tier" not in closed.columns:
+        return {"diagnosed_n": 0, "tier_counts": {}, "flag_rates_pct": {}, "by_flow": {}}
+    diag = closed[closed["anti_hunt_tier"] != "INSUFFICIENT_DATA"].reset_index(drop=True)
+    diag_n = int(len(diag))
+    if diag_n == 0:
+        return {"diagnosed_n": 0, "tier_counts": {}, "flag_rates_pct": {}, "by_flow": {}}
+
+    tier_counts = {str(k): int(v) for k, v in diag["anti_hunt_tier"].value_counts().items()}
+    sl_diag = diag[diag["outcome"].astype(str).str.upper() == "SL"]
+    hunt_diag = sl_diag[sl_diag["sl_pathology"].isin(["STOP_HUNT_INDUCEMENT", "DEEP_EARLY_ENTRY"])]
+
+    flag_rates: dict[str, dict[str, float]] = {}
+    for flag_name in ANTI_HUNT_FLAG_WEIGHTS:
+        all_hit = int(sum(1 for fl in diag["anti_hunt_flags"] if flag_name in fl))
+        sl_hit = int(sum(1 for fl in sl_diag["anti_hunt_flags"] if flag_name in fl))
+        ht_hit = int(sum(1 for fl in hunt_diag["anti_hunt_flags"] if flag_name in fl))
+        flag_rates[flag_name] = {
+            "all_pct": round(all_hit / diag_n * 100.0, 1),
+            "sl_pct": round(sl_hit / len(sl_diag) * 100.0, 1) if len(sl_diag) > 0 else 0.0,
+            "hunted_sl_pct": round(ht_hit / len(hunt_diag) * 100.0, 1) if len(hunt_diag) > 0 else 0.0,
+        }
+
+    by_flow: dict[str, dict[str, Any]] = {}
+    if "flow_id" in diag.columns:
+        for fid, grp in diag.groupby("flow_id", dropna=False):
+            fn = int(len(grp))
+            exposed_n = int((grp["anti_hunt_tier"] == "EXPOSED_BAIT").sum())
+            clamped_n = int(grp["mid_air_clamped_sl"].astype(bool).sum())
+            mag_n = int((grp["unswept_magnet_cnt"].astype(int) > 0).sum())
+            cold_n = int(grp["pre_sweep_cold_entry"].astype(bool).sum())
+            by_flow[str(fid)] = {
+                "diagnosed_n": fn,
+                "mean_exposure_score": round(float(grp["anti_hunt_score"].mean()), 1),
+                "exposed_bait_pct": round(exposed_n / fn * 100.0, 1),
+                "mid_air_clamped_pct": round(clamped_n / fn * 100.0, 1),
+                "unswept_magnet_pct": round(mag_n / fn * 100.0, 1),
+                "pre_sweep_cold_pct": round(cold_n / fn * 100.0, 1),
+            }
+
+    return {
+        "diagnosed_n": diag_n,
+        "tier_counts": tier_counts,
+        "flag_rates_pct": flag_rates,
+        "by_flow": by_flow,
+    }
+
+
+def _print_anti_hunt_section(closed: pd.DataFrame) -> dict[str, Any]:
+    report = _build_anti_hunt_summary(closed)
+    print("\n--- CONTRARIAN ANTI-HUNT EXPOSURE & SL MAGNET FORENSICS ---")
+    if report["diagnosed_n"] == 0:
+        print("  No local multi-TF OHLCV context loaded for pre-entry anti-hunt forensics.")
+        return report
+    tc = report["tier_counts"]
+    dn = report["diagnosed_n"]
+    print(
+        f"  Diagnosed={dn} | STEALTH={tc.get('STEALTH', 0)} ({tc.get('STEALTH', 0) / dn * 100.0:.1f}%) | "
+        f"MODERATE={tc.get('MODERATE', 0)} ({tc.get('MODERATE', 0) / dn * 100.0:.1f}%) | "
+        f"EXPOSED_BAIT={tc.get('EXPOSED_BAIT', 0)} ({tc.get('EXPOSED_BAIT', 0) / dn * 100.0:.1f}%)"
+    )
+    for flag_name, rates in report["flag_rates_pct"].items():
+        print(
+            f"  {flag_name:36s}: All={rates['all_pct']:5.1f}% | SL={rates['sl_pct']:5.1f}% | "
+            f"HuntedSL={rates['hunted_sl_pct']:5.1f}%"
+        )
+    return report
 
 
 def _print_sl_drift_section(closed: pd.DataFrame) -> dict[str, Any]:
@@ -293,13 +378,14 @@ def _resolve_manifest(args: argparse.Namespace) -> Path:
         out_dir = ROOT / "scratch" / "autopsy_runs"
         out_dir.mkdir(parents=True, exist_ok=True)
         before = {p.resolve() for p in out_dir.glob("run_*.json")}
+        eff_flows_arg = args.flows if args.flows else ",".join(_load_ssot_flow_ids())
         cmd = [
             sys.executable,
             str(ROOT / "scripts" / "backtest_live_parity.py"),
             "--symbols",
             args.symbols,
             "--flows",
-            args.flows,
+            eff_flows_arg,
             "--manifest-dir",
             str(out_dir),
         ]
@@ -339,7 +425,7 @@ def main() -> int:
     parser.add_argument("--manifest", default=None)
     parser.add_argument("--run-backtest", action="store_true")
     parser.add_argument("--symbols", default="XAUUSDc,BTCUSDc,EURUSDc,USDJPYc,GBPUSDc,USTECc,USOILc")
-    parser.add_argument("--flows", default="X1,X2,X3,X4,X5,X6,X7,X8,B1,B2,B3,B4,B5,B6,B7,J1,G1,G2,E1,E2,E3,T1,O1,O2")
+    parser.add_argument("--flows", default=None)
     parser.add_argument("--days", type=float, default=30.0)
     parser.add_argument("--since-vn", default=None)
     parser.add_argument("--full", action="store_true")
@@ -357,7 +443,7 @@ def main() -> int:
     df = pd.DataFrame(raw_trades)
     if args.flows and not args.run_backtest:
         wanted = {f.strip().upper() for f in args.flows.split(",") if f.strip()}
-        if len(wanted) < 24:
+        if wanted:
             df = df[df["flow_id"].astype(str).str.upper().isin(wanted)].reset_index(drop=True)
     if df.empty:
         print("No trades left after flow filter.")
@@ -376,7 +462,9 @@ def main() -> int:
 
     start_utc = pd.Timestamp(payload.get("start_utc") or closed["entry_utc"].min()).tz_convert("UTC")
     streams = _load_symbol_streams(closed["symbol"].astype(str).unique().tolist(), start_utc)
+    roster_ssot = get_flows_roster_ssot(root_dir=ROOT)
     closed = _enrich_excursions(closed, streams)
+    closed = _enrich_anti_hunt(closed, streams, roster_ssot["flows"])
     closed["session_utc"] = closed["entry_utc"].apply(_session_bucket)
     closed["price_src"] = np.where(closed["tick_exact"].astype(bool), "TICK_EXACT", "OHLC_FALLBACK")
     closed["poi_note"] = closed["note"].apply(_canonical_note)
@@ -419,6 +507,8 @@ def main() -> int:
 
     _print_breakdown("PER FLOW", closed, "flow_id")
     sl_drift_report = _print_sl_drift_section(closed)
+    anti_hunt_report = _print_anti_hunt_section(closed)
+    _print_breakdown("ANTI-HUNT EXPOSURE TIER", closed, "anti_hunt_tier")
     _print_breakdown("BUY vs SELL SYMMETRY", closed, "side")
     _print_breakdown("WALK-FORWARD HALF-1 vs HALF-2", closed, "wf_half")
     _print_breakdown("EXECUTION SOURCE (TICK vs OHLC)", closed, "price_src")
@@ -435,6 +525,7 @@ def main() -> int:
             "manifest": str(manifest_path),
             "overall": ov,
             "sl_drift": sl_drift_report,
+            "anti_hunt": anti_hunt_report,
             "sl_pathology_counts": sl_df["sl_pathology"].value_counts().to_dict() if len(sl_df) else {},
             "trades_enriched": json.loads(closed.to_json(orient="records", date_format="iso")),
         }

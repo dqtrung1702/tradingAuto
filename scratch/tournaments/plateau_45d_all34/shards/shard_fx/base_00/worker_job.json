@@ -1,0 +1,49 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_fx\\base_00",
+  "point_id": "base_00",
+  "param_name": "point_idx",
+  "param_value": 0.0,
+  "flows": [
+    "E1",
+    "E2",
+    "E3",
+    "G1",
+    "G2",
+    "G4",
+    "J1"
+  ],
+  "symbols": [
+    "EURUSDc",
+    "GBPUSDc",
+    "USDJPYc"
+  ],
+  "overrides": {
+    "E1": {
+      "enabled": true
+    },
+    "E2": {
+      "enabled": true
+    },
+    "E3": {
+      "enabled": true
+    },
+    "G1": {
+      "enabled": true
+    },
+    "G2": {
+      "enabled": true
+    },
+    "G4": {
+      "enabled": true
+    },
+    "J1": {
+      "enabled": true
+    }
+  },
+  "locked_start_utc": "2026-11-12T00:28:00+00:00",
+  "since_vn": "2026-11-12 07:28",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

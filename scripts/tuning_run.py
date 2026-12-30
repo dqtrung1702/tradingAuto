@@ -1,14 +1,3 @@
-"""Lệnh DUY NHẤT cho automation tinh chỉnh tham số (cửa sổ 2 tuần = 14 ngày):
-backfill -> build dataset song song -> báo cáo + khuyến nghị -> dọn tick cũ.
-
-    .venv\\Scripts\\python.exe scripts/tuning_run.py              # chạy đủ pipeline (incremental, 14 ngày)
-    .venv\\Scripts\\python.exe scripts/tuning_run.py --full       # build lại dataset 14 ngày từ đầu
-    .venv\\Scripts\\python.exe scripts/tuning_run.py --skip-backfill   # không kéo MT5 (dùng nến sẵn có)
-
-Kết quả: reports/tuning_report_latest.md  +  data/tuning/recommendations.json
-Việc ÁP DỤNG tham số do trợ lý thực hiện bằng scripts/update_smc_params.py theo mục "TỔNG HỢP LỆNH ĐƯỢC PHÉP ÁP DỤNG".
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -18,8 +7,15 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tuning_common import DEFAULT_WINDOW_DAYS, LIVE_SYMBOLS, ROOT  # noqa: E402
 
+
+def _load_tuning_common():
+    import tuning_common as _tc
+
+    return _tc.DEFAULT_WINDOW_DAYS, _tc.LIVE_SYMBOLS, _tc.ROOT
+
+
+DEFAULT_WINDOW_DAYS, LIVE_SYMBOLS, ROOT = _load_tuning_common()
 PY = sys.executable
 
 
@@ -52,19 +48,23 @@ def main() -> int:
         if scales:
             sc_txt = ", ".join(f"{k}={v:.2f}x" for k, v in scales.items())
             print(f"[✓] Đã đồng bộ Rolling ATR_15m Regime Scale: {sc_txt}", flush=True)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"[!] Bỏ qua làm mới nhanh regime_volatility: {exc}", flush=True)
 
-    procs = []
-    for sym in symbols:
-        cmd = [PY, "-u", "scripts/tuning_build_dataset.py", "--symbol", sym, "--days", str(args.days)]
-        if args.full:
-            cmd.append("--full")
-        print(f"$ {' '.join(cmd)}", flush=True)
-        procs.append((sym, subprocess.Popen(cmd, cwd=ROOT)))
-    failed = [sym for sym, p in procs if p.wait() != 0]
+    failed = []
+    batch_size = 3
+    for i in range(0, len(symbols), batch_size):
+        procs = []
+        for sym in symbols[i : i + batch_size]:
+            cmd = [PY, "-u", "scripts/tuning_build_dataset.py", "--symbol", sym, "--days", str(args.days)]
+            if args.full:
+                cmd.append("--full")
+            print(f"$ {' '.join(cmd)}", flush=True)
+            procs.append((sym, subprocess.Popen(cmd, cwd=ROOT)))
+        failed.extend(sym for sym, p in procs if p.wait() != 0)
     if failed:
-        print(f"[!] Build dataset lỗi cho: {failed}. Báo cáo sẽ đánh dấu các symbol này là thiếu dữ liệu.")
+        print(f"[!] Build dataset lỗi cho: {failed}. Dừng pipeline fail-closed.", flush=True)
+        return 1
 
     rc = run([PY, "scripts/tuning_report.py", "--days", str(args.days), "--symbols", ",".join(symbols)])
 
@@ -72,10 +72,15 @@ def main() -> int:
         try:
             from app.config import get_settings
             from scripts.purge_old_data import purge_old_reports, purge_parquet_ticks
+
             settings = get_settings()
-            purge_parquet_ticks(settings.parquet_dir, days=getattr(settings, "retention_days", 14))
-            purge_old_reports("reports", days=30)
-        except Exception as exc:  # noqa: BLE001
+            keep_days = int(getattr(settings, "retention_days", 366) or 366)
+            pq_path = Path(settings.parquet_dir)
+            if not pq_path.is_absolute():
+                pq_path = ROOT / pq_path
+            purge_parquet_ticks(str(pq_path), days=keep_days, root_dir=ROOT)
+            purge_old_reports(str(ROOT / "reports"), days=30, root_dir=ROOT)
+        except Exception as exc:
             print(f"[!] Bỏ qua lỗi auto-purge: {exc}")
 
     print(f"\nHoàn tất toàn bộ pipeline sau {time.time() - started:.0f}s.")

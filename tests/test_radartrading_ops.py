@@ -3,11 +3,13 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from typing import Any
@@ -164,14 +166,14 @@ class RadarTradingOpsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             roster_default = get_flows_roster_ssot(root_dir=root)
-            self.assertEqual(len(roster_default["flows"]), 24)
-            self.assertEqual(roster_default["live_count"] + roster_default["paper_count"], 24)
+            self.assertEqual(len(roster_default["flows"]), 34)
+            self.assertEqual(roster_default["live_count"] + roster_default["paper_count"], 34)
             self.assertEqual(roster_default["total_open_positions"], 0)
 
             expected_ids = {
-                "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-                "X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8",
-                "J1", "G1", "G2", "E1", "E2", "E3", "T1", "O1", "O2",
+                "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12",
+                "X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8", "X9", "X10", "X11",
+                "J1", "G1", "G2", "G4", "E1", "E2", "E3", "T1", "O1", "O2", "O3",
             }
             self.assertEqual(set(roster_default["flows"].keys()), expected_ids)
             for f_entry in roster_default["flows"].values():
@@ -179,7 +181,7 @@ class RadarTradingOpsTests(unittest.TestCase):
 
             cfg_dir = root / "configs"
             cfg_dir.mkdir(parents=True, exist_ok=True)
-            (cfg_dir / "experimental_flows_config.json").write_text(
+            (cfg_dir / "flows_seed.json").write_text(
                 json.dumps(
                     {
                         "X2": {
@@ -421,7 +423,7 @@ class RadarTradingOpsTests(unittest.TestCase):
                         tp=2664.0,
                         outcome="TP" if is_win else "SL",
                         r_mult=1.4 if is_win else -1.0,
-                        tick_exact=(i >= 10),
+                        tick_exact=(i >= 8),
                     )
                 )
                 trades.append(
@@ -520,7 +522,7 @@ class RadarTradingOpsTests(unittest.TestCase):
             manifest_p = _write_manifest(root / "scratch" / "run_grad.json", trades)
             res = evaluate_graduation_gates(manifest_p, root_dir=root)
 
-            self.assertEqual(len(res["flows"]), 24)
+            self.assertEqual(len(res["flows"]), 34)
             self.assertEqual(res["flows"]["X2"]["n"], 16)
             self.assertEqual(res["flows"]["X2"]["recommendation"], "PROMOTE_TO_LIVE")
             self.assertAlmostEqual(
@@ -694,7 +696,7 @@ class RadarTradingOpsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 apply_verified_flow_update("X2", {"live_mode": True}, root_dir=root)
             self.assertFalse((root / "data" / "paper_trading.sqlite3").exists())
-            self.assertFalse((root / "configs" / "experimental_flows_config.json").exists())
+            self.assertFalse((root / "configs" / "flows_seed.json").exists())
 
             with self.assertRaises(RuntimeError):
                 apply_verified_flow_update(
@@ -799,7 +801,7 @@ class RadarTradingOpsTests(unittest.TestCase):
                     candidate_manifest=cand_bad_rej_p,
                     root_dir=root,
                 )
-            self.assertFalse((root / "configs" / "experimental_flows_config.json").exists())
+            self.assertFalse((root / "configs" / "flows_seed.json").exists())
 
             cand_bad_dd_trades = [
                 base_trades[0],
@@ -885,7 +887,7 @@ class RadarTradingOpsTests(unittest.TestCase):
                 root_dir=root,
             )
             self.assertTrue(res_x2["ok"])
-            json_path = root / "configs" / "experimental_flows_config.json"
+            json_path = root / "configs" / "flows_seed.json"
             self.assertTrue(json_path.exists())
             saved_json = json.loads(json_path.read_text(encoding="utf-8"))
             self.assertAlmostEqual(saved_json["X2"]["displacement_mult"], 0.68)
@@ -911,7 +913,7 @@ class RadarTradingOpsTests(unittest.TestCase):
                 root_dir=root,
             )
             self.assertTrue(res_b6["ok"])
-            btc_json_path = root / "configs" / "btc_flows_config.json"
+            btc_json_path = root / "configs" / "flows_seed.json"
             self.assertTrue(btc_json_path.exists())
             saved_btc_json = json.loads(btc_json_path.read_text(encoding="utf-8"))
             self.assertAlmostEqual(saved_btc_json["B6"]["displacement_mult"], 0.66)
@@ -1283,6 +1285,295 @@ class RadarTradingOpsTests(unittest.TestCase):
             ab_recovery = compare_manifests_programmatic(cc_mp, rec_mp, flows={"X4"})
             self.assertTrue(ab_recovery["no_new_tail_sl_creep"])
             self.assertTrue(ab_recovery["all_gates_passed"])
+
+    def test_scalp_tick_coverage_gate_blocks_low_coverage_promotion_and_passes_high_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_dt = datetime(2026, 11, 1, 8, 0, tzinfo=timezone.utc)
+
+            low_cov_trades: list[dict[str, Any]] = []
+            for i in range(20):
+                dt_in = (base_dt + timedelta(days=i)).isoformat()
+                dt_out = (base_dt + timedelta(days=i, hours=1)).isoformat()
+                is_win = (i % 4) != 0
+                low_cov_trades.append(
+                    _make_manifest_trade(
+                        flow_id="X2",
+                        symbol="XAUUSDc",
+                        side="buy",
+                        entry_utc=dt_in,
+                        exit_utc=dt_out,
+                        entry=2650.0,
+                        sl=2640.0,
+                        tp=2665.0,
+                        outcome="TP" if is_win else "SL",
+                        r_mult=1.5 if is_win else -1.0,
+                        tick_exact=(i >= 18),
+                    )
+                )
+                low_cov_trades.append(
+                    _make_manifest_trade(
+                        flow_id="T1",
+                        symbol="USTECc",
+                        side="buy",
+                        entry_utc=dt_in,
+                        exit_utc=dt_out,
+                        entry=21000.0,
+                        sl=20950.0,
+                        tp=21075.0,
+                        outcome="TP" if is_win else "SL",
+                        r_mult=1.5 if is_win else -1.0,
+                        tick_exact=(i >= 18),
+                    )
+                )
+                low_cov_trades.append(
+                    _make_manifest_trade(
+                        flow_id="E2",
+                        symbol="EURUSDc",
+                        side="buy",
+                        entry_utc=dt_in,
+                        exit_utc=dt_out,
+                        entry=1.0800,
+                        sl=1.0785,
+                        tp=1.0825,
+                        outcome="TP" if is_win else "SL",
+                        r_mult=1.5 if is_win else -1.0,
+                        tick_exact=(i >= 18),
+                    )
+                )
+
+            low_mp = _write_manifest(root / "scratch" / "run_low_cov.json", low_cov_trades)
+            low_res = evaluate_graduation_gates(low_mp, root_dir=root)
+            x2_low = low_res["flows"]["X2"]
+            self.assertTrue(x2_low["is_scalp_tf"])
+            self.assertEqual(x2_low["tick_n"], 2)
+            self.assertAlmostEqual(x2_low["tick_coverage_pct"], 10.0)
+            self.assertFalse(x2_low["ok_tick_coverage"])
+            self.assertTrue(x2_low["low_tick_coverage_warning"])
+            self.assertEqual(x2_low["recommendation"], "KEEP_PAPER")
+            self.assertIn("X2", low_res["low_tick_coverage_flows"])
+
+            t1_low = low_res["flows"]["T1"]
+            self.assertTrue(t1_low["is_scalp_tf"])
+            self.assertTrue(t1_low["low_tick_coverage_warning"])
+            self.assertEqual(t1_low["recommendation"], "KEEP_LIVE")
+            self.assertTrue(any("live_warning: low Tick-Exact coverage" in r for r in t1_low["reasons"]))
+
+            e2_low = low_res["flows"]["E2"]
+            self.assertFalse(e2_low["is_scalp_tf"])
+            self.assertTrue(e2_low["ok_tick_coverage"])
+            self.assertFalse(e2_low["low_tick_coverage_warning"])
+
+            high_cov_trades: list[dict[str, Any]] = []
+            for i in range(20):
+                dt_in = (base_dt + timedelta(days=i)).isoformat()
+                dt_out = (base_dt + timedelta(days=i, hours=1)).isoformat()
+                is_win = (i % 4) != 0
+                high_cov_trades.append(
+                    _make_manifest_trade(
+                        flow_id="X2",
+                        symbol="XAUUSDc",
+                        side="buy",
+                        entry_utc=dt_in,
+                        exit_utc=dt_out,
+                        entry=2650.0,
+                        sl=2640.0,
+                        tp=2665.0,
+                        outcome="TP" if is_win else "SL",
+                        r_mult=1.5 if is_win else -1.0,
+                        tick_exact=(i >= 8),
+                    )
+                )
+            high_mp = _write_manifest(root / "scratch" / "run_high_cov.json", high_cov_trades)
+            high_res = evaluate_graduation_gates(high_mp, root_dir=root)
+            x2_high = high_res["flows"]["X2"]
+            self.assertEqual(x2_high["tick_n"], 12)
+            self.assertAlmostEqual(x2_high["tick_coverage_pct"], 60.0)
+            self.assertTrue(x2_high["ok_tick_coverage"])
+            self.assertFalse(x2_high["low_tick_coverage_warning"])
+            self.assertEqual(x2_high["recommendation"], "PROMOTE_TO_LIVE")
+
+    def test_apply_verified_update_hot_reload_sync_and_offline_fallback(self) -> None:
+        recorded: list[tuple[str, dict[str, Any]]] = []
+        fail_mode = {"status": 200}
+
+        class _MockHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+                recorded.append((self.path, json.loads(raw)))
+                code = int(fail_mode["status"])
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"ok": code == 200}).encode("utf-8"))
+
+            def log_message(self, fmt: str, *args: Any) -> None:
+                return None
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _MockHandler)
+        port = int(server.server_address[1])
+        th = threading.Thread(target=server.serve_forever, daemon=True)
+        th.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                api_url = f"http://127.0.0.1:{port}"
+
+                res_skip = apply_verified_flow_update("X2", {"enabled": False}, root_dir=root)
+                self.assertTrue(res_skip["ok"])
+                self.assertFalse(res_skip["hot_reload"]["attempted"])
+                self.assertEqual(res_skip["hot_reload"]["status"], "skipped_isolated_root")
+                self.assertEqual(len(recorded), 0)
+
+                res_exp = apply_verified_flow_update(
+                    "X2",
+                    {"enabled": True},
+                    root_dir=root,
+                    api_url=api_url,
+                )
+                self.assertTrue(res_exp["ok"])
+                self.assertTrue(res_exp["hot_reload"]["synced"])
+                self.assertEqual(res_exp["hot_reload"]["status"], "synced")
+                self.assertIn("live_api:hot_reload", res_exp["synced_layers"])
+                self.assertEqual(recorded[-1][0], "/api/paper/experimental-flows/X2/config")
+                self.assertEqual(recorded[-1][1], {"enabled": True})
+
+                res_l1 = apply_verified_flow_update(
+                    "X1",
+                    {"enabled": True, "max_chase_atr": 2.0, "l1_align_setup": True},
+                    require_ab_pass=False,
+                    root_dir=root,
+                    api_url=api_url,
+                )
+                self.assertTrue(res_l1["hot_reload"]["synced"])
+                l1_paths = [p for p, _ in recorded[-2:]]
+                self.assertEqual(l1_paths, ["/api/paper/auto/l1-config", "/api/paper/auto/timeframes"])
+                self.assertAlmostEqual(recorded[-1][1]["max_chase_atr"], 2.0)
+                self.assertTrue(recorded[-1][1]["l1_align_setup"])
+
+                res_l2 = apply_verified_flow_update(
+                    "X5",
+                    {"enabled": False},
+                    root_dir=root,
+                    api_url=api_url,
+                )
+                self.assertTrue(res_l2["hot_reload"]["synced"])
+                self.assertEqual(recorded[-1][0], "/api/paper/auto/l2-config")
+                self.assertEqual(recorded[-1][1], {"symbol": "XAUUSDc", "l2_enabled": False})
+
+                fail_mode["status"] = 500
+                res_err = apply_verified_flow_update(
+                    "X2",
+                    {"enabled": False},
+                    root_dir=root,
+                    api_url=api_url,
+                )
+                self.assertTrue(res_err["ok"])
+                self.assertFalse(res_err["hot_reload"]["synced"])
+                self.assertEqual(res_err["hot_reload"]["status"], "http_error")
+                self.assertEqual(res_err["hot_reload"]["http_status"], 500)
+
+                res_disabled = apply_verified_flow_update(
+                    "X2",
+                    {"enabled": True},
+                    root_dir=root,
+                    hot_reload=False,
+                    api_url=api_url,
+                )
+                self.assertFalse(res_disabled["hot_reload"]["attempted"])
+                self.assertEqual(res_disabled["hot_reload"]["status"], "disabled")
+
+                fail_mode["status"] = 200
+                res_e1_exp = apply_verified_flow_update(
+                    "E1",
+                    {"max_setup_adx": 21.5, "htf_bias_tf": "4h"},
+                    require_ab_pass=False,
+                    root_dir=root,
+                    api_url=api_url,
+                )
+                self.assertTrue(res_e1_exp["ok"])
+                self.assertEqual(res_e1_exp["flow_ssot"]["timeframes"]["htf_bias_tf"], "4h")
+                self.assertEqual(res_e1_exp["flow_ssot"]["config_sources"]["htf_bias_tf"], "sqlite_override")
+                self.assertTrue(res_e1_exp["hot_reload"]["synced"])
+                self.assertEqual(recorded[-1][0], "/api/paper/experimental-flows/E1/config")
+                self.assertEqual(recorded[-1][1], {"max_setup_adx": 21.5, "htf_bias_tf": "4h"})
+
+                with self.assertRaises(ValueError):
+                    apply_verified_flow_update(
+                        "E1",
+                        {"bogus_unknown_param": 1.0},
+                        require_ab_pass=False,
+                        root_dir=root,
+                        hot_reload=False,
+                    )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            res_offline = apply_verified_flow_update(
+                "X2",
+                {"enabled": False},
+                root_dir=Path(tmp2),
+                api_url=f"http://127.0.0.1:{port}",
+                hot_reload_timeout_sec=0.5,
+            )
+            self.assertTrue(res_offline["ok"])
+            self.assertTrue(res_offline["hot_reload"]["attempted"])
+            self.assertFalse(res_offline["hot_reload"]["synced"])
+            self.assertEqual(res_offline["hot_reload"]["status"], "server_offline")
+
+    def test_inspect_trade_xray_loads_from_data_ohlcv_when_parquet_ohlcv_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data" / "parquet_ohlcv" / "3min").mkdir(parents=True, exist_ok=True)
+            primary_store = ParquetOHLCVStore(str(root / "data" / "ohlcv"))
+            t0 = pd.Timestamp("2026-11-15T06:00:00+00:00")
+            for tf_name, step_min, n_bars in (("3min", 3, 90), ("9min", 9, 45), ("45min", 45, 25)):
+                rows = [
+                    {
+                        "datetime": t0 + pd.Timedelta(minutes=step_min * i),
+                        "open": 3650.0 + 0.1 * i,
+                        "high": 3652.0 + 0.1 * i,
+                        "low": 3648.0 + 0.1 * i,
+                        "close": 3650.5 + 0.1 * i,
+                        "volume": 100.0,
+                    }
+                    for i in range(n_bars)
+                ]
+                primary_store.save_frame(tf_name, "XAUUSDc", pd.DataFrame(rows))
+
+            entry_ts = t0 + pd.Timedelta(hours=3)
+            exit_ts = entry_ts + pd.Timedelta(minutes=25)
+            mp = _write_manifest(
+                root / "xray_x10_ohlcv.json",
+                [
+                    _make_manifest_trade(
+                        flow_id="X10",
+                        symbol="XAUUSDc",
+                        side="sell",
+                        entry_utc=entry_ts.isoformat(),
+                        exit_utc=exit_ts.isoformat(),
+                        entry=3655.0,
+                        sl=3666.0,
+                        tp=3635.2,
+                        outcome="SL",
+                        r_mult=-1.0,
+                        note="ict_2022",
+                    )
+                ],
+                start_utc=t0.isoformat(),
+            )
+            xray = inspect_trade_xray(mp, flow_id="X10", outcome_filter="SL", limit=3, root_dir=root)
+            self.assertEqual(xray["count"], 1)
+            tr_info = xray["trades"][0]
+            self.assertEqual(tr_info["timeframes"]["trigger_tf"], "3min")
+            self.assertEqual(tr_info["timeframes"]["setup_tf"], "9min")
+            self.assertEqual(tr_info["timeframes"]["macro_tf"], "45min")
+            self.assertGreater(len(tr_info["candles"]["trigger_tf"]["bars"]), 0)
+            self.assertGreater(len(tr_info["candles"]["setup_tf"]["bars"]), 0)
+            self.assertGreater(len(tr_info["candles"]["macro_tf"]["bars"]), 0)
 
 
 if __name__ == "__main__":

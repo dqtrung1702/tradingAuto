@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import html
 import json
 import logging
+import os
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,27 +16,28 @@ from urllib import parse, request
 from zoneinfo import ZoneInfo
 
 from .config import Settings
-from .configs import core_slot_flow_id
+from .configs import core_slot_flow_id, normalize_closed_trade_pnl
 
 logger = logging.getLogger(__name__)
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 TELEGRAM_SAFE_MAX_CHARS = 3850
 
-# Bộ đệm chống gửi trùng thông báo (Circuit Breaker, Đóng vị thế & Cập nhật Map Plan)
+_CACHE_LOCK = threading.Lock()
+_DIGEST_FILE_LOCK = threading.Lock()
+_NOTIFY_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="telegram-notify")
 _last_sent_cb_blocked_keys: dict[str, tuple] = {}
-_notified_closed_position_ids: set[str] = set()
+_notified_closed_position_ids: dict[str, None] = {}
 _last_notified_map_plan_digests: dict[str, str] = {}
 
 
 def reset_smc_plan_alert_cache() -> None:
-    """Xóa bộ đệm chống spam Telegram (phục vụ test hoặc khi người dùng reset)."""
-    _last_sent_cb_blocked_keys.clear()
-    _notified_closed_position_ids.clear()
-    _last_notified_map_plan_digests.clear()
+    with _CACHE_LOCK:
+        _last_sent_cb_blocked_keys.clear()
+        _notified_closed_position_ids.clear()
+        _last_notified_map_plan_digests.clear()
 
 
 def _split_telegram_html_chunks(text: str, max_len: int = TELEGRAM_SAFE_MAX_CHARS) -> list[str]:
-    """Chia tin nhắn HTML dài theo khối đoạn (`\\n\\n`) trước rồi mới theo dòng để mỗi mã luôn nằm trọn trong 1 tin nhắn."""
     clean = str(text or "").strip()
     if not clean:
         return []
@@ -82,7 +86,6 @@ def compute_liquidity_map_digest(
     *,
     scope_key: str = "ALL",
 ) -> str:
-    """Tính mã băm ngữ nghĩa của Map Plan (bỏ qua timestamp generated_at/updated_at để chỉ báo khi nội dung thật sự đổi)."""
     scope_up = str(scope_key or "ALL").strip().upper()
     syms_raw = map_data.get("symbols") or {}
     norm_syms: dict[str, Any] = {}
@@ -424,20 +427,38 @@ def _load_persisted_map_digest(state_path: Path, scope_key: str) -> Optional[str
 
 
 def _save_persisted_map_digest(state_path: Path, scope_key: str, digest: str) -> None:
-    try:
-        existing: dict[str, Any] = {}
-        if state_path.exists():
-            raw = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                existing = raw
-        existing[scope_key] = digest
-        existing["updated_at"] = datetime.now(timezone.utc).isoformat()
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(state_path)
-    except Exception as exc:
-        logger.debug("Không thể lưu trạng thái digest Map Plan: %s", exc)
+    with _DIGEST_FILE_LOCK:
+        tmp_path: str | None = None
+        try:
+            existing: dict[str, Any] = {}
+            if state_path.exists():
+                raw = json.loads(state_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    existing = raw
+            existing[scope_key] = digest
+            existing["updated_at"] = datetime.now(timezone.utc).isoformat()
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(state_path.parent),
+                prefix=f".{state_path.stem}.",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = fh.name
+                json.dump(existing, fh, indent=2, ensure_ascii=False)
+                fh.flush()
+            os.replace(tmp_path, state_path)
+            tmp_path = None
+        except Exception as exc:
+            logger.debug("Không thể lưu trạng thái digest Map Plan: %s", exc)
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
 
 def notify_liquidity_map_updated(
@@ -450,22 +471,18 @@ def notify_liquidity_map_updated(
     force: bool = False,
     digest_state_path: Path | None = None,
 ) -> list[str]:
-    """Gửi thông báo Telegram nội dung Map Plan mới mỗi khi `daily_liquidity_map.json` được cập nhật.
-
-    - Tự động chống gửi trùng khi nội dung ngữ nghĩa (`key_levels`, `avoid_zones`, `news_blackout_windows`, `macro_summary`) không đổi.
-    - Tự động gom kênh `(bot_token, chat_id)` trùng nhau để không gửi lặp nhiều bản vào cùng 1 chat, đồng thời vẫn gửi riêng cho các kênh Telegram tách biệt theo mã (nếu cấu hình khác `chat_id`).
-    """
     if not isinstance(map_data, dict) or not map_data:
         return []
 
     scope_key = str(changed_symbol or "ALL").strip().upper()
     digest = compute_liquidity_map_digest(map_data, scope_key=scope_key)
     if not force:
-        if _last_notified_map_plan_digests.get(scope_key) == digest:
-            return []
-        if digest_state_path is not None and _load_persisted_map_digest(digest_state_path, scope_key) == digest:
-            _last_notified_map_plan_digests[scope_key] = digest
-            return []
+        with _CACHE_LOCK:
+            if _last_notified_map_plan_digests.get(scope_key) == digest:
+                return []
+            if digest_state_path is not None and _load_persisted_map_digest(digest_state_path, scope_key) == digest:
+                _last_notified_map_plan_digests[scope_key] = digest
+                return []
 
     send_fn = send_telegram_sync if sync else dispatch_telegram_notify
     sent_messages: list[str] = []
@@ -479,7 +496,6 @@ def notify_liquidity_map_updated(
             sent_messages.append(chunk_text)
 
     try:
-        # 1. Nếu chỉ sửa 1 mã cụ thể trên Web UI -> gửi thẳng tới kênh của mã đó
         if scope_key not in ("ALL", "NEWS"):
             tok = get_bot_token_for_symbol(settings, scope_key)
             cid = get_chat_id_for_symbol(settings, scope_key)
@@ -493,9 +509,6 @@ def notify_liquidity_map_updated(
                 for chunk in _split_telegram_html_chunks(text):
                     _emit_chunk(chunk, cid, tok)
         else:
-            # 2. Cập nhật toàn bộ Map Plan (7 mã) hoặc Lịch Tin Đỏ:
-            #    - Kênh mặc định nhận bản tổng hợp đầy đủ.
-            #    - Nếu có mã nào cấu hình (token, chat_id) KHÁC kênh mặc định, gửi bản riêng của mã đó tới kênh riêng.
             dispatched_routes: set[tuple[str, str]] = set()
             def_tok = getattr(settings, "telegram_bot_token", None)
             def_cid = getattr(settings, "telegram_chat_id", None)
@@ -531,7 +544,8 @@ def notify_liquidity_map_updated(
                     _emit_chunk(chunk, s_cid, s_tok)
 
         if delivered_ok and sent_messages:
-            _last_notified_map_plan_digests[scope_key] = digest
+            with _CACHE_LOCK:
+                _last_notified_map_plan_digests[scope_key] = digest
             if digest_state_path is not None:
                 _save_persisted_map_digest(digest_state_path, scope_key, digest)
     except Exception as exc:
@@ -541,7 +555,6 @@ def notify_liquidity_map_updated(
 
 
 def get_bot_token_for_symbol(settings: Settings, symbol: str | None = None) -> str | None:
-    """Xác định Bot Token tương ứng theo symbol (BTC, XAU/Gold) hoặc fallback về token mặc định."""
     if symbol:
         sym_clean = str(symbol).strip().upper()
         if "BTC" in sym_clean:
@@ -556,7 +569,6 @@ def get_bot_token_for_symbol(settings: Settings, symbol: str | None = None) -> s
 
 
 def get_chat_id_for_symbol(settings: Settings, symbol: str | None = None) -> str | int | None:
-    """Xác định Chat ID tương ứng theo symbol (BTC, ETH, XAU/Gold, EUR, JPY) hoặc fallback về chat_id mặc định."""
     if symbol:
         sym_clean = str(symbol).strip().upper()
         if "BTC" in sym_clean:
@@ -590,9 +602,6 @@ def get_chat_id_for_symbol(settings: Settings, symbol: str | None = None) -> str
     return getattr(settings, "telegram_chat_id", None)
 
 
-# ===========================================================================
-# NHÓM 1: THÔNG BÁO VỊ THẾ (MỞ / ĐÓNG VỊ THẾ)
-# ===========================================================================
 async def send_telegram(
     settings: Settings,
     text: str,
@@ -616,7 +625,7 @@ async def send_telegram(
                 pass
         await asyncio.to_thread(_post)
         logger.info("Đã gửi thông báo Telegram.")
-    except Exception as exc:  # pragma: no cover - best effort
+    except Exception as exc:
         logger.warning("Gửi Telegram thất bại: %s", exc)
 
 
@@ -627,7 +636,6 @@ def send_telegram_sync(
     chat_id: str | int | None = None,
     token: str | None = None,
 ) -> bool:
-    """Gửi tin nhắn Telegram đồng bộ (dùng trong background thread để không chặn tick loop)."""
     target_token = token or getattr(settings, "telegram_bot_token", None)
     target_chat_id = chat_id or getattr(settings, "telegram_chat_id", None)
     if not target_token or not target_chat_id:
@@ -643,7 +651,7 @@ def send_telegram_sync(
             pass
         logger.info("Đã gửi thông báo Telegram thành công.")
         return True
-    except Exception as exc:  # pragma: no cover - best effort
+    except Exception as exc:
         logger.warning("Gửi Telegram thất bại: %s", exc)
         return False
 
@@ -655,17 +663,18 @@ def dispatch_telegram_notify(
     chat_id: str | int | None = None,
     token: str | None = None,
 ) -> None:
-    """Gửi tin nhắn Telegram bất đồng bộ qua daemon thread."""
     target_token = token or getattr(settings, "telegram_bot_token", None)
     target_chat_id = chat_id or getattr(settings, "telegram_chat_id", None)
     if not target_token or not target_chat_id:
         return
-    threading.Thread(
-        target=send_telegram_sync,
-        args=(settings, text, parse_mode, target_chat_id, target_token),
-        name="telegram-notify-worker",
-        daemon=True,
-    ).start()
+    _NOTIFY_EXECUTOR.submit(
+        send_telegram_sync,
+        settings,
+        text,
+        parse_mode,
+        target_chat_id,
+        target_token,
+    )
 
 
 def _flow_display_tag(flow_id: str) -> str:
@@ -711,6 +720,8 @@ def _resolve_flow_id_from_origin(origin: str | None, symbol: str | None = None) 
 def _format_origin_label(origin: str | None, symbol: str | None = None) -> str:
     orig_s = str(origin or "manual").strip()
     orig_low = orig_s.lower()
+    if orig_low == "flow_boss":
+        return "🧠 LIVE MT5 • BOSS AI Setup"
     flow_id = _resolve_flow_id_from_origin(orig_s, symbol=symbol)
     if orig_low.startswith("paper_") and flow_id:
         return f"🧪 Paper Trade • {_flow_display_tag(flow_id)}"
@@ -720,18 +731,30 @@ def _format_origin_label(origin: str | None, symbol: str | None = None) -> str:
 
 
 _STRATEGY_ARCHETYPE_LABELS: dict[str, str] = {
+    "smc_poi_stack": "Institutional POI Stack Retest",
     "strong_ob": "Strong Order Block Retest",
     "ob_and_fvg": "Institutional OB + FVG Retest",
     "composite_poi": "Composite Institutional POI Retest",
     "order_block": "Order Block Retest",
+    "displacement_ob": "Displacement Order Block Retest",
+    "fvg": "Fair Value Gap Retest",
+    "ifvg": "Inversion FVG Retest",
+    "bpr_fvg": "Balanced Price Range (BPR) Retest",
+    "displacement_fvg": "Displacement FVG Retest",
     "breaker_ob": "OB Breaker Retest",
+    "unicorn": "Unicorn (Breaker + FVG) Retest",
+    "ict_2022": "2022 ICT Liquidity Sweep + FVG",
+    "silver_bullet": "ICT Silver Bullet Killzone Raid + FVG",
+    "ote_confluence": "ICT OTE (0.62-0.79) + POI Confluence",
     "sfp_sweep": "Key Liquidity SFP (Quét rút râu)",
+    "key_liquidity_sfp": "Key Liquidity SFP (Quét rút râu)",
     "swing_sweep_div": "Swing-Sweep + Phân kỳ RSI",
     "ema_pullback": "EMA21 Trend Pullback",
     "liq_flip_retest": "Phá Mỏ S/R Flip Retest",
     "liq_breakout": "Phá Mỏ Đi Luôn (Liquidity Breakout)",
     "range_breakout": "Phá Hộp Xu Hướng (Range Breakout)",
     "v_reversal_breakout": "Đảo Chiều Chữ V (V-Reversal)",
+    "range_mean_reversion": "Range Mean-Reversion (Hồi Biên Độ)",
 }
 
 
@@ -764,42 +787,63 @@ def _resolve_flow_entry_profile(origin: str | None, symbol: str | None = None) -
     macro_tf = ""
 
     try:
-        from .configs.symbol_profiles import SYMBOL_STRATEGY_PROFILES
+        from .experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS, resolve_effective_flow_configs
 
-        prof = SYMBOL_STRATEGY_PROFILES.get(sym_up)
-        if prof is None and len(sym_up) >= 6:
-            prefix = sym_up[:6]
-            for k, v in SYMBOL_STRATEGY_PROFILES.items():
-                if k.upper().startswith(prefix):
-                    prof = v
-                    break
-        if prof is None:
-            for k, v in SYMBOL_STRATEGY_PROFILES.items():
-                if (is_btc and "BTC" in k) or (is_xau and "XAU" in k) or (is_jpy and "USDJPY" in k):
-                    prof = v
-                    break
+        eff_fid = flow_id.strip().upper()
+        if eff_fid == "L1" and sym_up:
+            eff_fid = core_slot_flow_id(sym_up, 1).upper()
+        elif eff_fid == "L2" and sym_up:
+            eff_fid = core_slot_flow_id(sym_up, 2).upper()
 
-        if flow_id in ("L1", "X1", "B1", "J1", "G1") and prof is not None:
-            trig_tf, setup_tf, macro_tf = prof.trigger_tf, prof.setup_tf, prof.macro_tf
-            if prof.l1_ob_only:
-                poi_kind = "strong_ob"
-            elif getattr(prof, "l1_composite_poi", False):
-                poi_kind = "composite_poi"
-            else:
-                poi_kind = "ob_and_fvg"
-        elif flow_id in ("L2", "X5", "E1") and prof is not None:
-            trig_tf = prof.l2_trigger_tf or prof.trigger_tf
-            setup_tf = prof.l2_setup_tf or prof.setup_tf
-            macro_tf = prof.l2_macro_tf or prof.macro_tf
-            poi_kind = "sfp_sweep"
-        else:
-            from .experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS
-
-            for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
-                if cfg.flow_id.upper() == flow_id:
+        for cfg in resolve_effective_flow_configs():
+            if cfg.flow_id.upper() == eff_fid:
+                trig_tf, setup_tf, macro_tf = cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf
+                if cfg.poi_kind == "smc_poi_stack":
+                    if cfg.ob_only:
+                        poi_kind = "strong_ob"
+                    elif cfg.composite_poi:
+                        poi_kind = "composite_poi"
+                    else:
+                        poi_kind = "ob_and_fvg"
+                else:
                     poi_kind = cfg.poi_kind
-                    trig_tf, setup_tf, macro_tf = cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf
-                    break
+                break
+
+        if not poi_kind or not trig_tf:
+            from .configs.symbol_profiles import SYMBOL_STRATEGY_PROFILES
+
+            prof = SYMBOL_STRATEGY_PROFILES.get(sym_up)
+            if prof is None and len(sym_up) >= 6:
+                prefix = sym_up[:6]
+                for k, v in SYMBOL_STRATEGY_PROFILES.items():
+                    if k.upper().startswith(prefix):
+                        prof = v
+                        break
+            if prof is None:
+                for k, v in SYMBOL_STRATEGY_PROFILES.items():
+                    if (is_btc and "BTC" in k) or (is_xau and "XAU" in k) or (is_jpy and "USDJPY" in k):
+                        prof = v
+                        break
+
+            if eff_fid in ("L1", "X1", "B1", "G1") and prof is not None:
+                trig_tf, setup_tf, macro_tf = prof.trigger_tf, prof.setup_tf, prof.macro_tf
+                if prof.l1_ob_only:
+                    poi_kind = "strong_ob"
+                elif getattr(prof, "l1_composite_poi", False):
+                    poi_kind = "composite_poi"
+                else:
+                    poi_kind = "ob_and_fvg"
+            elif eff_fid in ("L2", "X5", "E1") and prof is not None:
+                trig_tf = prof.l2_trigger_tf or prof.trigger_tf
+                setup_tf = prof.l2_setup_tf or prof.setup_tf
+                macro_tf = prof.l2_macro_tf or prof.macro_tf
+                poi_kind = "sfp_sweep"
+            else:
+                for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
+                    if cfg.flow_id.upper() == eff_fid:
+                        poi_kind = cfg.poi_kind
+                        trig_tf, setup_tf, macro_tf = cfg.trigger_tf, cfg.setup_tf, cfg.macro_tf
+                        break
     except Exception:
         return None
 
@@ -867,8 +911,14 @@ def format_position_opened_message(position: Any, origin: str = "manual") -> str
     return "\n".join(lines)
 
 
-def format_position_closed_message(trade: Any, origin: str | None = None) -> str:
-    """Định dạng tin nhắn Telegram khi vị thế được đóng."""
+def format_position_closed_message(
+    trade: Any,
+    origin: str | None = None,
+    *,
+    close_note: str | None = None,
+    close_source: str | None = None,
+    pnl_currency: str | None = None,
+) -> str:
     pos = getattr(trade, "position", None)
     symbol = getattr(pos, "symbol", "N/A") if pos else "N/A"
     side = str(getattr(pos, "side", "")).upper() if pos else ""
@@ -886,10 +936,24 @@ def format_position_closed_message(trade: Any, origin: str | None = None) -> str
     except Exception:
         time_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    is_iso_paper = bool(origin and str(origin).strip().lower().startswith("paper_"))
+    raw_pnl_ccy = pnl_currency or getattr(trade, "pnl_currency", None)
     try:
-        pnl_val = float(pnl)
+        pnl_usd_dec, _, _ = normalize_closed_trade_pnl(
+            pnl,
+            pnl_currency=raw_pnl_ccy,
+            symbol=str(symbol or ""),
+            entry_price=entry_price,
+            exit_price=exit_price,
+            volume=volume,
+            is_isolated_paper=is_iso_paper,
+        )
+        pnl_val = float(pnl_usd_dec)
     except Exception:
-        pnl_val = 0.0
+        try:
+            pnl_val = float(pnl)
+        except Exception:
+            pnl_val = 0.0
 
     from .smc_risk import classify_close_outcome
 
@@ -900,6 +964,8 @@ def format_position_closed_message(trade: Any, origin: str | None = None) -> str
         entry_price=entry_price,
         stop_loss=getattr(pos, "stop_loss", None) if pos else None,
         symbol=getattr(pos, "symbol", "") if pos else "",
+        exit_price=exit_price,
+        close_note=close_note,
     )
     reasons = {
         "take_profit": "🎯 Chốt lời (Take Profit)",
@@ -908,7 +974,10 @@ def format_position_closed_message(trade: Any, origin: str | None = None) -> str
         "stop_loss": "🛑 Cắt lỗ (Stop Loss)",
         "manual": "✋ Đóng thủ công (Manual Close)",
     }
-    reason_label = reasons.get(outcome, reasons.get(reason, reason))
+    if str(close_source or "").strip().lower() == "agy_ai":
+        reason_label = "🤖 Đóng theo đánh giá AI (agy)"
+    else:
+        reason_label = reasons.get(outcome, reasons.get(reason, reason))
 
     if outcome == "trailing_profit":
         header_icon = "🛡️"
@@ -916,8 +985,8 @@ def format_position_closed_message(trade: Any, origin: str | None = None) -> str
         pnl_str = f"+${pnl_val:.2f}"
     elif outcome == "break_even":
         header_icon = "⚖️"
-        pnl_icon = "⚪" if pnl_val == 0 else "🟢"
-        pnl_str = "$0.00" if pnl_val == 0 else f"+${pnl_val:.2f}"
+        pnl_icon = "⚪" if pnl_val <= 0 else "🟢"
+        pnl_str = "$0.00" if pnl_val == 0 else (f"-${abs(pnl_val):.2f}" if pnl_val < 0 else f"+${pnl_val:.2f}")
     elif pnl_val > 0:
         header_icon = "🎯"
         pnl_icon = "🟢"
@@ -942,13 +1011,17 @@ def format_position_closed_message(trade: Any, origin: str | None = None) -> str
         f"• <b>Giá đóng (Exit):</b> <code>{exit_price}</code>",
         f"• <b>Lợi nhuận (P&L):</b> {pnl_icon} <b>{pnl_str}</b>",
         f"• <b>Lý do đóng:</b> {reason_label}",
+        *(
+            [f"• <b>Chi tiết lý do:</b> {html.escape(str(close_note).strip())}"]
+            if close_note and str(close_note).strip()
+            else []
+        ),
         f"• <b>Thời gian đóng:</b> {time_str}",
     ]
     return "\n".join(lines)
 
 
 def notify_position_opened(settings: Settings, position: Any, origin: str = "manual") -> None:
-    """Gửi thông báo Telegram khi mở vị thế."""
     try:
         text = format_position_opened_message(position, origin)
         symbol = getattr(position, "symbol", None)
@@ -959,20 +1032,33 @@ def notify_position_opened(settings: Settings, position: Any, origin: str = "man
         logger.warning("Lỗi tạo thông báo mở vị thế Telegram: %s", exc)
 
 
-def notify_position_closed(settings: Settings, trade: Any, origin: str | None = None) -> None:
-    """Gửi thông báo Telegram khi đóng vị thế (chống gửi trùng theo position_id)."""
+def notify_position_closed(
+    settings: Settings,
+    trade: Any,
+    origin: str | None = None,
+    *,
+    close_note: str | None = None,
+    close_source: str | None = None,
+    pnl_currency: str | None = None,
+) -> None:
     try:
         pos = getattr(trade, "position", None)
         pos_id = getattr(pos, "position_id", None) if pos is not None else None
         if pos_id:
             pid_str = f"{origin or ''}:{str(pos_id).strip()}"
-            if pid_str in _notified_closed_position_ids:
-                return
-            _notified_closed_position_ids.add(pid_str)
-            if len(_notified_closed_position_ids) > 2000:
-                _notified_closed_position_ids.clear()
-                _notified_closed_position_ids.add(pid_str)
-        text = format_position_closed_message(trade, origin=origin)
+            with _CACHE_LOCK:
+                if pid_str in _notified_closed_position_ids:
+                    return
+                _notified_closed_position_ids[pid_str] = None
+                while len(_notified_closed_position_ids) > 2000:
+                    _notified_closed_position_ids.pop(next(iter(_notified_closed_position_ids)))
+        text = format_position_closed_message(
+            trade,
+            origin=origin,
+            close_note=close_note,
+            close_source=close_source,
+            pnl_currency=pnl_currency,
+        )
         symbol = getattr(pos, "symbol", None) if pos else None
         target_chat_id = get_chat_id_for_symbol(settings, symbol)
         target_token = get_bot_token_for_symbol(settings, symbol)
@@ -988,7 +1074,6 @@ def format_break_even_message(
     reason_note: str | None = None,
     origin: str | None = None,
 ) -> str:
-    """Định dạng tin nhắn thông báo khi dời Stop Loss về hòa vốn (Break-Even hoặc Khiên Tin Đỏ)."""
     symbol = getattr(position, "symbol", "UNKNOWN")
     side = str(getattr(position, "side", "")).upper()
     side_icon = "🟢" if side == "BUY" else "🔴"
@@ -1027,7 +1112,6 @@ def notify_break_even_triggered(
     reason_note: str | None = None,
     origin: str | None = None,
 ) -> None:
-    """Gửi thông báo Telegram khi dời Stop Loss về hòa vốn."""
     try:
         text = format_break_even_message(position, new_sl, reason_note=reason_note, origin=origin)
         symbol = getattr(position, "symbol", None)
@@ -1050,15 +1134,31 @@ def format_circuit_breaker_blocked_message(
     bar_time: str | None = None,
     context: dict[str, Any] | None = None,
 ) -> str:
-    """Định dạng tin nhắn Telegram khi phát hiện tín hiệu Entry nhưng bị Circuit Breaker chặn."""
     side_upper = str(side or "").upper()
     side_icon = "🟢" if side_upper == "BUY" else "🔴"
     ctx = context or {}
 
-    flow_up = str(flow or "").upper()
-    sym_up = str(symbol or "").upper()
-    if flow_up in ("L1", "B1", "J1", "X1", "G1"):
-        resolved_fid = core_slot_flow_id(sym_up, 1) if flow_up == "L1" else flow_up
+    flow_up = str(flow or "").strip().upper()
+    sym_up = str(symbol or "").strip().upper()
+    eff_cfg = None
+    resolved_fid = flow_up
+    if flow_up == "L1" and sym_up:
+        resolved_fid = core_slot_flow_id(sym_up, 1).upper()
+    elif flow_up == "L2" and sym_up:
+        resolved_fid = core_slot_flow_id(sym_up, 2).upper()
+    if resolved_fid:
+        try:
+            from .experimental_flows import resolve_effective_flow_configs
+
+            eff_cfg = next(
+                (c for c in resolve_effective_flow_configs() if c.flow_id.upper() == resolved_fid),
+                None,
+            )
+        except Exception:
+            eff_cfg = None
+
+    eff_poi_kind = getattr(eff_cfg, "poi_kind", None)
+    if flow_up in ("L1", "B1", "X1", "G1") or eff_poi_kind == "smc_poi_stack":
         f_pfx = "Luồng 1" if resolved_fid == "L1" else _flow_display_tag(resolved_fid)
         z_kind = str(ctx.get("zone_kind") or "OB/FVG").upper()
         z_low = ctx.get("zone_lower")
@@ -1070,13 +1170,16 @@ def format_circuit_breaker_blocked_message(
                 flow_label = f"{f_pfx} - POI Retest ({z_kind})"
         else:
             flow_label = f"{f_pfx} - POI Retest ({z_kind})"
-    elif flow_up in ("L2", "X5", "E1"):
-        resolved_fid2 = core_slot_flow_id(sym_up, 2) if flow_up == "L2" else flow_up
-        f_pfx = "Luồng 2" if resolved_fid2 == "L2" else _flow_display_tag(resolved_fid2)
+    elif flow_up in ("L2", "X5", "E1") or eff_poi_kind in ("key_liquidity_sfp", "sfp_sweep"):
+        f_pfx = "Luồng 2" if resolved_fid == "L2" else _flow_display_tag(resolved_fid)
         p_kind = str(ctx.get("pool_kind") or "SFP").upper()
         p_score = ctx.get("pool_score")
         score_txt = f" {float(p_score):.1f}đ" if p_score is not None else ""
         flow_label = f"{f_pfx} - Liquidity Sweep ({p_kind}{score_txt})"
+    elif eff_cfg is not None and eff_poi_kind:
+        f_pfx = _flow_display_tag(resolved_fid)
+        strat_name = _STRATEGY_ARCHETYPE_LABELS.get(str(eff_poi_kind), str(eff_poi_kind))
+        flow_label = f"{f_pfx} - {strat_name}"
     else:
         flow_label = "SMC Auto Signal"
 
@@ -1096,9 +1199,9 @@ def format_circuit_breaker_blocked_message(
             pass
 
     params = ctx.get("params") if isinstance(ctx.get("params"), dict) else {}
-    trig_tf = params.get("trigger_tf")
-    setup_tf = params.get("setup_tf")
-    macro_tf = params.get("macro_tf")
+    trig_tf = params.get("trigger_tf") or getattr(eff_cfg, "trigger_tf", None)
+    setup_tf = params.get("setup_tf") or getattr(eff_cfg, "setup_tf", None)
+    macro_tf = params.get("macro_tf") or getattr(eff_cfg, "macro_tf", None)
     tf_line = (
         f"• <b>Khung thời gian:</b> <code>{trig_tf} / {setup_tf} / {macro_tf}</code>"
         if (trig_tf and setup_tf and macro_tf)
@@ -1139,14 +1242,16 @@ def notify_circuit_breaker_blocked(
     bar_time: str | None = None,
     context: dict[str, Any] | None = None,
 ) -> Optional[str]:
-    """Gửi thông báo Telegram khi phát hiện tín hiệu Entry nhưng bị Circuit Breaker chặn (chống gửi trùng trên cùng nến)."""
     try:
         sym_key = str(symbol or "DEFAULT").strip().upper()
+        flow_key = str(flow or "").strip().upper()
+        cb_key = f"{sym_key}:{flow_key}"
         if bar_time:
-            dedup_sig = (sym_key, str(side or "").upper(), str(bar_time))
-            if _last_sent_cb_blocked_keys.get(sym_key) == dedup_sig:
-                return None
-            _last_sent_cb_blocked_keys[sym_key] = dedup_sig
+            dedup_sig = (sym_key, flow_key, str(side or "").upper(), str(bar_time))
+            with _CACHE_LOCK:
+                if _last_sent_cb_blocked_keys.get(cb_key) == dedup_sig:
+                    return None
+                _last_sent_cb_blocked_keys[cb_key] = dedup_sig
 
         text = format_circuit_breaker_blocked_message(
             symbol=symbol,
@@ -1180,7 +1285,6 @@ def format_auto_sltp_guard_message(
     auto_sl: bool = False,
     auto_tp: bool = False,
 ) -> str:
-    """Định dạng tin nhắn Telegram khi hệ thống tự động gắn SL/TP chuẩn ATR Swing cho lệnh mở tay."""
     symbol = getattr(position, "symbol", "UNKNOWN")
     side = str(getattr(position, "side", "")).upper()
     side_icon = "🟢" if side == "BUY" else "🔴"
@@ -1218,7 +1322,6 @@ def notify_auto_sltp_attached(
     auto_sl: bool = False,
     auto_tp: bool = False,
 ) -> None:
-    """Gửi thông báo Telegram khi hệ thống tự gắn SL/TP cho lệnh mở tay chưa có bảo vệ."""
     try:
         text = format_auto_sltp_guard_message(position, auto_sl=auto_sl, auto_tp=auto_tp)
         symbol = getattr(position, "symbol", None)
@@ -1240,7 +1343,6 @@ def format_tp_extended_message(
     remaining_vol: Any = None,
     origin: str | None = None,
 ) -> str:
-    """Định dạng tin nhắn Telegram khi nới TP & khóa lãi SL theo Momentum mạnh."""
     symbol = getattr(position, "symbol", "UNKNOWN")
     side = str(getattr(position, "side", "")).upper()
     side_icon = "🟢" if side == "BUY" else "🔴"
@@ -1280,7 +1382,6 @@ def notify_tp_extended(
     remaining_vol: Any = None,
     origin: str | None = None,
 ) -> None:
-    """Gửi thông báo Telegram khi lệnh Auto được nới TP & kéo khóa lãi SL."""
     try:
         text = format_tp_extended_message(
             position,
@@ -1308,7 +1409,6 @@ def notify_defensive_profit_lock(
     note: str = "",
     origin: str | None = None,
 ) -> None:
-    """Gửi thông báo Telegram khi lệnh Auto sát TP nhưng hụt xung lực nên kéo SL khóa lãi phòng thủ."""
     try:
         symbol = getattr(position, "symbol", "UNKNOWN")
         side = str(getattr(position, "side", "")).upper()
@@ -1344,7 +1444,6 @@ def notify_sltp_modified(
     old_tp: Any,
     origin: str | None = None,
 ) -> None:
-    """Gửi thông báo Telegram khi SL hoặc TP của vị thế được dời/cập nhật."""
     try:
         symbol = getattr(position, "symbol", "UNKNOWN")
         side = str(getattr(position, "side", "")).upper()

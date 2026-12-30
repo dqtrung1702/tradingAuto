@@ -669,6 +669,140 @@ class LiquidityContextAndMapTests(unittest.TestCase):
         )
         self.assertEqual(sim_no_lookahead["outcome"], "SL")
 
+    def test_pit_archived_news_window_revocation_and_readd(self) -> None:
+        from decimal import Decimal
+        from unittest.mock import patch
+        import numpy as np
+        from app.map_plan_archive import (
+            append_map_plan_snapshot,
+            load_archived_news_windows_pit_msc,
+        )
+        from scripts.backtest_live_parity import (
+            SymbolPriceStream,
+            _check_pit_news_blackout,
+            _merge_archived_news_windows,
+            _sim_forward_live_parity,
+        )
+
+        arch_dir = Path(self.tmp.name) / "pit_news_revoke_history"
+        snap_pin = {
+            "generated_at": "2026-12-21T13:53:16+00:00",
+            "news_blackout_windows": [
+                {
+                    "title": "FOMC",
+                    "currencies": ["USD"],
+                    "start_utc": "2026-12-21T19:00:00+00:00",
+                    "end_utc": "2026-12-21T20:00:00+00:00",
+                    "source": "manual_user_pin",
+                    "manual": True,
+                }
+            ],
+            "symbols": {
+                "XAUUSDc": {
+                    "last_price": 3626.0,
+                    "key_levels": [{"kind": "pdh", "side": "sell", "price": 3660.0, "base_score": 3.0}],
+                    "avoid_zones": [],
+                }
+            },
+        }
+        snap_hourly_removed = {
+            "generated_at": "2026-12-21T14:00:17+00:00",
+            "news_blackout_windows": [],
+            "symbols": {
+                "XAUUSDc": {
+                    "last_price": 3625.0,
+                    "key_levels": [{"kind": "pdh", "side": "sell", "price": 3660.0, "base_score": 3.0}],
+                    "avoid_zones": [],
+                }
+            },
+        }
+        append_map_plan_snapshot(snap_pin, archive_dir=arch_dir, source="manual_pin")
+        append_map_plan_snapshot(snap_hourly_removed, archive_dir=arch_dir, source="runtime_1h_barclose")
+
+        pit = load_archived_news_windows_pit_msc("XAUUSDc", archive_dir=arch_dir)
+        self.assertEqual(len(pit), 1)
+        expected_revoked = int(pd.Timestamp("2026-12-21T14:00:17+00:00").timestamp() * 1000)
+        self.assertEqual(pit[0][4], expected_revoked)
+
+        with patch("app.map_plan_archive.DEFAULT_ARCHIVE_DIR", arch_dir), \
+             patch("app.liquidity_context.load_liquidity_map", return_value={"generated_at": "2026-12-21T14:00:17+00:00", "news_blackout_windows": []}):
+            merged = _merge_archived_news_windows("XAUUSDc", [])
+            self.assertFalse(_check_pit_news_blackout("XAUUSDc", pd.Timestamp("2026-12-21T19:00:00+00:00"), merged))
+            self.assertFalse(_check_pit_news_blackout("XAUUSDc", pd.Timestamp("2026-12-21T19:30:00+00:00"), merged))
+
+        t0 = int(pd.Timestamp("2026-12-21T19:04:30+00:00").timestamp() * 1000)
+        t_in = int(pd.Timestamp("2026-12-21T19:05:00+00:00").timestamp() * 1000)
+        t_sl = int(pd.Timestamp("2026-12-21T19:05:30+00:00").timestamp() * 1000)
+        tick_dir = Path(self.tmp.name) / "ticks_revoke"
+        (tick_dir / "XAUUSDc").mkdir(parents=True, exist_ok=True)
+        pd.DataFrame({
+            "time_msc": [t0, t_in, t_sl],
+            "bid": [3620.0, 3616.0, 3631.0],
+            "ask": [3620.2, 3616.2, 3631.2],
+        }).to_parquet(tick_dir / "XAUUSDc" / "2026-12.parquet", index=False)
+        stream = SymbolPriceStream("XAUUSDc", {}, pd.Timestamp("2026-12-21T18:00:00+00:00"), tick_dir)
+        sim_revoked = _sim_forward_live_parity(
+            "XAUUSDc", stream, t0, "sell", 3620.0, 3630.0, 3604.0, 10.0, Decimal("0.07"),
+            momentum_df=pd.DataFrame(), momentum_close_msc=np.empty(0, dtype=np.int64),
+            opposing_walls=[], news_windows_msc=pit,
+        )
+        self.assertEqual(sim_revoked["outcome"], "SL")
+        self.assertNotIn("PreNewsBE", sim_revoked["lifecycle_note"])
+
+        snap_readd = {
+            "generated_at": "2026-12-21T18:30:00+00:00",
+            "news_blackout_windows": [
+                {
+                    "title": "FOMC",
+                    "currencies": ["USD"],
+                    "start_utc": "2026-12-21T19:00:00+00:00",
+                    "end_utc": "2026-12-21T20:00:00+00:00",
+                    "source": "manual_user_pin",
+                    "manual": True,
+                }
+            ],
+            "symbols": {
+                "XAUUSDc": {
+                    "last_price": 3621.0,
+                    "key_levels": [{"kind": "pdh", "side": "sell", "price": 3661.0, "base_score": 3.0}],
+                    "avoid_zones": [],
+                }
+            },
+        }
+        append_map_plan_snapshot(snap_readd, archive_dir=arch_dir, source="manual_readd")
+        pit_readd = load_archived_news_windows_pit_msc("XAUUSDc", archive_dir=arch_dir)
+        self.assertEqual(len(pit_readd), 2)
+        self.assertEqual(pit_readd[0][4], expected_revoked)
+        self.assertIsNone(pit_readd[1][4])
+        self.assertTrue(_check_pit_news_blackout("XAUUSDc", pd.Timestamp("2026-12-21T19:00:00+00:00"), pit_readd))
+        sim_readd = _sim_forward_live_parity(
+            "XAUUSDc", stream, t0, "sell", 3620.0, 3630.0, 3604.0, 10.0, Decimal("0.07"),
+            momentum_df=pd.DataFrame(), momentum_close_msc=np.empty(0, dtype=np.int64),
+            opposing_walls=[], news_windows_msc=pit_readd,
+        )
+        self.assertEqual(sim_readd["outcome"], "BE")
+        self.assertIn("PreNewsBE", sim_readd["lifecycle_note"])
+
+        arch_mid = Path(self.tmp.name) / "pit_news_mid_revoke"
+        append_map_plan_snapshot({
+            "generated_at": "2026-12-21T13:00:00+00:00",
+            "news_blackout_windows": [{
+                "title": "MidRevoke",
+                "currencies": ["USD"],
+                "start_utc": "2026-12-21T14:00:00+00:00",
+                "end_utc": "2026-12-21T15:00:00+00:00",
+            }],
+            "symbols": {"XAUUSDc": {"last_price": 3620.0, "key_levels": [{"kind": "pdh", "side": "sell", "price": 3660.0, "base_score": 3.0}], "avoid_zones": []}},
+        }, archive_dir=arch_mid, source="s1")
+        append_map_plan_snapshot({
+            "generated_at": "2026-12-21T14:30:00+00:00",
+            "news_blackout_windows": [],
+            "symbols": {"XAUUSDc": {"last_price": 3620.0, "key_levels": [{"kind": "pdh", "side": "sell", "price": 3660.0, "base_score": 3.0}], "avoid_zones": []}},
+        }, archive_dir=arch_mid, source="s2")
+        pit_mid = load_archived_news_windows_pit_msc("XAUUSDc", archive_dir=arch_mid)
+        self.assertTrue(_check_pit_news_blackout("XAUUSDc", pd.Timestamp("2026-12-21T14:15:00+00:00"), pit_mid))
+        self.assertFalse(_check_pit_news_blackout("XAUUSDc", pd.Timestamp("2026-12-21T14:30:00+00:00"), pit_mid))
+
     def test_causal_as_of_utc_session_boundaries_and_closed_only_store(self) -> None:
         df_1m = pd.DataFrame({
             "datetime": pd.to_datetime(["2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"], utc=True),
@@ -853,7 +987,6 @@ class LiquidityContextAndMapTests(unittest.TestCase):
     def test_external_pools_override_and_econ_calendar_preserves_researched_events(self) -> None:
         from datetime import datetime, timezone
         from decimal import Decimal as D
-        from unittest.mock import patch
         from app.econ_calendar import fetch_and_update_events
         from app.smc_strategy import LiquidityPool
 
@@ -1106,6 +1239,57 @@ class LiquidityContextAndMapTests(unittest.TestCase):
             data_dir=carry_dir,
         )
         self.assertEqual(busy_ts, pd.Timestamp("2099-12-31 00:00:00+00:00"))
+
+    def test_adjust_tp_for_htf_barriers_rejects_nan_and_inf_atr(self) -> None:
+        from decimal import Decimal
+        from app import liquidity_context as lc
+        from app.smc_strategy import LiquidityPool
+
+        pool_sell = LiquidityPool(
+            kind="pdh",
+            price=3660.0,
+            side="sell",
+            formed_at=None,
+            touch_count=1,
+            tolerance=0.0,
+            priority=1,
+            tier="major",
+            name="PDH",
+            score=4.0,
+            source_tf="1d",
+        )
+        pool_buy = LiquidityPool(
+            kind="pdl",
+            price=3640.0,
+            side="buy",
+            formed_at=None,
+            touch_count=1,
+            tolerance=0.0,
+            priority=1,
+            tier="major",
+            name="PDL",
+            score=4.0,
+            source_tf="1d",
+        )
+        for bad_atr in (float("nan"), float("inf"), float("-inf"), -1.0, 0.0, None):
+            tp_b = lc.adjust_tp_for_htf_barriers(
+                "XAUUSDc",
+                "buy",
+                Decimal("3650.0"),
+                Decimal("3670.0"),
+                bad_atr,
+                external_pools=[pool_sell],
+            )
+            self.assertEqual(tp_b, Decimal("3670.0"))
+            tp_s = lc.adjust_tp_for_htf_barriers(
+                "XAUUSDc",
+                "sell",
+                Decimal("3650.0"),
+                Decimal("3630.0"),
+                bad_atr,
+                external_pools=[pool_buy],
+            )
+            self.assertEqual(tp_s, Decimal("3630.0"))
 
 
 if __name__ == "__main__":

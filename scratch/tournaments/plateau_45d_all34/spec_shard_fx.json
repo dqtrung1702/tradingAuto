@@ -1,0 +1,569 @@
+{
+  "tournament_id": "plateau_45d_all34_shard_fx",
+  "grid_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_fx",
+  "flows": [
+    "E1",
+    "E2",
+    "E3",
+    "G1",
+    "G2",
+    "G4",
+    "J1"
+  ],
+  "symbols": [
+    "EURUSDc",
+    "GBPUSDc",
+    "USDJPYc"
+  ],
+  "start_utc": "2026-11-12T00:28:00+00:00",
+  "in_memory": true,
+  "skip_known_rejected": false,
+  "points": [
+    {
+      "point_id": "base_00",
+      "param_name": "point_idx",
+      "param_value": 0.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "enabled": true
+        },
+        "E2": {
+          "enabled": true
+        },
+        "E3": {
+          "enabled": true
+        },
+        "G1": {
+          "enabled": true
+        },
+        "G2": {
+          "enabled": true
+        },
+        "G4": {
+          "enabled": true
+        },
+        "J1": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_01",
+      "param_name": "point_idx",
+      "param_value": 1.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "max_setup_adx": 17.0
+        },
+        "E2": {
+          "displacement_mult": 0.31
+        },
+        "E3": {
+          "displacement_mult": 0.26
+        },
+        "G1": {
+          "displacement_mult": 0.26
+        },
+        "G2": {
+          "displacement_mult": 0.31
+        },
+        "G4": {
+          "displacement_mult": 0.26
+        },
+        "J1": {
+          "min_setup_e21_stretch_atr": 0.75
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_02",
+      "param_name": "point_idx",
+      "param_value": 2.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "max_setup_adx": 19.0
+        },
+        "E2": {
+          "displacement_mult": 0.39
+        },
+        "E3": {
+          "displacement_mult": 0.34
+        },
+        "G1": {
+          "displacement_mult": 0.34
+        },
+        "G2": {
+          "displacement_mult": 0.39
+        },
+        "G4": {
+          "displacement_mult": 0.34
+        },
+        "J1": {
+          "min_setup_e21_stretch_atr": 0.9
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_03",
+      "param_name": "point_idx",
+      "param_value": 3.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "max_setup_adx": 21.0
+        },
+        "E2": {
+          "displacement_mult": 0.47
+        },
+        "E3": {
+          "displacement_mult": 0.42
+        },
+        "G1": {
+          "displacement_mult": 0.42
+        },
+        "G2": {
+          "displacement_mult": 0.47
+        },
+        "G4": {
+          "displacement_mult": 0.42
+        },
+        "J1": {
+          "min_setup_e21_stretch_atr": 1.05
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_04",
+      "param_name": "point_idx",
+      "param_value": 4.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "max_setup_adx": 24.5
+        },
+        "E2": {
+          "displacement_mult": 0.63
+        },
+        "E3": {
+          "displacement_mult": 0.58
+        },
+        "G1": {
+          "displacement_mult": 0.58
+        },
+        "G2": {
+          "displacement_mult": 0.63
+        },
+        "G4": {
+          "displacement_mult": 0.58
+        },
+        "J1": {
+          "min_setup_e21_stretch_atr": 1.35
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_05",
+      "param_name": "point_idx",
+      "param_value": 5.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "max_setup_adx": 27.5
+        },
+        "E2": {
+          "displacement_mult": 0.71
+        },
+        "E3": {
+          "displacement_mult": 0.66
+        },
+        "G1": {
+          "displacement_mult": 0.66
+        },
+        "G2": {
+          "displacement_mult": 0.71
+        },
+        "G4": {
+          "displacement_mult": 0.66
+        },
+        "J1": {
+          "min_setup_e21_stretch_atr": 1.5
+        }
+      }
+    },
+    {
+      "point_id": "axis_a_06",
+      "param_name": "point_idx",
+      "param_value": 6.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "max_setup_adx": 31.0
+        },
+        "E2": {
+          "displacement_mult": 0.79
+        },
+        "E3": {
+          "displacement_mult": 0.74
+        },
+        "G1": {
+          "displacement_mult": 0.74
+        },
+        "G2": {
+          "displacement_mult": 0.79
+        },
+        "G4": {
+          "displacement_mult": 0.74
+        },
+        "J1": {
+          "min_setup_e21_stretch_atr": 1.65
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_01",
+      "param_name": "point_idx",
+      "param_value": 11.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "min_pool_score": 1.75
+        },
+        "E2": {
+          "max_chase_atr": 0.49
+        },
+        "E3": {
+          "max_penetration_atr": 0.3
+        },
+        "G1": {
+          "max_chase_atr": 1.0
+        },
+        "G2": {
+          "max_chase_atr": 0.49
+        },
+        "G4": {
+          "max_chase_atr": 1.05
+        },
+        "J1": {
+          "max_macro_adx": 19.0
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_02",
+      "param_name": "point_idx",
+      "param_value": 12.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "min_pool_score": 2.0
+        },
+        "E2": {
+          "max_chase_atr": 0.61
+        },
+        "E3": {
+          "max_penetration_atr": 0.4
+        },
+        "G1": {
+          "max_chase_atr": 1.25
+        },
+        "G2": {
+          "max_chase_atr": 0.61
+        },
+        "G4": {
+          "max_chase_atr": 1.3
+        },
+        "J1": {
+          "max_macro_adx": 21.0
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_03",
+      "param_name": "point_idx",
+      "param_value": 13.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "min_pool_score": 2.25
+        },
+        "E2": {
+          "max_chase_atr": 0.73
+        },
+        "E3": {
+          "max_penetration_atr": 0.5
+        },
+        "G1": {
+          "max_chase_atr": 1.5
+        },
+        "G2": {
+          "max_chase_atr": 0.73
+        },
+        "G4": {
+          "max_chase_atr": 1.55
+        },
+        "J1": {
+          "max_macro_adx": 23.0
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_04",
+      "param_name": "point_idx",
+      "param_value": 14.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "min_pool_score": 2.75
+        },
+        "E2": {
+          "max_chase_atr": 0.97
+        },
+        "E3": {
+          "max_penetration_atr": 0.7
+        },
+        "G1": {
+          "max_chase_atr": 2.0
+        },
+        "G2": {
+          "max_chase_atr": 0.97
+        },
+        "G4": {
+          "max_chase_atr": 2.05
+        },
+        "J1": {
+          "max_macro_adx": 27.0
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_05",
+      "param_name": "point_idx",
+      "param_value": 15.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "min_pool_score": 3.0
+        },
+        "E2": {
+          "max_chase_atr": 1.09
+        },
+        "E3": {
+          "max_penetration_atr": 0.8
+        },
+        "G1": {
+          "max_chase_atr": 2.25
+        },
+        "G2": {
+          "max_chase_atr": 1.09
+        },
+        "G4": {
+          "max_chase_atr": 2.3
+        },
+        "J1": {
+          "max_macro_adx": 29.0
+        }
+      }
+    },
+    {
+      "point_id": "axis_b_06",
+      "param_name": "point_idx",
+      "param_value": 16.0,
+      "flows": [
+        "E1",
+        "E2",
+        "E3",
+        "G1",
+        "G2",
+        "G4",
+        "J1"
+      ],
+      "symbols": [
+        "EURUSDc",
+        "GBPUSDc",
+        "USDJPYc"
+      ],
+      "overrides": {
+        "E1": {
+          "min_pool_score": 3.25
+        },
+        "E2": {
+          "max_chase_atr": 1.21
+        },
+        "E3": {
+          "max_penetration_atr": 0.9
+        },
+        "G1": {
+          "max_chase_atr": 2.5
+        },
+        "G2": {
+          "max_chase_atr": 1.21
+        },
+        "G4": {
+          "max_chase_atr": 2.55
+        },
+        "J1": {
+          "max_macro_adx": 31.0
+        }
+      }
+    }
+  ]
+}

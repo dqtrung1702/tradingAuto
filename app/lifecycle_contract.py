@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+import math
 from typing import Any, Callable, Sequence
 
 from .smc_risk import (
@@ -92,8 +93,10 @@ def decide_near_tp_action(
     defensive_locked: bool,
     current_volume: Decimal,
     volume_spec_provider: VolumeSpecProvider,
+    momentum_ext_fn: Callable[..., Any] = check_momentum_tp_extension,
+    defensive_lock_fn: Callable[..., Any] = check_defensive_profit_lock,
 ) -> NearTpDecision:
-    ext_ok, ext_sl, ext_tp, ext_note = check_momentum_tp_extension(
+    ext_ok, ext_sl, ext_tp, ext_note = momentum_ext_fn(
         side=side,
         entry=entry,
         current_sl=current_sl,
@@ -103,6 +106,7 @@ def decide_near_tp_action(
         extension_count=extension_count,
         initial_risk=initial_risk,
         opposing_levels=opposing_levels,
+        partial_closed=bool(partial_done and extension_count == 0),
     )
     if ext_ok and ext_sl is not None and ext_tp is not None:
         part_vol = Decimal("0")
@@ -114,7 +118,7 @@ def decide_near_tp_action(
             vol_min, vol_step = volume_spec_provider()
             part_vol, rem_vol = compute_partial_close_volume(current_volume, vol_min, vol_step)
             if part_vol > Decimal("0"):
-                re_ok, re_sl, re_tp, re_note = check_momentum_tp_extension(
+                re_ok, re_sl, re_tp, re_note = momentum_ext_fn(
                     side=side,
                     entry=entry,
                     current_sl=current_sl,
@@ -140,7 +144,7 @@ def decide_near_tp_action(
             post_partial_note=post_note,
         )
     if extension_count == 0 and not defensive_locked:
-        def_ok, def_sl, def_note = check_defensive_profit_lock(
+        def_ok, def_sl, def_note = defensive_lock_fn(
             side=side,
             entry=entry,
             current_sl=current_sl,
@@ -154,11 +158,21 @@ def decide_near_tp_action(
 
 
 def is_sl_not_widened(side: str, old_sl: Decimal | float, new_sl: Decimal | float) -> bool:
-    if float(old_sl) <= 0:
+    try:
+        new_f = float(new_sl)
+        old_f = float(old_sl)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(new_f) and math.isfinite(old_f)) or new_f <= 0.0:
+        return False
+    if old_f <= 0.0:
         return True
-    if str(side).lower() == "buy":
-        return float(new_sl) >= float(old_sl)
-    return float(new_sl) <= float(old_sl)
+    side_norm = str(side or "").strip().lower()
+    if side_norm == "buy":
+        return new_f >= old_f
+    if side_norm == "sell":
+        return new_f <= old_f
+    return False
 
 
 def validate_event_sequence(events: Sequence[str]) -> None:
@@ -180,6 +194,12 @@ def validate_event_sequence(events: Sequence[str]) -> None:
         raise LifecycleContractError("PARTIAL_CLOSE must appear at most once.")
     if events.count(EVENT_DEFENSIVE_LOCK) > 1:
         raise LifecycleContractError("DEFENSIVE_LOCK must appear at most once.")
+    if events.count(EVENT_BE_ARMED) > 1:
+        raise LifecycleContractError("BE_ARMED must appear at most once.")
+    if events.count(EVENT_PRE_NEWS_BE) > 1:
+        raise LifecycleContractError("PRE_NEWS_BE must appear at most once.")
+    if EVENT_BE_ARMED in events and EVENT_PRE_NEWS_BE in events:
+        raise LifecycleContractError("BE_ARMED and PRE_NEWS_BE are mutually exclusive.")
     if events.count(EVENT_TP_EXTEND) > MAX_TP_EXTENSIONS:
         raise LifecycleContractError("TP_EXTEND exceeds maximum extensions.")
     if EVENT_DEFENSIVE_LOCK in events and EVENT_TP_EXTEND in events:

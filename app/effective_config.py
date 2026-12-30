@@ -3,8 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
+import threading
 from typing import Any, Sequence
 
 from .experimental_flows import (
@@ -12,6 +13,7 @@ from .experimental_flows import (
     DEFAULT_PAPER_DB_PATH,
     ROOT_DIR,
     ExperimentalFlowConfig,
+    _DB_FLOW_OVERRIDES_LAST_GOOD,
     _load_legacy_json_flow_overrides,
     _merge_flow_config,
     read_db_flow_overrides_readonly,
@@ -22,6 +24,12 @@ SOURCE_JSON = "json"
 SOURCE_SQLITE = "sqlite"
 
 SNAPSHOT_SCHEMA_VERSION = 1
+
+_ORIG_JSON_LOADER = _load_legacy_json_flow_overrides
+_ORIG_DB_READER = read_db_flow_overrides_readonly
+_SNAPSHOT_CACHE_LOCK = threading.Lock()
+_DB_FLOW_OVERRIDES_LOCK = threading.Lock()
+_SNAPSHOT_CACHE: dict[Any, EffectiveConfigSnapshot] = {}
 
 
 class EffectiveConfigError(RuntimeError):
@@ -109,9 +117,12 @@ def _probe_json_paths(paths: Sequence[Path]) -> list[str]:
     return reasons
 
 
-def _probe_sqlite(db_path: Path) -> list[str]:
+def _probe_and_read_sqlite(db_path: Path) -> tuple[list[str], dict[str, dict[str, Any]], tuple[Any, ...]]:
+    db_key = str(db_path.resolve())
     if not db_path.exists():
-        return []
+        with _DB_FLOW_OVERRIDES_LOCK:
+            _DB_FLOW_OVERRIDES_LAST_GOOD.pop(db_key, None)
+        return [], {}, ()
     conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(f"file:{db_path.resolve().as_posix()}?mode=ro", uri=True, timeout=5.0)
@@ -119,24 +130,69 @@ def _probe_sqlite(db_path: Path) -> list[str]:
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='experimental_flow_configs'"
         ).fetchone()
         if has_tbl is None:
-            return []
+            with _DB_FLOW_OVERRIDES_LOCK:
+                _DB_FLOW_OVERRIDES_LAST_GOOD.pop(db_key, None)
+            return [], {}, ()
         reasons: list[str] = []
+        with _DB_FLOW_OVERRIDES_LOCK:
+            prev_good = {
+                k: dict(v) for k, v in _DB_FLOW_OVERRIDES_LAST_GOOD.get(db_key, {}).items()
+            }
+        overrides: dict[str, dict[str, Any]] = {}
+        raw_pairs: list[tuple[str, str]] = []
         for flow_id, config_json in conn.execute(
-            "SELECT flow_id, config_json FROM experimental_flow_configs"
+            "SELECT flow_id, config_json FROM experimental_flow_configs ORDER BY flow_id"
         ).fetchall():
+            fid = str(flow_id).strip().upper()
+            raw_str = str(config_json)
+            raw_pairs.append((fid, raw_str))
             try:
-                parsed = json.loads(str(config_json))
+                parsed = json.loads(raw_str)
             except Exception:
-                reasons.append(f"sqlite_row_unparsable:{str(flow_id).strip().upper()}")
+                reasons.append(f"sqlite_row_unparsable:{fid}")
+                if fid and fid in prev_good:
+                    overrides[fid] = dict(prev_good[fid])
                 continue
             if not isinstance(parsed, dict):
-                reasons.append(f"sqlite_row_not_object:{str(flow_id).strip().upper()}")
-        return reasons
+                reasons.append(f"sqlite_row_not_object:{fid}")
+                if fid and fid in prev_good:
+                    overrides[fid] = dict(prev_good[fid])
+                continue
+            if fid:
+                overrides[fid] = parsed
+        with _DB_FLOW_OVERRIDES_LOCK:
+            _DB_FLOW_OVERRIDES_LAST_GOOD[db_key] = {k: dict(v) for k, v in overrides.items()}
+        sig: tuple[Any, ...] = (
+            tuple(raw_pairs),
+            json.dumps(overrides, sort_keys=True, ensure_ascii=False, default=str),
+        )
+        return reasons, overrides, sig
     except Exception as exc:
-        return [f"sqlite_unreadable:{db_path.name}:{type(exc).__name__}"]
+        with _DB_FLOW_OVERRIDES_LOCK:
+            cached_db = _DB_FLOW_OVERRIDES_LAST_GOOD.get(db_key)
+            recovered = {k: dict(v) for k, v in cached_db.items()} if cached_db else {}
+        sig = (
+            "sqlite_fallback_last_good",
+            json.dumps(recovered, sort_keys=True, ensure_ascii=False, default=str),
+        )
+        return [f"sqlite_unreadable:{db_path.name}:{type(exc).__name__}"], recovered, sig
     finally:
         if conn is not None:
             conn.close()
+
+
+def _probe_sqlite(db_path: Path) -> list[str]:
+    reasons, _, _ = _probe_and_read_sqlite(db_path)
+    return reasons
+
+
+def _clone_snapshot(snap: EffectiveConfigSnapshot) -> EffectiveConfigSnapshot:
+    return EffectiveConfigSnapshot(
+        flows=tuple(replace(f, config=replace(f.config)) for f in snap.flows),
+        config_hash=snap.config_hash,
+        degraded_reasons=snap.degraded_reasons,
+        schema_version=snap.schema_version,
+    )
 
 
 def resolve_effective_config_snapshot(
@@ -153,30 +209,50 @@ def resolve_effective_config_snapshot(
         json_paths = tuple(Path(p) for p in config_paths)
     else:
         json_paths = (
-            base_root / "configs" / "experimental_flows_config.json",
-            base_root / "configs" / "btc_flows_config.json",
+            base_root / "configs" / "flows_seed.json",
             base_root / "configs" / "extra_flows_config.json",
         )
-    degraded = _probe_json_paths(json_paths) + _probe_sqlite(target_db)
-
+    json_reasons = _probe_json_paths(json_paths)
     legacy_ov = _load_legacy_json_flow_overrides(base_root, config_paths=config_paths)
-    db_ov = read_db_flow_overrides_readonly(target_db)
-    merged_ov = {**legacy_ov, **db_ov}
+    if read_db_flow_overrides_readonly is _ORIG_DB_READER:
+        sqlite_reasons, db_ov, db_sig = _probe_and_read_sqlite(target_db)
+    else:
+        sqlite_reasons = _probe_sqlite(target_db)
+        db_ov = read_db_flow_overrides_readonly(target_db)
+        db_sig = (json.dumps(db_ov, sort_keys=True, ensure_ascii=False, default=str),)
+    degraded = json_reasons + sqlite_reasons
+
+    cache_key = (
+        compute_config_hash(DEFAULT_EXPERIMENTAL_FLOWS),
+        tuple(degraded),
+        json.dumps(legacy_ov, sort_keys=True, ensure_ascii=False, default=str),
+        db_sig,
+    )
+    with _SNAPSHOT_CACHE_LOCK:
+        cached_snap = _SNAPSHOT_CACHE.get(cache_key)
+    if cached_snap is not None:
+        return _clone_snapshot(cached_snap)
+
+    all_ids = set(legacy_ov) | set(db_ov)
+    merged_ov = {fid: {**legacy_ov.get(fid, {}), **db_ov.get(fid, {})} for fid in all_ids}
     field_names = {f.name for f in fields(ExperimentalFlowConfig)}
 
     flows: list[FlowEffectiveConfig] = []
     for base_cfg in DEFAULT_EXPERIMENTAL_FLOWS:
         fid = base_cfg.flow_id
+        json_map = legacy_ov.get(fid) if isinstance(legacy_ov.get(fid), dict) else {}
+        db_map = db_ov.get(fid) if isinstance(db_ov.get(fid), dict) else {}
         ov = merged_ov.get(fid)
         effective = _merge_flow_config(base_cfg, ov)
-        origin = SOURCE_SQLITE if fid in db_ov else (SOURCE_JSON if fid in legacy_ov else SOURCE_DEFAULT)
         sources: list[tuple[str, str]] = []
         ignored: list[str] = []
         for name in sorted(field_names):
             if name == "flow_id":
                 sources.append((name, SOURCE_DEFAULT))
-            elif isinstance(ov, dict) and name in ov:
-                sources.append((name, origin))
+            elif name in db_map:
+                sources.append((name, SOURCE_SQLITE))
+            elif name in json_map:
+                sources.append((name, SOURCE_JSON))
             else:
                 sources.append((name, SOURCE_DEFAULT))
         if isinstance(ov, dict):
@@ -191,8 +267,13 @@ def resolve_effective_config_snapshot(
         )
 
     configs = [f.config for f in flows]
-    return EffectiveConfigSnapshot(
+    built = EffectiveConfigSnapshot(
         flows=tuple(flows),
         config_hash=compute_config_hash(configs),
         degraded_reasons=tuple(degraded),
     )
+    with _SNAPSHOT_CACHE_LOCK:
+        if len(_SNAPSHOT_CACHE) >= 32:
+            _SNAPSHOT_CACHE.clear()
+        _SNAPSHOT_CACHE[cache_key] = built
+    return _clone_snapshot(built)

@@ -1,0 +1,43 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\btc_sl_tp_28d\\marginal_and_oos28d\\recent_28d\\grid\\base_00",
+  "point_id": "base_00",
+  "param_name": "variant_idx",
+  "param_value": 0.0,
+  "flows": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B7",
+    "B11"
+  ],
+  "symbols": [
+    "BTCUSDc"
+  ],
+  "overrides": {
+    "B1": {
+      "enabled": true
+    },
+    "B2": {
+      "enabled": true
+    },
+    "B3": {
+      "enabled": true
+    },
+    "B4": {
+      "enabled": true
+    },
+    "B7": {
+      "enabled": true
+    },
+    "B11": {
+      "enabled": true
+    }
+  },
+  "locked_start_utc": "2026-11-29T23:44:00+00:00",
+  "since_vn": "2026-11-30 06:44",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

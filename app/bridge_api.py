@@ -1,11 +1,10 @@
-"""Cổng giao tiếp REST Bridge API phục vụ đồng bộ tham số, bản đồ thanh khoản và dữ liệu kiểm toán cho RadarTrading WebApp."""
-
 from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -37,10 +36,6 @@ def _is_loopback(host: str | None) -> bool:
 
 
 def verify_bridge_access(request: Request) -> None:
-    """Kiểm tra quyền truy cập Bridge API:
-    - Nếu cấu hình `BRIDGE_API_KEY`: bắt buộc khớp header `X-Bridge-Key`.
-    - Nếu chưa đặt `BRIDGE_API_KEY`: chỉ cho phép kết nối nội bộ (`127.0.0.1` / `::1`), chặn hoàn toàn IP ngoài.
-    """
     settings = get_settings()
     configured_key = (getattr(settings, "bridge_api_key", None) or os.getenv("BRIDGE_API_KEY") or "").strip()
     provided_key = (request.headers.get("X-Bridge-Key") or "").strip()
@@ -51,7 +46,12 @@ def verify_bridge_access(request: Request) -> None:
             raise HTTPException(status_code=403, detail="Sai hoặc thiếu khóa bảo mật X-Bridge-Key.")
         return
 
-    if not _is_loopback(client_host):
+    is_proxied = bool(
+        request.headers.get("X-Forwarded-For")
+        or request.headers.get("X-Forwarded-Host")
+        or request.headers.get("Tailscale-Funnel-Request")
+    )
+    if is_proxied or not _is_loopback(client_host):
         raise HTTPException(
             status_code=403,
             detail="Kết nối Bridge từ xa yêu cầu thiết lập BRIDGE_API_KEY trên RadarTrading Core.",
@@ -79,7 +79,6 @@ class BridgeParamUpdateRequest(BaseModel):
     max_penetration_atr: float | None = None
     min_wick_body_ratio: float | None = None
     eqh_tolerance_atr: float | None = None
-    # Tham số độc lập Luồng 2
     l2_enabled: bool | None = None
     l2_timeframe_preset: str | None = None
     l2_trigger_tf: str | None = None
@@ -97,7 +96,7 @@ class BridgeParamUpdateRequest(BaseModel):
 
 
 @router.get("/status")
-async def bridge_status(request: Request) -> dict[str, Any]:
+def bridge_status(request: Request) -> dict[str, Any]:
     verify_bridge_access(request)
     settings = get_settings()
     store: PaperStore | None = getattr(request.app.state, "paper_store", None)
@@ -163,8 +162,9 @@ async def bridge_status(request: Request) -> dict[str, Any]:
         except Exception:
             open_risk = None
     exp_flows = getattr(request.app.state, "experimental_flows", None)
-    if auto_mgr is not None or exp_flows is not None:
-        flows_effective_mode = collect_runtime_flow_modes(auto_mgr, exp_flows)
+    boss_flow = getattr(request.app.state, "boss_flow", None)
+    if auto_mgr is not None or exp_flows is not None or boss_flow is not None:
+        flows_effective_mode = collect_runtime_flow_modes(auto_mgr, exp_flows, boss_flow=boss_flow)
     else:
         flows_effective_mode = {
             pf["flow_key"]: str(
@@ -206,21 +206,27 @@ async def bridge_status(request: Request) -> dict[str, Any]:
 
 
 @router.post("/liquidity-map")
-async def bridge_push_liquidity_map(payload: LiquidityMapPushRequest, request: Request) -> dict[str, Any]:
+def bridge_push_liquidity_map(payload: LiquidityMapPushRequest, request: Request) -> dict[str, Any]:
     verify_bridge_access(request)
     data = payload.model_dump()
     if not data.get("generated_at"):
         data["generated_at"] = datetime.now(timezone.utc).isoformat()
 
-    existing = liquidity_context.load_liquidity_map(force=True)
-    merged = liquidity_context.merge_preserving_manual_plan(existing, data)
-
     target = liquidity_context.DEFAULT_MAP_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp_path.replace(target)
-    reloaded = liquidity_context.load_liquidity_map(force=True)
+    with liquidity_context._MAP_WRITE_LOCK:
+        try:
+            existing = liquidity_context.load_map_or_raise(target)
+        except liquidity_context.LiquidityMapReadError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        merged = liquidity_context.merge_preserving_manual_plan(existing, data)
+        liquidity_context.atomic_write_json(target, merged)
+        reloaded = liquidity_context.load_liquidity_map(force=True)
+        try:
+            from .map_plan_archive import append_map_plan_snapshot
+
+            append_map_plan_snapshot(reloaded, source="bridge_push")
+        except Exception:
+            pass
     total_levels = sum(
         len(v.get("key_levels", []))
         for v in (reloaded.get("symbols") or {}).values()
@@ -236,7 +242,7 @@ async def bridge_push_liquidity_map(payload: LiquidityMapPushRequest, request: R
 
 
 @router.post("/smc-params")
-async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Request) -> dict[str, Any]:
+def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Request) -> dict[str, Any]:
     verify_bridge_access(request)
     settings = get_settings()
     store: PaperStore | None = getattr(request.app.state, "paper_store", None)
@@ -245,6 +251,8 @@ async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Reque
         store.initialize()
 
     sym = req.symbol.strip()
+    if not sym:
+        raise HTTPException(status_code=400, detail="Symbol không được để trống.")
     state = store.get_auto_state(sym)
     old_vals = {
         "displacement_mult": state.displacement_mult,
@@ -268,19 +276,28 @@ async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Reque
         "l2_allow_counter_setup": getattr(state, "l2_allow_counter_setup", None),
     }
 
+    def _valid_float(name: str, val: float, *, allow_zero: bool = False, digits: int = 2) -> float:
+        f_val = float(val)
+        if not math.isfinite(f_val) or (f_val < 0.0 if allow_zero else f_val <= 0.0):
+            op = ">= 0" if allow_zero else "> 0"
+            raise HTTPException(status_code=400, detail=f"Tham số {name} phải hữu hạn và {op}.")
+        return round(f_val, digits)
+
     updates: dict[str, Any] = {}
     if req.displacement_mult is not None:
-        updates["displacement_mult"] = round(float(req.displacement_mult), 2)
+        updates["displacement_mult"] = _valid_float("displacement_mult", req.displacement_mult, digits=2)
     if req.buffer_atr_mult is not None:
-        updates["buffer_atr_mult"] = round(float(req.buffer_atr_mult), 2)
+        updates["buffer_atr_mult"] = _valid_float("buffer_atr_mult", req.buffer_atr_mult, digits=2)
     if req.swing_left is not None:
+        if int(req.swing_left) < 1:
+            raise HTTPException(status_code=400, detail="Tham số swing_left phải >= 1.")
         updates["swing_left"] = int(req.swing_left)
     if req.max_penetration_atr is not None:
-        updates["max_penetration_atr"] = round(float(req.max_penetration_atr), 2)
+        updates["max_penetration_atr"] = _valid_float("max_penetration_atr", req.max_penetration_atr, digits=2)
     if req.min_wick_body_ratio is not None:
-        updates["min_wick_body_ratio"] = round(float(req.min_wick_body_ratio), 2)
+        updates["min_wick_body_ratio"] = _valid_float("min_wick_body_ratio", req.min_wick_body_ratio, digits=2)
     if req.eqh_tolerance_atr is not None:
-        updates["eqh_tolerance_atr"] = round(float(req.eqh_tolerance_atr), 3)
+        updates["eqh_tolerance_atr"] = _valid_float("eqh_tolerance_atr", req.eqh_tolerance_atr, digits=3)
     if req.l2_enabled is not None:
         updates["l2_enabled"] = bool(req.l2_enabled)
     if req.l2_timeframe_preset is not None:
@@ -292,25 +309,115 @@ async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Reque
     if req.l2_macro_tf is not None:
         updates["l2_macro_tf"] = str(req.l2_macro_tf).strip()
     if req.l2_buffer_atr_mult is not None:
-        updates["l2_buffer_atr_mult"] = round(float(req.l2_buffer_atr_mult), 2)
+        updates["l2_buffer_atr_mult"] = _valid_float("l2_buffer_atr_mult", req.l2_buffer_atr_mult, digits=2)
     if req.l2_swing_left is not None:
+        if int(req.l2_swing_left) < 1:
+            raise HTTPException(status_code=400, detail="Tham số l2_swing_left phải >= 1.")
         updates["l2_swing_left"] = int(req.l2_swing_left)
     if req.l2_min_penetration_atr is not None:
-        updates["l2_min_penetration_atr"] = round(float(req.l2_min_penetration_atr), 4)
+        updates["l2_min_penetration_atr"] = _valid_float("l2_min_penetration_atr", req.l2_min_penetration_atr, allow_zero=True, digits=4)
     if req.l2_primary_rr is not None:
-        updates["l2_primary_rr"] = round(float(req.l2_primary_rr), 2)
+        updates["l2_primary_rr"] = _valid_float("l2_primary_rr", req.l2_primary_rr, digits=2)
     if req.l2_min_opposing_rr is not None:
-        updates["l2_min_opposing_rr"] = round(float(req.l2_min_opposing_rr), 2)
+        updates["l2_min_opposing_rr"] = _valid_float("l2_min_opposing_rr", req.l2_min_opposing_rr, digits=2)
     if req.l2_max_opposing_rr is not None:
-        updates["l2_max_opposing_rr"] = round(float(req.l2_max_opposing_rr), 2)
+        updates["l2_max_opposing_rr"] = _valid_float("l2_max_opposing_rr", req.l2_max_opposing_rr, digits=2)
     if req.l2_min_pool_score is not None:
-        updates["l2_min_pool_score"] = round(float(req.l2_min_pool_score), 2)
+        updates["l2_min_pool_score"] = _valid_float("l2_min_pool_score", req.l2_min_pool_score, allow_zero=True, digits=2)
     if req.l2_allow_counter_setup is not None:
         updates["l2_allow_counter_setup"] = bool(req.l2_allow_counter_setup)
+
+    eff_min_opp = updates.get("l2_min_opposing_rr", old_vals["l2_min_opposing_rr"])
+    eff_max_opp = updates.get("l2_max_opposing_rr", old_vals["l2_max_opposing_rr"])
+    if eff_min_opp is not None and eff_max_opp is not None and float(eff_min_opp) > float(eff_max_opp):
+        raise HTTPException(status_code=400, detail="l2_min_opposing_rr không được lớn hơn l2_max_opposing_rr.")
+
+    from .experimental_flows import TIMEFRAMES
+    from .smc_auto import TIMEFRAME_PRESETS
+
+    for tf_field in ("l2_trigger_tf", "l2_setup_tf", "l2_macro_tf"):
+        if tf_field in updates and updates[tf_field] not in TIMEFRAMES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Khung thời gian {tf_field}={updates[tf_field]!r} không hợp lệ.",
+            )
+    if any(k in updates for k in ("l2_trigger_tf", "l2_setup_tf", "l2_macro_tf")):
+        eff_l2_trig = str(updates.get("l2_trigger_tf") or old_vals.get("l2_trigger_tf") or "")
+        eff_l2_setup = str(updates.get("l2_setup_tf") or old_vals.get("l2_setup_tf") or "")
+        eff_l2_macro = str(updates.get("l2_macro_tf") or old_vals.get("l2_macro_tf") or "")
+        if eff_l2_trig in TIMEFRAMES and eff_l2_setup in TIMEFRAMES and eff_l2_macro in TIMEFRAMES:
+            if not (TIMEFRAMES[eff_l2_trig] < TIMEFRAMES[eff_l2_setup] <= TIMEFRAMES[eff_l2_macro]):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Thứ tự khung thời gian L2 không hợp lệ: trigger({eff_l2_trig}) < setup({eff_l2_setup}) <= macro({eff_l2_macro}).",
+                )
+    if "l2_timeframe_preset" in updates and updates["l2_timeframe_preset"] not in (*TIMEFRAME_PRESETS.keys(), "custom"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Preset khung thời gian l2_timeframe_preset={updates['l2_timeframe_preset']!r} không hợp lệ.",
+        )
+
+    touches_strategy = any(k != "l2_enabled" for k in updates)
+    if touches_strategy:
+        db_resolved = store.db_path.resolve()
+        eff_root = getattr(request.app.state, "root_dir", None)
+        if eff_root is None:
+            eff_root = db_resolved.parent.parent if db_resolved.parent.name.lower() == "data" else ROOT_DIR
+        try:
+            from tools import agent_bus
+
+            blocking = agent_bus.find_blocking_locks(Path(eff_root), symbol=sym)
+        except Exception as lock_exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Không đọc được trạng thái khóa parity (fail-closed): {type(lock_exc).__name__}: {lock_exc}",
+            ) from lock_exc
+        if blocking:
+            lock_names = ", ".join(f"{lk.get('flow')}({lk.get('reason')})" for lk in blocking)
+            raise HTTPException(
+                status_code=409,
+                detail=f"Symbol {sym} đang bị khóa PARITY_LOCKED ({lock_names}); cần giải phóng khóa parity trước.",
+            )
 
     if updates:
         state = replace(state, **updates)
         store.save_auto_state(state, symbol=sym)
+        from .paper_api import _sync_exp_runner_for_core_slot
+
+        l1_exp: dict[str, Any] = {}
+        for k in (
+            "displacement_mult",
+            "buffer_atr_mult",
+            "swing_left",
+            "max_penetration_atr",
+            "min_wick_body_ratio",
+            "eqh_tolerance_atr",
+        ):
+            if k in updates:
+                l1_exp[k] = updates[k]
+        if l1_exp:
+            _sync_exp_runner_for_core_slot(request, sym, 1, l1_exp)
+
+        l2_map = {
+            "l2_enabled": "enabled",
+            "l2_trigger_tf": "trigger_tf",
+            "l2_setup_tf": "setup_tf",
+            "l2_macro_tf": "macro_tf",
+            "l2_buffer_atr_mult": "buffer_atr_mult",
+            "l2_swing_left": "swing_left",
+            "max_penetration_atr": "max_penetration_atr",
+            "min_wick_body_ratio": "min_wick_body_ratio",
+            "eqh_tolerance_atr": "eqh_tolerance_atr",
+            "l2_min_penetration_atr": "min_penetration_atr",
+            "l2_primary_rr": "primary_rr",
+            "l2_min_opposing_rr": "min_opposing_rr",
+            "l2_max_opposing_rr": "max_opposing_rr",
+            "l2_min_pool_score": "min_pool_score",
+            "l2_allow_counter_setup": "allow_counter_setup",
+        }
+        l2_exp = {dst: updates[src] for src, dst in l2_map.items() if src in updates}
+        if l2_exp:
+            _sync_exp_runner_for_core_slot(request, sym, 2, l2_exp)
 
     auto_mgr = getattr(request.app.state, "smc_auto_engine", None)
     live_synced = False
@@ -343,41 +450,105 @@ async def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Reque
         "l2_allow_counter_setup": getattr(state, "l2_allow_counter_setup", None),
     }
 
-    if req.log_cooldown and updates:
-        changes_path = ROOT_DIR / "data" / "tuning" / "param_changes.jsonl"
-        changed = [(k, old_vals[k], new_vals[k]) for k in new_vals if old_vals[k] != new_vals[k]]
-        if changed:
-            changes_path.parent.mkdir(parents=True, exist_ok=True)
-            now_iso = datetime.now(timezone.utc).isoformat()
-            with changes_path.open("a", encoding="utf-8") as fh:
-                for p_name, o_val, n_val in changed:
-                    fh.write(
-                        json.dumps(
-                            {
-                                "logged_at": now_iso,
-                                "symbol": sym,
-                                "param": p_name,
-                                "old": o_val,
-                                "new": n_val,
-                                "api_synced": live_synced,
-                                "source": "RadarQuant_Bridge",
-                            },
-                            ensure_ascii=False,
-                        )
-                        + "\n"
+    changed = [(k, old_vals[k], new_vals[k]) for k in new_vals if old_vals[k] != new_vals[k]]
+    if changed:
+        try:
+            from .config_ledger import append_config_ledger_entry
+            from .configs import core_slot_flow_id, get_symbol_profile
+
+            sprof = get_symbol_profile(sym)
+            l1_only_keys = {"displacement_mult", "buffer_atr_mult", "swing_left"}
+            shared_keys = {"max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr"}
+            l2_map_ledger = {
+                "l2_enabled": "enabled",
+                "l2_trigger_tf": "trigger_tf",
+                "l2_setup_tf": "setup_tf",
+                "l2_macro_tf": "macro_tf",
+                "l2_buffer_atr_mult": "buffer_atr_mult",
+                "l2_swing_left": "swing_left",
+                "max_penetration_atr": "max_penetration_atr",
+                "min_wick_body_ratio": "min_wick_body_ratio",
+                "eqh_tolerance_atr": "eqh_tolerance_atr",
+                "l2_min_penetration_atr": "min_penetration_atr",
+                "l2_primary_rr": "primary_rr",
+                "l2_min_opposing_rr": "min_opposing_rr",
+                "l2_max_opposing_rr": "max_opposing_rr",
+                "l2_min_pool_score": "min_pool_score",
+                "l2_allow_counter_setup": "allow_counter_setup",
+            }
+            l2_trigger_keys = set(l2_map_ledger.keys()) | {"l2_timeframe_preset"}
+            changed_key_names = {k for k, _, _ in changed}
+
+            slot_entries: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+            if (changed_key_names & (l1_only_keys | shared_keys)) and (sprof is None or bool(sprof.enable_luong_1)):
+                s1_keys = l1_only_keys | shared_keys
+                old_s1 = {"symbol": sym, **{k: old_vals[k] for k in sorted(s1_keys)}}
+                new_s1 = {"symbol": sym, **{k: new_vals[k] for k in sorted(s1_keys)}}
+                slot_entries.append((core_slot_flow_id(sym, 1), old_s1, new_s1))
+            if (changed_key_names & l2_trigger_keys) and (sprof is None or bool(sprof.enable_luong_2)):
+                old_s2 = {"symbol": sym, **{dst: old_vals[src] for src, dst in l2_map_ledger.items()}}
+                new_s2 = {"symbol": sym, **{dst: new_vals[src] for src, dst in l2_map_ledger.items()}}
+                slot_entries.append((core_slot_flow_id(sym, 2), old_s2, new_s2))
+            if not slot_entries:
+                s1_keys = l1_only_keys | shared_keys
+                slot_entries.append(
+                    (
+                        core_slot_flow_id(sym, 1),
+                        {"symbol": sym, **{k: old_vals[k] for k in sorted(s1_keys)}},
+                        {"symbol": sym, **{k: new_vals[k] for k in sorted(s1_keys)}},
                     )
+                )
+            seen_slot_fids: set[str] = set()
+            for t_fid, o_cfg, n_cfg in slot_entries:
+                if not t_fid or t_fid in seen_slot_fids:
+                    continue
+                seen_slot_fids.add(t_fid)
+                append_config_ledger_entry(
+                    flow_id=t_fid,
+                    symbol=sym,
+                    old_cfg=o_cfg,
+                    new_cfg=n_cfg,
+                    actor="radarquant_bridge",
+                    api_synced=live_synced,
+                    data_dir_or_db=store.db_path,
+                )
+        except Exception:
+            pass
+
+    if req.log_cooldown and changed:
+        db_res = store.db_path.resolve()
+        eff_data_dir = db_res.parent if db_res.parent.name.lower() == "data" else (ROOT_DIR / "data")
+        changes_path = eff_data_dir / "tuning" / "param_changes.jsonl"
+        changes_path.parent.mkdir(parents=True, exist_ok=True)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with changes_path.open("a", encoding="utf-8") as fh:
+            for p_name, o_val, n_val in changed:
+                fh.write(
+                    json.dumps(
+                        {
+                            "logged_at": now_iso,
+                            "symbol": sym,
+                            "param": p_name,
+                            "old": o_val,
+                            "new": n_val,
+                            "api_synced": live_synced,
+                            "source": "RadarQuant_Bridge",
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
 
     return {"ok": True, "symbol": sym, "old": old_vals, "new": new_vals, "live_synced": live_synced}
 
 
 @router.get("/export-ohlcv")
-async def bridge_export_ohlcv(
+def bridge_export_ohlcv(
     request: Request,
     symbol: str = Query(...),
     tf: str = Query(...),
     limit: int = Query(default=2500, ge=10, le=10000),
 ) -> dict[str, Any]:
-    """Cho phép RadarQuant Studio từ máy khác kéo nến OHLCV từ Core/MT5 về chạy phân tích định lượng."""
     verify_bridge_access(request)
     settings = get_settings()
     market_data = getattr(request.app.state, "market_data", None)
@@ -390,28 +561,35 @@ async def bridge_export_ohlcv(
         except Exception:
             df = None
 
-    if df is None or df.empty:
-        live_store = ParquetOHLCVStore(settings.ohlcv_dir)
-        df = live_store.load_frame(tf, symbol.strip().upper())
-    if df is None or df.empty:
-        tuning_store = ParquetOHLCVStore(str(ROOT_DIR / "data" / "tuning" / "ohlcv"))
-        df = tuning_store.load_frame(tf, symbol.strip().upper())
+    try:
+        if df is None or df.empty:
+            live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+            df = live_store.load_frame(tf, symbol.strip().upper())
+        if df is None or df.empty:
+            tuning_store = ParquetOHLCVStore(str(ROOT_DIR / "data" / "tuning" / "ohlcv"))
+            df = tuning_store.load_frame(tf, symbol.strip().upper())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if df is None or df.empty:
         return {"symbol": symbol, "tf": tf, "count": 0, "bars": []}
 
     tail = df.tail(limit).copy()
-    tail["datetime"] = tail["datetime"].astype(str)
-    records = tail.to_dict(orient="records")
+    if "datetime" in tail.columns:
+        tail["datetime"] = tail["datetime"].astype(str)
+    records = tail.astype(object).where(tail.notna(), None).to_dict(orient="records")
+    for rec in records:
+        for key, val in rec.items():
+            if isinstance(val, float) and not math.isfinite(val):
+                rec[key] = None
     return {"symbol": symbol, "tf": tf, "count": len(records), "bars": records}
 
 
 @router.get("/audit-data")
-async def bridge_audit_data(
+def bridge_audit_data(
     request: Request,
     days: int = Query(default=30, ge=1, le=180),
 ) -> dict[str, Any]:
-    """Cấp dữ liệu Read-Only (closed_trades, live_journal, param_changes) cho RadarQuant Studio chạy ở máy từ xa."""
     verify_bridge_access(request)
     settings = get_settings()
     store: PaperStore | None = getattr(request.app.state, "paper_store", None)
@@ -422,15 +600,12 @@ async def bridge_audit_data(
     cutoff_dt = datetime.now(timezone.utc) - timedelta(days=days)
     cutoff_msc = int(cutoff_dt.timestamp() * 1000)
 
+    raw_history = [tr for tr in store.get_history(limit=10_000) if tr.closed_at_msc >= cutoff_msc]
+    origins_map = store.get_position_origins_bulk([tr.position.position_id for tr in raw_history])
     trades_out = []
-    for tr in store.get_history(limit=10_000):
-        if tr.closed_at_msc < cutoff_msc:
-            continue
+    for tr in raw_history:
         pos = tr.position
-        try:
-            origin = store.get_position_origin(pos.position_id)
-        except Exception:
-            origin = "auto_smc"
+        origin = origins_map.get(pos.position_id, "auto_smc")
         trades_out.append({
             "position_id": pos.position_id,
             "symbol": pos.symbol,
@@ -447,20 +622,38 @@ async def bridge_audit_data(
             "origin": origin,
         })
 
+    def _parse_logged_dt(raw: Any) -> datetime | None:
+        if not raw:
+            return None
+        txt = str(raw).strip()
+        if not txt:
+            return None
+        if txt.endswith("Z"):
+            txt = txt[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(txt)
+        except ValueError:
+            return None
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
     def _tail_jsonl(path: Path) -> list[dict[str, Any]]:
         if not path.exists():
             return []
         items: list[dict[str, Any]] = []
-        for ln in path.read_text(encoding="utf-8").splitlines():
-            ln = ln.strip()
-            if not ln:
-                continue
-            try:
-                obj = json.loads(ln)
-                if str(obj.get("logged_at", "")) >= cutoff_dt.isoformat():
-                    items.append(obj)
-            except Exception:
-                continue
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    obj = json.loads(ln)
+                    if not isinstance(obj, dict):
+                        continue
+                    dt = _parse_logged_dt(obj.get("logged_at"))
+                    if dt is not None and dt >= cutoff_dt:
+                        items.append(obj)
+                except Exception:
+                    continue
         return items
 
     return {

@@ -1,0 +1,63 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_45d_all34\\shards\\shard_xau\\axis_a_06",
+  "point_id": "axis_a_06",
+  "param_name": "point_idx",
+  "param_value": 6.0,
+  "flows": [
+    "X1",
+    "X10",
+    "X11",
+    "X2",
+    "X3",
+    "X4",
+    "X5",
+    "X6",
+    "X7",
+    "X8",
+    "X9"
+  ],
+  "symbols": [
+    "XAUUSDc"
+  ],
+  "overrides": {
+    "X1": {
+      "displacement_mult": 0.79
+    },
+    "X10": {
+      "max_chase_atr": 3.4
+    },
+    "X11": {
+      "displacement_mult": 0.77
+    },
+    "X2": {
+      "displacement_mult": 0.84
+    },
+    "X3": {
+      "displacement_mult": 0.74
+    },
+    "X4": {
+      "displacement_mult": 0.79
+    },
+    "X5": {
+      "min_wick_body_ratio": 1.61
+    },
+    "X6": {
+      "min_wick_body_ratio": 1.61
+    },
+    "X7": {
+      "displacement_mult": 0.84
+    },
+    "X8": {
+      "displacement_mult": 0.74
+    },
+    "X9": {
+      "displacement_mult": 0.79
+    }
+  },
+  "locked_start_utc": "2026-11-12T00:28:00+00:00",
+  "since_vn": "2026-11-12 07:28",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

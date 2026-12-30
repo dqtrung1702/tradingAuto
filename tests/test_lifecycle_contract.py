@@ -257,6 +257,10 @@ class InvariantTests(unittest.TestCase):
             [lc.EVENT_ENTRY, lc.EVENT_DEFENSIVE_LOCK, lc.EVENT_DEFENSIVE_LOCK, lc.EVENT_EXIT_SL],
             [lc.EVENT_ENTRY, lc.EVENT_TP_EXTEND, lc.EVENT_DEFENSIVE_LOCK, lc.EVENT_EXIT_TP],
             [lc.EVENT_ENTRY] + [lc.EVENT_TP_EXTEND] * 4 + [lc.EVENT_EXIT_SL],
+            [lc.EVENT_ENTRY, lc.EVENT_BE_ARMED, lc.EVENT_PRE_NEWS_BE, lc.EVENT_EXIT_SL],
+            [lc.EVENT_ENTRY, lc.EVENT_PRE_NEWS_BE, lc.EVENT_BE_ARMED, lc.EVENT_EXIT_SL],
+            [lc.EVENT_ENTRY, lc.EVENT_BE_ARMED, lc.EVENT_BE_ARMED, lc.EVENT_EXIT_SL],
+            [lc.EVENT_ENTRY, lc.EVENT_PRE_NEWS_BE, lc.EVENT_PRE_NEWS_BE, lc.EVENT_EXIT_SL],
         ]
         for seq in bad:
             with self.assertRaises(lc.LifecycleContractError, msg=str(seq)):
@@ -331,6 +335,14 @@ class BacktestLifecycleEventTests(unittest.TestCase):
             lc.validate_event_sequence(res["lifecycle_events"])
             results[side] = res["lifecycle_events"]
         self.assertEqual(results["buy"], results["sell"])
+
+    def test_is_sl_not_widened_non_positive_new_sl_symmetric(self):
+        self.assertFalse(lc.is_sl_not_widened("buy", 100.0, 0.0))
+        self.assertFalse(lc.is_sl_not_widened("sell", 100.0, 0.0))
+        self.assertFalse(lc.is_sl_not_widened("buy", 100.0, -5.0))
+        self.assertFalse(lc.is_sl_not_widened("sell", 100.0, -5.0))
+        self.assertTrue(lc.is_sl_not_widened("buy", 100.0, 102.0))
+        self.assertTrue(lc.is_sl_not_widened("sell", 100.0, 98.0))
 
 
 if __name__ == "__main__":

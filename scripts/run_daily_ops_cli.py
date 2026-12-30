@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PY = sys.executable
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def build_daily_commands(
+    now_vn: datetime,
+    days: int = 14,
+    promo_days: int = 30,
+) -> list[list[str]]:
+    since_vn = (now_vn - timedelta(days=1)).strftime("%Y-%m-%d 04:00")
+    parity_cmd = [
+        PY,
+        "tools/parity_drift_audit.py",
+        "--run-backtest",
+        "--since-vn",
+        since_vn,
+    ]
+    if now_vn.weekday() == 0:
+        parity_cmd.extend(["--symbols", "BTCUSDc"])
+    return [
+        [PY, "scripts/tuning_run.py", "--days", str(days), "--no-purge"],
+        parity_cmd,
+        [PY, "scripts/daily_flow_promotion_audit.py", "--days", str(promo_days)],
+        [PY, "tools/agent_bus.py", "build", "--quiet"],
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--days", type=int, default=14)
+    parser.add_argument("--promo-days", type=int, default=30)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    now_vn = datetime.now(VN_TZ)
+    commands = build_daily_commands(now_vn, days=args.days, promo_days=args.promo_days)
+    for cmd in commands:
+        print(f"$ {' '.join(cmd)}", flush=True)
+        if args.dry_run:
+            continue
+        rc = subprocess.call(cmd, cwd=ROOT)
+        if rc != 0:
+            print(f"[!] Command failed with exit code {rc}: {' '.join(cmd)}", flush=True)
+            return rc
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

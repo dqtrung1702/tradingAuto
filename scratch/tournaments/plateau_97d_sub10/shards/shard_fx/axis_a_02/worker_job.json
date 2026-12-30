@@ -1,0 +1,41 @@
+{
+  "root_dir": "C:\\Users\\trung\\Desktop\\tradingAuto",
+  "out_dir": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\tournaments\\plateau_97d_sub10\\shards\\shard_fx\\axis_a_02",
+  "point_id": "axis_a_02",
+  "param_name": "point_idx",
+  "param_value": 2.0,
+  "flows": [
+    "E3",
+    "G1",
+    "G2",
+    "G4",
+    "J1"
+  ],
+  "symbols": [
+    "EURUSDc",
+    "GBPUSDc",
+    "USDJPYc"
+  ],
+  "overrides": {
+    "E3": {
+      "displacement_mult": 0.34
+    },
+    "G1": {
+      "displacement_mult": 0.34
+    },
+    "G2": {
+      "displacement_mult": 0.39
+    },
+    "G4": {
+      "displacement_mult": 0.34
+    },
+    "J1": {
+      "min_setup_e21_stretch_atr": 0.9
+    }
+  },
+  "locked_start_utc": "2026-09-21T00:00:00+00:00",
+  "since_vn": "2026-09-21 07:00",
+  "full": false,
+  "days": null,
+  "seed_carry_from_db": false
+}

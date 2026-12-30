@@ -158,7 +158,7 @@ class TuningPipelineUnitTests(unittest.TestCase):
             ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc", "USTECc", "USOILc"),
         )
         self.assertTrue(tc.is_forex_l2_only_symbol("EURUSDc"))
-        self.assertFalse(tc.is_forex_l2_only_symbol("USDJPYc"))
+        self.assertTrue(tc.is_forex_l2_only_symbol("USDJPYc"))
         self.assertTrue(tc.is_forex_l2_only_symbol("EURJPYc"))
         self.assertFalse(tc.is_forex_l2_only_symbol("BTCUSDc"))
         self.assertFalse(tc.is_forex_l2_only_symbol("XAUUSDc"))
@@ -253,7 +253,8 @@ class TuningPipelineUnitTests(unittest.TestCase):
             opposing_walls=[], news_windows_msc=[(t0, t0 + 60_000, "USD Unemployment Claims")],
         )
         self.assertEqual(sim_news["outcome"], "BE")
-        self.assertAlmostEqual(sim_news["exit_px"], 3600.60, places=2)
+        self.assertAlmostEqual(sim_news["final_sl"], 3600.60, places=2)
+        self.assertAlmostEqual(sim_news["exit_px"], 3600.50, places=2)
 
     def test_decide_chronological_holdout_oos_gate_and_zero_leakage(self) -> None:
         base_days = {f"2026-12-0{d}": 0.1 for d in range(1, 6)}
@@ -363,13 +364,13 @@ class TuningPipelineUnitTests(unittest.TestCase):
         cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
         self.assertEqual(
             set(cfgs),
-            {"X2", "X3", "X4", "X6", "X7", "X8", "B2", "B3", "B4", "B5", "B6", "B7", "T1", "O1", "O2", "E2", "E3", "G2"},
+            {"X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8", "X9", "X10", "X11", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12", "T1", "O1", "O2", "O3", "E1", "E2", "E3", "G1", "G2", "G4", "J1"},
         )
-        for fid_fast in ("X2", "X4", "X6", "B3", "B7", "T1", "O1", "O2"):
+        for fid_fast in ("X2", "X4", "X6", "X9", "X10", "X11", "B3", "B7", "B8", "B11", "B12", "T1", "O1", "O2", "O3"):
             w_d = tc.specialized_flow_window_days(cfgs[fid_fast].trigger_tf, 14)
             self.assertEqual(w_d, 14)
             self.assertEqual(tc.min_trading_days_for_window(w_d), 9.0)
-        for fid_15m in ("X3", "X7", "X8", "B2", "B4", "B5", "B6", "E2", "E3", "G2"):
+        for fid_15m in ("X3", "X7", "X8", "B2", "B4", "B5", "B6", "B9", "B10", "E2", "E3", "G2", "G4", "J1"):
             w_d = tc.specialized_flow_window_days(cfgs[fid_15m].trigger_tf, 14)
             self.assertEqual(w_d, 28)
             self.assertEqual(tc.min_trading_days_for_window(w_d), 17.1)
@@ -463,6 +464,8 @@ class TuningPipelineUnitTests(unittest.TestCase):
             )
             self.assertEqual(res_db["flow"], "B5")
             self.assertEqual(load_all_flow_overrides(ssot_db)["B5"]["displacement_mult"], 0.65)
+            self.assertFalse(res_db["seed_synced"])
+            self.assertIsNone(res_db["seed_path"])
 
         import tuning_build_dataset as tbd
 
@@ -488,6 +491,74 @@ class TuningPipelineUnitTests(unittest.TestCase):
                 cfgs[sample_fid], (df_t, df_s, df_m), cfgs[sample_fid].swing_left, [0.12], emit_cut
             )
             self.assertIsInstance(rows_rep, list)
+
+    def test_update_smc_params_syncs_flows_seed_atomically(self) -> None:
+        import json
+        import tempfile
+        import update_smc_params as usp
+        from app.experimental_flows import load_all_flow_overrides
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            seed = tmp_dir / "flows_seed.json"
+            seed.write_text(json.dumps({"B5": {"flow_id": "B5", "displacement_mult": 0.5}, "X9": {"keep": 1}}), encoding="utf-8")
+            db = tmp_dir / "ssot.sqlite3"
+            res = usp.update_specialized_flow_params(
+                flow_id="B5", symbol="BTCUSDc", displacement_mult=0.65, db_path=db, seed_path=seed,
+                changes_path=tmp_dir / "pc.jsonl", api_url="http://127.0.0.1:9",
+            )
+            self.assertTrue(res["seed_synced"])
+            self.assertEqual(res["seed_flows"], ["B5"])
+            saved = json.loads(seed.read_text(encoding="utf-8"))
+            self.assertEqual(saved["B5"]["displacement_mult"], 0.65)
+            self.assertEqual(saved["B5"], res["new"])
+            self.assertEqual(saved["X9"], {"keep": 1})
+            self.assertEqual(load_all_flow_overrides(db)["B5"]["displacement_mult"], 0.65)
+            self.assertFalse((tmp_dir / "flows_seed.json.tmp").exists())
+
+            before = seed.read_text(encoding="utf-8")
+            res_noop = usp.update_specialized_flow_params(
+                flow_id="B5", symbol="BTCUSDc", db_path=db, seed_path=seed,
+                changes_path=tmp_dir / "pc.jsonl", api_url="http://127.0.0.1:9",
+            )
+            self.assertFalse(res_noop["seed_synced"])
+            self.assertEqual(seed.read_text(encoding="utf-8"), before)
+
+            seed.write_text("[]", encoding="utf-8")
+            res_bad = usp.update_specialized_flow_params(
+                flow_id="B5", symbol="BTCUSDc", displacement_mult=0.7, db_path=db, seed_path=seed,
+                changes_path=tmp_dir / "pc.jsonl", api_url="http://127.0.0.1:9",
+            )
+            self.assertFalse(res_bad["seed_synced"])
+            self.assertIn("ValueError", res_bad["seed_error"])
+            self.assertEqual(load_all_flow_overrides(db)["B5"]["displacement_mult"], 0.7)
+            self.assertEqual(seed.read_text(encoding="utf-8"), "[]")
+            self.assertIn("LỖI", usp._seed_status_line(res_bad))
+
+            fresh = tmp_dir / "sub" / "new_seed.json"
+            info = usp.sync_seed_flow_configs(fresh, {"x1": {"a": 1}})
+            self.assertTrue(info["seed_synced"])
+            self.assertEqual(json.loads(fresh.read_text(encoding="utf-8")), {"X1": {"a": 1}})
+            self.assertFalse(usp.sync_seed_flow_configs(None, {"X1": {}})["seed_synced"])
+            self.assertFalse(usp.sync_seed_flow_configs(fresh, {})["seed_synced"])
+            self.assertEqual(usp._resolve_seed_target(None, None), usp.DEFAULT_SEED_PATH)
+            self.assertIsNone(usp._resolve_seed_target(None, db))
+            self.assertEqual(usp._resolve_seed_target(fresh, db), fresh)
+
+            core_seed = tmp_dir / "core_seed.json"
+            core_seed.write_text("{}", encoding="utf-8")
+            res_core = usp.update_params(
+                symbol="XAUUSDc", displacement_mult=0.6, db_path=tmp_dir / "core.sqlite3",
+                seed_path=core_seed, api_url="http://127.0.0.1:9", log_cooldown=False,
+            )
+            core_saved = json.loads(core_seed.read_text(encoding="utf-8"))
+            self.assertTrue(res_core["seed_synced"])
+            self.assertEqual(core_saved["X1"]["displacement_mult"], 0.6)
+            res_core_noop = usp.update_params(
+                symbol="XAUUSDc", db_path=tmp_dir / "core.sqlite3",
+                seed_path=core_seed, api_url="http://127.0.0.1:9", log_cooldown=False,
+            )
+            self.assertFalse(res_core_noop["seed_synced"])
 
     def test_l1_only_missing_tol_and_breaker_ob_tz_aware_and_m1_resample_fallback(self) -> None:
         import pandas as pd
@@ -817,7 +888,7 @@ class TuningPipelineUnitTests(unittest.TestCase):
                 tbd.flow_meta_path = lambda fid: tbd.DATASET_DIR / f"FLOW_{fid}_meta.json"
                 tbd.flow_dataset_path = lambda fid: tbd.DATASET_DIR / f"FLOW_{fid}_signals.parquet"
 
-                b2_old = _dc_replace(cfgs["B2"], setup_tf="1h", macro_tf="4h", max_mss_body_atr=1.80)
+                b2_old = _dc_replace(cfgs["B2"], trigger_tf="15min", setup_tf="1h", macro_tf="4h", max_mss_body_atr=1.80)
                 tbd.build_specialized_flow(b2_old, [3], [0.12], 14, False, t_store, l_store)
                 sig_old = json.loads(tbd.flow_meta_path("B2").read_text(encoding="utf-8"))["signature"]
 
