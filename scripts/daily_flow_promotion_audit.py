@@ -3,11 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 from pathlib import Path
 import sys
-import threading
-import time
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from app.config import get_settings
 from app.routine_state import evaluate_all_flows_promotion
+from tools.radartrading_ops.file_io import atomic_write_text as _atomic_write_text
 
 
 def _fmt(val: float | None, nd: int = 2) -> str:
@@ -131,39 +129,25 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _atomic_write_text(target: Path, content: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
-    try:
-        tmp_path.write_text(content, encoding="utf-8")
-        last_err: OSError | None = None
-        for attempt in range(6):
-            try:
-                os.replace(tmp_path, target)
-                last_err = None
-                break
-            except PermissionError as exc:
-                last_err = exc
-                time.sleep(0.015 * (attempt + 1))
-        if last_err is not None:
-            raise last_err
-    finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-
-
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     args = build_arg_parser().parse_args(argv)
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
     settings = get_settings()
+    live_db = Path(settings.paper_db_path)
+    if not live_db.is_absolute():
+        live_db = ROOT / live_db
     report = evaluate_all_flows_promotion(
         days=args.days,
         root_dir=ROOT,
-        live_db_path=Path(settings.paper_db_path),
+        live_db_path=live_db,
     )
     md_text = render_markdown(report)
     if not args.no_write and args.out is not None:
@@ -171,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_write and args.out_json is not None:
         _atomic_write_text(Path(args.out_json), json.dumps(report, indent=1, ensure_ascii=False, default=str))
     if args.json:
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        print(json.dumps(report, indent=2, ensure_ascii=False, default=str))
     else:
         print(md_text)
     return 0

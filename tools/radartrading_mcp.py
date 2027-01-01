@@ -847,7 +847,7 @@ def execute_mcp_tool(
                     require_unrestricted_when_no_filter=(want_flows_cache is None and want_syms_cache is None),
                     max_age_hours=max_cache_age,
                 )
-                if cache_window_valid
+                if (cache_window_valid and eff_cfg_hash is not None)
                 else None
             )
             if cached_hit is not None:
@@ -927,9 +927,15 @@ def execute_mcp_tool(
         after_files = [p.resolve() for p in eff_manifest_dir.glob("run_*.json")]
         new_files = [p for p in after_files if p not in before_files]
         candidates = new_files if new_files else after_files
-        if not candidates:
-            raise FileNotFoundError(f"Backtest finished without creating a manifest in {eff_manifest_dir}")
-        manifest_file = sorted(candidates, key=lambda p: p.stat().st_mtime)[-1]
+        dated_candidates: list[tuple[float, Path]] = []
+        for p in candidates:
+            try:
+                dated_candidates.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+        if not dated_candidates:
+            raise FileNotFoundError(f"Backtest finished without creating a readable manifest in {eff_manifest_dir}")
+        manifest_file = max(dated_candidates, key=lambda item: item[0])[1]
         payload = json.loads(manifest_file.read_text(encoding="utf-8"))
         return {
             "ok": True,
@@ -1192,25 +1198,6 @@ def handle_jsonrpc_message(
                         }
                     ],
                     "isError": False,
-                },
-            )
-        except (ValueError, RuntimeError, FileNotFoundError, OSError, KeyError, TypeError) as exc:
-            err_payload = {
-                "ok": False,
-                "tool": tool_name,
-                "error_type": type(exc).__name__,
-                "error": str(exc),
-            }
-            return _jsonrpc_result(
-                req_id,
-                {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(err_payload, ensure_ascii=False, indent=2),
-                        }
-                    ],
-                    "isError": True,
                 },
             )
         except Exception as exc:

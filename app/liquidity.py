@@ -78,13 +78,15 @@ def _prepare_timeframes(df_ticks: pd.DataFrame, settings: Settings) -> Dict[str,
 def _enrich_frames(raw_frames: Dict[str, pd.DataFrame], settings: Settings) -> Dict[str, pd.DataFrame]:
     frames: Dict[str, pd.DataFrame] = {}
     for tf, res in raw_frames.items():
-        if res is None or res.empty:
+        if res is None or res.empty or "datetime" not in res.columns or not {"high", "low", "close"}.issubset(res.columns):
             frames[tf] = pd.DataFrame()
             continue
         res = res.copy()
-        if "datetime" in res.columns:
-            res["datetime"] = pd.to_datetime(res["datetime"], utc=True, errors="coerce")
+        res["datetime"] = pd.to_datetime(res["datetime"], utc=True, errors="coerce")
         res = res.dropna(subset=["datetime"])
+        if res.empty:
+            frames[tf] = pd.DataFrame()
+            continue
         res = res.sort_values("datetime")
         res["atr"] = atr(res[["high", "low", "close"]], getattr(settings, "atr_period", DEFAULT_ATR_PERIOD))
         res["ema_fast"] = ema(res["close"], getattr(settings, "ema_fast", DEFAULT_EMA_FAST))
@@ -207,8 +209,10 @@ def _accumulation_zones(df: pd.DataFrame, settings: Settings, timeframe: str) ->
     tick_threshold = window["tick_count"].median() if "tick_count" in window.columns else 0
     mask = (window["atr"] <= atr_threshold) & (window.get("tick_count", 0) >= tick_threshold)
     ranges = _mask_to_ranges(mask)
-    recent_high = window["high"].max()
-    recent_low = window["low"].min()
+    recent_high = float(window["high"].max())
+    recent_low = float(window["low"].min())
+    if not (math.isfinite(recent_high) and math.isfinite(recent_low)):
+        return []
     span = max(recent_high - recent_low, 1e-9)
     zones: List[Zone] = []
     for start_idx, end_idx in ranges:
@@ -217,6 +221,8 @@ def _accumulation_zones(df: pd.DataFrame, settings: Settings, timeframe: str) ->
         segment = window.iloc[start_idx : end_idx + 1]
         lower = float(segment["low"].min())
         upper = float(segment["high"].max())
+        if not (math.isfinite(lower) and math.isfinite(upper)):
+            continue
         mid_pos = (upper - recent_low) / span
         is_distribution = mid_pos >= 0.7
         label = "Vùng phân phối" if is_distribution else "Range tích luỹ"
@@ -308,8 +314,10 @@ def _fib_levels(df: pd.DataFrame, swings: List[Tuple[int, float, str]], settings
     if not last_high or not last_low:
         return [], None
     direction = "up" if last_high[0] > last_low[0] else "down"
-    start_price = last_low[1] if direction == "up" else last_high[1]
-    end_price = last_high[1] if direction == "up" else last_low[1]
+    start_price = float(last_low[1] if direction == "up" else last_high[1])
+    end_price = float(last_high[1] if direction == "up" else last_low[1])
+    if not (math.isfinite(start_price) and math.isfinite(end_price)):
+        return [], None
     leg = end_price - start_price
     fibs: List[FibLevel] = []
     for r in getattr(settings, "fib_retracements", DEFAULT_FIB_RETRACEMENTS):
@@ -486,9 +494,140 @@ def _reaction_flags(
     target = near_zones[0]
     window = df.tail(window_size).reset_index(drop=True)
     price_in_zone = target.lower - tol <= last_close <= target.upper + tol
+
+    closes_tail4 = window["close"].tail(4).reset_index(drop=True)
+    if len(closes_tail4) >= 3:
+        if closes_tail4.iloc[-1] > closes_tail4.iloc[-2] > closes_tail4.iloc[-3]:
+            flags["structure_flip"] = True
+        if closes_tail4.iloc[-1] < closes_tail4.iloc[-2] < closes_tail4.iloc[-3]:
+            flags["structure_flip"] = True
+    rng = (window["high"] - window["low"]).fillna(0)
+    if len(rng) >= 8:
+        if rng.tail(4).mean() < rng.tail(10).mean() * 0.7:
+            flags["range_contraction"] = True
+    if "atr" in df.columns:
+        atr_now = float(df["atr"].iloc[-1]) if not df["atr"].empty else 0.0
+        atr_med = float(df["atr"].tail(80).median()) if len(df["atr"]) else 0.0
+        if math.isfinite(atr_now) and math.isfinite(atr_med) and atr_now > 0 and atr_med > 0 and atr_now / atr_med < 0.5:
+            flags["compression"] = True
+        if len(rng) >= 10:
+            mean_recent = float(rng.tail(10).mean())
+            mean_base = float(rng.tail(60).mean())
+            if mean_base > 0 and mean_recent / mean_base < 0.6:
+                flags["compression"] = True
+    vol_ok = False
+    if "tick_count" in window.columns and not window["tick_count"].empty:
+        med_tick = window["tick_count"].median()
+        max_recent = window["tick_count"].tail(5).max()
+        last_tick = float(window["tick_count"].iloc[-1])
+        if med_tick > 0 and max_recent >= med_tick * 1.5 and last_tick <= med_tick * 0.9:
+            flags["volume_fade"] = True
+        vol_ok = med_tick > 0 and last_tick >= med_tick * 1.2
+        if med_tick > 0 and last_tick > med_tick * 1.5:
+            flags["volume_spike"] = True
+    if len(window) >= 6:
+        closes_win = window["close"].reset_index(drop=True)
+        prev_range = closes_win.iloc[:-1]
+        win_last_close = float(closes_win.iloc[-1])
+        prev_min = float(prev_range.min())
+        prev_max = float(prev_range.max())
+        if win_last_close < prev_min or win_last_close > prev_max:
+            flags["structure_break"] = True
+    if "ema_fast" in df.columns and "ema_slow" in df.columns and not df["ema_fast"].empty:
+        ema_fast = float(df["ema_fast"].iloc[-1])
+        ema_slow = float(df["ema_slow"].iloc[-1])
+        trend = "bull" if ema_fast > ema_slow else "bear" if ema_fast < ema_slow else "neutral"
+        slope = (ema_fast - ema_slow) / max(abs(last_close), 1e-6)
+        slope_ok = math.isfinite(slope) and abs(slope) >= 0.001
+        if trend == "bull" and target.bias == "buy":
+            flags["trend_align"] = slope_ok
+        elif trend == "bear" and target.bias == "sell":
+            flags["trend_align"] = slope_ok
+        else:
+            flags["trend_counter"] = True
+    if "volume" in df.columns and not df["volume"].empty:
+        tail_vp = df.tail(120)
+        if not tail_vp.empty:
+            p_raw = pd.to_numeric(tail_vp["close"], errors="coerce").to_numpy(dtype=np.float64)
+            v_raw = np.abs(pd.to_numeric(tail_vp["volume"], errors="coerce").to_numpy(dtype=np.float64))
+            fin_vp = np.isfinite(p_raw) & np.isfinite(v_raw)
+            vol_ok_vp = False
+            if "tick_count" in tail_vp.columns and not tail_vp["tick_count"].empty:
+                med_tick_vp = tail_vp["tick_count"].median()
+                last_tick_vp = tail_vp["tick_count"].iloc[-1]
+                vol_ok_vp = med_tick_vp > 0 and last_tick_vp >= med_tick_vp * 1.2
+            if bool(fin_vp.any()) and float(v_raw[fin_vp].sum()) > 0.0:
+                p_fin = p_raw[fin_vp]
+                v_fin = v_raw[fin_vp]
+                order_vp = np.argsort(p_fin, kind="mergesort")
+                p_sorted = p_fin[order_vp]
+                cum_vp = np.cumsum(v_fin[order_vp])
+                cum_total = float(cum_vp[-1])
+
+                def w_percentile(pct: float) -> float:
+                    idx = int(np.searchsorted(cum_vp, pct * cum_total))
+                    idx = min(idx, len(p_sorted) - 1)
+                    return float(p_sorted[idx])
+
+                val = w_percentile(0.3)
+                vah = w_percentile(0.7)
+                poc = w_percentile(0.5)
+                last_high = float(window["high"].iloc[-1])
+                last_low = float(window["low"].iloc[-1])
+                win_last_close = float(window["close"].iloc[-1])
+                if (last_high > vah and val <= win_last_close <= vah) or (last_low < val and val <= win_last_close <= vah):
+                    flags["volume_reject"] = True
+                if win_last_close > vah and last_high > vah and (vol_ok or vol_ok_vp):
+                    flags["bos_volume"] = True
+                if win_last_close < val and last_low < val and (vol_ok or vol_ok_vp):
+                    flags["bos_volume"] = True
+                poc_med = float(df["close"].tail(400).median()) if len(df["close"]) >= 400 else poc
+                if math.isfinite(poc_med) and abs(poc - poc_med) / max(abs(poc_med), 1e-6) >= 0.002:
+                    flags["confluence"] = True
+    if len(window) >= 5 and "high" in window.columns and "low" in window.columns:
+        local_high = float(window["high"].tail(3).max())
+        local_low = float(window["low"].tail(3).min())
+        prev_high = float(window["high"].head(len(window) - 1).max())
+        prev_low = float(window["low"].head(len(window) - 1).min())
+        if local_high > prev_high and vol_ok:
+            flags["bos_volume"] = True
+        if local_low < prev_low and vol_ok:
+            flags["bos_volume"] = True
+        if "atr" in window.columns and not window["atr"].empty:
+            atr_recent = float(window["atr"].iloc[-1]) if not window["atr"].empty else 0.0
+            rng_last = float(window["high"].iloc[-1] - window["low"].iloc[-1])
+            if math.isfinite(atr_recent) and atr_recent > 0 and math.isfinite(rng_last) and rng_last >= atr_recent * 1.5:
+                flags["displacement"] = True
+    if last_reversals and not window.empty and "datetime" in window.columns:
+        win_last_utc = pd.to_datetime(window["datetime"].iloc[-1], utc=True, errors="coerce")
+        if pd.notna(win_last_utc):
+            cutoff_utc = win_last_utc - pd.to_timedelta("2h")
+            for rev in last_reversals:
+                rev_utc = pd.to_datetime(getattr(rev, "time", None), utc=True, errors="coerce")
+                if pd.notna(rev_utc) and rev_utc >= cutoff_utc:
+                    flags["reversal_signal"] = True
+                    break
+    if divergences and target.bias in ("buy", "sell"):
+        for d in divergences:
+            if d.direction == target.bias:
+                flags["divergence_signal"] = True
+                break
+
+    tail3 = window.tail(3)
+    tail3_rows = [
+        (float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"]))
+        for _, row in tail3.iterrows()
+    ]
+    last2 = window.tail(2)
+    last2_closes = last2["close"]
+    last2_close = float(last2_closes.iloc[-1]) if not last2.empty else float("nan")
+    last2_prev_close = float(last2_closes.iloc[-2]) if len(last2) > 1 else last2_close
+    win_closes_tail10 = window["close"].tail(10)
+
     for z in near_zones:
-        for _, row in window.tail(3).iterrows():
-            o, h, l, c = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
+        for o, h, l, c in tail3_rows:
+            if not (math.isfinite(o) and math.isfinite(h) and math.isfinite(l) and math.isfinite(c)):
+                continue
             body = max(abs(c - o), 1e-9)
             upper = h - max(o, c)
             lower = min(o, c) - l
@@ -497,156 +636,32 @@ def _reaction_flags(
                 flags["wick_touch"] = True
             if (l < z.lower - tol and c > z.lower) or (h > z.upper + tol and c < z.upper):
                 flags["sweep_reject"] = True
-            rng = max(h - l, 1e-9)
-            body_ratio = abs(c - o) / rng
+            rng_c = max(h - l, 1e-9)
+            body_ratio = abs(c - o) / rng_c
             if body_ratio >= 0.5:
                 if target.bias == "buy" and c >= o and c >= z.lower - tol:
                     flags["strong_close"] = True
                 if target.bias == "sell" and c <= o and c <= z.upper + tol:
                     flags["strong_close"] = True
-        closes = window["close"].tail(4).reset_index(drop=True)
-        if len(closes) >= 3:
-            if closes.iloc[-1] > closes.iloc[-2] > closes.iloc[-3]:
-                flags["structure_flip"] = True
-            if closes.iloc[-1] < closes.iloc[-2] < closes.iloc[-3]:
-                flags["structure_flip"] = True
-        rng = (window["high"] - window["low"]).fillna(0)
-        if len(rng) >= 8:
-            if rng.tail(4).mean() < rng.tail(10).mean() * 0.7:
-                flags["range_contraction"] = True
-        if "atr" in df.columns:
-            atr_now = float(df["atr"].iloc[-1]) if not df["atr"].empty else 0.0
-            atr_med = float(df["atr"].tail(80).median()) if len(df["atr"]) else 0.0
-            if math.isfinite(atr_now) and math.isfinite(atr_med) and atr_now > 0 and atr_med > 0 and atr_now / atr_med < 0.5:
-                flags["compression"] = True
-            if len(rng) >= 10:
-                mean_recent = float(rng.tail(10).mean())
-                mean_base = float(rng.tail(60).mean())
-                if mean_base > 0 and mean_recent / mean_base < 0.6:
-                    flags["compression"] = True
-        if "tick_count" in window.columns and not window["tick_count"].empty:
-            med_tick = window["tick_count"].median()
-            max_recent = window["tick_count"].tail(5).max()
-            last_tick = float(window["tick_count"].iloc[-1])
-            if med_tick > 0 and max_recent >= med_tick * 1.5 and last_tick <= med_tick * 0.9:
-                flags["volume_fade"] = True
-        if len(window) >= 6:
-            closes = window["close"].reset_index(drop=True)
-            prev_range = closes.iloc[:-1]
-            last_close = float(closes.iloc[-1])
-            prev_min = float(prev_range.min())
-            prev_max = float(prev_range.max())
-            if last_close < prev_min:
-                flags["structure_break"] = True
-            if last_close > prev_max:
-                flags["structure_break"] = True
-        if "ema_fast" in df.columns and "ema_slow" in df.columns and not df["ema_fast"].empty:
-            ema_fast = float(df["ema_fast"].iloc[-1])
-            ema_slow = float(df["ema_slow"].iloc[-1])
-            trend = "bull" if ema_fast > ema_slow else "bear" if ema_fast < ema_slow else "neutral"
-            slope = (ema_fast - ema_slow) / max(abs(last_close), 1e-6)
-            slope_ok = math.isfinite(slope) and abs(slope) >= 0.001
-            if trend == "bull" and target.bias == "buy":
-                flags["trend_align"] = slope_ok
-            elif trend == "bear" and target.bias == "sell":
-                flags["trend_align"] = slope_ok
-            else:
-                flags["trend_counter"] = True
-        vol_ok = False
-        if "tick_count" in window.columns and not window["tick_count"].empty:
-            med_tick = window["tick_count"].median()
-            last_tick = float(window["tick_count"].iloc[-1])
-            vol_ok = med_tick > 0 and last_tick >= med_tick * 1.2
-        if "volume" in df.columns and not df["volume"].empty:
-            tail_vp = df.tail(120)
-            if not tail_vp.empty:
-                prices = tail_vp["close"].astype(float)
-                vols = tail_vp["volume"].astype(float).abs()
-                vol_ok_vp = False
-                if "tick_count" in tail_vp.columns and not tail_vp["tick_count"].empty:
-                    med_tick_vp = tail_vp["tick_count"].median()
-                    last_tick_vp = tail_vp["tick_count"].iloc[-1]
-                    vol_ok_vp = med_tick_vp > 0 and last_tick_vp >= med_tick_vp * 1.2
-                if vols.sum() > 0:
-                    def w_percentile(pct: float, _prices: pd.Series = prices, _vols: pd.Series = vols) -> float:
-                        order = np.argsort(_prices)
-                        p_sorted = _prices.iloc[order].to_numpy()
-                        v_sorted = _vols.iloc[order].to_numpy()
-                        cum = np.cumsum(v_sorted)
-                        thresh = pct * cum[-1]
-                        idx = np.searchsorted(cum, thresh)
-                        idx = min(idx, len(p_sorted) - 1)
-                        return float(p_sorted[idx])
-                    val = w_percentile(0.3)
-                    vah = w_percentile(0.7)
-                    poc = w_percentile(0.5)
-                    last_high = float(window["high"].iloc[-1])
-                    last_low = float(window["low"].iloc[-1])
-                    last_close = float(window["close"].iloc[-1])
-                    if (last_high > vah and val <= last_close <= vah) or (last_low < val and val <= last_close <= vah):
-                        flags["volume_reject"] = True
-                    if last_close > vah and last_high > vah and (vol_ok or vol_ok_vp):
-                        flags["bos_volume"] = True
-                    if last_close < val and last_low < val and (vol_ok or vol_ok_vp):
-                        flags["bos_volume"] = True
-                    poc_med = float(df["close"].tail(400).median()) if len(df["close"]) >= 400 else poc
-                    if abs(poc - poc_med) / max(abs(poc_med), 1e-6) >= 0.002:
-                        flags["confluence"] = True
-        if "tick_count" in window.columns and not window["tick_count"].empty:
-            med_tick = window["tick_count"].median()
-            last_tick = float(window["tick_count"].iloc[-1])
-            if med_tick > 0 and last_tick > med_tick * 1.5:
-                flags["volume_spike"] = True
-        closes_out = (window.tail(2)["close"] < z.lower - tol) | (window.tail(2)["close"] > z.upper + tol)
+        closes_out = (last2_closes < z.lower - tol) | (last2_closes > z.upper + tol)
         if closes_out.all():
             flags["failed_break"] = True
-        last2 = window.tail(2)
-        if not last2.empty:
-            close = float(last2["close"].iloc[-1])
-            prev_close = float(last2["close"].iloc[-2]) if len(last2) > 1 else close
+        if not last2.empty and math.isfinite(last2_close) and math.isfinite(last2_prev_close):
             near_edge = (
-                (abs(close - z.upper) <= tol and abs(prev_close - z.upper) <= tol)
-                or (abs(close - z.lower) <= tol and abs(prev_close - z.lower) <= tol)
+                (abs(last2_close - z.upper) <= tol and abs(last2_prev_close - z.upper) <= tol)
+                or (abs(last2_close - z.lower) <= tol and abs(last2_prev_close - z.lower) <= tol)
             )
             if near_edge:
                 if closes_out.all():
                     flags["retest_fail"] = True
                 else:
                     flags["retest_success"] = True
-        if len(window) >= 5 and "high" in window.columns and "low" in window.columns:
-            local_high = float(window["high"].tail(3).max())
-            local_low = float(window["low"].tail(3).min())
-            prev_high = float(window["high"].head(len(window) - 1).max())
-            prev_low = float(window["low"].head(len(window) - 1).min())
-            if local_high > prev_high and vol_ok:
-                flags["bos_volume"] = True
-            if local_low < prev_low and vol_ok:
-                flags["bos_volume"] = True
-            if "atr" in window.columns and not window["atr"].empty:
-                atr_recent = float(window["atr"].iloc[-1]) if not window["atr"].empty else 0.0
-                rng_last = float(window["high"].iloc[-1] - window["low"].iloc[-1])
-                if math.isfinite(atr_recent) and atr_recent > 0 and rng_last >= atr_recent * 1.5:
-                    flags["displacement"] = True
         if len(window) >= 4:
-            inside = ((window["close"] >= z.lower) & (window["close"] <= z.upper)).tail(10)
+            inside = (win_closes_tail10 >= z.lower) & (win_closes_tail10 <= z.upper)
             if inside.sum() >= 4:
                 flags["time_in_zone"] = True
         if z.kind in ("fib", "orderblock"):
             flags["confluence"] = True
-        if last_reversals and not window.empty and "datetime" in window.columns:
-            win_last_utc = pd.to_datetime(window["datetime"].iloc[-1], utc=True, errors="coerce")
-            if pd.notna(win_last_utc):
-                cutoff_utc = win_last_utc - pd.to_timedelta("2h")
-                for rev in last_reversals:
-                    rev_utc = pd.to_datetime(getattr(rev, "time", None), utc=True, errors="coerce")
-                    if pd.notna(rev_utc) and rev_utc >= cutoff_utc:
-                        flags["reversal_signal"] = True
-                        break
-        if divergences and target.bias in ("buy", "sell"):
-            for d in divergences:
-                if d.direction == target.bias:
-                    flags["divergence_signal"] = True
-                    break
         if all(flags.values()):
             break
     weights = {
@@ -833,12 +848,16 @@ def _detect_divergences(
                 if idx in dt_col.index:
                     val = dt_col.loc[idx]
                     ts = val.iloc[0] if hasattr(val, "iloc") else val
-                    return pd.to_datetime(ts).to_pydatetime()
+                    ts_dt = pd.to_datetime(ts, errors="coerce")
+                    if pd.notna(ts_dt):
+                        return ts_dt.to_pydatetime()
             except Exception:
                 pass
             try:
                 if isinstance(idx, int) and 0 <= idx < len(dt_col):
-                    return pd.to_datetime(dt_col.iloc[idx]).to_pydatetime()
+                    ts_dt = pd.to_datetime(dt_col.iloc[idx], errors="coerce")
+                    if pd.notna(ts_dt):
+                        return ts_dt.to_pydatetime()
             except Exception:
                 pass
         return datetime.now(timezone.utc)
@@ -970,11 +989,6 @@ def _detect_divergences(
     return signals, notes
 
 
-def _divergence_notes(df: pd.DataFrame, swings: List[Tuple[int, float, str]], fibs: List[FibLevel], settings: Settings) -> List[str]:
-    _, notes = _detect_divergences(df, swings, fibs, settings, timeframe="current")
-    return notes
-
-
 def _nearest_fib(price: float, fibs: List[FibLevel], tolerance: float = 0.002) -> Optional[str]:
     if not fibs or not np.isfinite(price) or price <= 0:
         return None
@@ -1018,28 +1032,6 @@ def _zones_from_swings(df: pd.DataFrame, swings: List[Tuple[int, float, str]], s
             except Exception:
                 atr_val = 0.0
         zones.append(_swing_zone(price, side, atr_val, settings, timeframe=timeframe))
-    return zones
-
-
-def _pivot_zones(swings: List[Tuple[int, float, str]], settings: Settings, timeframe: str) -> List[Zone]:
-    zones: List[Zone] = []
-    touch_tol = getattr(settings, "touch_tolerance_ratio", DEFAULT_TOUCH_TOLERANCE_RATIO)
-    for _, price, side in swings[-30:]:
-        buffer = price * touch_tol
-        bias = "sell" if side == "high" else "buy"
-        zones.append(
-            Zone(
-                lower=price - buffer,
-                upper=price + buffer,
-                kind="pivot",
-                bias=bias,
-                trend="neutral",
-                timeframe=timeframe,
-                label="Điểm xoay đỉnh" if side == "high" else "Điểm xoay đáy",
-                reason="Điểm xoay N phiên gần nhất",
-                strength=0.9,
-            )
-        )
     return zones
 
 
@@ -1495,6 +1487,8 @@ def _detect_breakouts(df: pd.DataFrame, zones: List[Zone], timeframe: str, atr_b
         buffer = atr_val * atr_buffer_mult
         close = float(cur["close"])
         prev_close = float(prev["close"]) if "close" in window.columns else close
+        if not (math.isfinite(close) and math.isfinite(prev_close)):
+            continue
 
         for z in zones:
             inside_prev = (prev_close >= z.lower - buffer) and (prev_close <= z.upper + buffer)
@@ -1558,6 +1552,8 @@ def _detect_order_blocks(
     buffer = atr_val * atr_mult
     lower = float(candle["low"]) - buffer
     upper = float(candle["high"]) + buffer
+    if not (math.isfinite(lower) and math.isfinite(upper)):
+        return []
     reason = f"{label} trước breakout {bo.zone_label}. {action}"
     return [
         Zone(

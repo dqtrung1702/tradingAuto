@@ -241,7 +241,7 @@ def _prepare_htf_intact_arrays(
 ) -> tuple[np.ndarray | None, np.ndarray | None, bool]:
     if htf_frame is None or htf_frame.empty or "close" not in htf_frame.columns or len(htf_frame) <= 1:
         return None, None, True
-    closes = htf_frame["close"].to_numpy(dtype=float)[:-1]
+    closes = pd.to_numeric(htf_frame["close"], errors="coerce").to_numpy(dtype=float)[:-1]
     if len(closes) == 0:
         return None, None, True
     if "datetime" not in htf_frame.columns:
@@ -371,6 +371,9 @@ def _extract_scope_tags(raw: Any) -> tuple[set[str], bool]:
 
 
 def window_applies_to_symbol(win: dict[str, Any], sym_up: str, sym_ccys: set[str]) -> bool:
+    excl_ccys, _ = _extract_scope_tags(win.get("exclude_currencies"))
+    if excl_ccys and (sym_ccys & excl_ccys):
+        return False
     ccys_multi, inv_multi = _extract_scope_tags(win.get("currencies"))
     ccys_single, inv_single = _extract_scope_tags(win.get("currency"))
     syms_target, inv_syms = _extract_scope_tags(win.get("symbols"))
@@ -411,6 +414,39 @@ def check_news_blackout(
             title = str(win.get("title") or win.get("label") or "High-Impact Macro Event").strip()
             return (
                 f"News blackout active for {symbol}: {title} "
+                f"({start_dt.strftime('%H:%M')}–{end_dt.strftime('%H:%M')} UTC)."
+            )
+    return None
+
+
+def check_thin_liquidity_active(
+    symbol: str,
+    at_time: datetime | pd.Timestamp | str | None = None,
+    *,
+    map_path: Path | None = None,
+) -> str | None:
+    data = load_liquidity_map(map_path)
+    windows = data.get("thin_liquidity_windows")
+    if not isinstance(windows, list) or not windows:
+        return None
+
+    ref = _to_utc_dt(at_time) or datetime.now(timezone.utc)
+    sym_ccys = symbol_currencies(symbol)
+    sym_up = symbol.strip().upper()
+
+    for win in windows:
+        if not isinstance(win, dict):
+            continue
+        if win.get("enabled", True) is False:
+            continue
+        start_dt = _to_utc_dt(win.get("start_utc") or win.get("start"))
+        end_dt = _to_utc_dt(win.get("end_utc") or win.get("end"))
+        if start_dt is None or end_dt is None or not (start_dt <= ref <= end_dt):
+            continue
+        if window_applies_to_symbol(win, sym_up, sym_ccys):
+            title = str(win.get("title") or win.get("label") or "Thin Liquidity Holiday").strip()
+            return (
+                f"Thin liquidity active for {symbol}: {title} "
                 f"({start_dt.strftime('%H:%M')}–{end_dt.strftime('%H:%M')} UTC)."
             )
     return None
@@ -564,10 +600,21 @@ def select_tiered_clear_path_dol_target(
         return TieredDOLResult(None, 0.0, "", "invalid_side")
     entry_f = float(entry)
     risk_f = float(risk)
-    if not math.isfinite(entry_f) or not math.isfinite(risk_f) or risk_f <= 0 or not math.isfinite(cur_atr) or cur_atr <= 0:
+    primary_rr_f = float(primary_rr)
+    if (
+        not math.isfinite(entry_f)
+        or not math.isfinite(risk_f)
+        or risk_f <= 0
+        or not math.isfinite(cur_atr)
+        or cur_atr <= 0
+        or not math.isfinite(primary_rr_f)
+        or primary_rr_f <= 0
+    ):
         return TieredDOLResult(None, 0.0, "", "invalid_risk_or_atr")
     if trig_df is None or trig_df.empty:
         return TieredDOLResult(None, 0.0, "", "empty_trigger_frame")
+    if "high" not in trig_df.columns or "low" not in trig_df.columns:
+        return TieredDOLResult(None, 0.0, "", "invalid_last_bar")
 
     eff_params = params if params is not None else TieredDOLParams()
     pools = (
@@ -604,6 +651,8 @@ def select_tiered_clear_path_dol_target(
     last_bar = trig_df.iloc[-1]
     last_hi = float(last_bar["high"])
     last_lo = float(last_bar["low"])
+    if not (math.isfinite(last_hi) and math.isfinite(last_lo)):
+        return TieredDOLResult(None, 0.0, "", "invalid_last_bar")
 
     opp_pool_side = "sell" if side_norm == "buy" else "buy"
     magnets: list[tuple[float, float, str, bool]] = []
@@ -614,6 +663,8 @@ def select_tiered_clear_path_dol_target(
         if p.side != opp_pool_side:
             continue
         px = float(p.price)
+        if not math.isfinite(px) or px <= 0.0:
+            continue
         if side_norm == "buy":
             if px <= entry_f + front_pad or last_hi >= px:
                 continue
@@ -784,6 +835,8 @@ def adjust_tp_for_htf_barriers(
         return planned_tp
     if not math.isfinite(atr_f) or atr_f <= 0:
         return planned_tp
+    if not (entry.is_finite() and planned_tp.is_finite()):
+        return planned_tp
     side_norm = str(side).strip().lower()
     if side_norm not in ("buy", "sell"):
         return planned_tp
@@ -804,7 +857,9 @@ def adjust_tp_for_htf_barriers(
         if str(p.kind).lower() not in MAJOR_BARRIER_KINDS:
             continue
         try:
-            barriers.append(Decimal(str(p.price)))
+            b_px = Decimal(str(p.price))
+            if b_px.is_finite() and b_px > Decimal("0"):
+                barriers.append(b_px)
         except Exception:
             continue
 
@@ -853,7 +908,7 @@ def check_htf_wall_room_gate(
     map_path: Path | None = None,
     external_pools: list[LiquidityPool] | None = None,
 ) -> str | None:
-    if risk <= Decimal("0"):
+    if not (entry.is_finite() and risk.is_finite()) or risk <= Decimal("0"):
         return None
     side_norm = str(side).strip().lower()
     if side_norm not in ("buy", "sell"):
@@ -875,6 +930,8 @@ def check_htf_wall_room_gate(
             continue
         try:
             wall_px = Decimal(str(p.price))
+            if not wall_px.is_finite() or wall_px <= Decimal("0"):
+                continue
         except Exception:
             continue
         dist = (wall_px - entry) if side_norm == "buy" else (entry - wall_px)
@@ -915,6 +972,10 @@ def check_pre_news_shield(
         return False, None, None
 
 
+    if not (entry.is_finite() and current_sl.is_finite() and current_price.is_finite() and be_offset.is_finite()):
+        return False, None, None
+    if initial_risk is not None and not initial_risk.is_finite():
+        return False, None, None
     eff_risk = initial_risk if (initial_risk is not None and initial_risk > Decimal("0")) else abs(entry - current_sl)
     if eff_risk <= Decimal("0"):
         return False, None, None

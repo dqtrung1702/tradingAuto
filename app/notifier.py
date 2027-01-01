@@ -6,6 +6,7 @@ import hashlib
 import html
 import json
 import logging
+import math
 import os
 import tempfile
 import threading
@@ -266,7 +267,8 @@ def _format_symbol_plan_block(sym_name: str, bucket: dict[str, Any], *, detailed
         rv = bucket.get("regime_volatility") or {}
         last_px_raw = rv.get("last_price")
     try:
-        last_px = float(last_px_raw) if last_px_raw is not None else None
+        parsed_px = float(last_px_raw) if last_px_raw is not None else None
+        last_px = parsed_px if (parsed_px is not None and math.isfinite(parsed_px)) else None
     except (TypeError, ValueError):
         last_px = None
 
@@ -294,19 +296,34 @@ def _format_symbol_plan_block(sym_name: str, bucket: dict[str, Any], *, detailed
 
     px_txt = f" (<code>{_fmt_plan_price(last_px, sym_name)}</code>)" if last_px is not None else ""
 
-    enabled_kls = [
-        kl for kl in (bucket.get("key_levels") or [])
-        if isinstance(kl, dict) and kl.get("enabled", True) is not False and kl.get("price") is not None
-    ]
-    bsl_all = [kl for kl in enabled_kls if str(kl.get("side") or "").lower() == "sell"]
-    ssl_all = [kl for kl in enabled_kls if str(kl.get("side") or "").lower() == "buy"]
+    def _finite_num(val: Any) -> float | None:
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
+
+    enabled_kls: list[tuple[float, dict[str, Any]]] = []
+    for kl in (bucket.get("key_levels") or []):
+        if not isinstance(kl, dict) or kl.get("enabled", True) is False:
+            continue
+        kl_px = _finite_num(kl.get("price"))
+        if kl_px is not None:
+            enabled_kls.append((kl_px, kl))
+    bsl_pairs = [(px, kl) for px, kl in enabled_kls if str(kl.get("side") or "").lower() == "sell"]
+    ssl_pairs = [(px, kl) for px, kl in enabled_kls if str(kl.get("side") or "").lower() == "buy"]
 
     if last_px is not None:
-        bsl_all.sort(key=lambda kl: (float(kl["price"]) < last_px, abs(float(kl["price"]) - last_px)))
-        ssl_all.sort(key=lambda kl: (float(kl["price"]) > last_px, abs(float(kl["price"]) - last_px)))
+        bsl_pairs.sort(key=lambda item: (item[0] < last_px, abs(item[0] - last_px)))
+        ssl_pairs.sort(key=lambda item: (item[0] > last_px, abs(item[0] - last_px)))
     else:
-        bsl_all.sort(key=lambda kl: float(kl["price"]))
-        ssl_all.sort(key=lambda kl: float(kl["price"]), reverse=True)
+        bsl_pairs.sort(key=lambda item: item[0])
+        ssl_pairs.sort(key=lambda item: item[0], reverse=True)
+
+    bsl_all = [kl for _, kl in bsl_pairs]
+    ssl_all = [kl for _, kl in ssl_pairs]
 
     max_per_side = 6 if detailed else 2
     bsl_pick = list(bsl_all[:max_per_side])
@@ -333,14 +350,17 @@ def _format_symbol_plan_block(sym_name: str, bucket: dict[str, Any], *, detailed
         f"  🔽 Dưới: {_fmt_level_list(ssl_pick)}",
     ]
 
-    enabled_az = [
-        az for az in (bucket.get("avoid_zones") or [])
-        if isinstance(az, dict) and az.get("enabled", True) is not False
-        and az.get("lower") is not None and az.get("upper") is not None
-    ]
-    if last_px is not None and len(enabled_az) > 1:
-        enabled_az.sort(key=lambda az: abs(((float(az["lower"]) + float(az["upper"])) / 2.0) - last_px))
-    for az in enabled_az[: (4 if detailed else 1)]:
+    enabled_az_pairs: list[tuple[float, dict[str, Any]]] = []
+    for az in (bucket.get("avoid_zones") or []):
+        if not isinstance(az, dict) or az.get("enabled", True) is False:
+            continue
+        lo_v = _finite_num(az.get("lower"))
+        hi_v = _finite_num(az.get("upper"))
+        if lo_v is not None and hi_v is not None:
+            enabled_az_pairs.append(((lo_v + hi_v) / 2.0, az))
+    if last_px is not None and len(enabled_az_pairs) > 1:
+        enabled_az_pairs.sort(key=lambda item: abs(item[0] - last_px))
+    for _, az in enabled_az_pairs[: (4 if detailed else 1)]:
         lo_s = html.escape(_fmt_plan_price(az.get("lower"), sym_name))
         hi_s = html.escape(_fmt_plan_price(az.get("upper"), sym_name))
         lines.append(f"  ⚠️ Né: <code>[{lo_s} – {hi_s}]</code>")
@@ -1174,7 +1194,14 @@ def format_circuit_breaker_blocked_message(
         f_pfx = "Luồng 2" if resolved_fid == "L2" else _flow_display_tag(resolved_fid)
         p_kind = str(ctx.get("pool_kind") or "SFP").upper()
         p_score = ctx.get("pool_score")
-        score_txt = f" {float(p_score):.1f}đ" if p_score is not None else ""
+        score_txt = ""
+        if p_score is not None and not isinstance(p_score, bool):
+            try:
+                f_score = float(p_score)
+                if math.isfinite(f_score):
+                    score_txt = f" {f_score:.1f}đ"
+            except (TypeError, ValueError):
+                score_txt = ""
         flow_label = f"{f_pfx} - Liquidity Sweep ({p_kind}{score_txt})"
     elif eff_cfg is not None and eff_poi_kind:
         f_pfx = _flow_display_tag(resolved_fid)

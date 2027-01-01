@@ -44,7 +44,7 @@ from tools.radartrading_ops.roster_ssot import (
     get_flow_catalog_descriptors,
     resolve_root_dir,
 )
-from tools.radartrading_ops.file_io import _replace_with_retry
+from tools.radartrading_ops.file_io import _replace_with_retry, sqlite_readonly_uri
 
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
@@ -114,7 +114,7 @@ def _resolve_root_and_data_dir(
 def _connect_readonly(db_path: Path) -> sqlite3.Connection | None:
     if not db_path.exists() or not db_path.is_file():
         return None
-    uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    uri = sqlite_readonly_uri(db_path)
     try:
         conn = sqlite3.connect(uri, uri=True, timeout=3.0)
         conn.row_factory = sqlite3.Row
@@ -3156,9 +3156,15 @@ def run_backtest_for_parity_audit(
     after = [p for p in out_dir.glob("run_*.json") if p.resolve() not in before]
     if not after:
         after = list(out_dir.glob("run_*.json"))
-    if not after:
+    dated_after: list[tuple[float, Path]] = []
+    for p in after:
+        try:
+            dated_after.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    if not dated_after:
         raise FileNotFoundError(f"Backtest finished without creating a manifest in {out_dir}")
-    return sorted(after, key=lambda p: p.stat().st_mtime)[-1].resolve()
+    return max(dated_after, key=lambda item: item[0])[1].resolve()
 
 
 def _audit_config_and_storage_parity(
@@ -3245,6 +3251,8 @@ def run_parity_drift_audit(
         raise FileNotFoundError(f"Manifest not found: {mp}")
 
     manifest_payload = json.loads(mp.read_text(encoding="utf-8"))
+    if not isinstance(manifest_payload, dict):
+        raise ValueError(f"Manifest JSON must be an object: {mp}")
     start_utc = manifest_payload.get("start_utc")
     end_utc = manifest_payload.get("end_utc")
 
@@ -3306,7 +3314,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     args = build_arg_parser().parse_args(argv)
+    if args.run_backtest and not args.since_vn:
+        days_val = float(args.days)
+        if not math.isfinite(days_val) or days_val <= 0.0:
+            raise ValueError(f"--days must be > 0 (got {args.days}).")
     base_root, eff_data_dir = _resolve_root_and_data_dir(root_dir=args.root_dir, data_dir=args.data_dir)
     flows_set = (
         {f.strip().upper() for f in str(args.flows).split(",") if f.strip()}
@@ -3326,10 +3344,16 @@ def main(argv: list[str] | None = None) -> int:
         manifest_p = Path(args.manifest)
     else:
         default_runs = base_root / "data" / "backtest_runs"
-        candidates = sorted(default_runs.glob("run_*.json"), key=lambda x: x.stat().st_mtime) if default_runs.exists() else []
-        if not candidates:
+        dated_runs: list[tuple[float, Path]] = []
+        if default_runs.exists():
+            for x in default_runs.glob("run_*.json"):
+                try:
+                    dated_runs.append((x.stat().st_mtime, x))
+                except OSError:
+                    continue
+        if not dated_runs:
             raise FileNotFoundError("Pass --manifest <path> or --run-backtest.")
-        manifest_p = candidates[-1]
+        manifest_p = max(dated_runs, key=lambda item: item[0])[1]
 
     report = run_parity_drift_audit(
         manifest_path=manifest_p,

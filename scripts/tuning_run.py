@@ -25,6 +25,12 @@ def run(cmd: list[str]) -> int:
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Pipeline dữ liệu & tinh chỉnh tham số SMC Swing Intraday (2 tuần = 14 ngày).")
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS, help="Cửa sổ dữ liệu cuốn chiếu (mặc định 14 ngày = 2 tuần).")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
@@ -32,7 +38,13 @@ def main() -> int:
     parser.add_argument("--skip-backfill", action="store_true")
     parser.add_argument("--no-purge", action="store_true", help="Bỏ qua dọn tick cũ sau khi xuất báo cáo.")
     args = parser.parse_args()
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if not symbols:
+        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
+        return 1
     started = time.time()
 
     if not args.skip_backfill:
@@ -55,20 +67,26 @@ def main() -> int:
     batch_size = 3
     for i in range(0, len(symbols), batch_size):
         procs = []
-        for sym in symbols[i : i + batch_size]:
-            cmd = [PY, "-u", "scripts/tuning_build_dataset.py", "--symbol", sym, "--days", str(args.days)]
-            if args.full:
-                cmd.append("--full")
-            print(f"$ {' '.join(cmd)}", flush=True)
-            procs.append((sym, subprocess.Popen(cmd, cwd=ROOT)))
-        failed.extend(sym for sym, p in procs if p.wait() != 0)
+        try:
+            for sym in symbols[i : i + batch_size]:
+                cmd = [PY, "-u", "scripts/tuning_build_dataset.py", "--symbol", sym, "--days", str(args.days)]
+                if args.full:
+                    cmd.append("--full")
+                print(f"$ {' '.join(cmd)}", flush=True)
+                procs.append((sym, subprocess.Popen(cmd, cwd=ROOT)))
+            failed.extend(sym for sym, p in procs if p.wait() != 0)
+        except KeyboardInterrupt:
+            for _, p in procs:
+                if p.poll() is None:
+                    p.terminate()
+            raise
     if failed:
         print(f"[!] Build dataset lỗi cho: {failed}. Dừng pipeline fail-closed.", flush=True)
         return 1
 
     rc = run([PY, "scripts/tuning_report.py", "--days", str(args.days), "--symbols", ",".join(symbols)])
 
-    if not args.no_purge:
+    if rc == 0 and not args.no_purge:
         try:
             from app.config import get_settings
             from scripts.purge_old_data import purge_old_reports, purge_parquet_ticks

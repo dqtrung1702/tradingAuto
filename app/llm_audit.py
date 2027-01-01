@@ -28,6 +28,9 @@ ALLOWED_PLAN_OVERRIDE_KEYS = {
     "asia_session_score",
 }
 _BOOL_PLAN_OVERRIDE_KEYS = {"enable_daily_anchor"}
+_DAILY_AUTO_LOCK = threading.Lock()
+_MONTHLY_AUTO_LOCK = threading.Lock()
+_DAILY_AUTO_ATTEMPTS: dict[str, int] = {}
 
 
 def _settings_path(data_dir: Path | None = None) -> Path:
@@ -50,11 +53,15 @@ def _read_raw_llm_settings(data_dir: Path | None = None) -> dict[str, Any]:
         model = str(stored.get("model") or DEFAULT_MODEL).strip()
     auto_monthly_cli = bool(stored.get("auto_monthly_cli", True))
     last_auto_run_month = str(stored.get("last_auto_run_month") or "").strip()
+    auto_daily_cli = bool(stored.get("auto_daily_cli", True))
+    last_auto_run_date = str(stored.get("last_auto_run_date") or "").strip()
     return {
         "provider": "agy",
         "model": model or DEFAULT_MODEL,
         "auto_monthly_cli": auto_monthly_cli,
         "last_auto_run_month": last_auto_run_month,
+        "auto_daily_cli": auto_daily_cli,
+        "last_auto_run_date": last_auto_run_date,
     }
 
 
@@ -66,6 +73,8 @@ def get_public_llm_settings(data_dir: Path | None = None) -> dict[str, Any]:
         "ready": True,
         "auto_monthly_cli": raw["auto_monthly_cli"],
         "last_auto_run_month": raw["last_auto_run_month"],
+        "auto_daily_cli": raw["auto_daily_cli"],
+        "last_auto_run_date": raw["last_auto_run_date"],
     }
 
 
@@ -74,12 +83,16 @@ def save_llm_settings(
     model: str = "",
     auto_monthly_cli: bool | None = None,
     last_auto_run_month: str | None = None,
+    auto_daily_cli: bool | None = None,
+    last_auto_run_date: str | None = None,
     data_dir: Path | None = None,
 ) -> dict[str, Any]:
     cur = _read_raw_llm_settings(data_dir)
     new_model = (model or "").strip() or cur["model"] or DEFAULT_MODEL
     new_auto = cur["auto_monthly_cli"] if auto_monthly_cli is None else bool(auto_monthly_cli)
     new_last = cur["last_auto_run_month"] if last_auto_run_month is None else str(last_auto_run_month).strip()
+    new_auto_daily = cur["auto_daily_cli"] if auto_daily_cli is None else bool(auto_daily_cli)
+    new_last_daily = cur["last_auto_run_date"] if last_auto_run_date is None else str(last_auto_run_date).strip()
     path = _settings_path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -87,27 +100,10 @@ def save_llm_settings(
         "model": new_model,
         "auto_monthly_cli": new_auto,
         "last_auto_run_month": new_last,
+        "auto_daily_cli": new_auto_daily,
+        "last_auto_run_date": new_last_daily,
     }
-    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
-    try:
-        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-        last_err: OSError | None = None
-        for attempt in range(6):
-            try:
-                os.replace(tmp_path, path)
-                last_err = None
-                break
-            except PermissionError as exc:
-                last_err = exc
-                time.sleep(0.015 * (attempt + 1))
-        if last_err is not None:
-            raise last_err
-    finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+    _atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False))
     return get_public_llm_settings(data_dir)
 
 
@@ -281,6 +277,7 @@ def run_llm_daily_analysis(
     reports_dir = root / "reports"
     parity_path = reports_dir / "parity_drift_latest.md"
     promo_path = reports_dir / "daily_flow_promotion_latest.md"
+    digest_latest_path = d_dir / "agent_bus" / "digest_latest.json"
     digest_json_path = d_dir / "agent_bus" / "digest.json"
     digest_md_path = d_dir / "agent_bus" / "digest.md"
     recs_path = d_dir / "tuning" / "recommendations.json"
@@ -288,6 +285,8 @@ def run_llm_daily_analysis(
     sections: list[str] = []
     if digest_md_path.exists():
         sections.append("### AGENT BUS DIGEST\n" + digest_md_path.read_text(encoding="utf-8")[:8000])
+    elif digest_latest_path.exists():
+        sections.append("### AGENT BUS DIGEST (JSON)\n" + digest_latest_path.read_text(encoding="utf-8")[:8000])
     elif digest_json_path.exists():
         sections.append("### AGENT BUS DIGEST (JSON)\n" + digest_json_path.read_text(encoding="utf-8")[:8000])
     if parity_path.exists():
@@ -356,6 +355,58 @@ def run_llm_daily_analysis(
     }
 
 
+def run_daily_audit_pipeline_if_due(
+    *,
+    now_dt: datetime | None = None,
+    root_dir: Path | None = None,
+    data_dir: Path | None = None,
+    max_attempts_per_day: int = 2,
+) -> dict[str, Any]:
+    hcm_tz = timezone(timedelta(hours=7))
+    now_hcm = now_dt.astimezone(hcm_tz) if now_dt is not None else datetime.now(hcm_tz)
+    cfg = _read_raw_llm_settings(data_dir)
+    if not cfg["auto_daily_cli"]:
+        return {"status": "skipped", "reason": "auto_disabled"}
+    hm = (now_hcm.hour, now_hcm.minute)
+    if hm < (4, 5) or hm >= (7, 0):
+        return {"status": "skipped", "reason": "not_due"}
+    date_tag = now_hcm.strftime("%Y-%m-%d")
+    if cfg["last_auto_run_date"] == date_tag:
+        return {"status": "skipped", "reason": "already_ran"}
+    if not _DAILY_AUTO_LOCK.acquire(blocking=False):
+        return {"status": "skipped", "reason": "already_running"}
+    try:
+        cap = max(1, int(max_attempts_per_day))
+        attempts = _DAILY_AUTO_ATTEMPTS.get(date_tag, 0)
+        if attempts >= cap:
+            return {"status": "skipped", "reason": "max_attempts_reached", "date": date_tag}
+        for old_key in [k for k in list(_DAILY_AUTO_ATTEMPTS) if k != date_tag]:
+            _DAILY_AUTO_ATTEMPTS.pop(old_key, None)
+        _DAILY_AUTO_ATTEMPTS[date_tag] = attempts + 1
+
+        from scripts import run_daily_ops_cli
+
+        rc = int(run_daily_ops_cli.main([]))
+        if rc != 0:
+            return {
+                "status": "error",
+                "date": date_tag,
+                "cli_rc": rc,
+                "message": f"Pipeline CLI Daily lỗi (exit {rc}).",
+            }
+        ai_res = run_llm_daily_analysis(root_dir=root_dir, data_dir=data_dir)
+        if isinstance(ai_res, dict) and ai_res.get("status") == "ok":
+            save_llm_settings(last_auto_run_date=date_tag, data_dir=data_dir)
+        return {
+            "status": ai_res.get("status", "ok") if isinstance(ai_res, dict) else "ok",
+            "date": date_tag,
+            "cli_rc": 0,
+            "ai_result": ai_res,
+        }
+    finally:
+        _DAILY_AUTO_LOCK.release()
+
+
 def run_monthly_audit_pipeline_if_due(
     *,
     now_dt: datetime | None = None,
@@ -363,23 +414,37 @@ def run_monthly_audit_pipeline_if_due(
     data_dir: Path | None = None,
 ) -> dict[str, Any]:
     hcm_tz = timezone(timedelta(hours=7))
-    now_hcm = (now_dt.astimezone(hcm_tz) if now_dt is not None else datetime.now(hcm_tz))
+    now_hcm = now_dt.astimezone(hcm_tz) if now_dt is not None else datetime.now(hcm_tz)
     cfg = _read_raw_llm_settings(data_dir)
     if not cfg["auto_monthly_cli"]:
         return {"status": "skipped", "reason": "auto_disabled"}
-    if now_hcm.day != 1 or now_hcm.hour < 9:
+    if now_hcm.day != 1 or (now_hcm.hour, now_hcm.minute) < (9, 5):
         return {"status": "skipped", "reason": "not_due"}
     month_tag = now_hcm.strftime("%Y_%m")
     if cfg["last_auto_run_month"] == month_tag:
         return {"status": "skipped", "reason": "already_ran"}
+    if not _MONTHLY_AUTO_LOCK.acquire(blocking=False):
+        return {"status": "skipped", "reason": "already_running"}
+    try:
+        from scripts.monthly_strategy_audit import run_and_save_audit_report
 
-    from scripts.monthly_strategy_audit import run_and_save_audit_report
+        run_and_save_audit_report(days=30, root_dir=root_dir)
+        try:
+            from tools import agent_bus
 
-    run_and_save_audit_report(days=30, root_dir=root_dir)
-    ai_res = run_llm_monthly_analysis(root_dir=root_dir, data_dir=data_dir)
-    if isinstance(ai_res, dict) and ai_res.get("status") == "ok":
-        save_llm_settings(last_auto_run_month=month_tag, data_dir=data_dir)
-    return {"status": ai_res.get("status", "ok") if isinstance(ai_res, dict) else "ok", "month": month_tag, "ai_result": ai_res}
+            agent_bus.build(root=root_dir or ROOT_DIR, route=False, write=True)
+        except Exception:
+            pass
+        ai_res = run_llm_monthly_analysis(root_dir=root_dir, data_dir=data_dir)
+        if isinstance(ai_res, dict) and ai_res.get("status") == "ok":
+            save_llm_settings(last_auto_run_month=month_tag, data_dir=data_dir)
+        return {
+            "status": ai_res.get("status", "ok") if isinstance(ai_res, dict) else "ok",
+            "month": month_tag,
+            "ai_result": ai_res,
+        }
+    finally:
+        _MONTHLY_AUTO_LOCK.release()
 
 
 def extract_patch_from_markdown(md_text: str) -> dict[str, Any] | None:
@@ -402,26 +467,26 @@ def extract_patch_from_markdown(md_text: str) -> dict[str, Any] | None:
 
 
 def _atomic_write_text(target: Path, content: str) -> None:
-    import threading
-    import time
-
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}")
-    tmp.write_text(content, encoding="utf-8")
-    last_err: OSError | None = None
-    for attempt in range(6):
-        try:
-            os.replace(tmp, target)
-            return
-        except PermissionError as exc:
-            last_err = exc
-            time.sleep(0.015 * (attempt + 1))
     try:
-        tmp.unlink(missing_ok=True)
-    except OSError:
-        pass
-    if last_err is not None:
-        raise last_err
+        tmp.write_text(content, encoding="utf-8")
+        last_err: OSError | None = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp, target)
+                return
+            except PermissionError as exc:
+                last_err = exc
+                time.sleep(0.015 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _snapshot_flow_cfg_before_patch(

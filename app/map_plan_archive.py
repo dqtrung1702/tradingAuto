@@ -273,10 +273,12 @@ def append_map_plan_snapshot(
             if single_ccy and single_ccy not in ccy_list:
                 ccy_list.append(single_ccy)
             sym_list = _normalize_tag_list(raw_syms_field)
+            excl_list = _normalize_tag_list(w.get("exclude_currencies"))
             if is_unscoped_global and "ALL" not in ccy_list:
                 ccy_list.append("ALL")
             ccys = ",".join(ccy_list)
             syms = ",".join(sym_list)
+            excl_ccys = ",".join(excl_list)
             nw_rows.append({
                 "snapshot_at_utc": snap_iso,
                 "snapshot_id": snap_id,
@@ -285,6 +287,7 @@ def append_map_plan_snapshot(
                 "title": str(w.get("title") or w.get("label") or ""),
                 "currencies": ccys,
                 "symbols": syms,
+                "exclude_currencies": excl_ccys,
                 "start_utc": str(w.get("start_utc") or w.get("start") or ""),
                 "end_utc": str(w.get("end_utc") or w.get("end") or ""),
                 "min_pool_score": float(w["min_pool_score"]) if w.get("min_pool_score") is not None else float("nan"),
@@ -329,7 +332,7 @@ class MapPlanArchiveIndex:
             df = pd.read_parquet(kl_path)
         except Exception:
             return
-        if df.empty or "symbol" not in df.columns:
+        if df.empty or "symbol" not in df.columns or "snapshot_at_utc" not in df.columns:
             return
         sym_up = self.symbol.strip().upper()
         sub = df[df["symbol"].astype(str).str.upper() == sym_up].copy()
@@ -433,7 +436,7 @@ class MapPlanAvoidZoneArchiveIndex:
             df = pd.read_parquet(az_path)
         except Exception:
             return
-        if df.empty or "symbol" not in df.columns:
+        if df.empty or "symbol" not in df.columns or "snapshot_at_utc" not in df.columns:
             return
         sym_up = self.symbol.strip().upper()
         sub = df[df["symbol"].astype(str).str.upper() == sym_up].copy()
@@ -517,6 +520,10 @@ def load_archived_news_windows_msc(
             continue
         if not bool(getattr(row, "enabled", True)):
             continue
+        raw_ex = getattr(row, "exclude_currencies", "")
+        win_excl = {c.strip().upper() for c in str("" if pd.isna(raw_ex) else raw_ex).split(",") if c.strip()}
+        if win_excl and (sym_ccys & win_excl):
+            continue
         raw_c = getattr(row, "currencies", "")
         raw_s = getattr(row, "symbols", "")
         win_ccys = {c.strip().upper() for c in str("" if pd.isna(raw_c) else raw_c).split(",") if c.strip()}
@@ -589,6 +596,10 @@ def load_archived_news_windows_pit_msc(
             continue
         if not bool(getattr(row, "enabled", True)):
             continue
+        raw_ex = getattr(row, "exclude_currencies", "")
+        win_excl = {c.strip().upper() for c in str("" if pd.isna(raw_ex) else raw_ex).split(",") if c.strip()}
+        if win_excl and (sym_ccys & win_excl):
+            continue
         raw_c = getattr(row, "currencies", "")
         raw_s = getattr(row, "symbols", "")
         win_ccys = {c.strip().upper() for c in str("" if pd.isna(raw_c) else raw_c).split(",") if c.strip()}
@@ -656,6 +667,10 @@ def load_archived_thin_windows_pit_msc(
         if str(getattr(row, "window_type", "news")) != "thin":
             continue
         if not bool(getattr(row, "enabled", True)):
+            continue
+        raw_ex = getattr(row, "exclude_currencies", "")
+        win_excl = {c.strip().upper() for c in str("" if pd.isna(raw_ex) else raw_ex).split(",") if c.strip()}
+        if win_excl and (sym_ccys & win_excl):
             continue
         raw_c = getattr(row, "currencies", "")
         raw_s = getattr(row, "symbols", "")

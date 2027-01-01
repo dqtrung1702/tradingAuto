@@ -229,7 +229,7 @@ class ParquetOHLCVStore:
         if df.empty or "datetime" not in df.columns:
             return None
         try:
-            dt = pd.to_datetime(df["datetime"], utc=True, errors="coerce").max()
+            dt = pd.to_datetime(df["datetime"], utc=True, format="mixed", errors="coerce").max()
             return None if pd.isna(dt) else dt
         except Exception:
             return None
@@ -270,7 +270,7 @@ class ParquetOHLCVStore:
                             continue
                         if df.empty or "datetime" not in df.columns or len(df) <= max(0, min_bars):
                             continue
-                        dt = pd.to_datetime(df["datetime"], utc=True, errors="coerce")
+                        dt = pd.to_datetime(df["datetime"], utc=True, format="mixed", errors="coerce")
                         valid_df = df[dt.notna()].copy()
                         valid_dt = dt[dt.notna()]
                         kept = valid_df[valid_dt >= cutoff]

@@ -206,7 +206,7 @@ def _validate_side(side: str) -> None:
 def _validate_quote(quote: Quote) -> None:
     if not quote.symbol or not quote.cursor:
         raise PaperTradingError("Quote must include a symbol and raw-tick cursor.")
-    if not isinstance(quote.time_msc, int) or quote.time_msc < 0:
+    if isinstance(quote.time_msc, bool) or not isinstance(quote.time_msc, int) or quote.time_msc < 0:
         raise PaperTradingError("Quote timestamp must be a non-negative millisecond value.")
     _validate_positive_finite(quote.bid, "Bid")
     _validate_positive_finite(quote.ask, "Ask")

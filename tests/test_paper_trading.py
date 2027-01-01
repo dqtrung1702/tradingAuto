@@ -500,6 +500,56 @@ class PaperTradingRuleTests(unittest.TestCase):
             self.assertEqual(usc_store.get_account().balance, usd_store.get_account().balance * D("100"))
             self.assertEqual(usc_svc.status()["account_currency"], "USC")
 
+    def test_fresh_quote_snaps_float_artifact_price_for_paper_order(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from app.paper_api import PaperTradingService
+        from app.paper_store import PaperStore
+
+        gbp_spec = paper_trading.SymbolSpec(
+            symbol="GBPUSDc",
+            digits=5,
+            tick_size=D("0.00001"),
+            volume_min=D("0.01"),
+            volume_max=D("100.0"),
+            volume_step=D("0.01"),
+            contract_size=D("1000.0"),
+            currency_base="GBP",
+            currency_profit="USD",
+            currency_margin="GBP",
+            trade_calc_mode=paper_trading.TRADE_CALC_MODE_FOREX,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = PaperStore(Path(tmp) / "g2.sqlite3")
+            store.initialize(initial_balance=D("4000.0"), leverage=500)
+            q_dirty = paper_trading.Quote(
+                "GBPUSDc",
+                1_798_614_902_000,
+                D("1.2720500000000001"),
+                D("1.2721900000000002"),
+                '{"time_msc":1798614902000}',
+            )
+            md = MagicMock()
+            md.connected = True
+            md.settings = SimpleNamespace(symbol="GBPUSDc", ohlcv_dir=tmp, parquet_dir=tmp, protect_manual_positions=False)
+            md.get_symbols.return_value = [gbp_spec]
+            md.get_latest_quote.return_value = q_dirty
+            md.get_quote_age_seconds.return_value = 0.2
+
+            svc = PaperTradingService(store, md, isolated_paper_label="G2", account_currency="USC")
+            svc._specs = {"gbpusdc": gbp_spec}
+            svc._selected_symbol = "GBPUSDc"
+            svc.recovery_complete = True
+            svc.save_auto_state = MagicMock()
+            svc._require_daily_loss_allowed = MagicMock()
+
+            pos = svc.open_position_with_risk("GBPUSDc", "sell", D("1.27365"), D("1.26981"), origin="auto_g2")
+            self.assertEqual(pos.entry_price, D("1.27205"))
+            self.assertEqual(pos.stop_loss, D("1.27365"))
+            self.assertEqual(pos.take_profit, D("1.26981"))
+
 
 if __name__ == "__main__":
     unittest.main()

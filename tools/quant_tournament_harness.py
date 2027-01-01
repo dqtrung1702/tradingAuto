@@ -307,7 +307,11 @@ def _collect_sl_pathology_by_flow(
                         extra_tfs.add(str(tf_v))
         min_entry = sl_df["entry_utc"].min()
         raw_start = manifest_payload.get("start_utc")
-        start_utc = pd.Timestamp(raw_start).tz_convert("UTC") if raw_start else min_entry
+        if raw_start:
+            ts_start = pd.Timestamp(raw_start)
+            start_utc = ts_start.tz_localize("UTC") if ts_start.tzinfo is None else ts_start.tz_convert("UTC")
+        else:
+            start_utc = min_entry
         if min_entry < start_utc:
             start_utc = min_entry
         _, streams_by_sym = _load_symbol_frames_and_streams(
@@ -2431,9 +2435,10 @@ def run_referee(
         "out_md_path": str(md_out_p),
     }
 
+    from tools.radartrading_ops.file_io import atomic_write_text
+
     _write_json_atomic(json_out_p, report)
-    md_out_p.parent.mkdir(parents=True, exist_ok=True)
-    md_out_p.write_text(render_referee_markdown(report), encoding="utf-8")
+    atomic_write_text(md_out_p, render_referee_markdown(report))
     return report
 
 
@@ -2539,7 +2544,12 @@ def main(argv: list[str] | None = None) -> int:
             root_dir=eff_root,
         )
         win = report["recommended_winner"]
-        win_txt = f"{win['param_name']}={win['param_value']:g} ({win['delta_net_r']:+.2f}R)" if win else "NONE"
+        if win:
+            pval = win["param_value"]
+            pval_txt = f"{pval:g}" if isinstance(pval, (int, float)) and not isinstance(pval, bool) else str(pval)
+            win_txt = f"{win['param_name']}={pval_txt} ({win['delta_net_r']:+.2f}R)"
+        else:
+            win_txt = "NONE"
         print(
             f"=== QUANT TOURNAMENT REFEREE | candidates={report['total_candidates']} | "
             f"approved={report['approved_count']} | spikes_rejected={report['rejected_spike_count']} | "

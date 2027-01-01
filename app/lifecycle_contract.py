@@ -157,7 +157,9 @@ def decide_near_tp_action(
     return _NONE_DECISION
 
 
-def is_sl_not_widened(side: str, old_sl: Decimal | float, new_sl: Decimal | float) -> bool:
+def is_sl_not_widened(side: Any, old_sl: Decimal | float, new_sl: Decimal | float) -> bool:
+    if isinstance(old_sl, bool) or isinstance(new_sl, bool):
+        return False
     try:
         new_f = float(new_sl)
         old_f = float(old_sl)
@@ -167,7 +169,8 @@ def is_sl_not_widened(side: str, old_sl: Decimal | float, new_sl: Decimal | floa
         return False
     if old_f <= 0.0:
         return True
-    side_norm = str(side or "").strip().lower()
+    side_raw = getattr(side, "value", side)
+    side_norm = str(side_raw or "").strip().lower()
     if side_norm == "buy":
         return new_f >= old_f
     if side_norm == "sell":

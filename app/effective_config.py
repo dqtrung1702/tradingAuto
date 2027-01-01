@@ -25,7 +25,6 @@ SOURCE_SQLITE = "sqlite"
 
 SNAPSHOT_SCHEMA_VERSION = 1
 
-_ORIG_JSON_LOADER = _load_legacy_json_flow_overrides
 _ORIG_DB_READER = read_db_flow_overrides_readonly
 _SNAPSHOT_CACHE_LOCK = threading.Lock()
 _DB_FLOW_OVERRIDES_LOCK = threading.Lock()

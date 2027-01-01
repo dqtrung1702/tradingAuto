@@ -1,0 +1,229 @@
+{
+ "schema": "agent_bus.digest/v1",
+ "generated_at_utc": "2026-12-27T21:10:37+00:00",
+ "sources": {
+  "flows_seed": {
+   "path": "configs/flows_seed.json",
+   "status": "ok",
+   "sha16": "8dae5e5ffdad9910",
+   "mtime_utc": "2026-12-27T10:50:03+00:00"
+  },
+  "recommendations": {
+   "path": "data/tuning/recommendations.json",
+   "status": "ok",
+   "sha16": "946e8870f0049eea",
+   "mtime_utc": "2026-12-27T21:09:59+00:00",
+   "generated_at_utc": "2026-12-27T21:09:48.508402+00:00",
+   "run_id": "tune_20261227T210948Z"
+  },
+  "parity": {
+   "path": "scratch/parity_audits/latest_drift.json",
+   "status": "ok",
+   "sha16": "8c264f9bccb717ae",
+   "mtime_utc": "2026-12-27T21:10:24+00:00",
+   "generated_at_utc": "2026-12-27T21:10:24+00:00",
+   "run_id": "run_20261227T211023Z_ac50cd6e"
+  },
+  "promotion": {
+   "path": "data/agent_bus/inputs/promotion_latest.json",
+   "status": "ok",
+   "sha16": "075085e04b8b4fd5",
+   "mtime_utc": "2026-12-27T21:10:34+00:00",
+   "generated_at_utc": "2026-12-27T21:10:34.166666+00:00"
+  },
+  "routine_state": {
+   "path": "data/routine_context_state.json",
+   "status": "ok",
+   "sha16": "dff1cf9413c09b9e",
+   "mtime_utc": "2026-12-27T21:09:59+00:00"
+  },
+  "monthly": {
+   "path": "data/tuning/monthly_audit_summary.json",
+   "status": "ok",
+   "sha16": "ee5ed343bf6641a0",
+   "mtime_utc": "2026-12-23T00:29:05+00:00",
+   "generated_at_utc": "2026-12-23T00:29:04.858654+00:00"
+  },
+  "research_journal": {
+   "path": "data/research/research_journal.jsonl",
+   "status": "ok",
+   "sha16": "2200981fbd78906d",
+   "mtime_utc": "2026-12-27T10:59:00+00:00",
+   "bad_lines": 0
+  },
+  "param_changes": {
+   "path": "data/tuning/param_changes.jsonl",
+   "status": "ok",
+   "sha16": "4563a6b9cdd3716a",
+   "mtime_utc": "2026-12-27T10:48:24+00:00",
+   "bad_lines": 0
+  },
+  "config_ledger": {
+   "path": "data/tuning/config_ledger.jsonl",
+   "status": "ok",
+   "sha16": "363cd29c1c3c5395",
+   "mtime_utc": "2026-12-27T10:48:25+00:00",
+   "bad_lines": 0
+  }
+ },
+ "degraded": [],
+ "drift_source": "effective_runtime",
+ "global": {
+  "live_7d": {
+   "n": 35,
+   "wr": 52.9,
+   "pf": 1.11,
+   "net_usc": 192.0
+  },
+  "paper_7d": {
+   "n": 13,
+   "wr": 30.8,
+   "pf": 0.25,
+   "net_usc": -62303.0
+  },
+  "parity": {
+   "status": "PASS",
+   "run_id": "run_20261227T211023Z_ac50cd6e",
+   "window": [
+    "2026-12-26T21:00:00+00:00",
+    "2026-12-27T21:10:23.527000+00:00"
+   ],
+   "counts": {
+    "MATCHED_CLEAN": 6,
+    "EXECUTION_COST_DRIFT": 0,
+    "LIFECYCLE_DRIFT": 0,
+    "BT_ONLY_DATA_OR_GATE": 0,
+    "LOGIC_PARITY_ALERT": 0
+   },
+   "trusted": true
+  },
+  "tuning_run_id": "tune_20261227T210948Z",
+  "apply_count": 0,
+  "symbol_candidates": [],
+  "monthly_flags": [
+   "⚠️ **[UNDERPERFORMING_SYMBOL — BTCUSDc]**: 27 lệnh Auto trong 30d nhưng PF=0.76 (-307 USC). Cần xét lại phân vai Timeframe hoặc siết điều kiện vào lệnh.",
+   "🔴 **[DEMOTE_TO_PAPER_ALERT — XAUUSDc X1]**: Suy thoái Live (n=11, PF=0.12, Net=-517 USC, SL%=64%).",
+   "⚠️ **[SHIELD_OVERFILTER_CHECK — XAUUSDc]**: Khiên chống bẫy đã chặn `78` tín hiệu nhưng hiệu quả ròng âm (`-110.90R`, cứu 5 SL < bỏ lỡ 73 Win). Xem xét nới lỏn…"
+  ],
+  "upcoming_blackouts": 0,
+  "boss": {
+   "reviews_30d": 110,
+   "errors_30d": 5,
+   "enter_now": 0,
+   "wait_setup": 100,
+   "no_setup": 10,
+   "watch_plans_30d": 95,
+   "avg_score": 58.6,
+   "max_score": 69.0,
+   "subscore_avg": {
+    "structure": 18.29,
+    "location": 10.9,
+    "momentum": 8.1,
+    "psychology": 11.68,
+    "risk": 9.62
+   },
+   "missing_data_top": {
+    "positioning.liquidations": 92,
+    "positioning.cot_weekly": 90,
+    "positioning": 18,
+    "micro_1m_candles": 7,
+    "dealing_range": 4
+   },
+   "veto_matched_n": 19,
+   "veto_saved_sl": 14,
+   "veto_missed_win": 4,
+   "veto_net_saved_r": 10.8
+  }
+ },
+ "counts": {
+  "flows": 34,
+  "attention": 0,
+  "locks": 0,
+  "open_tasks": 0
+ },
+ "attention": [],
+ "healthy": [
+  "B1",
+  "B10",
+  "B11",
+  "B12",
+  "B2",
+  "B3",
+  "B4",
+  "B5",
+  "B6",
+  "B7",
+  "B8",
+  "B9",
+  "E1",
+  "E2",
+  "E3",
+  "G1",
+  "G2",
+  "G4",
+  "J1",
+  "O1",
+  "O2",
+  "O3",
+  "T1",
+  "X1",
+  "X10",
+  "X11",
+  "X2",
+  "X3",
+  "X4",
+  "X5",
+  "X6",
+  "X7",
+  "X8",
+  "X9"
+ ],
+ "locks": [],
+ "open_tasks": [],
+ "rows": {
+  "B1": "LIVE n=2 exp=+0.82 pf=99.0 par=MATCH1 gate=LIVE_WARMING_UP",
+  "B10": "PAPER n=3 exp=-0.20 pf=0.7 gate=ACCUMULATING_PAPER",
+  "B11": "PAPER n=4 exp=+0.57 pf=3.27 gate=ACCUMULATING_PAPER",
+  "B12": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "B2": "PAPER n=16 exp=+0.22 pf=1.5 par=MATCH2 gate=ACCUMULATING_PAPER",
+  "B3": "LIVE n=3 exp=+1.53 pf=99.0 par=MATCH1 gate=LIVE_WARMING_UP",
+  "B4": "LIVE n=9 exp=-0.33 pf=0.51 gate=LIVE_WARMING_UP",
+  "B5": "LIVE n=13 exp=+0.06 pf=1.13 gate=LIVE_WARMING_UP",
+  "B6": "PAPER n=3 exp=-0.13 pf=0.8 par=MATCH1 gate=ACCUMULATING_PAPER",
+  "B7": "LIVE n=5 exp=+0.19 pf=1.47 gate=LIVE_WARMING_UP",
+  "B8": "LIVE n=6 exp=+0.18 pf=1.36 gate=LIVE_WARMING_UP",
+  "B9": "LIVE n=6 exp=+0.80 pf=5.82 par=MATCH1 gate=LIVE_WARMING_UP",
+  "E1": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "E2": "PAPER n=6 exp=+0.20 pf=1.4 gate=ACCUMULATING_PAPER",
+  "E3": "PAPER n=4 exp=+0.80 pf=4.2 gate=ACCUMULATING_PAPER",
+  "G1": "PAPER n=4 exp=-0.40 pf=0.47 gate=ACCUMULATING_PAPER",
+  "G2": "PAPER n=4 exp=-0.40 pf=0.47 gate=ACCUMULATING_PAPER",
+  "G4": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "J1": "PAPER n=6 exp=-0.20 pf=0.71 gate=ACCUMULATING_PAPER",
+  "O1": "PAPER n=1 exp=-1.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "O2": "PAPER n=4 exp=+1.40 pf=99.0 gate=ACCUMULATING_PAPER",
+  "O3": "PAPER n=1 exp=-1.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "T1": "PAPER n=5 exp=-0.53 pf=0.34 gate=ACCUMULATING_PAPER",
+  "X1": "LIVE n=0 exp=+0.00 pf=0.0 gate=LIVE_WARMING_UP",
+  "X10": "LIVE n=2 exp=+0.40 pf=1.8 gate=LIVE_WARMING_UP",
+  "X11": "LIVE n=1 exp=-1.00 pf=0.0 gate=LIVE_WARMING_UP",
+  "X2": "LIVE n=3 exp=+1.31 pf=99.0 gate=LIVE_WARMING_UP",
+  "X3": "LIVE n=7 exp=+0.51 pf=2.77 gate=LIVE_WARMING_UP",
+  "X4": "LIVE n=2 exp=+0.30 pf=1.6 gate=LIVE_WARMING_UP",
+  "X5": "LIVE n=15 exp=+0.34 pf=2.01 gate=LIVE_WARMING_UP",
+  "X6": "LIVE n=2 exp=-1.00 pf=0.0 gate=LIVE_WARMING_UP",
+  "X7": "LIVE n=14 exp=+0.35 pf=1.97 gate=LIVE_WARMING_UP",
+  "X8": "LIVE n=9 exp=+0.26 pf=1.59 gate=LIVE_WARMING_UP",
+  "X9": "LIVE n=2 exp=+0.40 pf=1.8 gate=LIVE_WARMING_UP"
+ },
+ "build": {
+  "new_events": [],
+  "tasks": {
+   "created": [],
+   "merged": [],
+   "expired": []
+  },
+  "locks_created": [],
+  "locks_released": []
+ }
+}

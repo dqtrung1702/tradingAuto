@@ -3,12 +3,4 @@ __pycache__/
 *.py[cod]
 *.log
 /logs/
-/data/*
-!/data/research/
-!/data/research/**
-/data_backup_*/
-/reports/
-.github/modernize/
 .env
-scratch/**/mmap_cache/
-scratch/vector_mmap/

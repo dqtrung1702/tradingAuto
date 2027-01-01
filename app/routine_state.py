@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -246,7 +247,7 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
 def _connect_readonly(db_path: Path) -> sqlite3.Connection | None:
     if not db_path.exists():
         return None
-    uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    uri = f"file:{quote(db_path.resolve().as_posix(), safe='/:')}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=5)
     conn.row_factory = sqlite3.Row
     return conn
@@ -431,39 +432,46 @@ def load_closed_trades_readonly(
             if origins_filter is not None and origin_val not in origins_filter:
                 continue
             rk = set(r.keys())
-            entry_dec = Decimal(str(r["entry_price"]))
-            sl_dec = Decimal(str(r["stop_loss"]))
-            exit_dec = Decimal(str(r["exit_price"]))
-            vol_dec = Decimal(str(r["volume"]))
-            sym_str = str(r["symbol"]).strip()
-            raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
-            pnl_usd_dec, pnl_usc_dec, eff_ccy = normalize_closed_trade_pnl(
-                r["realized_pnl"],
-                pnl_currency=raw_pnl_ccy,
-                symbol=sym_str,
-                entry_price=entry_dec,
-                exit_price=exit_dec,
-                volume=vol_dec,
-                is_isolated_paper=is_isolated_paper,
-                account_currency_hint=acct_ccy_hint if acct_ccy_hint in CENT_ACCOUNT_CURRENCIES else None,
-            )
-            side = str(r["side"])
-            reason = str(r["reason"])
-            outcome = classify_close_outcome(
-                reason,
-                pnl_usd_dec,
-                side=side,
-                entry_price=entry_dec,
-                stop_loss=sl_dec,
-                symbol=sym_str,
-                exit_price=exit_dec,
-                partial_tp_done=partial_done_map.get(pid, False),
-                close_note=close_notes_map.get(pid),
-            )
-            opened_msc = int(r["opened_at_msc"])
-            closed_msc = int(r["closed_at_msc"])
-            open_dt = datetime.fromtimestamp(opened_msc / 1000.0, tz=timezone.utc)
-            close_dt = datetime.fromtimestamp(closed_msc / 1000.0, tz=timezone.utc)
+            try:
+                entry_dec = Decimal(str(r["entry_price"]))
+                sl_dec = Decimal(str(r["stop_loss"]))
+                tp_dec = Decimal(str(r["take_profit"]))
+                exit_dec = Decimal(str(r["exit_price"]))
+                vol_dec = Decimal(str(r["volume"]))
+                if not all(d.is_finite() for d in (entry_dec, sl_dec, tp_dec, exit_dec, vol_dec)):
+                    raise ValueError("non-finite decimal field")
+                sym_str = str(r["symbol"]).strip()
+                raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
+                pnl_usd_dec, pnl_usc_dec, eff_ccy = normalize_closed_trade_pnl(
+                    r["realized_pnl"],
+                    pnl_currency=raw_pnl_ccy,
+                    symbol=sym_str,
+                    entry_price=entry_dec,
+                    exit_price=exit_dec,
+                    volume=vol_dec,
+                    is_isolated_paper=is_isolated_paper,
+                    account_currency_hint=acct_ccy_hint if acct_ccy_hint in CENT_ACCOUNT_CURRENCIES else None,
+                )
+                side = str(r["side"])
+                reason = str(r["reason"])
+                outcome = classify_close_outcome(
+                    reason,
+                    pnl_usd_dec,
+                    side=side,
+                    entry_price=entry_dec,
+                    stop_loss=sl_dec,
+                    symbol=sym_str,
+                    exit_price=exit_dec,
+                    partial_tp_done=partial_done_map.get(pid, False),
+                    close_note=close_notes_map.get(pid),
+                )
+                opened_msc = int(r["opened_at_msc"])
+                closed_msc = int(r["closed_at_msc"])
+                open_dt = datetime.fromtimestamp(opened_msc / 1000.0, tz=timezone.utc)
+                close_dt = datetime.fromtimestamp(closed_msc / 1000.0, tz=timezone.utc)
+            except (ValueError, ArithmeticError, TypeError, OverflowError, OSError) as exc:
+                logger.warning("Bỏ qua closed_trade lỗi dữ liệu (%s) trong %s: %s", pid, db_path, exc)
+                continue
             out.append(
                 {
                     "position_id": pid,
@@ -472,7 +480,7 @@ def load_closed_trades_readonly(
                     "volume": float(vol_dec),
                     "entry_price": float(entry_dec),
                     "stop_loss": float(sl_dec),
-                    "take_profit": float(r["take_profit"]),
+                    "take_profit": float(tp_dec),
                     "exit_price": float(exit_dec),
                     "opened_at": open_dt,
                     "closed_at": close_dt,

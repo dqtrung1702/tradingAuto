@@ -1,0 +1,135 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "E1",
+ "symbol": "EURUSDc",
+ "mode": "PAPER",
+ "role": "key_liquidity_sfp (30min/1h/4h)",
+ "generated_at_utc": "2026-12-31T21:19:12+00:00",
+ "config_hash": "10fe4fbc3c41f1b2",
+ "perf": {
+  "window_days": 28,
+  "status": "ok",
+  "coverage_ok": true,
+  "n": 0,
+  "exp": 0.0,
+  "pf": 0.0,
+  "wr": 0.0,
+  "sum_r": 0.0,
+  "max_dd": 0.0,
+  "oos_n": 0,
+  "funnel": {
+   "bars": 913,
+   "candidates": 7
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20261231T211904Z_caa794db",
+  "window": [
+   "2026-12-30T21:00:00+00:00",
+   "2026-12-31T21:19:04.298000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "ACCUMULATING_PAPER",
+  "live": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "paper": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0). (Kỳ cấu hình mới từ 2026-12-28 08:18 UTC; bỏ qua 2 lệnh cấu hình cũ).",
+  "epoch_since_utc": "2026-12-28T08:18"
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20261231T125541Z_9d4e5f",
+    "at": "2026-12-31T12:55",
+    "kind": "rnd",
+    "verdict": "ADOPTED",
+    "title": "Thin-Liquidity and Holiday 3-Tier Shield",
+    "proven": "T1: MULTI_BANK_HOLIDAY_MIN_CURRENCIES=2 (exclude BTC/ETH); T2: MAX_SPREAD_TO_SL_RATIO=0.15, MAX_SPR…"
+   },
+   {
+    "id": "rj_20261230T154308Z_218577",
+    "at": "2026-12-30T15:43",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Wave 3 Multi-Subagent Deep Audit, Cross-QA & 60d All-34-Flows Live-Parity Backtest",
+    "proven": null
+   },
+   {
+    "id": "rj_20261228T194135Z_2fb438",
+    "at": "2026-12-28T19:41",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Wave 1 Read-Only Quantitative Baseline Audit & Deep Research Plan (34 Flows + BOSS)",
+    "proven": null
+   },
+   {
+    "id": "rj_20261228T081849Z_cdd2ec",
+    "at": "2026-12-28T08:18",
+    "kind": "config_change",
+    "verdict": "ADOPTED",
+    "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+    "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+   },
+   {
+    "id": "rj_20261227T105900Z_b1f25d",
+    "at": "2026-12-27T10:59",
+    "kind": "plateau",
+    "verdict": "MONITOR",
+    "title": "Kiểm định sâu Vùng phẳng Tham số (Plateau Audit) toàn bộ 34 luồng (408 điểm 45d + 120 điểm 97d Full…",
+    "proven": null
+   }
+  ],
+  "rejected": [],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "gate_stats_14d": [
+   {
+    "gate": "antitrap_shield",
+    "n": 1,
+    "eval_n": 1,
+    "saved_sl": 1,
+    "clipped_win": 0,
+    "net_saved_r": 1.0
+   }
+  ]
+ },
+ "lock": null,
+ "open_tasks": [],
+ "sources": {
+  "flows_seed": "b2ec2d26fb68e76d",
+  "recommendations": "0e165edf8cb9ffff",
+  "parity": "8b782da4621d6517",
+  "promotion": "12115bd42434db0f",
+  "routine_state": "fd276670946c3e0f",
+  "monthly": "45cf6f4f0b35107a",
+  "research_journal": "e99dda78cf70a64e",
+  "param_changes": "88c7a9214f4084b9",
+  "config_ledger": "9c126644ecc95ecb"
+ },
+ "flags": [],
+ "severity": "info"
+}

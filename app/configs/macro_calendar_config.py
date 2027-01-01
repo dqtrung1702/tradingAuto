@@ -17,6 +17,10 @@ CALENDAR_FEED_URLS: tuple[str, ...] = (
 # Danh sách tiền tệ vĩ mô theo dõi trực tiếp cho đội hình 7 mã (BTCUSDc, XAUUSDc, GBPUSDc, EURUSDc, USDJPYc, USTECc, USOILc)
 WATCHED_CURRENCIES: frozenset[str] = frozenset({"USD", "GBP", "EUR", "JPY", "XAU", "BTC", "ALL"})
 
+MAJOR_HOLIDAY_BLACKOUT_CURRENCIES: frozenset[str] = frozenset({"USD", "GBP", "EUR", "JPY"})
+MULTI_BANK_HOLIDAY_MIN_CURRENCIES: int = 2
+RED_HOLIDAY_TARGET_CURRENCIES: tuple[str, ...] = ("EUR", "GBP", "JPY", "USD", "XAU")
+
 # Thời lượng đệm khóa mở lệnh mới quanh thời điểm công bố tin đỏ Tier-1
 STANDARD_PRE_NEWS_MINUTES: int = 20
 STANDARD_POST_NEWS_MINUTES: int = 25

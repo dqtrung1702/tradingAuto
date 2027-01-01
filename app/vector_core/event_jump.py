@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Sequence
 
 import numpy as np
@@ -24,6 +25,8 @@ def windowed_first_true_offset(
     trig_px: float,
     floor_px: float,
 ) -> int | None:
+    if timestamps_msc.size != values.size:
+        raise ValueError(f"timestamps_msc ({timestamps_msc.size}) and values ({values.size}) length mismatch")
     if timestamps_msc.size == 0 or int(win_end_msc) < int(win_start_msc):
         return None
     i0 = int(np.searchsorted(timestamps_msc, int(win_start_msc), side="left"))
@@ -39,12 +42,15 @@ def windowed_first_true_offset(
 
 
 def lifecycle_mfe_floor(note: str, r_mult: float, tp_rr: float) -> float:
-    floor_r = max(0.0, float(r_mult))
+    r_val = float(r_mult)
+    tp_val = float(tp_rr)
+    floor_r = max(0.0, r_val) if math.isfinite(r_val) else 0.0
+    safe_tp_rr = max(0.0, tp_val) if math.isfinite(tp_val) else 0.0
     up = str(note or "").upper()
     if "BE1.2R" in up:
         floor_r = max(floor_r, 1.2)
     if "PART50%" in up or "DEFLOCK" in up or "EXT1" in up:
-        floor_r = max(floor_r, round(0.85 * float(tp_rr), 3))
+        floor_r = max(floor_r, round(0.85 * safe_tp_rr, 3))
     if "PRENEWS" in up:
         floor_r = max(floor_r, 0.35)
     return floor_r
@@ -64,13 +70,24 @@ def _compute_single_path_excursion(
     lifecycle_note: str,
     stream: PriceStreamTensor | None,
 ) -> dict[str, object]:
-    eff_risk = max(float(risk), 1e-9)
-    tp_rr = abs(float(tp) - float(entry)) / eff_risk if eff_risk > 0.0 else 1.5
-    mfe_floor = lifecycle_mfe_floor(lifecycle_note, float(r_mult), tp_rr)
+    raw_risk = float(risk)
+    eff_risk = max(raw_risk, 1e-9) if math.isfinite(raw_risk) else 1e-9
+    entry_f = float(entry)
+    sl_f = float(sl)
+    tp_f = float(tp)
+    rm_f = float(r_mult)
+    tp_rr = (
+        abs(tp_f - entry_f) / eff_risk
+        if (math.isfinite(tp_f) and math.isfinite(entry_f) and eff_risk > 0.0)
+        else 1.5
+    )
+    mfe_floor = lifecycle_mfe_floor(lifecycle_note, rm_f, tp_rr)
     oc_up = str(outcome or "").strip().upper()
-    eff_ex_msc = max(int(en_msc), int(ex_msc))
+    en_i = int(en_msc)
+    eff_ex_msc = max(en_i, int(ex_msc))
+    i64_min_safe = int(np.iinfo(np.int64).min) + 1000
 
-    if stream is None:
+    if stream is None or not math.isfinite(entry_f) or en_i <= i64_min_safe:
         return {
             "mfe_r": round(mfe_floor, 3),
             "mae_r": 1.0 if oc_up == "SL" else 0.0,
@@ -137,19 +154,21 @@ def _compute_single_path_excursion(
         else:
             if post_px.size > 0:
                 if is_buy:
-                    hit_off = first_true_offset(post_px >= float(entry) + eff_risk)
+                    hit_off = first_true_offset(post_px >= entry_f + eff_risk)
                     if hit_off is not None:
                         reached_1r = True
-                        extra_mae = max(0.0, (float(sl) - float(np.min(post_px[: hit_off + 1]))) / eff_risk)
-                    else:
-                        extra_mae = max(0.0, (float(sl) - float(np.min(post_px))) / eff_risk)
+                        if math.isfinite(sl_f):
+                            extra_mae = max(0.0, (sl_f - float(np.min(post_px[: hit_off + 1]))) / eff_risk)
+                    elif math.isfinite(sl_f):
+                        extra_mae = max(0.0, (sl_f - float(np.min(post_px))) / eff_risk)
                 else:
-                    hit_off = first_true_offset(post_px <= float(entry) - eff_risk)
+                    hit_off = first_true_offset(post_px <= entry_f - eff_risk)
                     if hit_off is not None:
                         reached_1r = True
-                        extra_mae = max(0.0, (float(np.max(post_px[: hit_off + 1])) - float(sl)) / eff_risk)
-                    else:
-                        extra_mae = max(0.0, (float(np.max(post_px)) - float(sl)) / eff_risk)
+                        if math.isfinite(sl_f):
+                            extra_mae = max(0.0, (float(np.max(post_px[: hit_off + 1])) - sl_f) / eff_risk)
+                    elif math.isfinite(sl_f):
+                        extra_mae = max(0.0, (float(np.max(post_px)) - sl_f) / eff_risk)
 
             if reached_1r and extra_mae <= 0.75 and mfe_r < 0.65:
                 sl_bucket = "STOP_HUNT_INDUCEMENT"

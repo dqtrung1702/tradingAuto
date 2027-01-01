@@ -24,6 +24,16 @@ _REAL_MAP_PATH = liquidity_context.DEFAULT_MAP_PATH.resolve()
 _MAP_DIGEST_STATE_PATH = _REAL_MAP_PATH.parent / ".last_notified_map_plan.json"
 
 
+def _safe_level_price(kl: Any) -> float:
+    if not isinstance(kl, dict):
+        return 0.0
+    try:
+        val = float(kl.get("price") or 0.0)
+        return val if math.isfinite(val) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _atomic_save_map(
     data: dict[str, Any],
     *,
@@ -35,7 +45,7 @@ def _atomic_save_map(
     data.setdefault("schema_version", 1)
     for sym_bucket in (data.get("symbols") or {}).values():
         if isinstance(sym_bucket, dict) and isinstance(sym_bucket.get("key_levels"), list):
-            sym_bucket["key_levels"].sort(key=lambda kl: float(kl.get("price") or 0.0), reverse=True)
+            sym_bucket["key_levels"].sort(key=_safe_level_price, reverse=True)
     target = liquidity_context.DEFAULT_MAP_PATH
     if skip_if_unchanged and target.exists():
         try:
@@ -349,8 +359,11 @@ def delete_avoid_zone(req: DeleteAvoidZoneRequest) -> dict[str, Any]:
 def add_news_blackout(req: AddNewsBlackoutRequest, symbol: str = Query(default="BTCUSDc")) -> dict[str, Any]:
     now_utc = datetime.now(timezone.utc)
     if req.duration_minutes is not None and req.duration_minutes > 0:
+        dur = int(req.duration_minutes)
+        if dur > 525_600:
+            raise HTTPException(status_code=400, detail="Thời lượng khóa tin không được vượt quá 525600 phút (1 năm).")
         start_dt = now_utc - timedelta(seconds=30)
-        end_dt = now_utc + timedelta(minutes=int(req.duration_minutes))
+        end_dt = now_utc + timedelta(minutes=dur)
     elif req.start_vn and req.end_vn:
         try:
             s_parsed = datetime.fromisoformat(req.start_vn.strip())
@@ -503,9 +516,12 @@ async def _do_rebuild_plan(
     *,
     notify_source: str = "Tính lại Plan 7 mã (Web UI)",
 ) -> dict[str, Any]:
-    await asyncio.to_thread(
-        rebuild_all_symbols_plan_sync,
-        market_data,
-        notify_source=notify_source,
-    )
+    try:
+        await asyncio.to_thread(
+            rebuild_all_symbols_plan_sync,
+            market_data,
+            notify_source=notify_source,
+        )
+    except liquidity_context.LiquidityMapReadError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return await asyncio.to_thread(get_plan, symbol)

@@ -45,6 +45,8 @@ def _staged_python_files() -> list[str]:
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode != 0:
         return []
@@ -144,6 +146,12 @@ def _check_staged_comment_guard(staged_files: list[str], root: Path = ROOT) -> l
 
 
 def main(argv: list[str] | None = None) -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Shift-Left lint and test gate")
     parser.add_argument("--staged", action="store_true", help="Check staged Python files before commit")
     parser.add_argument("--quick", action="store_true", help="Run lint checks only without full test suite")

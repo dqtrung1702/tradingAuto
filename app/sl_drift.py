@@ -29,7 +29,7 @@ DEFAULT_OUTCOME_KEYS: tuple[str, ...] = (
 )
 
 
-def _to_utc_msc_and_date(val: Any) -> tuple[int, str] | None:
+def _to_utc_msc(val: Any) -> int | None:
     if val is None or isinstance(val, bool) or type(val).__name__ == "NaTType":
         return None
     if isinstance(val, (int, float, np.number)):
@@ -39,11 +39,7 @@ def _to_utc_msc_and_date(val: Any) -> tuple[int, str] | None:
         msc = int(fval) if fval > 1e11 else int(fval * 1000.0)
         if msc < 0 or msc > 253_402_300_799_000:
             return None
-        try:
-            dt = datetime.fromtimestamp(msc / 1000.0, tz=timezone.utc)
-        except (OSError, OverflowError, ValueError):
-            return None
-        return msc, dt.strftime("%Y-%m-%d")
+        return msc
     if hasattr(val, "to_pydatetime"):
         try:
             val = val.to_pydatetime()
@@ -55,9 +51,9 @@ def _to_utc_msc_and_date(val: Any) -> tuple[int, str] | None:
         try:
             dt = val.replace(tzinfo=timezone.utc) if val.tzinfo is None else val.astimezone(timezone.utc)
             msc = int(dt.timestamp() * 1000.0)
-            if msc < 0:
+            if msc < 0 or msc > 253_402_300_799_000:
                 return None
-            return msc, dt.strftime("%Y-%m-%d")
+            return msc
         except (OSError, OverflowError, ValueError):
             return None
     raw = str(val).strip()
@@ -69,9 +65,9 @@ def _to_utc_msc_and_date(val: Any) -> tuple[int, str] | None:
         dt = datetime.fromisoformat(raw)
         dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
         msc = int(dt.timestamp() * 1000.0)
-        if msc < 0:
+        if msc < 0 or msc > 253_402_300_799_000:
             return None
-        return msc, dt.strftime("%Y-%m-%d")
+        return msc
     except Exception:
         return None
 
@@ -88,15 +84,22 @@ def _iter_record_dicts(records: Any) -> list[dict[str, Any]]:
     return [r for r in list(records) if isinstance(r, dict)]
 
 
-def _resolve_key(sample: dict[str, Any], explicit_key: str | None, candidates: tuple[str, ...]) -> str | None:
+def _resolve_key(
+    sample: dict[str, Any],
+    explicit_key: str | None,
+    candidates: tuple[str, ...],
+    *,
+    allow_out_prefix: bool = False,
+) -> str | None:
     if explicit_key and explicit_key in sample:
         return explicit_key
     for cand in candidates:
         if cand in sample:
             return cand
-    for k in sample:
-        if k.startswith("out_"):
-            return k
+    if allow_out_prefix:
+        for k in sample:
+            if k.startswith("out_"):
+                return k
     return explicit_key
 
 
@@ -138,11 +141,12 @@ def compute_rolling_sl_drift(
         return empty_res
 
     sl_set = {str(x).strip().upper() for x in sl_outcomes}
-    parsed: list[tuple[int, int, str, int]] = []
+    ts_list: list[int] = []
+    sl_list: list[int] = []
 
-    for idx, rec in enumerate(rows):
-        t_key = _resolve_key(rec, time_key, DEFAULT_TIME_KEYS)
-        o_key = _resolve_key(rec, outcome_key, DEFAULT_OUTCOME_KEYS)
+    for rec in rows:
+        t_key = _resolve_key(rec, time_key, DEFAULT_TIME_KEYS, allow_out_prefix=False)
+        o_key = _resolve_key(rec, outcome_key, DEFAULT_OUTCOME_KEYS, allow_out_prefix=True)
         if not t_key or not o_key:
             continue
         oc_raw = rec.get(o_key)
@@ -151,18 +155,17 @@ def compute_rolling_sl_drift(
         oc_up = str(oc_raw).strip().upper()
         if not oc_up or oc_up == "OPEN":
             continue
-        ts_info = _to_utc_msc_and_date(rec.get(t_key))
-        if ts_info is None:
+        msc = _to_utc_msc(rec.get(t_key))
+        if msc is None:
             continue
-        msc, day_str = ts_info
-        is_sl = 1 if oc_up in sl_set else 0
-        parsed.append((msc, idx, day_str, is_sl))
+        ts_list.append(msc)
+        sl_list.append(1 if oc_up in sl_set else 0)
 
-    if not parsed:
+    if not ts_list:
         return empty_res
 
-    ts_arr = np.asarray([item[0] for item in parsed], dtype=np.int64)
-    sl_arr = np.asarray([item[3] for item in parsed], dtype=np.int64)
+    ts_arr = np.asarray(ts_list, dtype=np.int64)
+    sl_arr = np.asarray(sl_list, dtype=np.int64)
     return compute_vector_sl_drift_from_arrays(
         ts_arr,
         sl_arr,

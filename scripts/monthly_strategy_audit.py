@@ -5,11 +5,8 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import json
 import math
-import os
 from pathlib import Path
 import sys
-import threading
-import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -51,6 +48,7 @@ from tuning_common import (
     REPORTS_DIR,
     TUNING_DIR,
     asset_spec,
+    atomic_write_text as _atomic_write_text,
     dataset_path,
     is_forex_l2_only_symbol,
     meta_path,
@@ -120,30 +118,6 @@ def _parse_audit_ts_utc(raw: Any) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def _atomic_write_text(target: Path, content: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
-    try:
-        tmp_path.write_text(content, encoding="utf-8")
-        last_err: OSError | None = None
-        for attempt in range(6):
-            try:
-                os.replace(tmp_path, target)
-                last_err = None
-                break
-            except PermissionError as exc:
-                last_err = exc
-                time.sleep(0.015 * (attempt + 1))
-        if last_err is not None:
-            raise last_err
-    finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-
-
 def generate_audit_report(
     days: int = 30,
     *,
@@ -164,10 +138,16 @@ def generate_audit_report(
         db_path = root_resolved / "data" / "paper_trading.sqlite3"
     else:
         db_path = Path(settings.paper_db_path)
+        if not db_path.is_absolute():
+            db_path = ROOT / db_path
 
     journal_file = (root_resolved / "data" / "tuning" / "live_journal.jsonl") if custom_root else JOURNAL_PATH
     param_changes_file = (root_resolved / "data" / "tuning" / "param_changes.jsonl") if custom_root else PARAM_CHANGES_PATH
-    live_ohlcv_dir = str(root_resolved / "data" / "ohlcv") if custom_root else settings.ohlcv_dir
+    if custom_root:
+        live_ohlcv_dir = str(root_resolved / "data" / "ohlcv")
+    else:
+        live_ohlcv_p = Path(settings.ohlcv_dir)
+        live_ohlcv_dir = str(live_ohlcv_p if live_ohlcv_p.is_absolute() else (ROOT / live_ohlcv_p))
     tune_ohlcv_dir = str(root_resolved / "data" / "tuning" / "ohlcv") if custom_root else str(OHLCV_DIR)
 
     def _sym_meta_file(sym_name: str) -> Path:
@@ -543,7 +523,7 @@ def generate_audit_report(
     if antitrap_events:
         live_ohlcv = ParquetOHLCVStore(live_ohlcv_dir)
         tune_ohlcv = ParquetOHLCVStore(tune_ohlcv_dir)
-        cached_trig_df: dict[tuple[str, str], tuple[pd.DataFrame, int]] = {}
+        cached_trig_df: dict[tuple[str, str], tuple[pd.DataFrame, int, Any, Any, Any]] = {}
         cached_live_params: dict[str, dict[str, Any]] = {}
         for ev in antitrap_events:
             sym = str(ev.get("symbol") or "").strip()
@@ -583,8 +563,17 @@ def generate_audit_report(
                         if dfo is not None and not dfo.empty:
                             parts.append(to_utc(dfo))
                     merged_df = to_utc(pd.concat(parts, ignore_index=True)) if parts else pd.DataFrame()
-                    cached_trig_df[cache_k] = (merged_df, timeframe_minutes(ttf))
-                df_t, t_min = cached_trig_df[cache_k]
+                    if not merged_df.empty:
+                        cached_trig_df[cache_k] = (
+                            merged_df,
+                            timeframe_minutes(ttf),
+                            merged_df["high"].to_numpy(float),
+                            merged_df["low"].to_numpy(float),
+                            merged_df["close"].to_numpy(float),
+                        )
+                    else:
+                        cached_trig_df[cache_k] = (merged_df, timeframe_minutes(ttf), None, None, None)
+                df_t, t_min, hi_arr, lo_arr, cl_arr = cached_trig_df[cache_k]
                 bar_iso = ev.get("bar_time")
                 entry_v = float(ev.get("entry") or 0.0)
                 sl_d = float(ev.get("sl_dist") or 0.0)
@@ -603,9 +592,6 @@ def generate_audit_report(
                             rec["blocked"] += 1
                             rec["by_trap"][tcode] = rec["by_trap"].get(tcode, 0) + 1
                             continue
-                        hi_arr = df_t["high"].to_numpy(float)
-                        lo_arr = df_t["low"].to_numpy(float)
-                        cl_arr = df_t["close"].to_numpy(float)
                         bar_hi = float(hi_arr[idx_b])
                         bar_lo = float(lo_arr[idx_b])
                         bar_cl = float(cl_arr[idx_b])
@@ -1025,7 +1011,7 @@ def run_and_save_audit_report(days: int = 30) -> dict[str, Any]:
     latest_path = REPORTS_DIR / "monthly_strategy_audit_latest.md"
     _atomic_write_text(dated_path, md_text)
     _atomic_write_text(latest_path, md_text)
-    _atomic_write_text(MONTHLY_SUMMARY_JSON, json.dumps(summary, indent=2, ensure_ascii=False))
+    _atomic_write_text(MONTHLY_SUMMARY_JSON, json.dumps(summary, indent=2, ensure_ascii=False, default=str))
 
     state_res = update_routine_context_state(
         updated_by="monthly_strategy_audit",
@@ -1052,10 +1038,19 @@ def run_and_save_audit_report(days: int = 30) -> dict[str, Any]:
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Kiểm toán chiến lược 30 ngày (100% Read-Only).")
     parser.add_argument("--days", type=int, default=30)
     parser.add_argument("--with-ai", action="store_true", help="Chạy tiếp agy CLI để viết Mục 8 ngay sau khi tổng hợp.")
     args = parser.parse_args()
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
 
     res = run_and_save_audit_report(days=args.days)
 

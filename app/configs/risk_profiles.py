@@ -7,6 +7,9 @@ import math
 
 DAILY_LOSS_FRACTION: Decimal = Decimal("0.08")
 TRADE_RISK_FRACTION: Decimal = Decimal("0.02")
+THIN_LIQUIDITY_RISK_MULT: Decimal = Decimal("0.5")
+MAX_SPREAD_TO_SL_RATIO: float = 0.15
+MAX_SPREAD_BASELINE_MULT: float = 3.5
 FLOW_DAILY_STOP_R: Decimal = Decimal("-3.0")
 MAX_OPEN_PER_FLOW: int = 1
 MAX_QUOTE_AGE_SECONDS: float = 15.0
@@ -45,6 +48,7 @@ class SymbolRiskProfile:
     tp_ceiling: float
     be_offset: float
     spread_cost: float = 0.0
+    typical_spread: float = 0.0
     slippage_cost: float = 0.0
     ref_price: float = 0.0
     ref_atr_15m: float = 0.0
@@ -60,6 +64,7 @@ class SymbolRiskProfile:
             "tp_ceiling": self.tp_ceiling,
             "be_offset": self.be_offset,
             "spread_cost": self.spread_cost,
+            "typical_spread": self.typical_spread,
             "slippage_cost": self.slippage_cost,
             "ref_price": self.ref_price,
             "ref_atr_15m": self.ref_atr_15m,
@@ -78,6 +83,7 @@ SYMBOL_RISK_PROFILES: dict[str, SymbolRiskProfile] = {
         tp_ceiling=1250.0,
         be_offset=25.0,
         spread_cost=6.40,
+        typical_spread=10.0,
         slippage_cost=3.60,
         ref_price=47500.0,
         ref_atr_15m=280.0,
@@ -108,6 +114,7 @@ SYMBOL_RISK_PROFILES: dict[str, SymbolRiskProfile] = {
         tp_ceiling=28.0,
         be_offset=0.60,
         spread_cost=0.20,
+        typical_spread=0.24,
         slippage_cost=0.10,
         ref_price=3770.0,
         ref_atr_15m=8.90,
@@ -123,6 +130,7 @@ SYMBOL_RISK_PROFILES: dict[str, SymbolRiskProfile] = {
         tp_ceiling=0.00300,
         be_offset=0.00020,
         spread_cost=0.00010,
+        typical_spread=0.00010,
         slippage_cost=0.00003,
         ref_price=1.3000,
         ref_atr_15m=0.00063,
@@ -138,6 +146,7 @@ SYMBOL_RISK_PROFILES: dict[str, SymbolRiskProfile] = {
         tp_ceiling=0.00260,
         be_offset=0.00020,
         spread_cost=0.00008,
+        typical_spread=0.00010,
         slippage_cost=0.00002,
         ref_price=1.0850,
         ref_atr_15m=0.00051,
@@ -153,6 +162,7 @@ SYMBOL_RISK_PROFILES: dict[str, SymbolRiskProfile] = {
         tp_ceiling=0.340,
         be_offset=0.025,
         spread_cost=0.010,
+        typical_spread=0.010,
         slippage_cost=0.003,
         ref_price=160.60,
         ref_atr_15m=0.081,
@@ -183,6 +193,7 @@ SYMBOL_RISK_PROFILES: dict[str, SymbolRiskProfile] = {
         tp_ceiling=240.0,
         be_offset=3.0,
         spread_cost=1.12,
+        typical_spread=1.12,
         slippage_cost=0.50,
         ref_price=26680.0,
         ref_atr_15m=71.70,
@@ -198,6 +209,7 @@ SYMBOL_RISK_PROFILES: dict[str, SymbolRiskProfile] = {
         tp_ceiling=1.50,
         be_offset=0.035,
         spread_cost=0.014,
+        typical_spread=0.014,
         slippage_cost=0.006,
         ref_price=81.80,
         ref_atr_15m=0.325,

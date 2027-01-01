@@ -56,6 +56,7 @@ from app.configs import (
     QUOTE_FRESHNESS_RETRY_SECONDS,
     REGIME_ATR_WINDOW_BARS_15M,
     THICK_ZONE_CE_THRESHOLD_ATR,
+    THIN_LIQUIDITY_RISK_MULT,
     TRADE_RISK_FRACTION,
     US_SESSION_HOURS_UTC,
     US_SESSION_MAX_SL_MULT,
@@ -89,6 +90,7 @@ from app.vector_core import (
     load_merged_symbol_frames,
     load_tick_arrays,
     slice_price_stream_after,
+    slice_price_stream_after_with_mask,
 )
 from app.effective_config import resolve_effective_config_snapshot
 from app.flow_storage_identity import resolve_flow_db_path, resolve_flow_storage_identity
@@ -109,6 +111,7 @@ from app.lifecycle_contract import (
 from app.smc_risk import (
     MAX_TP_EXTENSIONS,
     NEAR_TP_TRIGGER_FRACTION,
+    check_max_spread_gate,
     classify_close_outcome,
     size_volume_for_risk,
 )
@@ -329,7 +332,9 @@ class SymbolPriceStream:
         }
 
     def resolve_entry(self, side: str, bar_close: pd.Timestamp, bar_close_bid: float) -> tuple[float, int, bool]:
-        close_msc = int(bar_close.timestamp() * 1000)
+        close_msc = _to_utc_msc(bar_close)
+        if close_msc is None:
+            close_msc = 0
         retry_ms = int(QUOTE_FRESHNESS_RETRY_SECONDS * 1000)
         if len(self.tick_msc) > 0:
             idx = int(np.searchsorted(self.tick_msc, close_msc, side="left"))
@@ -340,8 +345,37 @@ class SymbolPriceStream:
         px = (bar_close_bid + float(self.rp.spread_cost) + slip) if side == "buy" else (bar_close_bid - slip)
         return _snap_float(self.symbol, px), close_msc, False
 
+    def is_entry_spread_blocked(self, bar_close: pd.Timestamp, stop_loss_dist: float) -> bool:
+        if len(self.tick_msc) == 0:
+            return False
+        close_msc = _to_utc_msc(bar_close)
+        if close_msc is None:
+            return True
+        retry_ms = int(QUOTE_FRESHNESS_RETRY_SECONDS * 1000)
+        idx = int(np.searchsorted(self.tick_msc, close_msc, side="left"))
+        if idx < len(self.tick_msc) and (self.tick_msc[idx] - close_msc) <= retry_ms:
+            return check_max_spread_gate(
+                self.symbol,
+                float(self.tick_bid[idx]),
+                float(self.tick_ask[idx]),
+                stop_loss_dist,
+            ) is not None
+        return False
+
     def slice_after(self, start_msc: int, max_days: int = 7) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
         return slice_price_stream_after(
+            self.tick_msc,
+            self.tick_bid,
+            self.tick_ask,
+            self.sub_msc,
+            self.sub_bid,
+            self.sub_ask,
+            start_msc,
+            max_days=max_days,
+        )
+
+    def slice_after_with_mask(self, start_msc: int, max_days: int = 7) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        return slice_price_stream_after_with_mask(
             self.tick_msc,
             self.tick_bid,
             self.tick_ask,
@@ -399,6 +433,7 @@ def _estimate_position_volume(
     live_cent_mode: bool,
     equity_raw: float | None = None,
     usd_rate: float | None = None,
+    at_utc: pd.Timestamp | None = None,
 ) -> Decimal:
     spec = _symbol_spec(symbol)
     if equity_raw is None:
@@ -417,13 +452,16 @@ def _estimate_position_volume(
         prof_to_usd = Decimal("1") / Decimal("155")
     else:
         prof_to_usd = Decimal("1")
+    eff_risk_frac = TRADE_RISK_FRACTION
+    if at_utc is not None and _check_pit_thin_liquidity_active(symbol, at_utc):
+        eff_risk_frac = TRADE_RISK_FRACTION * THIN_LIQUIDITY_RISK_MULT
     try:
         return size_volume_for_risk(
             side=side,
             entry=_snap_dec(symbol, Decimal(str(entry))),
             stop_loss=_snap_dec(symbol, Decimal(str(sl))),
             equity=risk_eq,
-            risk_fraction=TRADE_RISK_FRACTION,
+            risk_fraction=eff_risk_frac,
             spec=spec,
             profit_to_usd=prof_to_usd,
         )
@@ -431,17 +469,40 @@ def _estimate_position_volume(
         return spec.volume_min
 
 
+def _to_utc_msc(ts: Any) -> int | None:
+    if ts is None or isinstance(ts, bool) or (isinstance(ts, (float, np.floating)) and not math.isfinite(float(ts))):
+        return None
+    if type(ts).__name__ == "NaTType":
+        return None
+    if isinstance(ts, pd.Timestamp):
+        if pd.isna(ts):
+            return None
+        if ts.tzinfo is None:
+            return int(ts.tz_localize("UTC").timestamp() * 1000)
+        return int(ts.timestamp() * 1000)
+    if isinstance(ts, datetime):
+        dt_utc = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+        return int(dt_utc.timestamp() * 1000)
+    parsed = pd.to_datetime(ts, utc=True, errors="coerce")
+    if pd.isna(parsed):
+        return None
+    return int(parsed.timestamp() * 1000)
+
+
 def _precompute_news_windows_msc(symbol: str) -> list[tuple[int, int, str]]:
     try:
         data = liquidity_context.load_liquidity_map()
     except Exception:
         data = None
-    if not data:
+    if not data or not isinstance(data, dict):
+        return []
+    windows = data.get("news_blackout_windows")
+    if not isinstance(windows, list) or not windows:
         return []
     sym_ccys = liquidity_context.resolve_symbol_currencies(symbol)
     sym_up = symbol.strip().upper()
     out: list[tuple[int, int, str]] = []
-    for win in data.get("news_blackout_windows", []):
+    for win in windows:
         if not isinstance(win, dict) or win.get("enabled", True) is False:
             continue
         if not liquidity_context.window_applies_to_symbol(win, sym_up, sym_ccys):
@@ -843,7 +904,11 @@ def _sim_forward_live_parity(
     opposing_walls: list[float],
     news_windows_msc: list[tuple[int, int, str]],
 ) -> dict[str, Any]:
-    t_msc, bids, asks, is_tick = stream.slice_after(fill_msc)
+    if hasattr(stream, "slice_after_with_mask"):
+        t_msc, bids, asks, tick_mask = stream.slice_after_with_mask(fill_msc)
+    else:
+        t_msc, bids, asks, is_tick_fallback = stream.slice_after(fill_msc)
+        tick_mask = np.full(len(t_msc), bool(is_tick_fallback), dtype=np.bool_)
     rp = get_risk_profile(symbol)
     spec = _symbol_spec(symbol)
     entry_d = _snap_dec(symbol, Decimal(str(entry)))
@@ -874,7 +939,7 @@ def _sim_forward_live_parity(
             "final_tp": active_tp,
             "lifecycle_note": "no_ticks_after_entry",
             "lifecycle_events": [EVENT_ENTRY, EVENT_OPEN],
-            "tick_exact": is_tick,
+            "tick_exact": False,
         }
 
     exit_arr = bids if side == "buy" else asks
@@ -989,7 +1054,8 @@ def _sim_forward_live_parity(
         ev_px = float(exit_arr[ev_idx])
 
         if ev_kind == "SL":
-            fill_exit = (min(active_sl, ev_px) if is_buy else max(active_sl, ev_px)) if is_tick else active_sl
+            ev_is_tick = bool(tick_mask[ev_idx])
+            fill_exit = (min(active_sl, ev_px) if is_buy else max(active_sl, ev_px)) if ev_is_tick else active_sl
             leg_r = ((fill_exit - entry) / risk) if is_buy else ((entry - fill_exit) / risk)
             rem_frac = float(cur_vol / init_vol) if init_vol > 0 else 1.0
             total_r = realized_r_weighted + rem_frac * leg_r
@@ -1008,7 +1074,7 @@ def _sim_forward_live_parity(
                 "final_tp": active_tp,
                 "lifecycle_note": " -> ".join(events_log) if events_log else "direct_sl",
                 "lifecycle_events": [*event_kinds, EVENT_EXIT_SL],
-                "tick_exact": is_tick,
+                "tick_exact": bool(tick_mask[: ev_idx + 1].all()),
             }
 
         if ev_kind == "TP":
@@ -1026,7 +1092,7 @@ def _sim_forward_live_parity(
                 "final_tp": active_tp,
                 "lifecycle_note": " -> ".join(events_log),
                 "lifecycle_events": [*event_kinds, EVENT_EXIT_TP],
-                "tick_exact": is_tick,
+                "tick_exact": bool(tick_mask[: ev_idx + 1].all()),
             }
 
         if ev_kind == "BE":
@@ -1142,7 +1208,7 @@ def _sim_forward_live_parity(
         "final_tp": active_tp,
         "lifecycle_note": " -> ".join(events_log) if events_log else "holding",
         "lifecycle_events": [*event_kinds, EVENT_OPEN],
-        "tick_exact": is_tick,
+        "tick_exact": bool(tick_mask.all()),
     }
 
 
@@ -1195,6 +1261,7 @@ _THIN_ARCHIVE_CACHE: dict[Any, Any] = {}
 _BT_ARCHIVE_DIR_CACHE: dict[tuple[str, str], Path | None] = {}
 _ORIG_BT_GET_EXT_POOLS = liquidity_context.get_external_liquidity_pools
 _ORIG_BT_GET_EFF_MIN_SCORE = liquidity_context.get_effective_min_pool_score
+_ORIG_BT_CHECK_THIN_LIQ = liquidity_context.check_thin_liquidity_active
 
 
 def _live_map_generated_at_utc() -> pd.Timestamp | None:
@@ -1289,6 +1356,36 @@ def _get_pit_external_pools(
         p for p in raw_pools
         if getattr(p, "formed_at", None) is None or pd.to_datetime(p.formed_at, utc=True) < at_ts
     ]
+
+
+def _check_pit_thin_liquidity_active(
+    symbol: str,
+    at_utc: pd.Timestamp,
+) -> bool:
+    at_ts = pd.to_datetime(at_utc, utc=True, errors="coerce")
+    if pd.isna(at_ts):
+        return False
+    if liquidity_context.check_thin_liquidity_active is not _ORIG_BT_CHECK_THIN_LIQ:
+        return liquidity_context.check_thin_liquidity_active(symbol, at_ts) is not None
+    arch_dir = _resolve_bt_archive_dir()
+    if arch_dir is not None:
+        sym_up = symbol.strip().upper()
+        cache_k = (str(arch_dir), sym_up)
+        if cache_k not in _THIN_ARCHIVE_CACHE:
+            try:
+                from app.map_plan_archive import load_archived_thin_windows_pit_msc
+
+                _THIN_ARCHIVE_CACHE[cache_k] = load_archived_thin_windows_pit_msc(symbol, archive_dir=arch_dir)
+            except Exception:
+                _THIN_ARCHIVE_CACHE[cache_k] = []
+        at_msc = int(at_ts.timestamp() * 1000)
+        for w_st, w_en, _w_title, _w_sc, w_known, w_rev in _THIN_ARCHIVE_CACHE.get(cache_k, ()):
+            if w_known <= at_msc and (w_rev is None or at_msc < int(w_rev)) and w_st <= at_msc <= w_en:
+                return True
+        live_gen = _live_map_generated_at_utc()
+        if live_gen is None or at_ts < live_gen:
+            return False
+    return liquidity_context.check_thin_liquidity_active(symbol, at_ts) is not None
 
 
 def _get_pit_effective_min_pool_score(
@@ -1400,7 +1497,9 @@ def _check_pit_news_blackout(
     ts_utc: pd.Timestamp,
     news_windows_msc: list[tuple[Any, ...]],
 ) -> bool:
-    ts_msc = int(ts_utc.timestamp() * 1000)
+    ts_msc = _to_utc_msc(ts_utc)
+    if ts_msc is None:
+        return False
     for win in news_windows_msc:
         w_st, w_en = int(win[0]), int(win[1])
         w_known = int(win[3]) if len(win) >= 4 else 0
@@ -1776,7 +1875,9 @@ def backtest_l1_v2_flow(
         if trap_code and trap_reason:
             continue
 
-        vol = _estimate_position_volume(symbol, z_sel.side, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bar_close, risk):
+            continue
+        vol = _estimate_position_volume(symbol, z_sel.side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bar_close)
         opp_walls = _opposing_macro_walls(symbol, z_sel.side, s_sub, at_utc=bar_close)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, z_sel.side, entry, sl, tp, risk, vol,
@@ -2110,7 +2211,9 @@ def backtest_smc_poi_stack_flow(
         ):
             continue
 
-        vol = _estimate_position_volume(symbol, retested_zone.side, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, retested_zone.side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, retested_zone.side, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol,
@@ -2310,10 +2413,12 @@ def backtest_ict_2022_flow(
             h4_gate_cls,
         ):
             continue
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
         if len(seen_zones) >= 512:
             seen_zones.clear()
         seen_zones.add(z_key)
-        vol = _estimate_position_volume(symbol, z.side, entry, sl, live_cent_mode=live_cent_mode)
+        vol = _estimate_position_volume(symbol, z.side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, z.side, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, z.side, entry, sl, tp, risk, vol,
@@ -2505,13 +2610,15 @@ def backtest_silver_bullet_flow(
             h4_gate_cls,
         ):
             continue
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
         if len(seen_zones) >= 512:
             seen_zones.clear()
         if len(used_windows) >= 512:
             used_windows.clear()
         seen_zones.add(z_key)
         used_windows.add((day_id, kz))
-        vol = _estimate_position_volume(symbol, z.side, entry, sl, live_cent_mode=live_cent_mode)
+        vol = _estimate_position_volume(symbol, z.side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, z.side, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, z.side, entry, sl, tp, risk, vol,
@@ -2758,11 +2865,13 @@ def backtest_experimental_poi_flow(
             h4_gate_cls,
         ):
             continue
+        if stream.is_entry_spread_blocked(bar_close, risk):
+            continue
         if poi_kind == "ote_confluence":
             if len(seen_ote_zones) >= 512:
                 seen_ote_zones.clear()
             seen_ote_zones.add((z.side, pd.Timestamp(z.formed_at)))
-        vol = _estimate_position_volume(symbol, z.side, entry, sl, live_cent_mode=live_cent_mode)
+        vol = _estimate_position_volume(symbol, z.side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bar_close)
         opp_walls = _opposing_macro_walls(symbol, z.side, s_sub, at_utc=bar_close)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, z.side, entry, sl, tp, risk, vol,
@@ -3011,12 +3120,12 @@ def backtest_sfp_flow(
         hit_cand = (j_cand < len(cand_arr) and cand_arr[j_cand] <= hi_p)
         if not hit_cand:
             i_start = max(0, i - 299)
-            i_sw_end = max(i_start, i - swing_left)
+            i_sw_end = max(i_start, i - swing_left + 1)
             sw_px = l_arr[i_start:i_sw_end][sw_low_mask[i_start:i_sw_end]] if bias == "buy" else h_arr[i_start:i_sw_end][sw_high_mask[i_start:i_sw_end]]
             if len(sw_px) >= 2:
-                in_rng = sw_px[(sw_px >= lo_p) & (sw_px <= hi_p)]
+                tol_m = (eqh_tol + 0.05) * cur_atr
+                in_rng = sw_px[(sw_px >= lo_p - tol_m) & (sw_px <= hi_p + tol_m)]
                 if len(in_rng) > 0:
-                    tol_m = (eqh_tol + 0.05) * cur_atr
                     if any(int(np.sum(np.abs(sw_px - px) <= tol_m)) >= 2 for px in in_rng):
                         hit_cand = True
         if not hit_cand:
@@ -3138,7 +3247,9 @@ def backtest_sfp_flow(
         ):
             continue
 
-        vol = _estimate_position_volume(symbol, sfp.side, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bar_close, risk):
+            continue
+        vol = _estimate_position_volume(symbol, sfp.side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bar_close)
         opp_walls = _opposing_macro_walls(symbol, sfp.side, s_sub, at_utc=bar_close)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, sfp.side, entry, sl, tp, risk, vol,
@@ -3329,7 +3440,9 @@ def backtest_ema_flow(
             h4_gate_cls,
         ):
             continue
-        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, mb, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,
@@ -3530,7 +3643,9 @@ def backtest_breakout_flow(
             h4_gate_cls,
         ):
             continue
-        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, mb, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,
@@ -3706,7 +3821,9 @@ def backtest_range_mean_reversion_flow(
             macro_swing_left=macro_swing_left,
         ):
             continue
-        vol = _estimate_position_volume(symbol, side, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, side, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, side, entry, sl, tp, risk, vol,
@@ -3904,7 +4021,9 @@ def backtest_v_reversal_breakout_flow(
             macro_swing_left=macro_swing_left,
         ):
             continue
-        vol = _estimate_position_volume(symbol, side, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, side, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, side, entry, sl, tp, risk, vol,
@@ -4167,7 +4286,9 @@ def backtest_swing_sweep_div_flow(
             macro_swing_left=macro_swing_left,
         ):
             continue
-        vol = _estimate_position_volume(symbol, cand_side, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, cand_side, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, cand_side, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, cand_side, entry, sl, tp, risk, vol,
@@ -4283,7 +4404,7 @@ def _scan_broken_liq_pools_fast(
             hit_cand = j_c < len(cand_arr) and cand_arr[j_c] <= hi_p
             if not hit_cand:
                 i_st = max(0, i - 140)
-                i_sw_e = max(i_st, i - swing_left)
+                i_sw_e = max(i_st, i - swing_left + 1)
                 sw_px = h_a[i_st:i_sw_e][sw_high_mask[i_st:i_sw_e]] if is_up else l_a[i_st:i_sw_e][sw_low_mask[i_st:i_sw_e]]
                 if len(sw_px) >= 2:
                     tol_m = (eqh_tol + 0.05) * a
@@ -4548,7 +4669,9 @@ def backtest_liq_breakout_flow(
             macro_swing_left=macro_swing_left,
         ):
             continue
-        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, mb, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,
@@ -4785,7 +4908,9 @@ def backtest_liq_flip_retest_flow(
             macro_swing_left=macro_swing_left,
         ):
             continue
-        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode)
+        if stream.is_entry_spread_blocked(bc, risk):
+            continue
+        vol = _estimate_position_volume(symbol, mb, entry, sl, live_cent_mode=live_cent_mode, at_utc=bc)
         opp_walls = _opposing_macro_walls(symbol, mb, s_sub, at_utc=bc)
         sim = _sim_forward_live_parity(
             symbol, stream, fill_msc, mb, entry, sl, tp, risk, vol,

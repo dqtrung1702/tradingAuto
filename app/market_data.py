@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import json
 import logging
+import threading
 import time
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
@@ -66,8 +67,6 @@ def _tick_cursor(tick: dict[str, Any]) -> str:
 
 
 class MT5MarketDataService:
-    """Owns one MT5 session and distributes raw market ticks to app consumers."""
-
     def __init__(self, settings: Settings, feed: Any | None = None) -> None:
         self.settings = settings
         if feed is None:
@@ -80,6 +79,7 @@ class MT5MarketDataService:
         self._seen_cursors: dict[str, OrderedDict[str, int]] = {}
         self._tick_store: ParquetTickStore | None = None
         self._pending_parquet_rows: dict[str, list[dict[str, Any]]] = {}
+        self._pending_parquet_lock = threading.Lock()
         self._last_parquet_flush_mono: float = 0.0
         self._empty_poll_streaks: dict[str, int] = {}
         self._next_symbol_poll_mono: dict[str, float] = {}
@@ -211,7 +211,9 @@ class MT5MarketDataService:
                 except Exception as exc:
                     logger.debug("Không thể vá nến OHLCV cho %s: %s", sym, exc)
 
-        if self._pending_parquet_rows:
+        with self._pending_parquet_lock:
+            has_pending = bool(self._pending_parquet_rows)
+        if has_pending:
             try:
                 await asyncio.to_thread(self._flush_pending_parquet_sync)
             except Exception:
@@ -407,13 +409,14 @@ class MT5MarketDataService:
             return {}
 
     def _flush_pending_parquet_sync(self) -> None:
-        if not self._pending_parquet_rows:
-            return
+        with self._pending_parquet_lock:
+            if not self._pending_parquet_rows:
+                return
+            pending_snapshot = list(self._pending_parquet_rows.items())
+            self._pending_parquet_rows.clear()
         if self._tick_store is None:
             self._tick_store = ParquetTickStore(self.settings.parquet_dir)
         combined_condensed: list[dict[str, Any]] = []
-        pending_snapshot = list(self._pending_parquet_rows.items())
-        self._pending_parquet_rows.clear()
         for _, rows in pending_snapshot:
             if rows:
                 combined_condensed.extend(downsample_per_second_extremes(rows))
@@ -516,18 +519,27 @@ class MT5MarketDataService:
                 batch_sync = getattr(on_tick, "_batch_sync", None)
                 quotes_to_dispatch: list[Quote] = []
                 for symbol, tick in ordered_ticks:
-                    cursor = _tick_cursor(tick)
-                    seen = self._seen_cursors.get(symbol)
-                    if seen is not None and cursor in seen:
+                    try:
+                        cursor = _tick_cursor(tick)
+                        seen = self._seen_cursors.get(symbol)
+                        if seen is not None and cursor in seen:
+                            continue
+                        quote = self._quote_from_tick(symbol, tick, cursor=cursor)
+                    except Exception as tick_exc:
+                        logger.warning("Bỏ qua tick không hợp lệ cho %s: %s", symbol, tick_exc)
                         continue
-                    quote = self._quote_from_tick(symbol, tick, cursor=cursor)
                     self._observe_quote(quote)
                     if callable(batch_sync):
                         quotes_to_dispatch.append(quote)
                     else:
-                        result = on_tick(quote)
-                        if inspect.isawaitable(result):
-                            await result
+                        try:
+                            result = on_tick(quote)
+                            if inspect.isawaitable(result):
+                                await result
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as cb_exc:
+                            logger.warning("Lỗi xử lý callback tick cho %s: %s", symbol, cb_exc)
                     prev_seen = self._last_seen_msc.get(symbol)
                     tick_ts = int(tick["time_msc"])
                     if (
@@ -542,20 +554,35 @@ class MT5MarketDataService:
                     self._remember_tick(symbol, tick, cursor=cursor)
                     row = dict(tick)
                     row["symbol"] = symbol
-                    self._pending_parquet_rows.setdefault(symbol, []).append(row)
+                    with self._pending_parquet_lock:
+                        self._pending_parquet_rows.setdefault(symbol, []).append(row)
 
                 if quotes_to_dispatch and callable(batch_sync):
-                    await asyncio.to_thread(batch_sync, quotes_to_dispatch)
+                    try:
+                        await asyncio.to_thread(batch_sync, quotes_to_dispatch)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as batch_exc:
+                        logger.warning("Lỗi xử lý batch tick (%d quotes): %s", len(quotes_to_dispatch), batch_exc)
 
+                with self._pending_parquet_lock:
+                    has_pending_flush = bool(self._pending_parquet_rows)
                 if (
-                    self._pending_parquet_rows
+                    has_pending_flush
                     and (time.monotonic() - self._last_parquet_flush_mono) >= flush_interval_sec
                 ):
-                    await asyncio.to_thread(self._flush_pending_parquet_sync)
+                    try:
+                        await asyncio.to_thread(self._flush_pending_parquet_sync)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as flush_exc:
+                        logger.warning("Lỗi flush parquet ticks định kỳ: %s", flush_exc)
 
                 await self._wait_or_stop(self.settings.poll_interval_seconds)
         finally:
-            if self._pending_parquet_rows:
+            with self._pending_parquet_lock:
+                has_final_pending = bool(self._pending_parquet_rows)
+            if has_final_pending:
                 try:
                     await asyncio.to_thread(self._flush_pending_parquet_sync)
                 except Exception as exc:
@@ -643,11 +670,18 @@ class MT5MarketDataService:
         ask = tick.get("ask")
         if bid is None or ask is None:
             raise MarketDataError(f"MT5 không trả Bid/Ask cho {symbol}.")
+        try:
+            bid_dec = Decimal(str(bid))
+            ask_dec = Decimal(str(ask))
+        except (InvalidOperation, ValueError) as exc:
+            raise MarketDataError(f"Giá Bid/Ask không hợp lệ cho {symbol}: {bid!r}/{ask!r}") from exc
+        if not (bid_dec.is_finite() and ask_dec.is_finite()):
+            raise MarketDataError(f"Giá Bid/Ask không hữu hạn cho {symbol}: {bid!r}/{ask!r}")
         return Quote(
             symbol=symbol,
             time_msc=int(tick["time_msc"]),
-            bid=Decimal(str(bid)),
-            ask=Decimal(str(ask)),
+            bid=bid_dec,
+            ask=ask_dec,
             cursor=cursor if cursor is not None else _tick_cursor(tick),
         )
 

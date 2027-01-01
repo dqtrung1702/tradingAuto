@@ -1,0 +1,268 @@
+{
+ "schema": "agent_bus.digest/v1",
+ "generated_at_utc": "2026-12-26T21:10:39+00:00",
+ "sources": {
+  "flows_seed": {
+   "path": "configs/flows_seed.json",
+   "status": "ok",
+   "sha16": "e85c2efaf95be921",
+   "mtime_utc": "2026-12-26T11:17:30+00:00"
+  },
+  "recommendations": {
+   "path": "data/tuning/recommendations.json",
+   "status": "ok",
+   "sha16": "d9ef4e6bc947b355",
+   "mtime_utc": "2026-12-26T21:09:44+00:00",
+   "generated_at_utc": "2026-12-26T21:09:34.020965+00:00",
+   "run_id": "tune_20261226T210934Z"
+  },
+  "parity": {
+   "path": "scratch/parity_audits/latest_drift.json",
+   "status": "ok",
+   "sha16": "10f52bf34e4c992d",
+   "mtime_utc": "2026-12-26T21:10:20+00:00",
+   "generated_at_utc": "2026-12-26T21:10:20+00:00",
+   "run_id": "run_20261226T211019Z_504335f4"
+  },
+  "promotion": {
+   "path": "data/agent_bus/inputs/promotion_latest.json",
+   "status": "ok",
+   "sha16": "a824a7fd307f7cb5",
+   "mtime_utc": "2026-12-26T21:10:38+00:00",
+   "generated_at_utc": "2026-12-26T21:10:38.408097+00:00"
+  },
+  "routine_state": {
+   "path": "data/routine_context_state.json",
+   "status": "ok",
+   "sha16": "d3cab0a7227b6668",
+   "mtime_utc": "2026-12-26T21:09:44+00:00"
+  },
+  "monthly": {
+   "path": "data/tuning/monthly_audit_summary.json",
+   "status": "ok",
+   "sha16": "ee5ed343bf6641a0",
+   "mtime_utc": "2026-12-23T00:29:05+00:00",
+   "generated_at_utc": "2026-12-23T00:29:04.858654+00:00"
+  },
+  "research_journal": {
+   "path": "data/research/research_journal.jsonl",
+   "status": "ok",
+   "sha16": "72557aaeb0867c1c",
+   "mtime_utc": "2026-12-26T12:40:30+00:00",
+   "bad_lines": 0
+  },
+  "param_changes": {
+   "path": "data/tuning/param_changes.jsonl",
+   "status": "ok",
+   "sha16": "8d2a65632189766c",
+   "mtime_utc": "2026-12-25T16:31:29+00:00",
+   "bad_lines": 0
+  },
+  "config_ledger": {
+   "path": "data/tuning/config_ledger.jsonl",
+   "status": "ok",
+   "sha16": "6b20c2f5273ee55b",
+   "mtime_utc": "2026-12-26T12:56:21+00:00",
+   "bad_lines": 0
+  }
+ },
+ "degraded": [],
+ "drift_source": "effective_runtime",
+ "global": {
+  "live_7d": {
+   "n": 33,
+   "wr": 56.2,
+   "pf": 1.29,
+   "net_usc": 417.0
+  },
+  "paper_7d": {
+   "n": 11,
+   "wr": 36.4,
+   "pf": 0.34,
+   "net_usc": -39253.0
+  },
+  "parity": {
+   "status": "ALERT",
+   "run_id": "run_20261226T211019Z_504335f4",
+   "window": [
+    "2026-12-25T21:00:00+00:00",
+    "2026-12-26T21:10:19.042000+00:00"
+   ],
+   "counts": {
+    "MATCHED_CLEAN": 2,
+    "EXECUTION_COST_DRIFT": 1,
+    "LIFECYCLE_DRIFT": 0,
+    "BT_ONLY_DATA_OR_GATE": 0,
+    "LOGIC_PARITY_ALERT": 1
+   },
+   "trusted": true
+  },
+  "tuning_run_id": "tune_20261226T210934Z",
+  "apply_count": 0,
+  "symbol_candidates": [],
+  "monthly_flags": [
+   "⚠️ **[UNDERPERFORMING_SYMBOL — BTCUSDc]**: 27 lệnh Auto trong 30d nhưng PF=0.76 (-307 USC). Cần xét lại phân vai Timeframe hoặc siết điều kiện vào lệnh.",
+   "🔴 **[DEMOTE_TO_PAPER_ALERT — XAUUSDc X1]**: Suy thoái Live (n=11, PF=0.12, Net=-517 USC, SL%=64%).",
+   "⚠️ **[SHIELD_OVERFILTER_CHECK — XAUUSDc]**: Khiên chống bẫy đã chặn `78` tín hiệu nhưng hiệu quả ròng âm (`-110.90R`, cứu 5 SL < bỏ lỡ 73 Win). Xem xét nới lỏn…"
+  ],
+  "upcoming_blackouts": 0,
+  "boss": {
+   "reviews_30d": 90,
+   "errors_30d": 4,
+   "enter_now": 0,
+   "wait_setup": 80,
+   "no_setup": 10,
+   "watch_plans_30d": 75,
+   "avg_score": 58.0,
+   "max_score": 69.0,
+   "subscore_avg": {
+    "structure": 17.71,
+    "location": 11.12,
+    "momentum": 7.77,
+    "psychology": 11.64,
+    "risk": 9.77
+   },
+   "missing_data_top": {
+    "positioning.liquidations": 73,
+    "positioning.cot_weekly": 71,
+    "positioning": 17,
+    "micro_1m_candles": 7,
+    "dealing_range": 4
+   },
+   "veto_matched_n": 15,
+   "veto_saved_sl": 10,
+   "veto_missed_win": 4,
+   "veto_net_saved_r": 6.77
+  }
+ },
+ "counts": {
+  "flows": 34,
+  "attention": 1,
+  "locks": 1,
+  "open_tasks": 2
+ },
+ "attention": [
+  {
+   "flow": "B11",
+   "sym": "BTCUSDc",
+   "mode": "PAPER",
+   "sev": "critical",
+   "flags": [
+    "PARITY_LOCKED",
+    "PARITY_LOGIC_ALERT",
+    "PENDING_RUNTIME_SYNC"
+   ]
+  }
+ ],
+ "healthy": [
+  "B1",
+  "B10",
+  "B12",
+  "B2",
+  "B3",
+  "B4",
+  "B5",
+  "B6",
+  "B7",
+  "B8",
+  "B9",
+  "E1",
+  "E2",
+  "E3",
+  "G1",
+  "G2",
+  "G4",
+  "J1",
+  "O1",
+  "O2",
+  "O3",
+  "T1",
+  "X1",
+  "X10",
+  "X11",
+  "X2",
+  "X3",
+  "X4",
+  "X5",
+  "X6",
+  "X7",
+  "X8",
+  "X9"
+ ],
+ "locks": [
+  {
+   "flow": "B11",
+   "since": "2026-12-26T21:10:20+00:00",
+   "reason": "LOGIC_PARITY_ALERT"
+  }
+ ],
+ "open_tasks": [
+  {
+   "id": "T202612262110396f7f",
+   "kind": "parity_investigation",
+   "flow": "B11",
+   "prio": 4,
+   "status": "OPEN"
+  },
+  {
+   "id": "T20261225211432ad71",
+   "kind": "parity_investigation",
+   "flow": "B2",
+   "prio": 3,
+   "status": "OPEN"
+  }
+ ],
+ "rows": {
+  "B1": "LIVE n=3 exp=+0.21 pf=1.65 gate=LIVE_WARMING_UP",
+  "B10": "PAPER n=3 exp=-0.20 pf=0.7 gate=ACCUMULATING_PAPER",
+  "B11": "PAPER n=5 exp=+0.77 pf=4.87 par=LOGIC1 gate=ACCUMULATING_PAPER",
+  "B12": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "B2": "PAPER n=16 exp=+0.22 pf=1.5 par=MATCH1 gate=ACCUMULATING_PAPER",
+  "B3": "LIVE n=3 exp=+1.53 pf=99.0 gate=LIVE_WARMING_UP",
+  "B4": "LIVE n=9 exp=-0.33 pf=0.51 par=EXECU1 gate=LIVE_WARMING_UP",
+  "B5": "LIVE n=13 exp=+0.06 pf=1.13 gate=LIVE_WARMING_UP",
+  "B6": "PAPER n=2 exp=+0.30 pf=1.6 par=MATCH1 gate=ACCUMULATING_PAPER",
+  "B7": "LIVE n=5 exp=+0.19 pf=1.47 gate=LIVE_WARMING_UP",
+  "B8": "LIVE n=7 exp=+0.17 pf=1.38 gate=LIVE_WARMING_UP",
+  "B9": "LIVE n=5 exp=+1.16 pf=99.0 gate=LIVE_WARMING_UP",
+  "E1": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "E2": "PAPER n=6 exp=+0.20 pf=1.4 gate=ACCUMULATING_PAPER",
+  "E3": "PAPER n=4 exp=+0.80 pf=4.2 gate=ACCUMULATING_PAPER",
+  "G1": "PAPER n=4 exp=-0.40 pf=0.47 gate=ACCUMULATING_PAPER",
+  "G2": "PAPER n=5 exp=-0.30 pf=0.5 gate=ACCUMULATING_PAPER",
+  "G4": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "J1": "PAPER n=6 exp=-0.20 pf=0.71 gate=ACCUMULATING_PAPER",
+  "O1": "PAPER n=1 exp=-1.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "O2": "PAPER n=4 exp=+1.40 pf=99.0 gate=ACCUMULATING_PAPER",
+  "O3": "PAPER n=1 exp=-1.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "T1": "PAPER n=5 exp=-0.53 pf=0.34 gate=ACCUMULATING_PAPER",
+  "X1": "LIVE n=0 exp=+0.00 pf=0.0 gate=LIVE_WARMING_UP",
+  "X10": "LIVE n=2 exp=+0.40 pf=1.8 gate=LIVE_WARMING_UP",
+  "X11": "LIVE n=1 exp=-1.00 pf=0.0 gate=LIVE_WARMING_UP",
+  "X2": "LIVE n=3 exp=+1.31 pf=99.0 gate=LIVE_WARMING_UP",
+  "X3": "LIVE n=7 exp=+0.51 pf=2.77 gate=LIVE_WARMING_UP",
+  "X4": "LIVE n=2 exp=+0.30 pf=1.6 gate=LIVE_WARMING_UP",
+  "X5": "LIVE n=15 exp=+0.34 pf=2.01 gate=LIVE_WARMING_UP",
+  "X6": "LIVE n=2 exp=-1.00 pf=0.0 gate=LIVE_WARMING_UP",
+  "X7": "LIVE n=14 exp=+0.35 pf=1.97 gate=LIVE_WARMING_UP",
+  "X8": "LIVE n=9 exp=+0.26 pf=1.59 gate=LIVE_WARMING_UP",
+  "X9": "LIVE n=2 exp=+0.40 pf=1.8 gate=LIVE_WARMING_UP"
+ },
+ "build": {
+  "new_events": [
+   "ev_20261226T211039_d797af",
+   "ev_20261226T211039_8cc45e"
+  ],
+  "tasks": {
+   "created": [
+    "T202612262110396f7f"
+   ],
+   "merged": [],
+   "expired": []
+  },
+  "locks_created": [
+   "B11"
+  ],
+  "locks_released": []
+ }
+}

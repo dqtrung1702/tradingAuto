@@ -127,9 +127,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         out_txt = json.dumps(res, ensure_ascii=False, indent=2)
         if args.out_json:
+            from tools.radartrading_ops.file_io import atomic_write_text
+
             out_p = Path(args.out_json).resolve()
-            out_p.parent.mkdir(parents=True, exist_ok=True)
-            out_p.write_text(out_txt, encoding="utf-8")
+            atomic_write_text(out_p, out_txt)
         sys.stdout.write(out_txt + "\n")
         return 0
 

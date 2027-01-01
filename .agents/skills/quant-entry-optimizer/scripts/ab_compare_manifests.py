@@ -107,6 +107,12 @@ def _match_trades(base_df: pd.DataFrame, cand_df: pd.DataFrame) -> tuple[pd.Data
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--candidate", required=True)
@@ -164,11 +170,21 @@ def main() -> int:
         h1_ok = (ch1["net_r"] >= bh1["net_r"] - 0.5) and (ch1["n"] == 0 or ch1["pf"] >= min(1.0, bh1["pf"]))
         h2_ok = (ch2["net_r"] >= bh2["net_r"] - 0.5) and (ch2["n"] == 0 or ch2["pf"] >= min(1.0, bh2["pf"]))
 
+        b_te = (
+            _metrics(base_df[base_df["tick_exact"].astype(bool)])
+            if (not base_df.empty and "tick_exact" in base_df.columns)
+            else _metrics(base_df.iloc[0:0])
+        )
+        c_te = (
+            _metrics(cand_df[cand_df["tick_exact"].astype(bool)])
+            if (not cand_df.empty and "tick_exact" in cand_df.columns)
+            else _metrics(cand_df.iloc[0:0])
+        )
         print(f"\n--- WALK-FORWARD & SUBSET STABILITY (Split={mid_ts.strftime('%Y-%m-%d %H:%M UTC')}) ---")
         for lbl, b_sub, c_sub in (
             ("Walk-Forward Half-1", bh1, ch1),
             ("Walk-Forward Half-2", bh2, ch2),
-            ("Tick-Exact Only", _metrics(base_df[base_df["tick_exact"].astype(bool)]) if not base_df.empty else bm, _metrics(cand_df[cand_df["tick_exact"].astype(bool)]) if not cand_df.empty else cm),
+            ("Tick-Exact Only", b_te, c_te),
             ("BUY Side", _metrics(base_df[base_df["side"].astype(str).str.lower() == "buy"]) if not base_df.empty else bm, _metrics(cand_df[cand_df["side"].astype(str).str.lower() == "buy"]) if not cand_df.empty else cm),
             ("SELL Side", _metrics(base_df[base_df["side"].astype(str).str.lower() == "sell"]) if not base_df.empty else bm, _metrics(cand_df[cand_df["side"].astype(str).str.lower() == "sell"]) if not cand_df.empty else cm),
         ):

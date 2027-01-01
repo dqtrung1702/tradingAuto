@@ -38,6 +38,7 @@ from .market_tensor import (
     load_merged_symbol_tensors,
     load_tick_arrays,
     slice_price_stream_after,
+    slice_price_stream_after_with_mask,
     timeframe_to_ms,
 )
 from .trade_ledger import (
@@ -84,6 +85,7 @@ __all__ = [
     "load_merged_symbol_tensors",
     "load_tick_arrays",
     "slice_price_stream_after",
+    "slice_price_stream_after_with_mask",
     "timeframe_to_ms",
     "vector_adx",
     "vector_atr",

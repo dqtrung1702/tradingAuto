@@ -4,6 +4,7 @@ import heapq
 import json
 import logging
 import math
+import os
 from pathlib import Path
 import sqlite3
 import threading
@@ -860,6 +861,7 @@ class PaperTradingService:
         stop_loss: Decimal,
         take_profit: Decimal,
         origin: str = "auto_smc",
+        risk_fraction: Decimal | None = None,
     ) -> PaperPosition:
         requested = symbol.strip()
         if not self.is_symbol_active(requested):
@@ -876,12 +878,21 @@ class PaperTradingService:
         )
         snapped_sl = _snap_price(stop_loss, spec)
         snapped_tp = _snap_price(take_profit, spec)
+        eff_risk_frac = (
+            risk_fraction
+            if (
+                isinstance(risk_fraction, Decimal)
+                and risk_fraction.is_finite()
+                and risk_fraction > Decimal("0")
+            )
+            else TRADE_RISK_FRACTION
+        )
         volume = size_volume_for_risk(
             side,
             entry_price(side, quote),
             snapped_sl,
             self.current_equity(),
-            TRADE_RISK_FRACTION,
+            eff_risk_frac,
             spec,
             profit_to_usd,
         )
@@ -1785,6 +1796,27 @@ class PaperTradingService:
                 self.recovery_error or "Đang phục hồi dữ liệu lịch sử MT5."
             )
 
+    def _normalize_quote_for_spec(self, quote: Quote, symbol: str) -> Quote:
+        spec = self._specs.get(symbol) or self._specs.get(symbol.casefold())
+        if spec is None:
+            try:
+                spec = self._get_supported_spec(symbol)
+            except Exception:
+                spec = None
+        if spec is None or spec.tick_size <= Decimal("0") or spec.digits < 0:
+            return quote
+        snapped_bid = _snap_price(quote.bid, spec)
+        snapped_ask = _snap_price(quote.ask, spec)
+        if snapped_bid == quote.bid and snapped_ask == quote.ask:
+            return quote
+        return Quote(
+            symbol=quote.symbol,
+            time_msc=quote.time_msc,
+            bid=snapped_bid,
+            ask=snapped_ask,
+            cursor=quote.cursor,
+        )
+
     def _fresh_quote(self, symbol: str) -> Quote:
         if not self.market_data.connected:
             raise TradingUnavailableError("MT5 chưa kết nối.")
@@ -1794,6 +1826,7 @@ class PaperTradingService:
         age = self.market_data.get_quote_age_seconds(symbol)
         if age is None or age > MAX_QUOTE_AGE_SECONDS:
             raise TradingUnavailableError(f"Báo giá {symbol} đã cũ; không thể giao dịch.")
+        quote = self._normalize_quote_for_spec(quote, symbol)
         self._quotes[symbol] = quote
         self._quotes[symbol.casefold()] = quote
         return quote
@@ -2873,14 +2906,38 @@ def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
     lines.append("")
     content = "\n".join(lines)
     if not file_path.exists() or file_path.read_text(encoding="utf-8", errors="ignore") != content:
-        file_path.write_text(content, encoding="utf-8")
+        _atomic_write_text(file_path, content)
 
     today_str = datetime.now(HCM).strftime("%Y-%m-%d")
     daily_file = target_dir / f"trade_history_{today_str}.md"
     if not daily_file.exists() or daily_file.read_text(encoding="utf-8", errors="ignore") != content:
-        daily_file.write_text(content, encoding="utf-8")
+        _atomic_write_text(daily_file, content)
 
     return file_path
+
+
+def _atomic_write_text(target: Path, content: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        last_err: OSError | None = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, target)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                time.sleep(0.015 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 _LAST_EXPORTED_HISTORY_SIG: dict[str, tuple[int, str, int, str]] = {}
@@ -2921,6 +2978,8 @@ def export_history_endpoint(request: Request) -> dict[str, Any]:
 
 
 def _snap_price(price: Decimal, spec: SymbolSpec) -> Decimal:
+    if not isinstance(price, Decimal) or not price.is_finite():
+        raise PaperTradingError("Price must be a finite decimal value.")
     ticks = (price / spec.tick_size).to_integral_value()
     snapped = ticks * spec.tick_size
     quantum = Decimal(1).scaleb(-spec.digits)

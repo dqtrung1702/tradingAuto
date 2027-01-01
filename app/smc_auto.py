@@ -3498,7 +3498,15 @@ class SMCAutoEngine:
         record_gates: bool = True,
     ) -> tuple[Bias, Decimal, Decimal, Decimal, Decimal] | None:
         cand_side = cand_zone.side
+        raw_spec = CENT_SYMBOL_SPECS.get(self.symbol)
+        if raw_spec is None:
+            sym_u = self.symbol.strip().upper()
+            raw_spec = next((v for k, v in CENT_SYMBOL_SPECS.items() if k.upper() == sym_u), None)
         cand_entry = entry_price(cand_side, quote)
+        if raw_spec is not None:
+            tick_sz_en = Decimal(str(raw_spec["trade_tick_size"]))
+            if tick_sz_en > 0:
+                cand_entry = ((cand_entry / tick_sz_en).quantize(Decimal("1")) * tick_sz_en).quantize(tick_sz_en)
         is_l2 = flow_tag == "L2"
         swing_left_used = self._l2_swing_left if is_l2 else self._swing_left
         trig_tf_used = self._l2_trigger_tf if is_l2 else self._trigger_tf
@@ -3540,10 +3548,6 @@ class SMCAutoEngine:
             cand_stop = self._stop_price(
                 cand_zone, frame3, entry=cand_entry, flow_tag=flow_tag, atr_val=cur_trig_atr
             )
-            raw_spec = CENT_SYMBOL_SPECS.get(self.symbol)
-            if raw_spec is None:
-                sym_u = self.symbol.strip().upper()
-                raw_spec = next((v for k, v in CENT_SYMBOL_SPECS.items() if k.upper() == sym_u), None)
             if raw_spec is not None:
                 tick_sz = Decimal(str(raw_spec["trade_tick_size"]))
                 if tick_sz > 0:
@@ -4603,14 +4607,64 @@ class SMCAutoEngine:
         setattr(self, stale_attr, False)
         fill_origin = self._primary_origin_for_flow(is_l2=slot_is_l2)
         fill_flow = _ctx_gate.get("flow") or self._public_flow_label(is_l2=slot_is_l2)
+        from .smc_risk import check_max_spread_gate, resolve_effective_trade_risk_fraction
+
         try:
-            position = self.executor.open_position_with_risk(
-                self.symbol,
-                side,
-                stop,
-                target,
-                origin=fill_origin,
+            cur_entry_sp = entry_price(side, quote)
+            sl_dist_sp: Decimal | float | None = abs(cur_entry_sp - stop)
+        except (TypeError, ValueError, ArithmeticError):
+            sl_dist_sp = None
+        spread_reason = check_max_spread_gate(
+            self.symbol,
+            quote.bid,
+            quote.ask,
+            sl_dist_sp,
+        )
+        if spread_reason:
+            self._entry_block_reason = spread_reason
+            self._record_candidate_rejection("max_spread", spread_reason, self._latest_gate_timestamp(), {})
+            tuning_journal.append_event(
+                "blocked",
+                {
+                    "symbol": self.symbol,
+                    "gate": "max_spread",
+                    "reason": spread_reason,
+                    "flow": fill_flow,
+                    "side": side,
+                },
             )
+            setattr(self, ctx_attr, None)
+            return
+
+        quote_ts = pd.to_datetime(quote.time_msc, unit="ms", utc=True) if getattr(quote, "time_msc", 0) else None
+        eff_risk_frac, thin_risk_note = resolve_effective_trade_risk_fraction(self.symbol, quote_ts)
+        try:
+            if thin_risk_note is not None:
+                try:
+                    position = self.executor.open_position_with_risk(
+                        self.symbol,
+                        side,
+                        stop,
+                        target,
+                        origin=fill_origin,
+                        risk_fraction=eff_risk_frac,
+                    )
+                except TypeError:
+                    position = self.executor.open_position_with_risk(
+                        self.symbol,
+                        side,
+                        stop,
+                        target,
+                        origin=fill_origin,
+                    )
+            else:
+                position = self.executor.open_position_with_risk(
+                    self.symbol,
+                    side,
+                    stop,
+                    target,
+                    origin=fill_origin,
+                )
         except Exception as exc:
             self._entry_block_reason = str(exc)
             self._record_candidate_rejection(
@@ -4757,13 +4811,63 @@ class SMCAutoEngine:
                 setattr(self, stale_attr, False)
                 return
         setattr(self, stale_attr, False)
+        from .smc_risk import check_max_spread_gate, resolve_effective_trade_risk_fraction
+
         try:
-            position = executor.open_position_with_risk(
-                self.symbol,
-                side,
-                stop,
-                target,
+            cur_entry_iso = entry_price(side, quote)
+            sl_dist_iso: Decimal | float | None = abs(cur_entry_iso - stop)
+        except (TypeError, ValueError, ArithmeticError):
+            sl_dist_iso = None
+        spread_reason_iso = check_max_spread_gate(
+            self.symbol,
+            quote.bid,
+            quote.ask,
+            sl_dist_iso,
+        )
+        if spread_reason_iso:
+            setattr(self, block_attr, spread_reason_iso)
+            if not is_l2:
+                self._entry_block_reason = spread_reason_iso
+            tuning_journal.append_event(
+                "blocked",
+                {
+                    "symbol": self.symbol,
+                    "gate": "max_spread",
+                    "reason": spread_reason_iso,
+                    "flow": pub_flow,
+                    "mode": paper_mode,
+                    "side": side,
+                },
             )
+            setattr(self, ctx_attr, None)
+            return
+
+        quote_ts_iso = pd.to_datetime(quote.time_msc, unit="ms", utc=True) if getattr(quote, "time_msc", 0) else None
+        eff_risk_iso, thin_risk_iso = resolve_effective_trade_risk_fraction(self.symbol, quote_ts_iso)
+        try:
+            if thin_risk_iso is not None:
+                try:
+                    position = executor.open_position_with_risk(
+                        self.symbol,
+                        side,
+                        stop,
+                        target,
+                        risk_fraction=eff_risk_iso,
+                    )
+                except TypeError:
+                    position = executor.open_position_with_risk(
+                        self.symbol,
+                        side,
+                        stop,
+                        target,
+                    )
+            else:
+                position = executor.open_position_with_risk(
+                    self.symbol,
+                    side,
+                    stop,
+                    target,
+                )
             setattr(self, block_attr, None)
             if not is_l2:
                 self._entry_block_reason = None

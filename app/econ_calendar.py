@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 import urllib.request
@@ -12,6 +13,9 @@ from .configs import (
     CALENDAR_FEED_URLS as CALENDAR_URLS,
     EXTENDED_BLACKOUT_KEYWORDS,
     EXTENDED_POST_NEWS_MINUTES,
+    MAJOR_HOLIDAY_BLACKOUT_CURRENCIES,
+    MULTI_BANK_HOLIDAY_MIN_CURRENCIES,
+    RED_HOLIDAY_TARGET_CURRENCIES,
     STANDARD_POST_NEWS_MINUTES,
     STANDARD_PRE_NEWS_MINUTES,
     TIER1_KEYWORDS,
@@ -107,9 +111,23 @@ def _merge_same_slot_window(existing: dict[str, Any], cand: dict[str, Any]) -> d
     if merged_ccys:
         out["currencies"] = merged_ccys
     if "min_pool_score" in existing or "min_pool_score" in cand:
-        ex_sc = float(existing.get("min_pool_score") or 0.0)
-        ca_sc = float(cand.get("min_pool_score") or 0.0)
-        out["min_pool_score"] = max(ex_sc, ca_sc)
+        scores: list[float] = []
+        for raw_sc in (existing.get("min_pool_score"), cand.get("min_pool_score")):
+            if raw_sc is None or isinstance(raw_sc, bool):
+                continue
+            try:
+                f_sc = float(raw_sc)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(f_sc):
+                scores.append(f_sc)
+        out["min_pool_score"] = max(scores) if scores else 0.0
+    ex_tier = str(existing.get("holiday_tier") or "").strip().lower()
+    ca_tier = str(cand.get("holiday_tier") or "").strip().lower()
+    if ex_tier == "red" or ca_tier == "red":
+        out["holiday_tier"] = "red"
+    elif ca_tier and not ex_tier:
+        out["holiday_tier"] = ca_tier
     return out
 
 
@@ -119,7 +137,12 @@ def transform_raw_calendar_events(
     now_utc: datetime | None = None,
     horizon_hours: int | None = None,
 ) -> dict[str, Any]:
-    ref_now = now_utc or datetime.now(timezone.utc)
+    if now_utc is None:
+        ref_now = datetime.now(timezone.utc)
+    elif now_utc.tzinfo is None:
+        ref_now = now_utc.replace(tzinfo=timezone.utc)
+    else:
+        ref_now = now_utc.astimezone(timezone.utc)
     if horizon_hours is None:
         horizon_hours = 60 if ref_now.weekday() in (5, 6) else 48
     horizon_end = ref_now + timedelta(hours=horizon_hours)
@@ -127,7 +150,7 @@ def transform_raw_calendar_events(
     news_windows: list[dict[str, Any]] = []
     thin_windows: list[dict[str, Any]] = []
     seen_news: set[tuple[str, str]] = set()
-    seen_thin: set[tuple[str, str]] = set()
+    holidays_by_day: dict[str, dict[str, Any]] = {}
 
     for item in raw_events:
         if not isinstance(item, dict):
@@ -142,24 +165,22 @@ def transform_raw_calendar_events(
             continue
 
         imp_low = impact.lower()
-        if imp_low == "holiday" and ccy in ("USD", "GBP", "JPY", "EUR"):
+        if imp_low == "holiday" and ccy in MAJOR_HOLIDAY_BLACKOUT_CURRENCIES:
             day_start = ev_dt.replace(hour=0, minute=0, second=0, microsecond=0)
             day_end = day_start + timedelta(hours=23, minutes=59, seconds=59)
             if day_end < ref_now:
                 continue
-            key_h = (ccy, day_start.date().isoformat())
-            if key_h in seen_thin:
-                continue
-            seen_thin.add(key_h)
-            mapped_ccys = [ccy] + (["XAU"] if ccy == "USD" else [])
-            thin_windows.append({
-                "title": f"{ccy} Holiday: {title}",
-                "currencies": sorted(set(mapped_ccys)),
-                "start_utc": day_start.isoformat(),
-                "end_utc": day_end.isoformat(),
-                "min_pool_score": 3.5,
-                "source": "auto_economic_calendar",
-            })
+            day_key = day_start.date().isoformat()
+            bucket = holidays_by_day.setdefault(
+                day_key,
+                {
+                    "day_start": day_start,
+                    "day_end": day_end,
+                    "ccys": {},
+                },
+            )
+            if ccy not in bucket["ccys"]:
+                bucket["ccys"][ccy] = title
             continue
 
         if is_tier1_high_impact(title, impact, ccy):
@@ -184,6 +205,38 @@ def transform_raw_calendar_events(
                 "end_utc": w_end.isoformat(),
                 "source": "auto_economic_calendar",
             })
+
+    for day_key in sorted(holidays_by_day):
+        bucket = holidays_by_day[day_key]
+        day_start = bucket["day_start"]
+        day_end = bucket["day_end"]
+        ccy_map: dict[str, str] = bucket["ccys"]
+        sorted_ccys = sorted(ccy_map.keys())
+        if len(sorted_ccys) >= MULTI_BANK_HOLIDAY_MIN_CURRENCIES:
+            label_parts = [f"{c}: {ccy_map[c]}" for c in sorted_ccys[:3]]
+            extra_lbl = f" +{len(sorted_ccys) - 3}" if len(sorted_ccys) > 3 else ""
+            news_windows.append({
+                "title": f"Multi-Bank Holiday Blackout ({'/'.join(sorted_ccys)}): {', '.join(label_parts)}{extra_lbl}",
+                "currencies": list(RED_HOLIDAY_TARGET_CURRENCIES),
+                "exclude_currencies": ["BTC", "ETH"],
+                "start_utc": day_start.isoformat(),
+                "end_utc": day_end.isoformat(),
+                "source": "auto_economic_calendar",
+                "holiday_tier": "red",
+            })
+        else:
+            for ccy in sorted_ccys:
+                title = ccy_map[ccy]
+                mapped_ccys = [ccy] + (["XAU"] if ccy == "USD" else [])
+                thin_windows.append({
+                    "title": f"{ccy} Holiday: {title}",
+                    "currencies": sorted(set(mapped_ccys)),
+                    "start_utc": day_start.isoformat(),
+                    "end_utc": day_end.isoformat(),
+                    "min_pool_score": 3.5,
+                    "source": "auto_economic_calendar",
+                    "holiday_tier": "yellow",
+                })
 
     dedup_news: dict[tuple[str, str], dict[str, Any]] = {}
     for w in news_windows:
@@ -237,7 +290,8 @@ def fetch_and_update_events(
     if cache_path.exists():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            cached_list = list(cached.get("events") or []) if isinstance(cached, dict) else []
+            raw_cached_ev = cached.get("events") if isinstance(cached, dict) else None
+            cached_list = list(raw_cached_ev) if isinstance(raw_cached_ev, list) else []
             fetched_at = _parse_event_dt(str(cached.get("fetched_at") or "")) if isinstance(cached, dict) else None
             if fetched_at and (now_utc - fetched_at) <= timedelta(minutes=cache_ttl_minutes):
                 raw_events = cached_list

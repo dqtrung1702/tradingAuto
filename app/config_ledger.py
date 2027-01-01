@@ -141,8 +141,19 @@ def _replace_with_retry(src_path: Path, dst_path: Path, retries: int = 10) -> No
                 pass
 
 
+def _sanitize_non_finite(value: Any) -> Any:
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _sanitize_non_finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_non_finite(v) for v in value]
+    return value
+
+
 def _normalize_obj(value: Any) -> Any:
-    return json.loads(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str))
+    cleaned = _sanitize_non_finite(value)
+    return json.loads(json.dumps(cleaned, ensure_ascii=False, sort_keys=True, default=str, allow_nan=False))
 
 
 def strategy_hash_for_dict(config_dict: dict[str, Any]) -> str:
@@ -256,7 +267,7 @@ def append_config_ledger_entry(
                         if api_synced is True and prev.get("api_synced") is not True:
                             prev["api_synced"] = True
                             prev["synced_at_utc"] = ts.isoformat()
-                            lines[idx] = json.dumps(prev, ensure_ascii=False, separators=(",", ":"))
+                            lines[idx] = json.dumps(prev, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                             tmp = target.with_name(f"{target.name}.tmp.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}")
                             tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
                             _replace_with_retry(tmp, target)
@@ -264,7 +275,7 @@ def append_config_ledger_entry(
                         return copy.deepcopy(prev)
                     break
 
-            line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+            line = json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
             with target.open("a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
             _LEDGER_READ_CACHE.pop(cache_key, None)

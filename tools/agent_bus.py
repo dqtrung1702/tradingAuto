@@ -7,6 +7,7 @@ import json
 import math
 import os
 import sqlite3
+import stat
 import sys
 import threading
 import time
@@ -27,7 +28,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from scripts import research_journal as rj
-from tools.radartrading_ops.file_io import _AtomicFileLock, _replace_with_retry
+from tools.radartrading_ops.file_io import _AtomicFileLock, _replace_with_retry, sqlite_readonly_uri
 
 DIGEST_SCHEMA = "agent_bus.digest/v1"
 CARD_SCHEMA = "agent_bus.flow_card/v1"
@@ -1361,7 +1362,7 @@ def _read_closed_trade_outcomes_readonly(
             continue
         conn: sqlite3.Connection | None = None
         try:
-            uri = f"file:{db_p.resolve().as_posix()}?mode=ro"
+            uri = sqlite_readonly_uri(db_p)
             conn = sqlite3.connect(uri, uri=True, timeout=1.5)
             conn.row_factory = sqlite3.Row
             tbls = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -1743,14 +1744,20 @@ def index_manifests(root: Path | None = None, *, limit: int = 60, write: bool = 
         paths.root / "data" / "backtest_runs",
         paths.root / "scratch" / "parity_audits",
     ]
-    candidates: list[Path] = []
+    dated_candidates: list[tuple[float, Path]] = []
     for d in search_dirs:
         if d.exists() and d.is_dir():
-            candidates.extend(p for p in d.glob("run_*.json") if p.is_file())
-    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            for p in d.glob("run_*.json"):
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    dated_candidates.append((st.st_mtime, p))
+    dated_candidates.sort(key=lambda item: item[0], reverse=True)
     rows: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
-    for p in candidates[: max(1, int(limit))]:
+    for p_mtime, p in dated_candidates[: max(1, int(limit))]:
         rel_p = paths.rel(p)
         if rel_p in seen_paths:
             continue
@@ -1810,7 +1817,7 @@ def index_manifests(root: Path | None = None, *, limit: int = 60, write: bool = 
                 "full": _cli_has_switch(raw_cli, "--full") or bool(payload.get("full")),
                 "seed_carry_from_db": _cli_has_switch(raw_cli, "--seed-carry-from-db") or bool(payload.get("seed_carry_from_db")),
                 "trade_count": len(payload.get("trades") or []),
-                "mtime_utc": _iso(datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)),
+                "mtime_utc": _iso(datetime.fromtimestamp(p_mtime, tz=timezone.utc)),
             }
         )
     out = {"schema": MANIFESTS_SCHEMA, "updated_at_utc": _iso(_utc_now()), "manifests": rows}
@@ -1884,6 +1891,15 @@ def find_cached_manifest(
     return None
 
 
+def _load_locks(paths: BusPaths) -> dict[str, Any]:
+    data = _load_json_file(paths.locks, {"locks": [], "released": []})
+    if not isinstance(data, dict) or not isinstance(data.get("locks"), list):
+        raise BusError(f"File khóa parity sai schema: {paths.locks}")
+    if "released" in data and data["released"] is not None and not isinstance(data["released"], list):
+        raise BusError(f"File khóa parity sai schema (released): {paths.locks}")
+    return data
+
+
 def update_locks(
     existing: dict[str, Any],
     parity: Any,
@@ -1891,8 +1907,11 @@ def update_locks(
     roster: dict[str, dict[str, Any]],
     now: datetime,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+    if not isinstance(existing, dict) or not isinstance(existing.get("locks", []), list):
+        raise BusError("Dữ liệu locks.json sai schema.")
     locks = {str(l.get("flow")).upper(): dict(l) for l in existing.get("locks") or [] if isinstance(l, dict) and l.get("flow")}
-    history = list(existing.get("released") or [])
+    raw_released = existing.get("released")
+    history = list(raw_released) if isinstance(raw_released, list) else []
     created: list[dict[str, Any]] = []
     released: list[dict[str, Any]] = []
     per_flow = (parity or {}).get("per_flow") if isinstance(parity, dict) else None
@@ -2189,7 +2208,7 @@ def _emit_events(paths: BusPaths, cards: dict[str, dict[str, Any]], metas: dict[
     with _AtomicFileLock(paths.bus / "events.lock"):
         events = _read_events(paths)
         cutoff = now - timedelta(days=EVENT_RETENTION_DAYS)
-        events = [e for e in events if (_parse_ts(e.get("at_utc")) or now) >= cutoff]
+        events = [e for e in events if (ev_ts := _parse_ts(e.get("at_utc"))) is not None and ev_ts >= cutoff]
         known = {str(e.get("dedupe_key")) for e in events}
         fresh: list[dict[str, Any]] = []
         candidates: list[dict[str, Any]] = list(extra)
@@ -2354,13 +2373,24 @@ def build(
         if cfg_audit.get("config_hash_match") is False or cfg_audit.get("degraded"):
             parity_trusted = False
             degraded.append("parity:config_hash_mismatch_or_degraded")
-    existing_locks = _load_json_file(paths.locks, {"locks": [], "released": []})
-    locks_payload, locks_created, locks_released = update_locks(existing_locks, parity if parity_trusted else None, entries, roster, ts)
-    lock_by_flow = {l["flow"]: l for l in locks_payload["locks"]}
     promo_idx, promo_source, creeping, promo_ts = _promotion_index(promo, monthly)
     ds_analytics = _load_dataset_analytics(paths, roster, current_configs=current)
     gate_cf_map = _load_gate_counterfactuals(paths, ts, roster=roster, current_configs=current)
     boss_report = _load_boss_scorecard(paths, ts)
+    if write:
+        paths.bus.mkdir(parents=True, exist_ok=True)
+        with _AtomicFileLock(paths.bus / "locks.lock"):
+            existing_locks = _load_locks(paths)
+            locks_payload, locks_created, locks_released = update_locks(
+                existing_locks, parity if parity_trusted else None, entries, roster, ts
+            )
+            _write_json_atomic(paths.locks, locks_payload)
+    else:
+        existing_locks = _load_locks(paths)
+        locks_payload, locks_created, locks_released = update_locks(
+            existing_locks, parity if parity_trusted else None, entries, roster, ts
+        )
+    lock_by_flow = {l["flow"]: l for l in locks_payload["locks"]}
     spec = (recs or {}).get("specialized_flows") if isinstance(recs, dict) else {}
     cards: dict[str, dict[str, Any]] = {}
     for fid in sorted(roster):
@@ -2450,7 +2480,6 @@ def build(
     fresh_events: list[dict[str, Any]] = []
     if write:
         paths.bus.mkdir(parents=True, exist_ok=True)
-        _write_json_atomic(paths.locks, locks_payload)
         fresh_events = _emit_events(paths, cards, metas, extra_events, ts)
         if route:
             route_result = route_events(paths, fresh_events, ts)
@@ -2711,7 +2740,11 @@ def rollup(root: Path | None = None, *, days: int = 30, now: datetime | None = N
             slot["days_in_attention"] += 1
             for f in a.get("flags") or []:
                 slot["flags"][f] = slot["flags"].get(f, 0) + 1
-    events = [e for e in _read_events(paths) if (_parse_ts(e.get("at_utc")) or ts) >= ts - timedelta(days=days)]
+    events = [
+        e
+        for e in _read_events(paths)
+        if (ev_ts := _parse_ts(e.get("at_utc"))) is not None and ev_ts >= ts - timedelta(days=days)
+    ]
     ev_counts: dict[str, int] = {}
     for e in events:
         ev_counts[str(e.get("type"))] = ev_counts.get(str(e.get("type")), 0) + 1
@@ -3039,7 +3072,7 @@ def main(argv: list[str] | None = None) -> int:
             floor = SEVERITY_RANK[args.min_severity]
             rows = [
                 e for e in _read_events(paths)
-                if (_parse_ts(e.get("at_utc")) or cutoff) >= cutoff and SEVERITY_RANK.get(str(e.get("severity")), 1) >= floor
+                if (ev_ts := _parse_ts(e.get("at_utc"))) is not None and ev_ts >= cutoff and SEVERITY_RANK.get(str(e.get("severity")), 1) >= floor
             ]
             print(_dumps_compact(rows))
             return 0

@@ -600,24 +600,24 @@ def update_params(
                 if old_state.get(k) != new_state.get(k)
             ]
             if changed_items:
-                c_path.parent.mkdir(parents=True, exist_ok=True)
+                from tools.radartrading_ops.file_io import append_jsonl_lines_locked
+
                 now_iso = datetime.now(timezone.utc).isoformat()
-                with c_path.open("a", encoding="utf-8") as fh:
-                    for param_name, old_val, new_val in changed_items:
-                        fh.write(
-                            json.dumps(
-                                {
-                                    "logged_at": now_iso,
-                                    "symbol": symbol,
-                                    "param": param_name,
-                                    "old": old_val,
-                                    "new": new_val,
-                                    "api_synced": api_synced,
-                                },
-                                ensure_ascii=False,
-                            )
-                            + "\n"
-                        )
+                rows = [
+                    json.dumps(
+                        {
+                            "logged_at": now_iso,
+                            "symbol": symbol,
+                            "param": param_name,
+                            "old": old_val,
+                            "new": new_val,
+                            "api_synced": api_synced,
+                        },
+                        ensure_ascii=False,
+                    )
+                    for param_name, old_val, new_val in changed_items
+                ]
+                append_jsonl_lines_locked(c_path, rows)
         except Exception:
             pass
         if db_path is None and root_dir is None and changes_path is None and seed_path is None:
@@ -850,25 +850,25 @@ def update_specialized_flow_params(
                 if old_state.get(k) != new_state.get(k)
             ]
             if changed_items:
-                c_path.parent.mkdir(parents=True, exist_ok=True)
+                from tools.radartrading_ops.file_io import append_jsonl_lines_locked
+
                 now_iso = datetime.now(timezone.utc).isoformat()
-                with c_path.open("a", encoding="utf-8") as fh:
-                    for param_name, old_val, new_val in changed_items:
-                        fh.write(
-                            json.dumps(
-                                {
-                                    "logged_at": now_iso,
-                                    "symbol": new_cfg.symbol,
-                                    "flow": fid,
-                                    "param": param_name,
-                                    "old": old_val,
-                                    "new": new_val,
-                                    "api_synced": api_synced,
-                                },
-                                ensure_ascii=False,
-                            )
-                            + "\n"
-                        )
+                rows = [
+                    json.dumps(
+                        {
+                            "logged_at": now_iso,
+                            "symbol": new_cfg.symbol,
+                            "flow": fid,
+                            "param": param_name,
+                            "old": old_val,
+                            "new": new_val,
+                            "api_synced": api_synced,
+                        },
+                        ensure_ascii=False,
+                    )
+                    for param_name, old_val, new_val in changed_items
+                ]
+                append_jsonl_lines_locked(c_path, rows)
         except Exception:
             pass
         if config_path is None and db_path is None and root_dir is None and changes_path is None and seed_path is None:
@@ -973,6 +973,12 @@ def enforce_parity_lock(
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Cập nhật tham số SMC cho bot giao dịch RadarTrading (toàn bộ 34 luồng).")
     parser.add_argument("--symbol", type=str, default=None, help="Symbol cần cập nhật (bắt buộc cho luồng lõi; tùy chọn khi có --flow).")
     parser.add_argument("--flow", type=str, default=None, help="Mã luồng cần cập nhật (X1..X11, B1..B12, G1, G2, G4, E1..E3, J1, T1, O1..O3).")

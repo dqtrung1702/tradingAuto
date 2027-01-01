@@ -457,6 +457,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     runtime_task: asyncio.Task[None] | None = None
     sync_task: asyncio.Task[None] | None = None
     htf_ohlcv_task: asyncio.Task[None] | None = None
+    daily_audit_task: asyncio.Task[None] | None = None
     monthly_audit_task: asyncio.Task[None] | None = None
     cftc_cot_task: asyncio.Task[None] | None = None
     mmap_cleanup_task: asyncio.Task[None] | None = None
@@ -816,9 +817,35 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             name="htf-ohlcv-sync",
         )
 
+        async def run_daily_audit_periodically() -> None:
+            from app.llm_audit import run_daily_audit_pipeline_if_due
+
+            await asyncio.sleep(15.0)
+            while True:
+                try:
+                    res = await asyncio.to_thread(run_daily_audit_pipeline_if_due)
+                    if res.get("status") == "ok":
+                        logger.info("Báo cáo ngày tự động hoàn tất (%s): %s", res.get("date"), res.get("ai_result"))
+                    elif res.get("status") == "error":
+                        logger.warning("Báo cáo ngày tự động lỗi (%s): %s", res.get("date"), res.get("message") or res.get("ai_result"))
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    logger.warning("Lỗi chạy tự động báo cáo ngày: %s", exc)
+                try:
+                    await asyncio.sleep(300.0)
+                except asyncio.CancelledError:
+                    break
+
+        daily_audit_task = asyncio.create_task(
+            run_daily_audit_periodically(),
+            name="daily-audit-auto-cli",
+        )
+
         async def run_monthly_audit_periodically() -> None:
             from app.llm_audit import run_monthly_audit_pipeline_if_due
 
+            await asyncio.sleep(20.0)
             while True:
                 try:
                     res = await asyncio.to_thread(run_monthly_audit_pipeline_if_due)
@@ -829,7 +856,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 except Exception as exc:
                     logger.warning("Lỗi chạy tự động báo cáo tháng: %s", exc)
                 try:
-                    await asyncio.sleep(900.0)
+                    await asyncio.sleep(300.0)
                 except asyncio.CancelledError:
                     break
 
@@ -877,7 +904,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             while True:
                 try:
                     now_utc = datetime.now(timezone.utc)
-                    target_utc = now_utc.replace(hour=20, minute=45, second=0, microsecond=0)
+                    target_utc = now_utc.replace(hour=20, minute=40, second=0, microsecond=0)
                     if target_utc <= now_utc:
                         target_utc += timedelta(days=1)
                     await asyncio.sleep(max(1.0, (target_utc - now_utc).total_seconds()))
@@ -912,6 +939,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
         sync_task.add_done_callback(report_bg_task_failure)
         htf_ohlcv_task.add_done_callback(report_bg_task_failure)
+        daily_audit_task.add_done_callback(report_bg_task_failure)
         monthly_audit_task.add_done_callback(report_bg_task_failure)
         cftc_cot_task.add_done_callback(report_bg_task_failure)
         mmap_cleanup_task.add_done_callback(report_bg_task_failure)
@@ -952,7 +980,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await market_data.stop()
         tasks = [
             task
-            for task in (runtime_task, sync_task, htf_ohlcv_task, monthly_audit_task, cftc_cot_task, mmap_cleanup_task)
+            for task in (
+                runtime_task,
+                sync_task,
+                htf_ohlcv_task,
+                daily_audit_task,
+                monthly_audit_task,
+                cftc_cot_task,
+                mmap_cleanup_task,
+            )
             if task is not None
         ]
         auto_engine = getattr(application.state, "smc_auto_engine", None)
@@ -1567,7 +1603,8 @@ async def api_evaluate_flow_position_close(
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
     mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
     try:
-        return boss_flow.evaluate_position_close(
+        return await asyncio.to_thread(
+            boss_flow.evaluate_position_close,
             position_id=position_id,
             flow_id=flow_id,
             mode=mode_val,
@@ -1616,7 +1653,8 @@ async def api_evaluate_open_position_close(request: Request) -> dict[str, Any]:
     auto_exec = _optional_bool_field_or_400(body, "auto_execute") if "auto_execute" in body else None
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
     try:
-        return boss_flow.evaluate_position_close(
+        return await asyncio.to_thread(
+            boss_flow.evaluate_position_close,
             position_id=pid,
             flow_id=fid,
             mode=mode_val,
@@ -1644,7 +1682,8 @@ async def api_evaluate_all_open_positions_close(request: Request) -> dict[str, A
     auto_exec = _optional_bool_field_or_400(body, "auto_execute") if "auto_execute" in body else None
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
     try:
-        return boss_flow.evaluate_all_open_positions_close(
+        return await asyncio.to_thread(
+            boss_flow.evaluate_all_open_positions_close,
             flow_id=fid,
             symbol=sym,
             mode=mode_val,
@@ -1781,7 +1820,9 @@ def _read_monthly_audit_payload(file: str | None = None, root_dir: Path | None =
     summary: dict[str, Any] = {}
     if summary_path.exists():
         try:
-            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            loaded_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_summary, dict):
+                summary = loaded_summary
         except Exception:
             summary = {}
 
@@ -1793,14 +1834,25 @@ def _read_monthly_audit_payload(file: str | None = None, root_dir: Path | None =
         )
 
     selected = (file or "monthly_strategy_audit_latest.md").strip()
-    if "/" in selected or "\\" in selected or ".." in selected or not selected.endswith(".md"):
+    if (
+        "/" in selected
+        or "\\" in selected
+        or ".." in selected
+        or ":" in selected
+        or "\x00" in selected
+        or not selected.endswith(".md")
+    ):
         selected = "monthly_strategy_audit_latest.md"
-    md_path = reports_dir / selected
-    if not md_path.exists() and (reports_dir / "monthly_strategy_audit_latest.md").exists():
+    reports_resolved = reports_dir.resolve()
+    md_path = (reports_dir / selected).resolve()
+    if md_path.parent != reports_resolved:
         selected = "monthly_strategy_audit_latest.md"
-        md_path = reports_dir / selected
+        md_path = (reports_dir / selected).resolve()
+    if not md_path.is_file() and (reports_dir / "monthly_strategy_audit_latest.md").is_file():
+        selected = "monthly_strategy_audit_latest.md"
+        md_path = (reports_dir / selected).resolve()
 
-    markdown = md_path.read_text(encoding="utf-8") if md_path.exists() else ""
+    markdown = md_path.read_text(encoding="utf-8", errors="replace") if md_path.is_file() else ""
     gen_vn = "-"
     if summary.get("generated_at"):
         try:
@@ -1975,7 +2027,8 @@ async def api_evaluate_boss_position_close(
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
     mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
     try:
-        return boss_flow.evaluate_position_close(
+        return await asyncio.to_thread(
+            boss_flow.evaluate_position_close,
             position_id=position_id,
             flow_id="BOSS",
             mode=mode_val,
@@ -1987,6 +2040,8 @@ async def api_evaluate_boss_position_close(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except OverflowError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post("/api/boss/positions/{position_id}/close")
@@ -2003,7 +2058,8 @@ async def api_close_boss_position(
     close_note, close_meta = _extract_optional_close_body(body)
     mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
     try:
-        trade = boss_flow.close_boss_position(
+        trade = await asyncio.to_thread(
+            boss_flow.close_boss_position,
             position_id,
             mode=mode_val,
             close_note=close_note,
@@ -2036,9 +2092,11 @@ async def update_monthly_llm_config(request: Request) -> dict[str, Any]:
 
     body = await _read_json_object_or_400(request)
     auto_val = _optional_bool_field_or_400(body, "auto_monthly_cli")
+    auto_daily_val = _optional_bool_field_or_400(body, "auto_daily_cli")
     return save_llm_settings(
         model=str(body.get("model") or ""),
         auto_monthly_cli=auto_val,
+        auto_daily_cli=auto_daily_val,
     )
 
 

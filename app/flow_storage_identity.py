@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -115,7 +116,8 @@ def resolve_flow_storage_identity(
 def find_storage_collisions(identities: Iterable[FlowStorageIdentity]) -> dict[str, list[tuple[str, str, str]]]:
     by_path: dict[str, set[tuple[str, str, str]]] = {}
     for ident in identities:
-        by_path.setdefault(str(ident.db_path).lower(), set()).add(ident.key)
+        norm_key = os.path.normcase(os.path.abspath(str(ident.db_path)))
+        by_path.setdefault(norm_key, set()).add(ident.key)
     return {p: sorted(keys) for p, keys in by_path.items() if len(keys) > 1}
 
 

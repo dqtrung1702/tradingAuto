@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -31,6 +32,7 @@ from app.experimental_flows import (
 from app.flow_storage_identity import find_storage_collisions, resolve_flow_storage_identity
 from app.sl_drift import compute_rolling_sl_drift, format_sl_drift_badge
 from app.smc_risk import classify_close_outcome
+from tools.radartrading_ops.file_io import sqlite_readonly_uri
 
 DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
 SL_DRIFT_LOOKBACK_DAYS = 30
@@ -57,7 +59,7 @@ def resolve_root_dir(root_dir: Path | str | None = None) -> Path:
 def _connect_readonly(db_path: Path) -> sqlite3.Connection | None:
     if not db_path.exists() or not db_path.is_file():
         return None
-    uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    uri = sqlite_readonly_uri(db_path)
     try:
         conn = sqlite3.connect(uri, uri=True, timeout=3.0)
         conn.row_factory = sqlite3.Row
@@ -613,9 +615,15 @@ def _compute_today_stats_from_hist_tables(
             if cl_msc >= day_start_msc:
                 closed_cnt += 1
                 if "r_mult" in r and r["r_mult"] is not None:
-                    total_r += float(r["r_mult"])
+                    try:
+                        rv = float(r["r_mult"])
+                        if math.isfinite(rv):
+                            total_r += rv
+                    except (TypeError, ValueError):
+                        pass
                 elif "realized_pnl" in r and r["realized_pnl"] is not None:
-                    total_r += pnl_val / one_r
+                    if math.isfinite(pnl_val):
+                        total_r += pnl_val / one_r
 
     sl_drift = compute_rolling_sl_drift(
         drift_records,
@@ -1139,16 +1147,19 @@ def _build_core_flow_entry(
         )
     else:
         iso_candidates = _resolve_isolated_db_candidates(base_root, desc)
-        iso_db = next((p for p in iso_candidates if p.exists() and p != main_db), iso_candidates[0])
-        today_r, today_cnt, sl_drift_30d = _compute_today_stats_for_flow(
-            db_path=iso_db,
-            is_shared_db=False,
-            flow_symbol=sym,
-            matching_origins=desc["matching_origins"],
-            fallback_balance=float(FLOW_PAPER_INITIAL_BALANCE),
-            day_start_msc=day_start_msc,
-            drift_cutoff_msc=drift_cutoff_msc,
-        )
+        if iso_candidates:
+            iso_db = next((p for p in iso_candidates if p.exists() and p != main_db), iso_candidates[0])
+            today_r, today_cnt, sl_drift_30d = _compute_today_stats_for_flow(
+                db_path=iso_db,
+                is_shared_db=False,
+                flow_symbol=sym,
+                matching_origins=desc["matching_origins"],
+                fallback_balance=float(FLOW_PAPER_INITIAL_BALANCE),
+                day_start_msc=day_start_msc,
+                drift_cutoff_msc=drift_cutoff_msc,
+            )
+        else:
+            today_r, today_cnt, sl_drift_30d = 0.0, 0, _empty_sl_drift_with_badge()
 
     return {
         "flow_id": fid,
@@ -1234,16 +1245,19 @@ def _build_experimental_flow_entry(
         )
     else:
         iso_candidates = _resolve_isolated_db_candidates(base_root, desc)
-        iso_db = next((p for p in iso_candidates if p.exists() and p != main_db), iso_candidates[0])
-        today_r, today_cnt, sl_drift_30d = _compute_today_stats_for_flow(
-            db_path=iso_db,
-            is_shared_db=False,
-            flow_symbol=eff_cfg.symbol,
-            matching_origins=desc["matching_origins"],
-            fallback_balance=float(eff_cfg.initial_balance),
-            day_start_msc=day_start_msc,
-            drift_cutoff_msc=drift_cutoff_msc,
-        )
+        if iso_candidates:
+            iso_db = next((p for p in iso_candidates if p.exists() and p != main_db), iso_candidates[0])
+            today_r, today_cnt, sl_drift_30d = _compute_today_stats_for_flow(
+                db_path=iso_db,
+                is_shared_db=False,
+                flow_symbol=eff_cfg.symbol,
+                matching_origins=desc["matching_origins"],
+                fallback_balance=float(eff_cfg.initial_balance),
+                day_start_msc=day_start_msc,
+                drift_cutoff_msc=drift_cutoff_msc,
+            )
+        else:
+            today_r, today_cnt, sl_drift_30d = 0.0, 0, _empty_sl_drift_with_badge()
 
     return {
         "flow_id": fid,

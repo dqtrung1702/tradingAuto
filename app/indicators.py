@@ -12,15 +12,23 @@ def resample_ticks(df: pd.DataFrame, timeframe: str = "1min") -> pd.DataFrame:
         return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "tick_count", "volume"])
     df = df.copy()
     if "datetime" not in df.columns:
+        if "time_msc" not in df.columns:
+            return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "tick_count", "volume"])
         df["datetime"] = pd.to_datetime(df["time_msc"], unit="ms", utc=True, errors="coerce")
+    else:
+        df["datetime"] = pd.to_datetime(df["datetime"], utc=True, errors="coerce")
     df = df.dropna(subset=["datetime"])
     if df.empty or "bid" not in df.columns or "ask" not in df.columns:
         return pd.DataFrame(columns=["datetime", "open", "high", "low", "close", "tick_count", "volume"])
-    df["price"] = (pd.to_numeric(df["bid"], errors="coerce") + pd.to_numeric(df["ask"], errors="coerce")) / 2.0
+    df["price"] = _clean_series_inf((pd.to_numeric(df["bid"], errors="coerce") + pd.to_numeric(df["ask"], errors="coerce")) / 2.0)
     if "volume" not in df.columns:
         df["volume"] = 0.0
+    else:
+        df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0)
     if "volume_real" not in df.columns:
         df["volume_real"] = 0.0
+    else:
+        df["volume_real"] = pd.to_numeric(df["volume_real"], errors="coerce").fillna(0.0)
     if "time_msc" not in df.columns:
         df["time_msc"] = 1
     tf_raw = (timeframe or "1min").strip()
@@ -162,8 +170,8 @@ def fractals(df: pd.DataFrame, window: int = 2) -> pd.DataFrame:
             fh[w : n - w] = h_win[:, w] == h_win.max(axis=1)
             fl[w : n - w] = l_win[:, w] == l_win.min(axis=1)
         return pd.DataFrame({"fractal_high": fh, "fractal_low": fl}, index=df.index)
-    highs = df["high"]
-    lows = df["low"]
+    highs = _clean_series_inf(df["high"])
+    lows = _clean_series_inf(df["low"])
     high_cond = highs.rolling(size, center=True).apply(lambda x: x[w] == x.max(), raw=True)
     low_cond = lows.rolling(size, center=True).apply(lambda x: x[w] == x.min(), raw=True)
     res = pd.DataFrame(

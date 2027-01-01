@@ -2046,6 +2046,7 @@ class LiveMT5TradingService(PaperTradingService):
         stop_loss: Decimal,
         take_profit: Decimal,
         origin: str = "auto_smc",
+        risk_fraction: Decimal | None = None,
     ) -> PaperPosition:
         with self._lock:
             self.initialize()
@@ -2098,12 +2099,21 @@ class LiveMT5TradingService(PaperTradingService):
                 if profit_to_usd is None or not profit_to_usd.is_finite() or profit_to_usd <= Decimal("0"):
                     raise TradingUnavailableError(f"Không thể quy đổi đồng tiền lợi nhuận {prof_ccy} sang USD.")
 
+            eff_risk_frac = (
+                risk_fraction
+                if (
+                    isinstance(risk_fraction, Decimal)
+                    and risk_fraction.is_finite()
+                    and risk_fraction > Decimal("0")
+                )
+                else TRADE_RISK_FRACTION
+            )
             volume = size_volume_for_risk(
                 side=side,
                 entry=entry,
                 stop_loss=snapped_sl,
                 equity=risk_equity,
-                risk_fraction=TRADE_RISK_FRACTION,
+                risk_fraction=eff_risk_frac,
                 spec=spec,
                 profit_to_usd=profit_to_usd,
             )

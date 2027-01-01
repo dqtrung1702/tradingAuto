@@ -64,7 +64,10 @@ def compute_vector_sl_drift_from_arrays(
     include_daily_series: bool = True,
 ) -> dict[str, Any]:
     ts = np.asarray(timestamps_msc, dtype=np.int64)
-    sl_flags = np.asarray(is_sl_arr, dtype=np.int64)
+    sl_raw = np.asarray(is_sl_arr, dtype=np.float64)
+    if ts.size != sl_raw.size:
+        raise ValueError(f"timestamps_msc ({ts.size}) and is_sl_arr ({sl_raw.size}) length mismatch")
+    sl_flags = np.where(np.isfinite(sl_raw) & (sl_raw > 0.0), 1, 0).astype(np.int64)
     valid_ts = (ts >= 0) & (ts <= 253_402_300_799_000)
     if not np.all(valid_ts):
         ts = ts[valid_ts]
@@ -227,7 +230,7 @@ def compute_vector_sl_drift_from_arrays(
 
 class IntervalIndex:
     def __init__(self, intervals: Sequence[tuple[int, int, Any]]) -> None:
-        if not intervals:
+        if len(intervals) == 0:
             self._starts = _ro_i64(np.empty(0, dtype=np.int64))
             self._ends = _ro_i64(np.empty(0, dtype=np.int64))
             self._prefix_max_end = _ro_i64(np.empty(0, dtype=np.int64))
@@ -282,8 +285,8 @@ class DailyCumulativeRLedger:
     day_end_idx: np.ndarray
 
     @classmethod
-    def from_events(cls, close_msc_list: Sequence[int], r_mult_list: Sequence[float]) -> DailyCumulativeRLedger:
-        if not close_msc_list:
+    def from_events(cls, close_msc_list: Sequence[int] | np.ndarray, r_mult_list: Sequence[float] | np.ndarray) -> DailyCumulativeRLedger:
+        if len(close_msc_list) == 0:
             e_i = _ro_i64(np.empty(0, dtype=np.int64))
             e_f = _ro_f64(np.empty(0, dtype=np.float64))
             return cls(e_i, e_i, e_f, e_i, e_i)
@@ -293,13 +296,9 @@ class DailyCumulativeRLedger:
             raise ValueError(f"close_msc_list ({cl.size}) and r_mult_list ({rv_raw.size}) length mismatch")
         rv = np.where(np.isfinite(rv_raw), rv_raw, 0.0)
         order = np.argsort(cl, kind="mergesort")
-        cl_s = cl[order]
-        rv_s = rv[order]
-        day_s = cl_s // 86_400_000
-        d_order = np.argsort(day_s, kind="mergesort")
-        day_g = day_s[d_order]
-        cl_g = cl_s[d_order]
-        rv_g = rv_s[d_order]
+        cl_g = cl[order]
+        rv_g = rv[order]
+        day_g = cl_g // 86_400_000
         uniq_days, start_idx, counts = np.unique(day_g, return_index=True, return_counts=True)
         end_idx = start_idx + counts
         cum_r = np.empty_like(rv_g)
@@ -382,8 +381,14 @@ class CanonicalTradeLedger:
         i64_min = np.iinfo(np.int64).min
         en_msc = np.where(en_na, i64_min, en_ns // 1_000_000)
         ex_msc = np.where(ex_na, en_msc, ex_ns // 1_000_000)
-        e_px = pd.to_numeric(work["entry"], errors="coerce").fillna(0.0).to_numpy(dtype=np.float64) if "entry" in work.columns else np.zeros(n, dtype=np.float64)
-        sl_px = pd.to_numeric(work["sl"], errors="coerce").fillna(0.0).to_numpy(dtype=np.float64) if "sl" in work.columns else np.zeros(n, dtype=np.float64)
+        def _fin_f64(col_name: str) -> np.ndarray:
+            if col_name not in work.columns:
+                return np.zeros(n, dtype=np.float64)
+            arr = pd.to_numeric(work[col_name], errors="coerce").to_numpy(dtype=np.float64)
+            return np.where(np.isfinite(arr), arr, 0.0)
+
+        e_px = _fin_f64("entry")
+        sl_px = _fin_f64("sl")
         if "tp" in work.columns:
             tp_raw = pd.to_numeric(work["tp"], errors="coerce").to_numpy(dtype=np.float64)
             tp_px = np.where(np.isfinite(tp_raw), tp_raw, e_px)
@@ -391,7 +396,7 @@ class CanonicalTradeLedger:
             tp_px = e_px
         raw_risk = pd.to_numeric(work["risk"], errors="coerce").to_numpy(dtype=np.float64) if "risk" in work.columns else np.abs(e_px - sl_px)
         risk = np.where(np.isfinite(raw_risk) & (raw_risk > 0.0), raw_risk, np.maximum(np.abs(e_px - sl_px), 1e-9))
-        r_mult = pd.to_numeric(work["r_mult"], errors="coerce").fillna(0.0).to_numpy(dtype=np.float64) if "r_mult" in work.columns else np.zeros(n, dtype=np.float64)
+        r_mult = _fin_f64("r_mult")
         fid = (
             np.asarray(work["flow_id"].fillna("").astype(str).str.strip().str.upper().tolist(), dtype=object)
             if "flow_id" in work.columns
@@ -437,6 +442,8 @@ class CanonicalTradeLedger:
     @classmethod
     def from_manifest(cls, manifest_path: Path | str, *, include_open: bool = False) -> CanonicalTradeLedger:
         payload = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError(f"Manifest must be a JSON object: {manifest_path}")
         rows = payload.get("trades") or []
         df = pd.DataFrame(rows) if rows else pd.DataFrame()
         if not df.empty and not include_open and "outcome" in df.columns:

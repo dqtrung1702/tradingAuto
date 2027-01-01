@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "model": "gemini-4-neon",
+  "effort": "medium",
+  "timeout_seconds": 240,
+  "notify_telegram": false,
+  "execute_entries": true,
+  "auto_execute_closes": true,
+  "min_close_score": 70,
+  "live_mode": true,
+  "min_score": 75,
+  "cooldown_seconds": 300,
+  "max_open_per_symbol": 1,
+  "enable_break_even": true,
+  "watch_wait_bars": 4,
+  "enable_external_positioning": true,
+  "max_workers": 3
+}

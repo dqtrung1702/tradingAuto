@@ -164,7 +164,7 @@ class OHLCVTensor:
         )
 
 
-def slice_price_stream_after(
+def slice_price_stream_after_with_mask(
     tick_msc: np.ndarray,
     tick_bid: np.ndarray,
     tick_ask: np.ndarray,
@@ -174,9 +174,11 @@ def slice_price_stream_after(
     start_msc: int,
     max_days: int = 7,
     tick_freshness_ms: int = 120_000,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
-    s_ms = int(start_msc)
-    horizon_msc = s_ms + int(max_days) * 86_400_000
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    i64_info = np.iinfo(np.int64)
+    s_ms = max(int(i64_info.min), min(int(i64_info.max), int(start_msc)))
+    raw_horizon = s_ms + int(max_days) * 86_400_000
+    horizon_msc = max(int(i64_info.min), min(int(i64_info.max), raw_horizon))
     gap_ms = int(tick_freshness_ms)
     if tick_msc.size > 0:
         i_tk = int(np.searchsorted(tick_msc, s_ms, side="right"))
@@ -194,6 +196,7 @@ def slice_price_stream_after(
                 seg_t: list[np.ndarray] = []
                 seg_b: list[np.ndarray] = []
                 seg_a: list[np.ndarray] = []
+                seg_m: list[np.ndarray] = []
                 spliced = False
                 prev = 0
                 for g_i in gap_idxs:
@@ -207,45 +210,79 @@ def slice_price_stream_after(
                         loc_e = min(sub_msc.size, sb_e + 2)
                         loc_diffs = np.diff(sub_msc[loc_s:loc_e])
                         if loc_diffs.size == 0 or float(np.median(loc_diffs)) <= float(gap_ms):
-                            seg_t.append(tk_t[prev : g_idx + 1])
+                            tk_seg = tk_t[prev : g_idx + 1]
+                            sb_seg = np.asarray(sub_msc[sb_s:sb_e])
+                            seg_t.append(tk_seg)
                             seg_b.append(tk_b[prev : g_idx + 1])
                             seg_a.append(tk_a[prev : g_idx + 1])
-                            seg_t.append(np.asarray(sub_msc[sb_s:sb_e]))
+                            seg_m.append(np.ones(tk_seg.size, dtype=np.bool_))
+                            seg_t.append(sb_seg)
                             seg_b.append(np.asarray(sub_bid[sb_s:sb_e]))
                             seg_a.append(np.asarray(sub_ask[sb_s:sb_e]))
+                            seg_m.append(np.zeros(sb_seg.size, dtype=np.bool_))
                             prev = g_idx + 1
                             spliced = True
-                seg_t.append(tk_t[prev:])
+                tk_rem = tk_t[prev:]
+                seg_t.append(tk_rem)
                 seg_b.append(tk_b[prev:])
                 seg_a.append(tk_a[prev:])
+                seg_m.append(np.ones(tk_rem.size, dtype=np.bool_))
                 if int(tk_t[-1]) < horizon_msc:
                     tail_s = int(np.searchsorted(sub_msc, int(tk_t[-1]), side="right"))
                     tail_e = int(np.searchsorted(sub_msc, horizon_msc, side="right"))
                     if tail_s < tail_e and int(sub_msc[tail_e - 1]) > int(tk_t[-1]) + 300_000:
-                        seg_t.append(np.asarray(sub_msc[tail_s:tail_e]))
+                        tail_seg = np.asarray(sub_msc[tail_s:tail_e])
+                        seg_t.append(tail_seg)
                         seg_b.append(np.asarray(sub_bid[tail_s:tail_e]))
                         seg_a.append(np.asarray(sub_ask[tail_s:tail_e]))
+                        seg_m.append(np.zeros(tail_seg.size, dtype=np.bool_))
                         spliced = True
                 if spliced:
                     return (
                         np.concatenate(seg_t),
                         np.concatenate(seg_b),
                         np.concatenate(seg_a),
-                        False,
+                        np.concatenate(seg_m),
                     )
-            return tk_t, tk_b, tk_a, True
+            return tk_t, tk_b, tk_a, np.ones(tk_t.size, dtype=np.bool_)
     if sub_msc.size > 0:
         i_sb = int(np.searchsorted(sub_msc, s_ms, side="right"))
         i_end = int(np.searchsorted(sub_msc, horizon_msc, side="right"))
+        sb_t = np.asarray(sub_msc[i_sb:i_end])
         return (
-            np.asarray(sub_msc[i_sb:i_end]),
+            sb_t,
             np.asarray(sub_bid[i_sb:i_end]),
             np.asarray(sub_ask[i_sb:i_end]),
-            False,
+            np.zeros(sb_t.size, dtype=np.bool_),
         )
     empty_t = _empty_i64()
     empty_p = _empty_f64()
-    return empty_t, empty_p, empty_p, False
+    return empty_t, empty_p, empty_p, np.empty(0, dtype=np.bool_)
+
+
+def slice_price_stream_after(
+    tick_msc: np.ndarray,
+    tick_bid: np.ndarray,
+    tick_ask: np.ndarray,
+    sub_msc: np.ndarray,
+    sub_bid: np.ndarray,
+    sub_ask: np.ndarray,
+    start_msc: int,
+    max_days: int = 7,
+    tick_freshness_ms: int = 120_000,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
+    t_arr, b_arr, a_arr, tick_mask = slice_price_stream_after_with_mask(
+        tick_msc,
+        tick_bid,
+        tick_ask,
+        sub_msc,
+        sub_bid,
+        sub_ask,
+        start_msc,
+        max_days=max_days,
+        tick_freshness_ms=tick_freshness_ms,
+    )
+    return t_arr, b_arr, a_arr, bool(tick_mask.size > 0 and bool(tick_mask.all()))
 
 
 @dataclass(frozen=True)
@@ -267,6 +304,24 @@ class PriceStreamTensor:
         tick_freshness_ms: int = 120_000,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
         return slice_price_stream_after(
+            self.tick_msc,
+            self.tick_bid,
+            self.tick_ask,
+            self.sub_msc,
+            self.sub_bid,
+            self.sub_ask,
+            start_msc,
+            max_days=max_days,
+            tick_freshness_ms=tick_freshness_ms,
+        )
+
+    def slice_after_with_mask(
+        self,
+        start_msc: int,
+        max_days: int = 7,
+        tick_freshness_ms: int = 120_000,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        return slice_price_stream_after_with_mask(
             self.tick_msc,
             self.tick_bid,
             self.tick_ask,
@@ -392,17 +447,17 @@ def load_tick_arrays(
     if not parts:
         return _empty_i64(), _empty_f64(), _empty_f64()
     merged = pd.concat(parts, ignore_index=True)
-    tm_num = pd.to_numeric(merged["time_msc"], errors="coerce")
-    bid_num = pd.to_numeric(merged["bid"], errors="coerce")
-    ask_num = pd.to_numeric(merged["ask"], errors="coerce")
-    valid = tm_num.notna() & bid_num.notna() & ask_num.notna()
+    tm_num = pd.to_numeric(merged["time_msc"], errors="coerce").to_numpy(dtype=np.float64)
+    bid_num = pd.to_numeric(merged["bid"], errors="coerce").to_numpy(dtype=np.float64)
+    ask_num = pd.to_numeric(merged["ask"], errors="coerce").to_numpy(dtype=np.float64)
+    valid = np.isfinite(tm_num) & np.isfinite(bid_num) & np.isfinite(ask_num)
     if not bool(valid.any()):
         return _empty_i64(), _empty_f64(), _empty_f64()
     sub = pd.DataFrame(
         {
-            "time_msc": tm_num.loc[valid].to_numpy(dtype=np.int64),
-            "bid": bid_num.loc[valid].to_numpy(dtype=np.float64),
-            "ask": ask_num.loc[valid].to_numpy(dtype=np.float64),
+            "time_msc": tm_num[valid].astype(np.int64),
+            "bid": bid_num[valid],
+            "ask": ask_num[valid],
         }
     ).sort_values("time_msc", kind="mergesort")
     t_msc = _ro_i64(sub["time_msc"].to_numpy(dtype=np.int64))
@@ -431,7 +486,12 @@ def build_subbar_fallback_arrays(
 
     for tf in timeframes:
         cand = frames.get(tf)
-        if cand is None or cand.empty or "datetime" not in cand.columns:
+        if (
+            cand is None
+            or cand.empty
+            or "datetime" not in cand.columns
+            or not {"open", "high", "low", "close"}.issubset(cand.columns)
+        ):
             continue
         dt_ser = pd.to_datetime(cand["datetime"], format="ISO8601", utc=True, errors="coerce")
         valid_mask = dt_ser.notna()
@@ -443,9 +503,23 @@ def build_subbar_fallback_arrays(
         sub = (
             cand.loc[valid_mask]
             .assign(datetime=dt_ser.loc[valid_mask])
+            .drop_duplicates("datetime", keep="last")
             .sort_values("datetime", kind="mergesort")
             .reset_index(drop=True)
         )
+        o_arr = pd.to_numeric(sub["open"], errors="coerce").to_numpy(dtype=np.float64)
+        h_arr = pd.to_numeric(sub["high"], errors="coerce").to_numpy(dtype=np.float64)
+        l_arr = pd.to_numeric(sub["low"], errors="coerce").to_numpy(dtype=np.float64)
+        c_arr = pd.to_numeric(sub["close"], errors="coerce").to_numpy(dtype=np.float64)
+        fin_mask = np.isfinite(o_arr) & np.isfinite(h_arr) & np.isfinite(l_arr) & np.isfinite(c_arr)
+        if not bool(fin_mask.any()):
+            continue
+        if not bool(fin_mask.all()):
+            sub = sub.iloc[np.nonzero(fin_mask)[0]].reset_index(drop=True)
+            o_arr = o_arr[fin_mask]
+            h_arr = h_arr[fin_mask]
+            l_arr = l_arr[fin_mask]
+            c_arr = c_arr[fin_mask]
         tf_ms = timeframe_to_ms(tf)
         base_ms = _to_epoch_ms_series(sub["datetime"])
         if covered_ranges:
@@ -454,15 +528,14 @@ def build_subbar_fallback_arrays(
                 keep_mask &= (base_ms + tf_ms <= c_st) | (base_ms >= c_en)
             if not keep_mask.any():
                 continue
-            sub = sub.iloc[np.nonzero(keep_mask)[0]].reset_index(drop=True)
             base_ms = base_ms[keep_mask]
+            o_arr = o_arr[keep_mask]
+            h_arr = h_arr[keep_mask]
+            l_arr = l_arr[keep_mask]
+            c_arr = c_arr[keep_mask]
 
         step_ms = max(1, tf_ms // 4)
-        o_arr = sub["open"].to_numpy(dtype=np.float64)
-        h_arr = sub["high"].to_numpy(dtype=np.float64)
-        l_arr = sub["low"].to_numpy(dtype=np.float64)
-        c_arr = sub["close"].to_numpy(dtype=np.float64)
-        n = len(sub)
+        n = len(base_ms)
         m_c = np.empty(n * 4, dtype=np.int64)
         b_c = np.empty(n * 4, dtype=np.float64)
         bull = c_arr >= o_arr
@@ -632,6 +705,8 @@ def _close_memmap_array(arr: Any) -> None:
 
 class MmapBundle:
     def __init__(self, bundle_dir: Path, manifest: dict[str, Any]) -> None:
+        if not isinstance(manifest, dict):
+            raise ValueError("MmapBundle manifest must be a JSON object")
         self.bundle_dir = Path(bundle_dir).resolve()
         self.manifest = manifest
         self._ohlcv_cache: dict[tuple[str, str], OHLCVTensor] = {}
@@ -888,6 +963,8 @@ class MmapBundle:
         if not manifest_path.exists():
             raise FileNotFoundError(f"MmapBundle manifest not found: {manifest_path}")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError(f"MmapBundle manifest must be a JSON object: {manifest_path}")
         return cls(target_dir, manifest)
 
     @staticmethod

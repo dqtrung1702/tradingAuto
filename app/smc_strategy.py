@@ -2084,6 +2084,8 @@ def check_smart_antitrap_shield(
     o_prev = float(frame_trigger["open"].iloc[-2])
     c_prev = float(frame_trigger["close"].iloc[-2])
     c_prev3 = float(frame_trigger["close"].iloc[-4])
+    if not all(math.isfinite(v) for v in (o_last, c_last, o_prev, c_prev, c_prev3)):
+        return None, None
 
     body_atr = abs(c_last - o_last) / a
     dir_ok = (c_last > o_last) if side_l == "buy" else (c_last < o_last)
@@ -2592,10 +2594,10 @@ def _classify_trend_phase(
         if np.all(np.isfinite(r_tail)):
             mid = len(r_tail) // 2
             if macro_bias == "buy":
-                if np.max(h_arr[mid:]) > np.max(h_arr[:mid]) and np.max(r_tail[mid:]) < np.max(r_tail[:mid]) - 3.0:
+                if np.all(np.isfinite(h_arr)) and np.max(h_arr[mid:]) > np.max(h_arr[:mid]) and np.max(r_tail[mid:]) < np.max(r_tail[:mid]) - 3.0:
                     has_div = True
             else:
-                if np.min(l_arr[mid:]) < np.min(l_arr[:mid]) and np.min(r_tail[mid:]) > np.min(r_tail[:mid]) + 3.0:
+                if np.all(np.isfinite(l_arr)) and np.min(l_arr[mid:]) < np.min(l_arr[:mid]) and np.min(r_tail[mid:]) > np.min(r_tail[:mid]) + 3.0:
                     has_div = True
 
     if macro_bias is None or (

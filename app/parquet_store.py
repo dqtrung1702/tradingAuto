@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 import logging
+import math
 import os
 import threading
 import time
@@ -51,12 +52,19 @@ def _mid_price(tick: Dict[str, Any]) -> float:
     ask = tick.get("ask")
     if bid is not None and ask is not None:
         try:
-            return (float(bid) + float(ask)) / 2.0
+            b_val = float(bid)
+            a_val = float(ask)
+            if math.isfinite(b_val) and math.isfinite(a_val):
+                return (b_val + a_val) / 2.0
         except Exception:
-            return 0.0
+            pass
     last = tick.get("last")
     try:
-        return float(last) if last is not None else 0.0
+        if last is not None:
+            l_val = float(last)
+            if math.isfinite(l_val):
+                return l_val
+        return 0.0
     except Exception:
         return 0.0
 
@@ -300,7 +308,7 @@ class ParquetTickStore:
         if not frames:
             return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
-        if df.empty or "time_msc" not in df.columns:
+        if df.empty or "time_msc" not in df.columns or "symbol" not in df.columns:
             return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
         df = df[df["symbol"] == sym_clean]
@@ -347,7 +355,7 @@ class ParquetTickStore:
         if not frames:
             return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         df = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
-        if df.empty:
+        if df.empty or "time_msc" not in df.columns or "symbol" not in df.columns:
             return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
         df = df[df["symbol"] == sym_clean]

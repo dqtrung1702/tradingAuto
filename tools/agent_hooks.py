@@ -13,6 +13,7 @@ import sys
 import textwrap
 import tokenize
 from typing import Any
+from urllib.parse import quote
 
 DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
 
@@ -388,7 +389,7 @@ def count_open_positions_in_data_dir(root_dir: Path) -> int:
     for db_path in db_paths:
         if not db_path.is_file():
             continue
-        uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+        uri = f"file:{quote(db_path.resolve().as_posix(), safe='/:')}?mode=ro"
         conn: sqlite3.Connection | None = None
         try:
             conn = sqlite3.connect(uri, uri=True, timeout=1.5)
@@ -493,13 +494,14 @@ def _is_core_strategy_path(raw_path: str) -> bool:
 
 def _is_workspace_scratch_path(raw_path: str, root_dir: Path) -> bool:
     norm = raw_path.strip().strip('"').strip("'").replace("\\", "/")
-    while norm.startswith("./"):
-        norm = norm[2:]
-    low = norm.lower()
-    if not Path(norm).is_absolute() and not low.startswith("/"):
-        return low.startswith(RESEARCH_SCRATCH_RELDIR + "/")
-    scratch_root = str(root_dir / RESEARCH_SCRATCH_RELDIR).replace("\\", "/").lower().rstrip("/") + "/"
-    return low.startswith(scratch_root)
+    if not norm:
+        return False
+    p = Path(norm)
+    resolved = p.resolve() if p.is_absolute() else (root_dir / p).resolve()
+    scratch_root = (root_dir / RESEARCH_SCRATCH_RELDIR).resolve()
+    res_s = str(resolved).replace("\\", "/").lower()
+    root_s = str(scratch_root).replace("\\", "/").lower().rstrip("/") + "/"
+    return res_s.startswith(root_s)
 
 
 def _split_unquoted_command_segments(cmd_line: str) -> list[str]:

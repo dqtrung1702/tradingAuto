@@ -224,6 +224,11 @@ def metrics(
     tag: str = TAG,
 ) -> dict:
     closed = chosen[~chosen[f"out_{tag}"].isin(["OPEN", "SKIP"])] if not chosen.empty else chosen
+    if not closed.empty:
+        r_raw = pd.to_numeric(closed[f"r_{tag}"], errors="coerce").to_numpy(float)
+        fin_mask = np.isfinite(r_raw)
+        if not bool(fin_mask.all()):
+            closed = closed.loc[fin_mask]
     n = len(closed)
     if n == 0:
         empty = {
@@ -1396,6 +1401,9 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
     coverage_ok = (trading_days >= min_cov) and (bars_win > 0)
 
     df = pd.read_parquet(d_path) if d_path.exists() else pd.DataFrame()
+    if not df.empty and "entry_time" in df.columns:
+        df = df.assign(entry_time=pd.to_datetime(df["entry_time"], utc=True, errors="coerce"))
+        df = df[df["entry_time"].notna()].reset_index(drop=True)
     if not df.empty:
         max_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
         df = df[df["entry_time"] >= max_dt - pd.Timedelta(days=flow_days)].reset_index(drop=True)
@@ -1435,9 +1443,9 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
             },
         )
 
-    sls = sorted(df["swing_left"].dropna().unique())
+    sls = sorted(df["swing_left"].dropna().unique()) if "swing_left" in df.columns else []
     tols = sorted(set(meta.get("tols_evaluated", [round(float(cfg.eqh_tolerance_atr), 3)])) | {round(float(cfg.eqh_tolerance_atr), 3)})
-    sl_live = int(nearest([float(s) for s in sls], float(cfg.swing_left)))
+    sl_live = int(nearest([float(s) for s in sls], float(cfg.swing_left))) if sls else int(cfg.swing_left)
     tol_live = float(nearest([float(t) for t in tols], float(cfg.eqh_tolerance_atr)))
     eval_first_dt = pd.to_datetime(meta.get("eval_first", df["entry_time"].min()), utc=True)
     eval_last_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
@@ -1580,6 +1588,9 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
         return f"## {symbol}\n_Chưa có dataset — chạy `scripts/tuning_run.py`._\n", {"symbol": symbol, "status": "no_dataset"}
     builder_ver = meta.get("signature", {}).get("builder")
     df = pd.read_parquet(path) if path.exists() else pd.DataFrame()
+    if not df.empty and "entry_time" in df.columns:
+        df = df.assign(entry_time=pd.to_datetime(df["entry_time"], utc=True, errors="coerce"))
+        df = df[df["entry_time"].notna()].reset_index(drop=True)
     live = dict(meta["live_params"])
     try:
         live.update(load_live_params(symbol))
@@ -1622,11 +1633,11 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
             },
         )
 
-    sls = sorted(df["swing_left"].dropna().unique())
+    sls = sorted(df["swing_left"].dropna().unique()) if "swing_left" in df.columns else []
     tols = sorted(set(meta.get("tols_evaluated", [0.08, 0.10, 0.12, 0.16])) | {round(live["eqh_tolerance_atr"], 3)})
-    live["_sl"] = int(nearest([float(s) for s in sls], live["swing_left"]))
+    live["_sl"] = int(nearest([float(s) for s in sls], live["swing_left"])) if sls else int(live["swing_left"])
     raw_l2_sl = live.get("l2_swing_left", live["swing_left"])
-    live["_l2_sl"] = int(nearest([float(s) for s in sls], raw_l2_sl))
+    live["_l2_sl"] = int(nearest([float(s) for s in sls], raw_l2_sl)) if sls else int(raw_l2_sl)
     live["_tol"] = float(nearest([float(t) for t in tols], live["eqh_tolerance_atr"]))
     t_min, t_max = df["entry_time"].min(), df["entry_time"].max()
     mid = t_min + (t_max - t_min) / 2
@@ -1730,17 +1741,28 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Báo cáo & khuyến nghị tinh chỉnh tham số SMC Hybrid (Luồng 1 + Luồng 2, 2 tuần).")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
     args = parser.parse_args()
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
 
     now = datetime.now(timezone.utc)
     cooldowns = active_cooldowns(now)
     sym_list = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    spec_cfgs_all = [
-        c for sym in sym_list for c in load_specialized_flow_configs(sym)
-    ]
+    if not sym_list:
+        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
+        return 1
+    spec_cfgs_by_sym = {sym: load_specialized_flow_configs(sym) for sym in sym_list}
+    spec_cfgs_all = [c for sym in sym_list for c in spec_cfgs_by_sym[sym]]
     provenance = {
         "run_id": f"tune_{now:%Y%m%dT%H%M%SZ}",
         "generated_at_utc": now.isoformat(),
@@ -1775,7 +1797,7 @@ def main() -> int:
         md.append(text)
         all_summary["symbols"][sym] = summ
         all_summary["apply"].extend(summ.get("apply", []))
-        for f_cfg in load_specialized_flow_configs(sym):
+        for f_cfg in spec_cfgs_by_sym[sym]:
             f_text, f_summ = analyze_specialized_flow(f_cfg, args.days, cooldowns)
             md.append(f_text)
             all_summary["specialized_flows"][f_cfg.flow_id.upper()] = f_summ

@@ -1,0 +1,8 @@
+{
+  "provider": "agy",
+  "model": "gemini-4-neon",
+  "auto_monthly_cli": true,
+  "last_auto_run_month": "",
+  "auto_daily_cli": true,
+  "last_auto_run_date": "2027-01-01"
+}

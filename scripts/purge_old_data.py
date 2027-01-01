@@ -105,13 +105,14 @@ def purge_parquet_ticks(
                 if is_path_protected_by_journal(file_path, protected):
                     continue
                 fsize = os.path.getsize(file_path)
-                sym_removed += 1
-                sym_bytes += fsize
                 if not dry_run:
                     try:
                         os.remove(file_path)
                     except Exception as exc:
                         print(f"  ❌ Lỗi khi xóa {file_path}: {exc}")
+                        continue
+                sym_removed += 1
+                sym_bytes += fsize
 
         if sym_removed > 0:
             mb = sym_bytes / (1024 * 1024)
@@ -231,13 +232,14 @@ def purge_old_reports(
                 print(f"  🛡️ Bảo toàn file đang được tham chiếu trong research_journal.jsonl: {file_path}")
                 continue
             fsize = os.path.getsize(file_path)
-            removed_count += 1
-            reclaimed_bytes += fsize
             if not dry_run:
                 try:
                     os.remove(file_path)
                 except Exception as exc:
                     print(f"  ❌ Lỗi khi xóa {file_path}: {exc}")
+                    continue
+            removed_count += 1
+            reclaimed_bytes += fsize
 
     total_kb = reclaimed_bytes / 1024
     action_tag = "[DRY-RUN SẼ XÓA]" if dry_run else "[ĐÃ XÓA]"
@@ -321,14 +323,22 @@ def purge_stale_vector_mmap(
                     dir_bytes += os.path.getsize(os.path.join(dp, fn))
                 except OSError:
                     pass
-        removed_dirs += 1
-        reclaimed_bytes += dir_bytes
         if not dry_run:
             shutil.rmtree(sub, ignore_errors=True)
+            if os.path.exists(sub):
+                continue
+        removed_dirs += 1
+        reclaimed_bytes += dir_bytes
     return removed_dirs, reclaimed_bytes / (1024 * 1024)
 
 
 def main() -> None:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     settings = get_settings()
     default_days = getattr(settings, "retention_days", 366)
 
@@ -440,7 +450,7 @@ def main() -> None:
         protected_artifacts=protected,
     )
     if mmap_dirs > 0:
-        action_tag = "[DRY-RUN SẼ XÓA]" if dry_run_flag(args.dry_run) else "[ĐÃ XÓA]"
+        action_tag = "[DRY-RUN SẼ XÓA]" if args.dry_run else "[ĐÃ XÓA]"
         print(f"\n[Vector Mmap] {action_tag} {mmap_dirs} thư mục mmap cũ >24h ({mmap_mb:.2f} MB).")
 
     print("\n" + "=" * 65)
@@ -448,10 +458,6 @@ def main() -> None:
     verb = "Sẽ giải phóng" if args.dry_run else "Đã giải phóng"
     print(f"✨ KẾT QUẢ: {verb} tổng cộng khoảng {total_saved:.2f} MB ổ cứng ({tick_files + ohlcv_files + rep_files} files).")
     print("=" * 65)
-
-
-def dry_run_flag(val: bool) -> bool:
-    return bool(val)
 
 
 if __name__ == "__main__":

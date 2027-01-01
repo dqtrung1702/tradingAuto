@@ -1,0 +1,183 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "X4",
+ "symbol": "XAUUSDc",
+ "mode": "LIVE",
+ "role": "breaker_ob (5min/1h/4h)",
+ "generated_at_utc": "2026-12-31T21:19:12+00:00",
+ "config_hash": "848e350bf73ef615",
+ "perf": {
+  "window_days": 14,
+  "status": "ok",
+  "coverage_ok": false,
+  "n": 2,
+  "exp": 0.317,
+  "pf": 1.63,
+  "wr": 50.0,
+  "sum_r": 0.63,
+  "max_dd": 0.0,
+  "oos_n": 0,
+  "funnel": {
+   "bars": 2446,
+   "candidates": 2
+  },
+  "by_session": {
+   "europe": {
+    "n": 1,
+    "exp": 1.63,
+    "sum_r": 1.63
+   },
+   "us": {
+    "n": 1,
+    "exp": -1.0,
+    "sum_r": -1.0
+   }
+  },
+  "co_entry_overlap": {
+   "pct": 100.0,
+   "shared_n": 2,
+   "peers": [
+    {
+     "flow": "X9",
+     "n": 2
+    },
+    {
+     "flow": "X1",
+     "n": 1
+    },
+    {
+     "flow": "X2",
+     "n": 1
+    }
+   ]
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20261231T211904Z_caa794db",
+  "window": [
+   "2026-12-30T21:00:00+00:00",
+   "2026-12-31T21:19:04.298000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "LIVE_WARMING_UP",
+  "live": {
+   "n": 2,
+   "wr": 50.0,
+   "pf": 1.37,
+   "net_usc": 30.0,
+   "max_dd_usd": 0.82
+  },
+  "paper": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Đang tích lũy mẫu Live (2/8 lệnh)."
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20261231T125541Z_9d4e5f",
+    "at": "2026-12-31T12:55",
+    "kind": "rnd",
+    "verdict": "ADOPTED",
+    "title": "Thin-Liquidity and Holiday 3-Tier Shield",
+    "proven": "T1: MULTI_BANK_HOLIDAY_MIN_CURRENCIES=2 (exclude BTC/ETH); T2: MAX_SPREAD_TO_SL_RATIO=0.15, MAX_SPR…"
+   },
+   {
+    "id": "rj_20261231T112553Z_2cee69",
+    "at": "2026-12-31T11:25",
+    "kind": "autopsy",
+    "verdict": "MONITOR",
+    "title": "XAUUSDc 14d-21d Price Action, Weak Entry Autopsy & SL=20 Counterfactual",
+    "proven": null
+   },
+   {
+    "id": "rj_20261230T154308Z_218577",
+    "at": "2026-12-30T15:43",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Wave 3 Multi-Subagent Deep Audit, Cross-QA & 60d All-34-Flows Live-Parity Backtest",
+    "proven": null
+   },
+   {
+    "id": "rj_20261228T194135Z_2fb438",
+    "at": "2026-12-28T19:41",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Wave 1 Read-Only Quantitative Baseline Audit & Deep Research Plan (34 Flows + BOSS)",
+    "proven": null
+   },
+   {
+    "id": "rj_20261228T102510Z_b9ed8e",
+    "at": "2026-12-28T10:25",
+    "kind": "ab_test",
+    "verdict": "REJECTED",
+    "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+    "proven": null
+   }
+  ],
+  "rejected": [
+   {
+    "id": "rj_20261228T102510Z_b9ed8e",
+    "at": "2026-12-28T10:25",
+    "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+    "config_hash": "848e350bf73ef615"
+   },
+   {
+    "id": "rj_20261228T081844Z_6f2422",
+    "at": "2026-12-28T08:18",
+    "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+    "config_hash": "848e350bf73ef615"
+   },
+   {
+    "id": "rj_20261225T025457Z_d5fd7a",
+    "at": "2026-12-25T02:54",
+    "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+    "config_hash": "478372d3aafe895c"
+   }
+  ],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "gate_stats_14d": [
+   {
+    "gate": "chase_filter",
+    "n": 1
+   }
+  ]
+ },
+ "lock": null,
+ "open_tasks": [],
+ "sources": {
+  "flows_seed": "b2ec2d26fb68e76d",
+  "recommendations": "0e165edf8cb9ffff",
+  "parity": "8b782da4621d6517",
+  "promotion": "12115bd42434db0f",
+  "routine_state": "fd276670946c3e0f",
+  "monthly": "45cf6f4f0b35107a",
+  "research_journal": "e99dda78cf70a64e",
+  "param_changes": "88c7a9214f4084b9",
+  "config_ledger": "9c126644ecc95ecb"
+ },
+ "flags": [
+  "DATA_DEGRADED"
+ ],
+ "severity": "warn"
+}

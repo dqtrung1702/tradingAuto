@@ -39,6 +39,8 @@ def vector_atr(
     h = _sanitize_finite_f64(high)
     l = _sanitize_finite_f64(low)
     c = _sanitize_finite_f64(close)
+    if not (h.size == l.size == c.size):
+        raise ValueError(f"high ({h.size}), low ({l.size}), close ({c.size}) length mismatch")
     n = h.size
     if n == 0:
         return _ro_f64(np.empty(0, dtype=np.float64))
@@ -82,6 +84,8 @@ def vector_adx(
     h_arr = _sanitize_finite_f64(high)
     l_arr = _sanitize_finite_f64(low)
     c_arr = _sanitize_finite_f64(close)
+    if not (h_arr.size == l_arr.size == c_arr.size):
+        raise ValueError(f"high ({h_arr.size}), low ({l_arr.size}), close ({c_arr.size}) length mismatch")
     n = h_arr.size
     if n < 2:
         return _ro_f64(np.full(n, np.nan, dtype=np.float64))
@@ -126,28 +130,27 @@ def compute_candle_microstructure(
     close_arr: np.ndarray,
     atr_arr: np.ndarray,
 ) -> CandleMicrostructureArrays:
-    o = np.asarray(open_arr, dtype=np.float64)
-    h = np.asarray(high_arr, dtype=np.float64)
-    l = np.asarray(low_arr, dtype=np.float64)
-    c = np.asarray(close_arr, dtype=np.float64)
-    a = np.asarray(atr_arr, dtype=np.float64)
+    o = _sanitize_finite_f64(open_arr)
+    h = _sanitize_finite_f64(high_arr)
+    l = _sanitize_finite_f64(low_arr)
+    c = _sanitize_finite_f64(close_arr)
+    a = _sanitize_finite_f64(atr_arr)
+    if not (o.size == h.size == l.size == c.size == a.size):
+        raise ValueError("OHLC and ATR arrays must have identical length")
     body = np.abs(c - o)
     full_range = np.maximum(h - l, 0.0)
     upper_wick = np.maximum(h - np.maximum(o, c), 0.0)
     lower_wick = np.maximum(np.minimum(o, c) - l, 0.0)
-    safe_atr = np.where(np.isfinite(a) & (a > 0.0), a, np.nan)
-    safe_body = np.where(np.isfinite(body) & (body > 1e-12), body, np.nan)
-    body_atr_ratio = np.where(np.isfinite(safe_atr), body / safe_atr, 0.0)
-    upper_wick_body_ratio = np.where(
-        np.isfinite(safe_body),
-        np.where(np.isfinite(upper_wick), upper_wick / safe_body, 0.0),
-        np.where(np.isfinite(upper_wick) & (upper_wick > 0.0), 99.0, 0.0),
-    )
-    lower_wick_body_ratio = np.where(
-        np.isfinite(safe_body),
-        np.where(np.isfinite(lower_wick), lower_wick / safe_body, 0.0),
-        np.where(np.isfinite(lower_wick) & (lower_wick > 0.0), 99.0, 0.0),
-    )
+    atr_ok = np.isfinite(a) & (a > 0.0)
+    body_ok = np.isfinite(body) & (body > 1e-12)
+    body_atr_ratio = np.zeros_like(body)
+    np.divide(body, a, out=body_atr_ratio, where=atr_ok & np.isfinite(body))
+    upper_wick_body_ratio = np.where(np.isfinite(upper_wick) & (upper_wick > 0.0), 99.0, 0.0)
+    np.divide(upper_wick, body, out=upper_wick_body_ratio, where=body_ok & np.isfinite(upper_wick))
+    upper_wick_body_ratio = np.where(body_ok & ~np.isfinite(upper_wick), 0.0, upper_wick_body_ratio)
+    lower_wick_body_ratio = np.where(np.isfinite(lower_wick) & (lower_wick > 0.0), 99.0, 0.0)
+    np.divide(lower_wick, body, out=lower_wick_body_ratio, where=body_ok & np.isfinite(lower_wick))
+    lower_wick_body_ratio = np.where(body_ok & ~np.isfinite(lower_wick), 0.0, lower_wick_body_ratio)
     return CandleMicrostructureArrays(
         body=_ro_f64(body),
         full_range=_ro_f64(full_range),
@@ -190,6 +193,8 @@ def compute_causal_swings(
     lf = int(left)
     h_arr = np.asarray(high, dtype=np.float64)
     l_arr = np.asarray(low, dtype=np.float64)
+    if h_arr.size != l_arr.size:
+        raise ValueError(f"high ({h_arr.size}) and low ({l_arr.size}) length mismatch")
     n = int(h_arr.size)
     w = lf + r + 1
     empty_i = _ro_i64(np.empty(0, dtype=np.int64))

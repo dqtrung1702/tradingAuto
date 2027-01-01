@@ -2888,7 +2888,7 @@ class ExperimentalFlowRunner:
             self._latest_status = f"⚡ Tín hiệu trên nến cũ [{retested_zone.lower:.2f}-{retested_zone.upper:.2f}] — chờ nến đóng mới"
             return
 
-        preview_entry = entry_price(retested_zone.side, quote)
+        preview_entry = self._snap_target_price(entry_price(retested_zone.side, quote))
         sl_tp_preview = self._compute_sl_tp(retested_zone.side, preview_entry, retested_zone, trig_df)
         if sl_tp_preview is None:
             return
@@ -4575,7 +4575,7 @@ class ExperimentalFlowRunner:
             except Exception:
                 pass
 
-        entry = entry_price(side, quote)
+        entry = self._snap_target_price(entry_price(side, quote))
         sl_tp = self._compute_sl_tp(side, entry, zone, trig_df)
         if sl_tp is None:
             gate_sl = "sl_chase_filter" if "SL cấu trúc quá rộng" in (self._latest_status or "") else "sl_tp_invalid"
@@ -4817,6 +4817,38 @@ class ExperimentalFlowRunner:
             except Exception as exc:
                 logger.debug("[%s] adjust_tp_for_htf_barriers error: %s", self.config.flow_id, exc)
 
+        from .smc_risk import check_max_spread_gate, resolve_effective_trade_risk_fraction
+
+        spread_reason = check_max_spread_gate(
+            self.config.symbol,
+            quote.bid,
+            quote.ask,
+            abs(entry - stop),
+        )
+        if spread_reason:
+            self._latest_status = f"🛡️ Chặn giãn Spread: {spread_reason}"
+            self._journal(
+                "blocked",
+                {
+                    "symbol": self.config.symbol,
+                    "flow": self.config.flow_id,
+                    "mode": mode_tag,
+                    "gate": "max_spread",
+                    "reason": spread_reason,
+                    "side": side,
+                    "bar_time": bar_iso,
+                    "entry": str(entry),
+                    "stop": str(stop),
+                    "tp": str(target),
+                },
+            )
+            return False
+
+        eff_risk_frac, thin_risk_note = resolve_effective_trade_risk_fraction(
+            self.config.symbol,
+            quote_utc,
+        )
+
         self._journal(
             "signal",
             {
@@ -4833,6 +4865,8 @@ class ExperimentalFlowRunner:
                 "zone_kind": zone.kind,
                 "zone_lower": zone.lower,
                 "zone_upper": zone.upper,
+                "risk_fraction": float(eff_risk_frac),
+                "thin_liquidity_note": thin_risk_note,
                 "params": {
                     "trigger_tf": self.config.trigger_tf,
                     "setup_tf": self.config.setup_tf,
@@ -4848,9 +4882,19 @@ class ExperimentalFlowRunner:
 
         try:
             if use_live:
-                pos = self.live_executor.open_position_with_risk(
-                    self.config.symbol, side, stop, target, origin=origin_tag
-                )
+                if thin_risk_note is not None:
+                    try:
+                        pos = self.live_executor.open_position_with_risk(
+                            self.config.symbol, side, stop, target, origin=origin_tag, risk_fraction=eff_risk_frac
+                        )
+                    except TypeError:
+                        pos = self.live_executor.open_position_with_risk(
+                            self.config.symbol, side, stop, target, origin=origin_tag
+                        )
+                else:
+                    pos = self.live_executor.open_position_with_risk(
+                        self.config.symbol, side, stop, target, origin=origin_tag
+                    )
                 self._last_error = None
                 self._latest_status = f"🚀 [LIVE MT5] Đã khớp {pos.side.upper()} @ {pos.entry_price} (SL={pos.stop_loss}, TP={pos.take_profit})"
                 logger.info(
@@ -4866,12 +4910,25 @@ class ExperimentalFlowRunner:
                     quote=quote,
                     origin_tag=origin_tag,
                 )
-                try:
-                    pos = self.service.open_position_with_risk(
-                        self.config.symbol, side, stop, target, origin=origin_tag
-                    )
-                except TypeError:
-                    pos = self.service.open_position_with_risk(self.config.symbol, side, stop, target)
+                if thin_risk_note is not None:
+                    try:
+                        pos = self.service.open_position_with_risk(
+                            self.config.symbol, side, stop, target, origin=origin_tag, risk_fraction=eff_risk_frac
+                        )
+                    except TypeError:
+                        try:
+                            pos = self.service.open_position_with_risk(
+                                self.config.symbol, side, stop, target, origin=origin_tag
+                            )
+                        except TypeError:
+                            pos = self.service.open_position_with_risk(self.config.symbol, side, stop, target)
+                else:
+                    try:
+                        pos = self.service.open_position_with_risk(
+                            self.config.symbol, side, stop, target, origin=origin_tag
+                        )
+                    except TypeError:
+                        pos = self.service.open_position_with_risk(self.config.symbol, side, stop, target)
                 self._last_error = None
                 self._latest_status = f"✅ Đã khớp {pos.side.upper()} @ {pos.entry_price} (SL={pos.stop_loss}, TP={pos.take_profit})"
                 logger.info(

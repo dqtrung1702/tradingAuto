@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from decimal import Decimal
 import json
+import math
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -1081,21 +1082,6 @@ class PaperStore:
                     )
                     """
                 )
-                connection.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS live_session_checkpoints (
-                        boundary_msc INTEGER NOT NULL,
-                        account_login INTEGER NOT NULL DEFAULT 0,
-                        checkpoint_key TEXT NOT NULL,
-                        account_currency TEXT NOT NULL DEFAULT 'USD',
-                        balance TEXT NOT NULL,
-                        equity TEXT NOT NULL,
-                        recorded_at_msc INTEGER NOT NULL,
-                        source TEXT NOT NULL DEFAULT 'realtime',
-                        PRIMARY KEY (boundary_msc, account_login)
-                    )
-                    """
-                )
                 row = connection.execute(
                     "SELECT COALESCE(MAX(updated_at_msc), 0) AS max_ts FROM experimental_flow_configs"
                 ).fetchone()
@@ -1140,21 +1126,6 @@ class PaperStore:
                     )
                     """
                 )
-                connection.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS live_session_checkpoints (
-                        boundary_msc INTEGER NOT NULL,
-                        account_login INTEGER NOT NULL DEFAULT 0,
-                        checkpoint_key TEXT NOT NULL,
-                        account_currency TEXT NOT NULL DEFAULT 'USD',
-                        balance TEXT NOT NULL,
-                        equity TEXT NOT NULL,
-                        recorded_at_msc INTEGER NOT NULL,
-                        source TEXT NOT NULL DEFAULT 'realtime',
-                        PRIMARY KEY (boundary_msc, account_login)
-                    )
-                    """
-                )
                 row = connection.execute(
                     "SELECT COALESCE(MAX(updated_at_msc), 0) AS max_ts FROM experimental_flow_configs"
                 ).fetchone()
@@ -1190,6 +1161,7 @@ class PaperStore:
         baseline_date: str | None = None,
         currency: str | None = None,
     ) -> None:
+        _require_positive_decimal(new_balance, "New balance")
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -1230,9 +1202,9 @@ class PaperStore:
                         "UPDATE paper_symbol_auto_state SET baseline_equity = ?",
                         (str(new_balance),),
                     )
-                connection.execute("COMMIT")
+                connection.commit()
             except Exception:
-                connection.execute("ROLLBACK")
+                connection.rollback()
                 raise
 
     def open_position(
@@ -1437,6 +1409,22 @@ class PaperStore:
         initial_risk: Decimal | None = None,
         partial_tp_done: bool | None = None,
     ) -> None:
+        if initial_risk is not None:
+            _require_positive_decimal(initial_risk, "Initial risk")
+        set_clauses: list[str] = []
+        params: list[Any] = []
+        if tp_extensions is not None:
+            set_clauses.append("tp_extensions = ?")
+            params.append(int(tp_extensions))
+        if defensive_locked is not None:
+            set_clauses.append("defensive_locked = ?")
+            params.append(1 if defensive_locked else 0)
+        if initial_risk is not None:
+            set_clauses.append("initial_risk = ?")
+            params.append(str(initial_risk))
+        if partial_tp_done is not None:
+            set_clauses.append("partial_tp_done = ?")
+            params.append(1 if partial_tp_done else 0)
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -1446,25 +1434,11 @@ class PaperStore:
                     "INSERT OR IGNORE INTO paper_position_lifecycle (position_id) VALUES (?)",
                     (position_id,),
                 )
-                if tp_extensions is not None:
+                if set_clauses:
+                    params.append(position_id)
                     connection.execute(
-                        "UPDATE paper_position_lifecycle SET tp_extensions = ? WHERE position_id = ?",
-                        (int(tp_extensions), position_id),
-                    )
-                if defensive_locked is not None:
-                    connection.execute(
-                        "UPDATE paper_position_lifecycle SET defensive_locked = ? WHERE position_id = ?",
-                        (1 if defensive_locked else 0, position_id),
-                    )
-                if initial_risk is not None:
-                    connection.execute(
-                        "UPDATE paper_position_lifecycle SET initial_risk = ? WHERE position_id = ?",
-                        (str(initial_risk), position_id),
-                    )
-                if partial_tp_done is not None:
-                    connection.execute(
-                        "UPDATE paper_position_lifecycle SET partial_tp_done = ? WHERE position_id = ?",
-                        (1 if partial_tp_done else 0, position_id),
+                        f"UPDATE paper_position_lifecycle SET {', '.join(set_clauses)} WHERE position_id = ?",
+                        tuple(params),
                     )
                 connection.commit()
             except Exception:
@@ -1620,6 +1594,8 @@ class PaperStore:
             raise PaperTradingError("Closed trade does not match the requested position.")
         if not isinstance(trade.realized_pnl, Decimal) or not trade.realized_pnl.is_finite():
             raise PaperTradingError("Realized P&L must be a finite decimal value.")
+        _require_positive_decimal(trade.exit_price, "Exit price")
+        _require_positive_decimal(trade.position.volume, "Closed trade volume")
 
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -1745,9 +1721,11 @@ class PaperStore:
                     model_val = str(meta_dict.get("model") or "").strip() or None
                     raw_sc = meta_dict.get("ai_score")
                     sc_val: float | None = None
-                    if raw_sc is not None:
+                    if raw_sc is not None and not isinstance(raw_sc, bool):
                         try:
-                            sc_val = float(raw_sc)
+                            parsed_sc = float(raw_sc)
+                            if math.isfinite(parsed_sc):
+                                sc_val = parsed_sc
                         except (TypeError, ValueError):
                             sc_val = None
                     connection.execute(
@@ -1799,9 +1777,11 @@ class PaperStore:
             return
         eff_msc = int(closed_at_msc) if closed_at_msc is not None else int(time.time() * 1000)
         sc_val: float | None = None
-        if ai_score is not None:
+        if ai_score is not None and not isinstance(ai_score, bool):
             try:
-                sc_val = float(ai_score)
+                parsed_sc = float(ai_score)
+                if math.isfinite(parsed_sc):
+                    sc_val = parsed_sc
             except (TypeError, ValueError):
                 sc_val = None
         with self._connection() as connection:

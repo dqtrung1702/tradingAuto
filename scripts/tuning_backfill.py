@@ -12,6 +12,7 @@ from tuning_common import (
     DEFAULT_WINDOW_DAYS,
     LIVE_SYMBOLS,
     OHLCV_DIR,
+    ROOT,
     clean_symbol,
     load_live_params,
     load_specialized_flow_configs,
@@ -151,10 +152,23 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Backfill OHLCV 2 tuần cho tinh chỉnh tham số Swing Intraday.")
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS, help="Cửa sổ đánh giá theo ngày lịch (mặc định 14 = 2 tuần).")
     parser.add_argument("--symbols", type=str, default=",".join(LIVE_SYMBOLS))
     args = parser.parse_args()
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
+    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if not symbols:
+        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
+        return 1
 
     from app.config import get_settings
     from app.market_data import MT5Feed
@@ -164,22 +178,28 @@ def main() -> int:
     feed = MT5Feed(settings)
     OHLCV_DIR.mkdir(parents=True, exist_ok=True)
     store = ParquetOHLCVStore(str(OHLCV_DIR))
-    live_store = ParquetOHLCVStore(str(OHLCV_DIR.parent.parent.parent / settings.ohlcv_dir))
+    live_ohlcv_path = Path(settings.ohlcv_dir)
+    if not live_ohlcv_path.is_absolute():
+        live_ohlcv_path = ROOT / live_ohlcv_path
+    live_store = ParquetOHLCVStore(str(live_ohlcv_path))
 
     print(f"=== TUNING BACKFILL (window={args.days}d + warmup) ===")
     failed_symbols: list[str] = []
-    for symbol in [s.strip() for s in args.symbols.split(",") if s.strip()]:
-        try:
-            cov = backfill_symbol(feed, store, symbol, args.days, live_store=live_store)
-        except Exception as exc:
-            print(f"[!] {symbol}: lỗi backfill: {exc}")
-            failed_symbols.append(symbol)
-            continue
-        for tf, c in cov.items():
-            print(
-                f"{symbol:8s} {tf:6s} total={c['bars']:5d} win_{args.days}d={c['win_bars']:4d} "
-                f"(~{c['trading_days']:4.2f}d giao dịch) max_gap={c['max_gap_h']:5.1f}h last={c['last']}"
-            )
+    try:
+        for symbol in symbols:
+            try:
+                cov = backfill_symbol(feed, store, symbol, args.days, live_store=live_store)
+            except Exception as exc:
+                print(f"[!] {symbol}: lỗi backfill: {exc}")
+                failed_symbols.append(symbol)
+                continue
+            for tf, c in cov.items():
+                print(
+                    f"{symbol:8s} {tf:6s} total={c['bars']:5d} win_{args.days}d={c['win_bars']:4d} "
+                    f"(~{c['trading_days']:4.2f}d giao dịch) max_gap={c['max_gap_h']:5.1f}h last={c['last']}"
+                )
+    finally:
+        feed.close()
     if failed_symbols:
         print(f"[!] Backfill thất bại cho: {failed_symbols} — trả mã lỗi để pipeline dừng fail-closed.")
         return 1

@@ -863,7 +863,10 @@ def refresh_regime_volatility_in_map(
     map_path: Path = MAP_PATH,
 ) -> dict[str, float]:
     settings = get_settings()
-    live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    live_ohlcv_p = Path(settings.ohlcv_dir)
+    if not live_ohlcv_p.is_absolute():
+        live_ohlcv_p = ROOT / live_ohlcv_p
+    live_store = ParquetOHLCVStore(str(live_ohlcv_p))
     tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
     existing: dict[str, Any] = {}
     if map_path.exists():
@@ -920,6 +923,12 @@ def refresh_regime_volatility_in_map(
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description=f"Xây dựng bản đồ Key Liquidity HTF & Lịch tin đỏ chuyên biệt cho {len(LIVE_SYMBOLS)} mã.")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
     parser.add_argument("--output", default=str(MAP_PATH))
@@ -937,7 +946,10 @@ def main() -> int:
             existing = {}
 
     settings = get_settings()
-    live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    live_ohlcv_p = Path(settings.ohlcv_dir)
+    if not live_ohlcv_p.is_absolute():
+        live_ohlcv_p = ROOT / live_ohlcv_p
+    live_store = ParquetOHLCVStore(str(live_ohlcv_p))
     tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
     feed = None
     if not args.offline:
@@ -949,41 +961,45 @@ def main() -> int:
 
     run_now_utc = datetime.now(timezone.utc)
     symbols_data: dict[str, Any] = {}
-    for sym in [s.strip() for s in args.symbols.split(",") if s.strip()]:
-        frames: dict[str, pd.DataFrame] = {}
-        key = sym.strip().upper()
-        for tf, cnt in required_tf_counts_for_symbol(sym).items():
-            parts: list[pd.DataFrame] = []
-            df_t = tuning_store.load_frame(tf, key)
-            if df_t is not None and not df_t.empty:
-                parts.append(_to_utc(df_t))
-            df_l = live_store.load_frame(tf, key)
-            if df_l is not None and not df_l.empty:
-                parts.append(_to_utc(df_l))
-            if feed is not None:
-                try:
-                    df_m = feed.fetch_rates(sym, tf, count=cnt)
-                    if df_m is not None and not df_m.empty:
-                        parts.append(_to_utc(df_m))
-                        try:
-                            live_store.merge_frame(tf, key, df_m)
-                        except Exception:
-                            pass
-                except Exception:
-                    pass
-            frames[tf] = _to_utc(pd.concat(parts, ignore_index=True)) if parts else pd.DataFrame()
-        sym_map = extract_symbol_map(sym, frames, as_of_utc=run_now_utc)
-        symbols_data[sym] = sym_map
-        dr = sym_map.get("dealing_range_4h", {})
-        m_lbl = str(dr.get("macro_tf", "4h")).upper()
-        s_lbl = str(dr.get("setup_tf", "1h"))
-        rv = sym_map.get("regime_volatility") or {}
-        sc_lbl = f"regime={rv.get('regime_scale', 1.0):.2f}x" if rv else "regime=1.00x"
-        print(
-            f"[✓] {sym:8s} | price={sym_map.get('last_price')} | {m_lbl}={dr.get('bias_4h')}/{s_lbl}={dr.get('bias_1h')} "
-            f"| min_score={sym_map.get('base_min_pool_score')} | {sc_lbl} | key_levels={len(sym_map.get('key_levels', []))} "
-            f"| avoid_zones={len(sym_map.get('avoid_zones', []))}"
-        )
+    try:
+        for sym in [s.strip() for s in args.symbols.split(",") if s.strip()]:
+            frames: dict[str, pd.DataFrame] = {}
+            key = sym.strip().upper()
+            for tf, cnt in required_tf_counts_for_symbol(sym).items():
+                parts: list[pd.DataFrame] = []
+                df_t = tuning_store.load_frame(tf, key)
+                if df_t is not None and not df_t.empty:
+                    parts.append(_to_utc(df_t))
+                df_l = live_store.load_frame(tf, key)
+                if df_l is not None and not df_l.empty:
+                    parts.append(_to_utc(df_l))
+                if feed is not None:
+                    try:
+                        df_m = feed.fetch_rates(sym, tf, count=cnt)
+                        if df_m is not None and not df_m.empty:
+                            parts.append(_to_utc(df_m))
+                            try:
+                                live_store.merge_frame(tf, key, df_m)
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                frames[tf] = _to_utc(pd.concat(parts, ignore_index=True)) if parts else pd.DataFrame()
+            sym_map = extract_symbol_map(sym, frames, as_of_utc=run_now_utc)
+            symbols_data[sym] = sym_map
+            dr = sym_map.get("dealing_range_4h", {})
+            m_lbl = str(dr.get("macro_tf", "4h")).upper()
+            s_lbl = str(dr.get("setup_tf", "1h"))
+            rv = sym_map.get("regime_volatility") or {}
+            sc_lbl = f"regime={rv.get('regime_scale', 1.0):.2f}x" if rv else "regime=1.00x"
+            print(
+                f"[✓] {sym:8s} | price={sym_map.get('last_price')} | {m_lbl}={dr.get('bias_4h')}/{s_lbl}={dr.get('bias_1h')} "
+                f"| min_score={sym_map.get('base_min_pool_score')} | {sc_lbl} | key_levels={len(sym_map.get('key_levels', []))} "
+                f"| avoid_zones={len(sym_map.get('avoid_zones', []))}"
+            )
+    finally:
+        if feed is not None:
+            feed.close()
 
     raw_news = existing.get("news_blackout_windows", [])
     raw_thin = existing.get("thin_liquidity_windows", [])

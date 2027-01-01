@@ -85,14 +85,6 @@ class StrategyBarQuality:
     reason: str | None
 
 
-def _timestamp_at(frame: pd.DataFrame, position: int) -> pd.Timestamp:
-    if "datetime" in frame.columns:
-        value = frame.iloc[position]["datetime"]
-    else:
-        value = frame.index[position]
-    return pd.Timestamp(value)
-
-
 def _is_session_break(
     prev_time: pd.Timestamp,
     curr_time: pd.Timestamp,
@@ -142,10 +134,10 @@ def filter_strategy_bars(
     datetimes = pd.DatetimeIndex(
         pd.to_datetime(frame["datetime"] if "datetime" in frame.columns else frame.index, utc=True, errors="coerce")
     )
-    opens = frame["open"].to_numpy(dtype=float)
-    highs = frame["high"].to_numpy(dtype=float)
-    lows = frame["low"].to_numpy(dtype=float)
-    closes = frame["close"].to_numpy(dtype=float)
+    opens = pd.to_numeric(frame["open"], errors="coerce").to_numpy(dtype=float)
+    highs = pd.to_numeric(frame["high"], errors="coerce").to_numpy(dtype=float)
+    lows = pd.to_numeric(frame["low"], errors="coerce").to_numpy(dtype=float)
+    closes = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
     n = len(frame)
 
     for position in range(n):
@@ -229,8 +221,6 @@ def filter_strategy_bars(
     ]
     filtered_frame = frame.iloc[strategy_positions].copy(deep=True).reset_index(drop=True)
 
-    default_min = _TIMEFRAME_MIN_CLEAN.get(timeframe, _MINIMUM_CLEAN_BARS)
-    required_min = min_clean_bars if min_clean_bars is not None else default_min
     ready = len(filtered_frame) >= required_min
     reason = (
         None

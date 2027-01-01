@@ -124,13 +124,15 @@ def read_events(path: Path | str | None = None) -> list[dict[str, Any]]:
     if not target.exists():
         return []
     events: list[dict[str, Any]] = []
-    with target.open("r", encoding="utf-8") as handle:
+    with target.open("r", encoding="utf-8", errors="replace") as handle:
         for raw in handle:
             raw = raw.strip()
             if not raw:
                 continue
             try:
-                events.append(json.loads(raw))
+                obj = json.loads(raw)
+                if isinstance(obj, dict):
+                    events.append(obj)
             except json.JSONDecodeError:
                 continue
     return events

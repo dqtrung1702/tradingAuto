@@ -14,8 +14,11 @@ from .configs import (
     DAILY_LOSS_FRACTION,
     FLOW_DAILY_STOP_R,
     MAX_OPEN_PER_FLOW,
+    MAX_SPREAD_BASELINE_MULT,
+    MAX_SPREAD_TO_SL_RATIO,
     PRE_NEWS_SHIELD_MIN_PROFIT_R,
     SESSION_CHECKPOINT_HOURS_VN as SESSION_CHECKPOINT_HOURS,
+    THIN_LIQUIDITY_RISK_MULT,
     TRADE_RISK_FRACTION,
     risk_profiles,
 )
@@ -33,15 +36,19 @@ __all__ = [
     "FLOW_DAILY_STOP_R",
     "HCM",
     "MAX_OPEN_PER_FLOW",
+    "MAX_SPREAD_BASELINE_MULT",
+    "MAX_SPREAD_TO_SL_RATIO",
     "MAX_TP_EXTENSIONS",
     "NEAR_TP_TRIGGER_FRACTION",
     "PARTIAL_CLOSE_FRACTION",
     "PRE_NEWS_SHIELD_MIN_PROFIT_R",
     "SESSION_CHECKPOINT_HOURS",
+    "THIN_LIQUIDITY_RISK_MULT",
     "TRADE_RISK_FRACTION",
     "check_break_even_trigger",
     "check_consecutive_losses",
     "check_defensive_profit_lock",
+    "check_max_spread_gate",
     "check_momentum_tp_extension",
     "classify_close_outcome",
     "compute_open_portfolio_risk",
@@ -49,6 +56,7 @@ __all__ = [
     "daily_loss_reached",
     "get_current_session_checkpoint",
     "get_risk_controls_manifest",
+    "resolve_effective_trade_risk_fraction",
     "size_volume_for_risk",
 ]
 
@@ -223,9 +231,17 @@ def compute_partial_close_volume(
     close_fraction: Decimal = PARTIAL_CLOSE_FRACTION,
 ) -> tuple[Decimal, Decimal]:
     if (
-        current_volume <= Decimal("0")
+        not (
+            current_volume.is_finite()
+            and volume_min.is_finite()
+            and volume_step.is_finite()
+            and close_fraction.is_finite()
+        )
+        or current_volume <= Decimal("0")
         or volume_min <= Decimal("0")
         or volume_step <= Decimal("0")
+        or close_fraction <= Decimal("0")
+        or close_fraction >= Decimal("1")
         or current_volume < volume_min * Decimal("2")
     ):
         return Decimal("0"), current_volume
@@ -565,6 +581,90 @@ def classify_close_outcome(
     return raw_reason
 
 
+def check_max_spread_gate(
+    symbol: str,
+    bid: Decimal | float,
+    ask: Decimal | float,
+    stop_loss_dist: Decimal | float | None = None,
+    *,
+    max_spread_to_sl_ratio: float = MAX_SPREAD_TO_SL_RATIO,
+    max_spread_baseline_mult: float = MAX_SPREAD_BASELINE_MULT,
+) -> str | None:
+    if isinstance(bid, bool) or isinstance(ask, bool):
+        return f"Invalid quote bid/ask for {symbol}."
+    try:
+        bid_f = float(bid)
+        ask_f = float(ask)
+    except (TypeError, ValueError):
+        return f"Invalid quote bid/ask for {symbol}."
+    if not (math.isfinite(bid_f) and math.isfinite(ask_f)) or bid_f <= 0 or ask_f <= 0:
+        return f"Non-finite or non-positive quote for {symbol}."
+    spread_f = ask_f - bid_f
+    if spread_f < 0:
+        return f"Inverted quote spread for {symbol}: ask={ask_f:g} < bid={bid_f:g}."
+    if isinstance(max_spread_baseline_mult, bool) or isinstance(max_spread_to_sl_ratio, bool):
+        return f"Invalid spread gate thresholds for {symbol}."
+    try:
+        base_mult_f = float(max_spread_baseline_mult)
+        sl_ratio_f = float(max_spread_to_sl_ratio)
+    except (TypeError, ValueError):
+        return f"Invalid spread gate thresholds for {symbol}."
+    if not (math.isfinite(base_mult_f) and math.isfinite(sl_ratio_f)):
+        return f"Non-finite spread gate thresholds for {symbol}."
+    rprof = risk_profiles.get_risk_profile(symbol)
+    base_sp = float(rprof.typical_spread) if float(rprof.typical_spread) > 0 else float(rprof.spread_cost)
+    if base_sp > 0 and base_mult_f > 0 and spread_f > base_sp * base_mult_f + 1e-12:
+        return (
+            f"Max spread gate ({symbol}): spread={spread_f:g} > "
+            f"{base_mult_f:g}x baseline ({base_sp:g})."
+        )
+    if stop_loss_dist is not None and sl_ratio_f > 0:
+        if isinstance(stop_loss_dist, bool):
+            return f"Invalid stop_loss_dist for {symbol}."
+        try:
+            sl_f = float(stop_loss_dist)
+        except (TypeError, ValueError):
+            return f"Invalid stop_loss_dist for {symbol}."
+        if not math.isfinite(sl_f) or sl_f <= 0:
+            return f"Non-finite or non-positive stop_loss_dist for {symbol}."
+        ratio = spread_f / sl_f
+        if ratio > sl_ratio_f + 1e-12:
+            return (
+                f"Max spread gate ({symbol}): spread={spread_f:g} is "
+                f"{ratio * 100.0:.1f}% of SL={sl_f:g} (> {sl_ratio_f * 100.0:.0f}%)."
+            )
+    return None
+
+
+def resolve_effective_trade_risk_fraction(
+    symbol: str,
+    at_time: datetime | pd.Timestamp | str | None = None,
+    *,
+    base_risk_fraction: Decimal = TRADE_RISK_FRACTION,
+    map_path: Any = None,
+) -> tuple[Decimal, str | None]:
+    from . import liquidity_context
+
+    if isinstance(base_risk_fraction, bool):
+        base_dec = TRADE_RISK_FRACTION
+    elif isinstance(base_risk_fraction, Decimal):
+        base_dec = (
+            base_risk_fraction
+            if (base_risk_fraction.is_finite() and base_risk_fraction > Decimal("0"))
+            else TRADE_RISK_FRACTION
+        )
+    else:
+        try:
+            parsed = Decimal(str(base_risk_fraction))
+            base_dec = parsed if (parsed.is_finite() and parsed > Decimal("0")) else TRADE_RISK_FRACTION
+        except Exception:
+            base_dec = TRADE_RISK_FRACTION
+    thin_reason = liquidity_context.check_thin_liquidity_active(symbol, at_time, map_path=map_path)
+    if thin_reason:
+        return base_dec * THIN_LIQUIDITY_RISK_MULT, thin_reason
+    return base_dec, None
+
+
 def get_risk_controls_manifest() -> dict[str, Any]:
     return {
         "trade_risk_pct": float(risk_profiles.TRADE_RISK_FRACTION * Decimal("100")),
@@ -584,6 +684,15 @@ def get_risk_controls_manifest() -> dict[str, Any]:
         },
         "news_blackout_shield": {"status": "active"},
         "pre_news_be_shield": {"status": "active", "min_profit_r": float(PRE_NEWS_SHIELD_MIN_PROFIT_R)},
+        "max_spread_gate": {
+            "status": "active",
+            "max_spread_to_sl_ratio": float(MAX_SPREAD_TO_SL_RATIO),
+            "max_spread_baseline_mult": float(MAX_SPREAD_BASELINE_MULT),
+        },
+        "thin_liquidity_risk_scale": {
+            "status": "active",
+            "risk_mult": float(THIN_LIQUIDITY_RISK_MULT),
+        },
         "auto_break_even": {"status": "active", "trigger_r": float(risk_profiles.BE_TRIGGER_RR)},
         "partial_tp_and_runner": {
             "status": "active",
@@ -644,6 +753,8 @@ def compute_open_portfolio_risk(
         if sl <= Decimal("0"):
             unprotected_no_sl_count += 1
             continue
+        if side not in ("buy", "sell"):
+            continue
         if (side == "buy" and sl >= entry) or (side == "sell" and sl <= entry):
             protected_be_or_profit_count += 1
             continue
@@ -658,14 +769,18 @@ def compute_open_portfolio_risk(
             except Exception:
                 resolved_spec = None
         if resolved_spec is not None:
-            contract_size = Decimal(
-                str(
+            if isinstance(resolved_spec, dict):
+                raw_cs = resolved_spec.get("contract_size") or resolved_spec.get("trade_contract_size") or "1"
+                raw_pccy = resolved_spec.get("currency_profit", "USD") or "USD"
+            else:
+                raw_cs = (
                     getattr(resolved_spec, "contract_size", None)
                     or getattr(resolved_spec, "trade_contract_size", None)
                     or "1"
                 )
-            )
-            profit_ccy = str(getattr(resolved_spec, "currency_profit", "USD") or "USD").strip().upper()
+                raw_pccy = getattr(resolved_spec, "currency_profit", "USD") or "USD"
+            contract_size = Decimal(str(raw_cs))
+            profit_ccy = str(raw_pccy).strip().upper()
         else:
             spec_dict = next(
                 (v for k, v in CENT_SYMBOL_SPECS.items() if k.casefold() == sym.casefold()),
@@ -679,7 +794,7 @@ def compute_open_portfolio_risk(
             continue
 
         profit_to_usd = Decimal("1")
-        if profit_ccy not in ("USD", "USC", "CENT", "CENTS"):
+        if profit_ccy not in ("USD", "USC", "CENT", "CENTS", "EUC"):
             if profit_to_usd_resolver is not None:
                 try:
                     profit_to_usd = Decimal(str(profit_to_usd_resolver(profit_ccy, ref_msc)))

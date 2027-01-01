@@ -118,19 +118,22 @@ def write_daily_tick_parquet(sym_dir: Path, day: date, day_df: pd.DataFrame, *, 
                 )
         except Exception:
             out_df = day_df.sort_values("time_msc", kind="mergesort").reset_index(drop=True)
-    tmp_path = str(path) + f".tmp.{os.getpid()}.{threading.get_ident()}"
-    out_df.to_parquet(tmp_path, index=False)
-    for attempt in range(6):
-        try:
-            os.replace(tmp_path, path)
-            return len(day_df)
-        except OSError:
-            time.sleep(0.05 * (attempt + 1))
+    tmp_path = Path(f"{path}.tmp.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}")
     try:
-        os.remove(tmp_path)
-    except OSError:
-        pass
-    return 0
+        out_df.to_parquet(tmp_path, index=False)
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, path)
+                return len(day_df)
+            except OSError:
+                time.sleep(0.05 * (attempt + 1))
+        return 0
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def find_earliest_server_tick_date(api: Any, canonical: str, floor_utc: datetime) -> date | None:
@@ -293,8 +296,13 @@ def main() -> int:
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
     feed = MT5Feed(settings)
     api = feed._initialize()
-    ohlcv_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    ohlcv_root = Path(settings.ohlcv_dir)
+    if not ohlcv_root.is_absolute():
+        ohlcv_root = ROOT / ohlcv_root
+    ohlcv_store = ParquetOHLCVStore(str(ohlcv_root))
     parquet_root = Path(settings.parquet_dir)
+    if not parquet_root.is_absolute():
+        parquet_root = ROOT / parquet_root
 
     print(f"=== MT5 1-YEAR BACKFILL (days={args.days}, symbols={len(symbols)}, tfs={len(ALL_23_TIMEFRAMES)}) ===", flush=True)
     failed: list[str] = []

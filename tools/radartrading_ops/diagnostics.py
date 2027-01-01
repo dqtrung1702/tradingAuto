@@ -399,7 +399,8 @@ def _serialize_bars(frame: pd.DataFrame, tf: str, max_bars: int) -> list[dict[st
     tail = frame.tail(max_bars)
     bars: list[dict[str, Any]] = []
     for row in tail.itertuples(index=False):
-        open_ts = pd.Timestamp(row.datetime).tz_convert("UTC")
+        raw_open_ts = pd.Timestamp(row.datetime)
+        open_ts = raw_open_ts.tz_localize("UTC") if raw_open_ts.tzinfo is None else raw_open_ts.tz_convert("UTC")
         close_ts = open_ts + tf_delta
         bars.append(
             {
@@ -981,7 +982,11 @@ def inspect_trade_xray(
 
     min_entry_utc = df["entry_utc"].min()
     raw_start = payload.get("start_utc")
-    start_utc = pd.Timestamp(raw_start).tz_convert("UTC") if raw_start else min_entry_utc
+    if raw_start:
+        ts_start = pd.Timestamp(raw_start)
+        start_utc = ts_start.tz_localize("UTC") if ts_start.tzinfo is None else ts_start.tz_convert("UTC")
+    else:
+        start_utc = min_entry_utc
     if min_entry_utc < start_utc:
         start_utc = min_entry_utc
 

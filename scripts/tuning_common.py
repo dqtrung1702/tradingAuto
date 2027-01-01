@@ -757,7 +757,8 @@ def read_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else {}
     except Exception:
         return {}
 
@@ -767,13 +768,15 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
         return []
     rows: list[dict[str, Any]] = []
     try:
-        with path.open("r", encoding="utf-8") as fh:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
                     continue
                 try:
-                    rows.append(json.loads(line))
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        rows.append(obj)
                 except json.JSONDecodeError:
                     continue
     except Exception:
@@ -787,7 +790,7 @@ def _replace_with_retry(src: Path, dst: Path, retries: int = 8) -> None:
         try:
             os.replace(src, dst)
             return
-        except PermissionError as exc:
+        except OSError as exc:
             last_err = exc
             time.sleep(0.015 * (attempt + 1))
     if last_err is not None:

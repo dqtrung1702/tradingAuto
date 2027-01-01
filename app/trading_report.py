@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -74,14 +75,14 @@ def _estimate_r(
     *,
     initial_risk: float | None = None,
 ) -> float | None:
-    if entry <= 0 or exit_px <= 0:
+    if not (math.isfinite(entry) and math.isfinite(exit_px)) or entry <= 0 or exit_px <= 0:
         return None
     side_low = side.strip().lower()
-    has_auth_ir = initial_risk is not None and initial_risk > 1e-9
+    has_auth_ir = initial_risk is not None and math.isfinite(initial_risk) and initial_risk > 1e-9
     if has_auth_ir:
         risk = float(initial_risk)
     else:
-        if sl <= 0:
+        if not math.isfinite(sl) or sl <= 0:
             return None
         if side_low == "buy" and sl >= entry:
             return None
@@ -92,6 +93,8 @@ def _estimate_r(
         return None
     diff = (exit_px - entry) if side_low == "buy" else (entry - exit_px)
     r_val = diff / risk
+    if not math.isfinite(r_val):
+        return None
     if has_auth_ir:
         if r_val > 25.0 or r_val < -10.0:
             return None
@@ -265,11 +268,19 @@ def _read_db_trades(
             for r in cur.execute(
                 "SELECT position_id, close_source, close_reason_code, close_note, ai_score FROM paper_trade_close_notes"
             ):
+                ai_sc_val: float | None = None
+                if r["ai_score"] is not None:
+                    try:
+                        f_sc = float(r["ai_score"])
+                        if math.isfinite(f_sc):
+                            ai_sc_val = f_sc
+                    except (TypeError, ValueError):
+                        ai_sc_val = None
                 close_notes[str(r["position_id"])] = {
                     "close_source": str(r["close_source"] or "manual"),
                     "close_reason_code": str(r["close_reason_code"]) if r["close_reason_code"] else None,
                     "close_note": str(r["close_note"] or ""),
-                    "ai_score": float(r["ai_score"]) if r["ai_score"] is not None else None,
+                    "ai_score": ai_sc_val,
                 }
 
         if "closed_trades" in tables:

@@ -443,6 +443,75 @@ class TestBacktestLookaheadAndParity(unittest.TestCase):
         self.assertGreater(v_jpy_usd, Decimal("0"))
         self.assertGreater(v_eur_usd, Decimal("0"))
 
+    def test_sim_forward_tick_exact_ignores_future_ohlc_splice_after_exit(self) -> None:
+        t0 = int(pd.Timestamp("2026-12-28T00:00:00Z").timestamp() * 1000)
+        ps = blp.SymbolPriceStream.__new__(blp.SymbolPriceStream)
+        ps.symbol = "BTCUSDc"
+        ps.rp = blp.get_risk_profile("BTCUSDc")
+        ps.tick_msc = np.array(
+            [
+                t0 + 10_000,
+                t0 + 20_000,
+                t0 + 30_000,
+                t0 + 40_000,
+                t0 + 400_000,
+            ],
+            dtype=np.int64,
+        )
+        ps.tick_bid = np.array([50000.0, 49800.0, 49480.0, 49450.0, 49600.0], dtype=np.float64)
+        ps.tick_ask = ps.tick_bid + 6.0
+        ps.sub_msc = np.array([t0 + 100_000, t0 + 200_000, t0 + 300_000], dtype=np.int64)
+        ps.sub_bid = np.array([49500.0, 49510.0, 49520.0], dtype=np.float64)
+        ps.sub_ask = ps.sub_bid + 6.0
+
+        sim_early_sl = blp._sim_forward_live_parity(
+            "BTCUSDc",
+            ps,
+            t0,
+            "buy",
+            50000.0,
+            49500.0,
+            51000.0,
+            500.0,
+            Decimal("0.10"),
+            momentum_df=pd.DataFrame(),
+            momentum_close_msc=np.empty(0, dtype=np.int64),
+            opposing_walls=[],
+            news_windows_msc=[],
+        )
+        self.assertEqual(sim_early_sl["outcome"], "SL")
+        self.assertTrue(sim_early_sl["tick_exact"])
+        self.assertAlmostEqual(sim_early_sl["exit_px"], 49480.0, places=2)
+
+        ps_cross = blp.SymbolPriceStream.__new__(blp.SymbolPriceStream)
+        ps_cross.symbol = "BTCUSDc"
+        ps_cross.rp = blp.get_risk_profile("BTCUSDc")
+        ps_cross.tick_msc = np.array([t0 + 10_000, t0 + 400_000], dtype=np.int64)
+        ps_cross.tick_bid = np.array([50000.0, 49400.0], dtype=np.float64)
+        ps_cross.tick_ask = ps_cross.tick_bid + 6.0
+        ps_cross.sub_msc = np.array([t0 + 100_000, t0 + 200_000, t0 + 300_000], dtype=np.int64)
+        ps_cross.sub_bid = np.array([49900.0, 49850.0, 49800.0], dtype=np.float64)
+        ps_cross.sub_ask = ps_cross.sub_bid + 6.0
+
+        sim_cross_splice = blp._sim_forward_live_parity(
+            "BTCUSDc",
+            ps_cross,
+            t0,
+            "buy",
+            50000.0,
+            49500.0,
+            51000.0,
+            500.0,
+            Decimal("0.10"),
+            momentum_df=pd.DataFrame(),
+            momentum_close_msc=np.empty(0, dtype=np.int64),
+            opposing_walls=[],
+            news_windows_msc=[],
+        )
+        self.assertEqual(sim_cross_splice["outcome"], "SL")
+        self.assertFalse(sim_cross_splice["tick_exact"])
+        self.assertAlmostEqual(sim_cross_splice["exit_px"], 49400.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

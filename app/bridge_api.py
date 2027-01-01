@@ -289,7 +289,7 @@ def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Request) ->
     if req.buffer_atr_mult is not None:
         updates["buffer_atr_mult"] = _valid_float("buffer_atr_mult", req.buffer_atr_mult, digits=2)
     if req.swing_left is not None:
-        if int(req.swing_left) < 1:
+        if isinstance(req.swing_left, bool) or int(req.swing_left) < 1:
             raise HTTPException(status_code=400, detail="Tham số swing_left phải >= 1.")
         updates["swing_left"] = int(req.swing_left)
     if req.max_penetration_atr is not None:
@@ -311,7 +311,7 @@ def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Request) ->
     if req.l2_buffer_atr_mult is not None:
         updates["l2_buffer_atr_mult"] = _valid_float("l2_buffer_atr_mult", req.l2_buffer_atr_mult, digits=2)
     if req.l2_swing_left is not None:
-        if int(req.l2_swing_left) < 1:
+        if isinstance(req.l2_swing_left, bool) or int(req.l2_swing_left) < 1:
             raise HTTPException(status_code=400, detail="Tham số l2_swing_left phải >= 1.")
         updates["l2_swing_left"] = int(req.l2_swing_left)
     if req.l2_min_penetration_atr is not None:
@@ -656,10 +656,19 @@ def bridge_audit_data(
                     continue
         return items
 
+    db_res = store.db_path.resolve()
+    app_root = getattr(request.app.state, "root_dir", None)
+    if db_res.parent.name.lower() == "data":
+        eff_data_dir = db_res.parent
+    elif app_root is not None:
+        eff_data_dir = Path(app_root).resolve() / "data"
+    else:
+        eff_data_dir = ROOT_DIR / "data"
+
     return {
         "days": days,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "closed_trades": trades_out,
-        "live_journal": _tail_jsonl(ROOT_DIR / "data" / "tuning" / "live_journal.jsonl"),
-        "param_changes": _tail_jsonl(ROOT_DIR / "data" / "tuning" / "param_changes.jsonl"),
+        "live_journal": _tail_jsonl(eff_data_dir / "tuning" / "live_journal.jsonl"),
+        "param_changes": _tail_jsonl(eff_data_dir / "tuning" / "param_changes.jsonl"),
     }

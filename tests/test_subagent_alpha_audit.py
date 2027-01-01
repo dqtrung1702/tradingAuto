@@ -585,27 +585,28 @@ class BossFlowAndLlmAuditTests(unittest.TestCase):
             self.assertFalse(bad_nan["executed"])
             self.assertEqual(bad_nan["reason"], "invalid_total_score")
 
-            sub_tick_buy = boss._execute_boss_entry(
-                {"symbol": "XAUUSDc", "current_price": {"bid": 2500.00, "ask": 2500.00}},
-                {
-                    "decision": "ENTER_NOW",
-                    "total_score": 90,
-                    "setup": {"side": "buy", "stop_loss": 2499.999, "take_profit": 2510.00},
-                },
-            )
-            self.assertFalse(sub_tick_buy["executed"])
-            self.assertEqual(sub_tick_buy["reason"], "invalid_sl_tp_vs_current_price")
+            with patch("app.liquidity_context.check_news_blackout", return_value=None):
+                sub_tick_buy = boss._execute_boss_entry(
+                    {"symbol": "XAUUSDc", "current_price": {"bid": 2500.00, "ask": 2500.00}},
+                    {
+                        "decision": "ENTER_NOW",
+                        "total_score": 90,
+                        "setup": {"side": "buy", "stop_loss": 2499.999, "take_profit": 2510.00},
+                    },
+                )
+                self.assertFalse(sub_tick_buy["executed"])
+                self.assertEqual(sub_tick_buy["reason"], "invalid_sl_tp_vs_current_price")
 
-            sub_tick_sell = boss._execute_boss_entry(
-                {"symbol": "XAUUSDc", "current_price": {"bid": 2500.00, "ask": 2500.00}},
-                {
-                    "decision": "ENTER_NOW",
-                    "total_score": 90,
-                    "setup": {"side": "sell", "stop_loss": 2500.001, "take_profit": 2490.00},
-                },
-            )
-            self.assertFalse(sub_tick_sell["executed"])
-            self.assertEqual(sub_tick_sell["reason"], "invalid_sl_tp_vs_current_price")
+                sub_tick_sell = boss._execute_boss_entry(
+                    {"symbol": "XAUUSDc", "current_price": {"bid": 2500.00, "ask": 2500.00}},
+                    {
+                        "decision": "ENTER_NOW",
+                        "total_score": 90,
+                        "setup": {"side": "sell", "stop_loss": 2500.001, "take_profit": 2490.00},
+                    },
+                )
+                self.assertFalse(sub_tick_sell["executed"])
+                self.assertEqual(sub_tick_sell["reason"], "invalid_sl_tp_vs_current_price")
 
             updates_buy: list[tuple[str, Decimal]] = []
             buy_no_sl = SimpleNamespace(

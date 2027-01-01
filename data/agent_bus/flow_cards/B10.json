@@ -1,0 +1,198 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "B10",
+ "symbol": "BTCUSDc",
+ "mode": "PAPER",
+ "role": "range_mean_reversion (15min/1h/4h)",
+ "generated_at_utc": "2026-12-31T21:19:12+00:00",
+ "config_hash": "d0ff8bc6982150a5",
+ "perf": {
+  "window_days": 28,
+  "status": "ok",
+  "coverage_ok": true,
+  "n": 3,
+  "exp": 0.6,
+  "pf": 2.8,
+  "wr": 66.667,
+  "sum_r": 1.8,
+  "max_dd": 0.0,
+  "oos_n": 0,
+  "funnel": {
+   "bars": 2689,
+   "candidates": 21
+  },
+  "by_session": {
+   "asia": {
+    "n": 1,
+    "exp": -1.0,
+    "sum_r": -1.0
+   },
+   "us": {
+    "n": 2,
+    "exp": 1.4,
+    "sum_r": 2.8
+   }
+  },
+  "co_entry_overlap": {
+   "pct": 33.3,
+   "shared_n": 1,
+   "peers": [
+    {
+     "flow": "B8",
+     "n": 1
+    }
+   ]
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20261231T211904Z_caa794db",
+  "window": [
+   "2026-12-30T21:00:00+00:00",
+   "2026-12-31T21:19:04.298000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "ACCUMULATING_PAPER",
+  "live": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "paper": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0). (Kỳ cấu hình mới từ 2026-12-25 07:47 UTC; bỏ qua 1 lệnh cấu hình cũ).",
+  "epoch_since_utc": "2026-12-25T07:47"
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20261231T125541Z_9d4e5f",
+    "at": "2026-12-31T12:55",
+    "kind": "rnd",
+    "verdict": "ADOPTED",
+    "title": "Thin-Liquidity and Holiday 3-Tier Shield",
+    "proven": "T1: MULTI_BANK_HOLIDAY_MIN_CURRENCIES=2 (exclude BTC/ETH); T2: MAX_SPREAD_TO_SL_RATIO=0.15, MAX_SPR…"
+   },
+   {
+    "id": "rj_20261230T154308Z_218577",
+    "at": "2026-12-30T15:43",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Wave 3 Multi-Subagent Deep Audit, Cross-QA & 60d All-34-Flows Live-Parity Backtest",
+    "proven": null
+   },
+   {
+    "id": "rj_20261228T194135Z_2fb438",
+    "at": "2026-12-28T19:41",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Wave 1 Read-Only Quantitative Baseline Audit & Deep Research Plan (34 Flows + BOSS)",
+    "proven": null
+   },
+   {
+    "id": "rj_20261228T102510Z_b9ed8e",
+    "at": "2026-12-28T10:25",
+    "kind": "ab_test",
+    "verdict": "REJECTED",
+    "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
+    "proven": null
+   },
+   {
+    "id": "rj_20261228T081849Z_cdd2ec",
+    "at": "2026-12-28T08:18",
+    "kind": "config_change",
+    "verdict": "ADOPTED",
+    "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
+    "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
+   }
+  ],
+  "rejected": [
+   {
+    "id": "rj_20261228T102510Z_b9ed8e",
+    "at": "2026-12-28T10:25",
+    "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+    "config_hash": "d0ff8bc6982150a5"
+   },
+   {
+    "id": "rj_20261228T081844Z_6f2422",
+    "at": "2026-12-28T08:18",
+    "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+    "config_hash": "d0ff8bc6982150a5"
+   }
+  ],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "gate_stats_14d": [
+   {
+    "gate": "dead_rollover",
+    "n": 1
+   }
+  ],
+  "param_changes_30d": [
+   {
+    "at": "2026-12-25T07:32",
+    "param": "min_opposing_htf_ob_room_r",
+    "old": null,
+    "new": 1.0
+   },
+   {
+    "at": "2026-12-25T08:03",
+    "param": "live_mode",
+    "old": true,
+    "new": false
+   }
+  ],
+  "ledger_30d": [
+   {
+    "at": "2026-12-29T00:31",
+    "actor": "webapp_runtime",
+    "keys": [
+     "live_mode"
+    ],
+    "api_synced": true
+   },
+   {
+    "at": "2026-12-29T00:32",
+    "actor": "webapp_runtime",
+    "keys": [
+     "live_mode"
+    ],
+    "api_synced": true
+   }
+  ]
+ },
+ "lock": null,
+ "open_tasks": [],
+ "sources": {
+  "flows_seed": "b2ec2d26fb68e76d",
+  "recommendations": "0e165edf8cb9ffff",
+  "parity": "8b782da4621d6517",
+  "promotion": "12115bd42434db0f",
+  "routine_state": "fd276670946c3e0f",
+  "monthly": "45cf6f4f0b35107a",
+  "research_journal": "e99dda78cf70a64e",
+  "param_changes": "88c7a9214f4084b9",
+  "config_ledger": "9c126644ecc95ecb"
+ },
+ "flags": [],
+ "severity": "info"
+}

@@ -1,0 +1,102 @@
+{
+  "flow_id": "J2",
+  "symbol": "USDJPYc",
+  "name": "JPY J2: Swing-Sweep RSI Div (15m/1h/4h · Âu–Mỹ)",
+  "poi_kind": "swing_sweep_div",
+  "signature": {
+    "builder": 30,
+    "flow_id": "J2",
+    "poi_kind": "swing_sweep_div",
+    "tfs": [
+      "15min",
+      "1h",
+      "4h"
+    ],
+    "window_days": 28,
+    "swing_lefts": [
+      2,
+      3,
+      4
+    ],
+    "tols": [
+      0.12
+    ],
+    "primary_rr": 1.4,
+    "regime_scale": 1.0,
+    "effective_buffer": 0.8,
+    "sl_bounds": [
+      0.12,
+      0.3,
+      3.5,
+      4.5,
+      0.18,
+      0.5
+    ],
+    "filters": [
+      true,
+      null,
+      null,
+      false,
+      0.0,
+      false,
+      20,
+      0.0,
+      null,
+      14,
+      60,
+      4.0,
+      38.0,
+      62.0,
+      6.0,
+      true,
+      0.55,
+      0.25,
+      12,
+      0.05,
+      null,
+      null,
+      null,
+      null,
+      3.5,
+      1.65
+    ]
+  },
+  "built_at": "2026-12-20T10:13:37.967483+00:00",
+  "mode": "full",
+  "rows": 14,
+  "window_days": 28,
+  "bars_trigger_total": 36480,
+  "bars_trigger_window": 1920,
+  "trading_days": 20.0,
+  "eval_first": "2026-11-20 21:45:00+00:00",
+  "eval_last": "2026-12-18 21:45:00+00:00",
+  "eval_span_days": 28.0,
+  "tols_evaluated": [
+    0.12
+  ],
+  "tunable_params": [
+    "max_penetration_atr",
+    "min_wick_body_ratio",
+    "swing_left"
+  ],
+  "live_params": {
+    "flow_id": "J2",
+    "symbol": "USDJPYc",
+    "poi_kind": "swing_sweep_div",
+    "enabled": true,
+    "live_mode": false,
+    "trigger_tf": "15min",
+    "setup_tf": "1h",
+    "macro_tf": "4h",
+    "displacement_mult": 0.5,
+    "buffer_atr_mult": 0.8,
+    "swing_left": 3,
+    "primary_rr": 1.4,
+    "max_penetration_atr": 0.9,
+    "min_wick_body_ratio": 1.2,
+    "eqh_tolerance_atr": 0.12,
+    "min_pool_score": 0.0,
+    "exclude_htf_swing": false
+  },
+  "elapsed_s": 23.7
+}

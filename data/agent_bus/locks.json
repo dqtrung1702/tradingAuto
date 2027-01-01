@@ -1,0 +1,62 @@
+{
+ "schema": "agent_bus.locks/v1",
+ "updated_at_utc": "2026-12-31T21:19:12+00:00",
+ "locks": [],
+ "released": [
+  {
+   "flow": "B5",
+   "symbol": "BTCUSDc",
+   "reason": "LOGIC_PARITY_ALERT",
+   "alerts": 1,
+   "since_utc": "2026-12-24T21:10:34+00:00",
+   "parity_run_id": "run_20261224T211033Z_e7d8dffa",
+   "last_alert_run_id": "run_20261224T211033Z_e7d8dffa",
+   "released_at_utc": "2026-12-24T23:03:58+00:00",
+   "released_by": "journal:rj_20261224T211514Z_3ea638"
+  },
+  {
+   "flow": "B8",
+   "symbol": "BTCUSDc",
+   "reason": "LOGIC_PARITY_ALERT",
+   "alerts": 1,
+   "since_utc": "2026-12-24T21:10:34+00:00",
+   "parity_run_id": "run_20261224T211033Z_e7d8dffa",
+   "last_alert_run_id": "run_20261224T211033Z_e7d8dffa",
+   "released_at_utc": "2026-12-24T23:03:58+00:00",
+   "released_by": "journal:rj_20261224T211514Z_3ea638"
+  },
+  {
+   "flow": "B11",
+   "symbol": "BTCUSDc",
+   "reason": "LOGIC_PARITY_ALERT",
+   "alerts": 1,
+   "since_utc": "2026-12-26T21:10:20+00:00",
+   "parity_run_id": "run_20261226T211019Z_504335f4",
+   "last_alert_run_id": "run_20261226T211019Z_504335f4",
+   "released_at_utc": "2026-12-27T00:38:08+00:00",
+   "released_by": "journal:rj_20261227T003057Z_71cac3"
+  },
+  {
+   "flow": "B3",
+   "symbol": "BTCUSDc",
+   "reason": "LOGIC_PARITY_ALERT",
+   "alerts": 1,
+   "since_utc": "2026-12-30T15:34:17+00:00",
+   "parity_run_id": "run_20261230T153414Z_caa794db",
+   "last_alert_run_id": "run_20261230T225204Z_caa794db",
+   "released_at_utc": "2026-12-30T22:53:16+00:00",
+   "released_by": "journal:rj_20261230T225241Z_7c31b9"
+  },
+  {
+   "flow": "G2",
+   "symbol": "GBPUSDc",
+   "reason": "LOGIC_PARITY_ALERT",
+   "alerts": 1,
+   "since_utc": "2026-12-30T15:34:17+00:00",
+   "parity_run_id": "run_20261230T153414Z_caa794db",
+   "last_alert_run_id": "run_20261230T225204Z_caa794db",
+   "released_at_utc": "2026-12-30T22:53:16+00:00",
+   "released_by": "journal:rj_20261230T225233Z_8f6eaa"
+  }
+ ]
+}

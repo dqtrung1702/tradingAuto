@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from .boss_flow import (
@@ -157,7 +158,27 @@ def _compute_post_entry_excursion(
 
     highs = source_df["high"].to_numpy(dtype=float)
     lows = source_df["low"].to_numpy(dtype=float)
-    n_bars = int(len(source_df))
+    finite_mask = np.isfinite(highs) & np.isfinite(lows)
+    if not bool(finite_mask.any()):
+        mfe_px = max(entry_price, executable_exit_price) if is_buy else min(entry_price, executable_exit_price)
+        mae_px = min(entry_price, executable_exit_price) if is_buy else max(entry_price, executable_exit_price)
+        mfe_pts = (mfe_px - entry_price) if is_buy else (entry_price - mfe_px)
+        mae_pts = (mae_px - entry_price) if is_buy else (entry_price - mae_px)
+        mfe_r_val = max(0.0, mfe_pts / eff_risk)
+        mae_r_val = min(0.0, mae_pts / eff_risk)
+        giveback = max(0.0, mfe_r_val - current_r)
+        return {
+            "bars_analyzed": 0,
+            "mfe_price": round(mfe_px, 6),
+            "mfe_r": round(mfe_r_val, 3),
+            "mae_price": round(mae_px, 6),
+            "mae_r": round(mae_r_val, 3),
+            "giveback_from_peak_r": round(giveback, 3),
+            "bars_since_peak": 0,
+        }
+    highs = highs[finite_mask]
+    lows = lows[finite_mask]
+    n_bars = int(highs.size)
 
     if is_buy:
         peak_idx = int(highs.argmax())
@@ -861,6 +882,8 @@ def should_execute_position_close(
     if decision != "CLOSE_NOW":
         return False, f"decision={decision or 'UNKNOWN'}"
     score_raw = review.get("close_confidence_score")
+    if isinstance(score_raw, bool):
+        return False, "invalid_close_confidence_score"
     try:
         score = float(score_raw)
     except (TypeError, ValueError):

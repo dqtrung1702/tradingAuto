@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import uuid
@@ -452,7 +453,14 @@ def append_entry(entry: dict[str, Any], journal_path: Path = DEFAULT_JOURNAL_PAT
     md_path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = journal_path.with_suffix(journal_path.suffix + ".lock")
     with _AtomicFileLock(lock_path):
+        need_nl = False
+        if journal_path.exists() and journal_path.stat().st_size > 0:
+            with journal_path.open("rb") as rfh:
+                rfh.seek(-1, os.SEEK_END)
+                need_nl = rfh.read(1) != b"\n"
         with journal_path.open("a", encoding="utf-8") as fh:
+            if need_nl:
+                fh.write("\n")
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         if not md_path.exists():
             md_path.write_text("# NHẬT KÝ R&D & KIỂM ĐỊNH SÂU — RADARTRADING\n\n", encoding="utf-8")
@@ -688,11 +696,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        try:
-            sys.stdout.reconfigure(encoding="utf-8")
-        except (OSError, ValueError):
-            pass
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

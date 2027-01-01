@@ -5,8 +5,15 @@ import json
 import os
 from pathlib import Path
 import random
+import threading
 import time
 from typing import Any
+from urllib.parse import quote
+
+
+def sqlite_readonly_uri(db_path: Path) -> str:
+    encoded = quote(Path(db_path).resolve().as_posix(), safe="/:")
+    return f"file:{encoded}?mode=ro"
 
 
 def _now_iso() -> str:
@@ -22,16 +29,17 @@ def _is_pid_alive(pid: int) -> bool:
 
             synchronize = 0x00100000
             process_query_limited = 0x1000
-            handle = ctypes.windll.kernel32.OpenProcess(synchronize | process_query_limited, False, int(pid))
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(synchronize | process_query_limited, False, int(pid))
             if not handle:
-                return False
+                return ctypes.get_last_error() == 5
             try:
                 exit_code = ctypes.c_ulong(0)
-                if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
                     return int(exit_code.value) == 259
                 return True
             finally:
-                ctypes.windll.kernel32.CloseHandle(handle)
+                kernel32.CloseHandle(handle)
         except Exception:
             return True
     try:
@@ -79,7 +87,7 @@ class _AtomicFileLock:
         self.lock_path = lock_path
         self.timeout_sec = max(0.01, float(timeout_sec))
         self.stale_lock_sec = max(0.5, float(stale_lock_sec))
-        self._owner_token = f"{os.getpid()}:{time.time_ns()}"
+        self._owner_token = f"{os.getpid()}:{threading.get_ident()}:{time.time_ns()}"
 
     def _is_lock_stale_or_orphaned(self) -> bool:
         try:
@@ -115,8 +123,11 @@ class _AtomicFileLock:
                 fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 try:
                     os.write(fd, payload)
-                finally:
+                except BaseException:
                     os.close(fd)
+                    _unlink_with_retry(self.lock_path, retries=4)
+                    raise
+                os.close(fd)
                 return self
             except (FileExistsError, PermissionError):
                 if self._is_lock_stale_or_orphaned():
@@ -145,3 +156,39 @@ class _AtomicFileLock:
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         if self._owns_current_lock_file():
             _unlink_with_retry(self.lock_path, retries=12)
+
+
+def atomic_write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
+    try:
+        tmp_path.write_text(content, encoding=encoding)
+        _replace_with_retry(tmp_path, target)
+    finally:
+        if tmp_path.exists():
+            _unlink_with_retry(tmp_path, retries=4)
+
+
+def append_jsonl_lines_locked(
+    path: Path,
+    lines: list[str],
+    *,
+    lock_path: Path | None = None,
+    encoding: str = "utf-8",
+) -> None:
+    if not lines:
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    eff_lock = Path(lock_path) if lock_path is not None else target.with_suffix(target.suffix + ".lock")
+    with _AtomicFileLock(eff_lock):
+        need_leading_nl = False
+        if target.exists() and target.stat().st_size > 0:
+            with target.open("rb") as rfh:
+                rfh.seek(-1, os.SEEK_END)
+                need_leading_nl = rfh.read(1) != b"\n"
+        with target.open("a", encoding=encoding) as fh:
+            if need_leading_nl:
+                fh.write("\n")
+            fh.write("\n".join(lines) + "\n")

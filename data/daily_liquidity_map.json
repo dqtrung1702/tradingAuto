@@ -1,0 +1,1517 @@
+{
+  "schema_version": 1,
+  "generated_at": "2027-01-01T07:00:07.305247+00:00",
+  "macro_summary": "Tự động quét lịch kinh tế (48h tới): 1 cửa sổ Tin Đỏ (Multi-Bank Holiday Blackout (EUR/GBP/JPY/USD): EUR: French Bank Holiday, GBP: Bank Holiday, JPY: Bank Holiday +1) | 0 phiên nghỉ lễ thanh khoản mỏng.",
+  "news_blackout_windows": [
+    {
+      "title": "Multi-Bank Holiday Blackout (EUR/GBP/JPY/USD): EUR: French Bank Holiday, GBP: Bank Holiday, JPY: Bank Holiday +1",
+      "currencies": [
+        "EUR",
+        "GBP",
+        "JPY",
+        "USD",
+        "XAU"
+      ],
+      "exclude_currencies": [
+        "BTC",
+        "ETH"
+      ],
+      "start_utc": "2027-01-01T00:00:00+00:00",
+      "end_utc": "2027-01-01T23:59:59+00:00",
+      "source": "auto_economic_calendar",
+      "holiday_tier": "red"
+    }
+  ],
+  "thin_liquidity_windows": [
+    {
+      "title": "JPY Holiday: Bank Holiday",
+      "currencies": [
+        "JPY"
+      ],
+      "start_utc": "2027-01-01T00:00:00+00:00",
+      "end_utc": "2027-01-01T23:59:59+00:00",
+      "min_pool_score": 3.5,
+      "source": "auto_economic_calendar"
+    },
+    {
+      "title": "EUR Holiday: French Bank Holiday",
+      "currencies": [
+        "EUR"
+      ],
+      "start_utc": "2027-01-01T00:00:00+00:00",
+      "end_utc": "2027-01-01T23:59:59+00:00",
+      "min_pool_score": 3.5,
+      "source": "auto_economic_calendar"
+    },
+    {
+      "title": "GBP Holiday: Bank Holiday",
+      "currencies": [
+        "GBP"
+      ],
+      "start_utc": "2027-01-01T00:00:00+00:00",
+      "end_utc": "2027-01-01T23:59:59+00:00",
+      "min_pool_score": 3.5,
+      "source": "auto_economic_calendar"
+    },
+    {
+      "title": "USD Holiday: Bank Holiday",
+      "currencies": [
+        "USD",
+        "XAU"
+      ],
+      "start_utc": "2027-01-01T00:00:00+00:00",
+      "end_utc": "2027-01-01T23:59:59+00:00",
+      "min_pool_score": 3.5,
+      "source": "auto_economic_calendar"
+    }
+  ],
+  "symbols": {
+    "BTCUSDc": {
+      "symbol": "BTCUSDc",
+      "last_price": 49321.02,
+      "base_min_pool_score": 2.5,
+      "regime_volatility": {
+        "atr_15m_med": 206.543214,
+        "atr_15m_p85": 303.954143,
+        "ref_atr_15m": 280.0,
+        "ref_price": 47500.0,
+        "regime_scale": 0.7788,
+        "last_price": 49321.02,
+        "window_bars": 2400
+      },
+      "dealing_range_4h": {
+        "high": 51675.42,
+        "low": 47620.41,
+        "equilibrium": 49647.92,
+        "macro_tf": "4h",
+        "setup_tf": "1h",
+        "bias_4h": "buy",
+        "bias_1h": null
+      },
+      "key_levels": [
+        {
+          "kind": "pmh",
+          "side": "sell",
+          "price": 61442.82,
+          "source_tf": "1M",
+          "base_score": 3.4,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PMH Đỉnh Tháng Trước (61442.8)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 53536.45,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-04T00:00:00+00:00",
+          "label": "D1 FVG Edge (53536.4)"
+        },
+        {
+          "kind": "pdh",
+          "side": "sell",
+          "price": 51675.42,
+          "source_tf": "1d",
+          "base_score": 3.35,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDH Đỉnh Ngày Trước (51675.4) [Hợp lưu: 4H_HIGH (51675.4)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pdh",
+            "4h_high"
+          ]
+        },
+        {
+          "kind": "ny_high",
+          "side": "sell",
+          "price": 51179.68,
+          "source_tf": "1h",
+          "base_score": 3.2,
+          "formed_at": "2026-12-31T20:00:00+00:00",
+          "label": "US ETF Session High (51179.7)"
+        },
+        {
+          "kind": "daily_sr_anchor",
+          "side": "sell",
+          "price": 50601.56,
+          "source_tf": "1h",
+          "base_score": 3.4,
+          "touch_count": 2,
+          "persistent_sr": false,
+          "formed_at": "2027-01-01T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Ngày H1 Bán (50601.6)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 49936.88,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (49936.9)"
+        },
+        {
+          "kind": "daily_sr_anchor",
+          "side": "sell",
+          "price": 49730.07,
+          "source_tf": "1h",
+          "base_score": 3.25,
+          "touch_count": 2,
+          "persistent_sr": false,
+          "formed_at": "2027-01-01T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Ngày FVG Bán (49730.1)"
+        },
+        {
+          "kind": "asia_high",
+          "side": "sell",
+          "price": 49433.07,
+          "source_tf": "1h",
+          "base_score": 2.9,
+          "formed_at": "2027-01-01T06:00:00+00:00",
+          "label": "Asian Session High (49433.1)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 49302.55,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (49302.6)"
+        },
+        {
+          "kind": "asia_low",
+          "side": "buy",
+          "price": 48999.03,
+          "source_tf": "1h",
+          "base_score": 2.9,
+          "formed_at": "2027-01-01T06:00:00+00:00",
+          "label": "Asian Session Low (48999)"
+        },
+        {
+          "kind": "pdl",
+          "side": "buy",
+          "price": 48737.26,
+          "source_tf": "1d",
+          "base_score": 3.9,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDL Đáy Ngày Trước (48737.3) [Hợp lưu: NY_LOW (48737.3), 4H_LOW (48737.3)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pdl",
+            "ny_low",
+            "4h_low"
+          ]
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 48620.2,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (48620.2)"
+        },
+        {
+          "kind": "daily_sr_anchor",
+          "side": "buy",
+          "price": 48204.72,
+          "source_tf": "1h",
+          "base_score": 3.45,
+          "touch_count": 2,
+          "persistent_sr": false,
+          "formed_at": "2027-01-01T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Ngày Đáy OB (48204.7)"
+        },
+        {
+          "kind": "4h_low",
+          "side": "buy",
+          "price": 48136.77,
+          "source_tf": "4h",
+          "base_score": 3.0,
+          "formed_at": "2026-12-30T16:00:00+00:00",
+          "label": "4H Swing Low (48136.8)"
+        },
+        {
+          "kind": "4h_low",
+          "side": "buy",
+          "price": 47667.25,
+          "source_tf": "4h",
+          "base_score": 3.0,
+          "formed_at": "2026-12-29T16:00:00+00:00",
+          "label": "4H Swing Low (47667.2)"
+        },
+        {
+          "kind": "d1_low",
+          "side": "buy",
+          "price": 47620.41,
+          "source_tf": "1d",
+          "base_score": 3.55,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "D1 Swing Low (47620.4) [Hợp lưu: 4H_LOW (47642.8)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "d1_low",
+            "4h_low"
+          ]
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 47215.39,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Mua (47215.4)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 46614.33,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Mua (46614.3)"
+        },
+        {
+          "kind": "d1_order_block",
+          "side": "buy",
+          "price": 46436.99,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-21T00:00:00+00:00",
+          "label": "D1 ORDER_BLOCK Edge (46437)"
+        },
+        {
+          "kind": "pwl",
+          "side": "buy",
+          "price": 44405.76,
+          "source_tf": "1w",
+          "base_score": 3.55,
+          "formed_at": "2026-12-20T00:00:00+00:00",
+          "label": "PWL Đáy Tuần Trước (44405.8) [Hợp lưu: D1 Low (44405.8)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pwl",
+            "d1_low"
+          ]
+        },
+        {
+          "kind": "d1_low",
+          "side": "buy",
+          "price": 42443.05,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-12-16T00:00:00+00:00",
+          "label": "D1 Swing Low (42443.1)"
+        },
+        {
+          "kind": "pml",
+          "side": "buy",
+          "price": 40758.66,
+          "source_tf": "1M",
+          "base_score": 3.75,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PML Đáy Tháng Trước (40758.7) [Hợp lưu: D1 Low (40758.7)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pml",
+            "d1_low"
+          ]
+        }
+      ],
+      "avoid_zones": []
+    },
+    "XAUUSDc": {
+      "symbol": "XAUUSDc",
+      "last_price": 3577.03,
+      "base_min_pool_score": 2.5,
+      "regime_volatility": {
+        "atr_15m_med": 8.084857,
+        "atr_15m_p85": 11.666914,
+        "ref_atr_15m": 8.9,
+        "ref_price": 3770.0,
+        "regime_scale": 1.0,
+        "last_price": 3577.03,
+        "window_bars": 2400
+      },
+      "dealing_range_4h": {
+        "high": 3623.97,
+        "low": 3508.98,
+        "equilibrium": 3566.47,
+        "macro_tf": "3h",
+        "setup_tf": "45min",
+        "bias_4h": "buy",
+        "bias_1h": null
+      },
+      "key_levels": [
+        {
+          "kind": "pmh",
+          "side": "sell",
+          "price": 3854.35,
+          "source_tf": "1M",
+          "base_score": 3.4,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PMH Đỉnh Tháng Trước (3854.35)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 3758.61,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-11-19T00:00:00+00:00",
+          "label": "D1 FVG Edge (3758.61)"
+        },
+        {
+          "kind": "d1_high",
+          "side": "sell",
+          "price": 3747.64,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-12-14T00:00:00+00:00",
+          "label": "D1 Swing High (3747.64)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 3726.82,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-15T00:00:00+00:00",
+          "label": "D1 FVG Edge (3726.82)"
+        },
+        {
+          "kind": "pwh",
+          "side": "sell",
+          "price": 3690.26,
+          "source_tf": "1w",
+          "base_score": 3.2,
+          "formed_at": "2026-12-20T00:00:00+00:00",
+          "label": "PWH Đỉnh Tuần Trước (3690.26)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 3683.32,
+          "source_tf": "45min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 3H Bán (3683.32)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 3668.6,
+          "source_tf": "45min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 3H Bán (3668.6)"
+        },
+        {
+          "kind": "d1_high",
+          "side": "sell",
+          "price": 3662.64,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-12-24T00:00:00+00:00",
+          "label": "D1 Swing High (3662.64)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 3652.48,
+          "source_tf": "45min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 3H Bán (3652.48)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 3627.76,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-22T00:00:00+00:00",
+          "label": "D1 FVG Edge (3627.76)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 3622.27,
+          "source_tf": "45min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 3H Mua (3622.27)"
+        },
+        {
+          "kind": "daily_sr_anchor",
+          "side": "sell",
+          "price": 3621.54,
+          "source_tf": "45min",
+          "base_score": 3.45,
+          "touch_count": 2,
+          "persistent_sr": false,
+          "formed_at": "2027-01-01T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Ngày Đỉnh OB (3621.54)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 3606.49,
+          "source_tf": "45min",
+          "base_score": 3.95,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần Đáy OB (3606.49)"
+        },
+        {
+          "kind": "pdh",
+          "side": "sell",
+          "price": 3594.07,
+          "source_tf": "1d",
+          "base_score": 4.2,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDH Đỉnh Ngày Trước (3594.07) [Hợp lưu: Điểm Tựa Ngày (3592.27), NY_HIGH (3594.07), 3H_HIGH (3594.07)]",
+          "touch_count": 5,
+          "merged_count": 4,
+          "merged_kinds": [
+            "daily_sr_anchor",
+            "pdh",
+            "ny_high",
+            "3h_high"
+          ]
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 3567.8,
+          "source_tf": "45min",
+          "base_score": 3.95,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần Đáy OB (3567.8)"
+        },
+        {
+          "kind": "daily_sr_anchor",
+          "side": "buy",
+          "price": 3551.42,
+          "source_tf": "45min",
+          "base_score": 3.4,
+          "touch_count": 2,
+          "persistent_sr": false,
+          "formed_at": "2027-01-01T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Ngày H1 Mua (3551.42)"
+        },
+        {
+          "kind": "ny_low",
+          "side": "buy",
+          "price": 3548.16,
+          "source_tf": "1h",
+          "base_score": 3.45,
+          "formed_at": "2026-12-31T20:00:00+00:00",
+          "label": "COMEX NY Session Low (3550.42) [Hợp lưu: 3H_LOW (3548.16)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "3h_low",
+            "ny_low"
+          ]
+        },
+        {
+          "kind": "daily_sr_anchor",
+          "side": "buy",
+          "price": 3530.46,
+          "source_tf": "45min",
+          "base_score": 3.4,
+          "touch_count": 2,
+          "persistent_sr": false,
+          "formed_at": "2027-01-01T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Ngày H1 Mua (3530.46)"
+        },
+        {
+          "kind": "3h_low",
+          "side": "buy",
+          "price": 3513.47,
+          "source_tf": "3h",
+          "base_score": 3.05,
+          "formed_at": "2026-12-30T15:00:00+00:00",
+          "label": "3H Swing Low (3513.47)"
+        },
+        {
+          "kind": "pml",
+          "side": "buy",
+          "price": 3508.98,
+          "source_tf": "1M",
+          "base_score": 4.1,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PML Đáy Tháng Trước (3508.98) [Hợp lưu: PDL (3508.98), 3H_LOW (3508.98)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pml",
+            "pdl",
+            "3h_low"
+          ]
+        },
+        {
+          "kind": "d1_low",
+          "side": "buy",
+          "price": 3426.35,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-11-25T00:00:00+00:00",
+          "label": "D1 Swing Low (3426.35)"
+        }
+      ],
+      "avoid_zones": []
+    },
+    "EURUSDc": {
+      "symbol": "EURUSDc",
+      "last_price": 1.05408,
+      "base_min_pool_score": 2.5,
+      "regime_volatility": {
+        "atr_15m_med": 0.000494,
+        "atr_15m_p85": 0.000744,
+        "ref_atr_15m": 0.00051,
+        "ref_price": 1.085,
+        "regime_scale": 1.0,
+        "last_price": 1.05408,
+        "window_bars": 2400
+      },
+      "dealing_range_4h": {
+        "high": 1.07172,
+        "low": 1.05345,
+        "equilibrium": 1.06258,
+        "macro_tf": "4h",
+        "setup_tf": "1h",
+        "bias_4h": "sell",
+        "bias_1h": "sell"
+      },
+      "key_levels": [
+        {
+          "kind": "pmh",
+          "side": "sell",
+          "price": 1.09253,
+          "source_tf": "1M",
+          "base_score": 3.4,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PMH Đỉnh Tháng Trước (1.09253)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 1.07456,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (1.07456)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 1.07329,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (1.07329)"
+        },
+        {
+          "kind": "pwh",
+          "side": "sell",
+          "price": 1.07216,
+          "source_tf": "1w",
+          "base_score": 4.2,
+          "formed_at": "2026-12-20T00:00:00+00:00",
+          "label": "PWH Đỉnh Tuần Trước (1.07195) [Hợp lưu: D1 High (1.07195), Điểm Tựa Tuần (1.07216)]",
+          "touch_count": 4,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pwh",
+            "d1_high",
+            "weekly_sr_anchor"
+          ],
+          "persistent_sr": true
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 1.06985,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Mua (1.06985)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 1.06907,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-29T00:00:00+00:00",
+          "label": "D1 FVG Edge (1.06907)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 1.06869,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Mua (1.06869)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 1.06723,
+          "source_tf": "1h",
+          "base_score": 3.95,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần Đáy OB (1.06723)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 1.06327,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-30T00:00:00+00:00",
+          "label": "D1 FVG Edge (1.06327)"
+        },
+        {
+          "kind": "pdh",
+          "side": "sell",
+          "price": 1.06107,
+          "source_tf": "1d",
+          "base_score": 3.8,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDH Đỉnh Ngày Trước (1.06107) [Hợp lưu: D1 FVG (1.06107), 4H_HIGH (1.06107)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pdh",
+            "d1_fvg",
+            "4h_high"
+          ]
+        },
+        {
+          "kind": "ny_high",
+          "side": "sell",
+          "price": 1.05896,
+          "source_tf": "1h",
+          "base_score": 3.05,
+          "formed_at": "2026-12-31T20:00:00+00:00",
+          "label": "NY Session High (1.05896)"
+        },
+        {
+          "kind": "pml",
+          "side": "buy",
+          "price": 1.05345,
+          "source_tf": "1M",
+          "base_score": 4.1,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PML Đáy Tháng Trước (1.05345) [Hợp lưu: PDL (1.05345), NY_LOW (1.05365)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pml",
+            "pdl",
+            "ny_low"
+          ]
+        }
+      ],
+      "avoid_zones": []
+    },
+    "USDJPYc": {
+      "symbol": "USDJPYc",
+      "last_price": 162.959,
+      "base_min_pool_score": 2.5,
+      "regime_volatility": {
+        "atr_15m_med": 0.063929,
+        "atr_15m_p85": 0.092143,
+        "ref_atr_15m": 0.081,
+        "ref_price": 160.6,
+        "regime_scale": 0.7892,
+        "last_price": 162.959,
+        "window_bars": 2400
+      },
+      "dealing_range_4h": {
+        "high": 162.987,
+        "low": 162.157,
+        "equilibrium": 162.572,
+        "macro_tf": "1h",
+        "setup_tf": "15min",
+        "bias_4h": "buy",
+        "bias_1h": "buy"
+      },
+      "key_levels": [
+        {
+          "kind": "pmh",
+          "side": "sell",
+          "price": 162.987,
+          "source_tf": "1M",
+          "base_score": 4.1,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PMH Đỉnh Tháng Trước (162.987) [Hợp lưu: PDH (162.987), NY_HIGH (162.987)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pmh",
+            "pdh",
+            "ny_high"
+          ]
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "buy",
+          "price": 162.548,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-29T00:00:00+00:00",
+          "label": "D1 FVG Edge (162.548)"
+        },
+        {
+          "kind": "ny_low",
+          "side": "buy",
+          "price": 162.517,
+          "source_tf": "1h",
+          "base_score": 3.1,
+          "formed_at": "2026-12-31T20:00:00+00:00",
+          "label": "NY Session Low (162.517)"
+        },
+        {
+          "kind": "pdl",
+          "side": "buy",
+          "price": 162.214,
+          "source_tf": "1d",
+          "base_score": 3.0,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDL Đáy Ngày Trước (162.214)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 162.031,
+          "source_tf": "15min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 1H Bán (162.031)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 161.959,
+          "source_tf": "15min",
+          "base_score": 3.95,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần Đỉnh OB (161.959)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 161.826,
+          "source_tf": "15min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 1H Bán (161.826)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "buy",
+          "price": 161.607,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-15T00:00:00+00:00",
+          "label": "D1 FVG Edge (161.607)"
+        },
+        {
+          "kind": "pwl",
+          "side": "buy",
+          "price": 161.361,
+          "source_tf": "1w",
+          "base_score": 3.55,
+          "formed_at": "2026-12-20T00:00:00+00:00",
+          "label": "PWL Đáy Tuần Trước (161.361) [Hợp lưu: D1 Low (161.361)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pwl",
+            "d1_low"
+          ]
+        },
+        {
+          "kind": "d1_low",
+          "side": "buy",
+          "price": 160.772,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-12-18T00:00:00+00:00",
+          "label": "D1 Swing Low (160.772)"
+        },
+        {
+          "kind": "pml",
+          "side": "buy",
+          "price": 159.505,
+          "source_tf": "1M",
+          "base_score": 3.4,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PML Đáy Tháng Trước (159.505)"
+        }
+      ],
+      "avoid_zones": []
+    },
+    "GBPUSDc": {
+      "symbol": "GBPUSDc",
+      "last_price": 1.2667,
+      "base_min_pool_score": 2.5,
+      "regime_volatility": {
+        "atr_15m_med": 0.000641,
+        "atr_15m_p85": 0.000954,
+        "ref_atr_15m": 0.00063,
+        "ref_price": 1.3,
+        "regime_scale": 1.0,
+        "last_price": 1.2667,
+        "window_bars": 2400
+      },
+      "dealing_range_4h": {
+        "high": 1.28231,
+        "low": 1.26604,
+        "equilibrium": 1.27418,
+        "macro_tf": "4h",
+        "setup_tf": "1h",
+        "bias_4h": "sell",
+        "bias_1h": "buy"
+      },
+      "key_levels": [
+        {
+          "kind": "pmh",
+          "side": "sell",
+          "price": 1.30921,
+          "source_tf": "1M",
+          "base_score": 3.4,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PMH Đỉnh Tháng Trước (1.30921)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 1.28512,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (1.28512)"
+        },
+        {
+          "kind": "pwh",
+          "side": "sell",
+          "price": 1.28231,
+          "source_tf": "1w",
+          "base_score": 3.55,
+          "formed_at": "2026-12-20T00:00:00+00:00",
+          "label": "PWH Đỉnh Tuần Trước (1.28231) [Hợp lưu: D1 High (1.28231)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pwh",
+            "d1_high"
+          ]
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 1.28128,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (1.28128)"
+        },
+        {
+          "kind": "d1_high",
+          "side": "sell",
+          "price": 1.28056,
+          "source_tf": "1d",
+          "base_score": 3.55,
+          "formed_at": "2026-12-29T00:00:00+00:00",
+          "label": "D1 Swing High (1.28056) [Hợp lưu: 4H_HIGH (1.28056)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "d1_high",
+            "4h_high"
+          ]
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 1.28007,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-17T00:00:00+00:00",
+          "label": "D1 FVG Edge (1.28007)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 1.27923,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Bán (1.27923)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 1.27876,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Mua (1.27876)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 1.2755,
+          "source_tf": "1h",
+          "base_score": 3.95,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần Đáy OB (1.2755)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 1.27384,
+          "source_tf": "1d",
+          "base_score": 3.45,
+          "formed_at": "2026-12-30T00:00:00+00:00",
+          "label": "D1 FVG Edge (1.27384) [Hợp lưu: 4H_HIGH (1.27384)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "d1_fvg",
+            "4h_high"
+          ]
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 1.27365,
+          "source_tf": "1h",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 4H Mua (1.27365)"
+        },
+        {
+          "kind": "pdh",
+          "side": "sell",
+          "price": 1.27272,
+          "source_tf": "1d",
+          "base_score": 3.4,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDH Đỉnh Ngày Trước (1.27272) [Hợp lưu: 4H_HIGH (1.27272)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pdh",
+            "4h_high"
+          ]
+        },
+        {
+          "kind": "ny_high",
+          "side": "sell",
+          "price": 1.27181,
+          "source_tf": "1h",
+          "base_score": 3.05,
+          "formed_at": "2026-12-31T20:00:00+00:00",
+          "label": "NY Session High (1.27181)"
+        },
+        {
+          "kind": "ny_low",
+          "side": "buy",
+          "price": 1.26651,
+          "source_tf": "1h",
+          "base_score": 3.05,
+          "formed_at": "2026-12-31T20:00:00+00:00",
+          "label": "NY Session Low (1.26651)"
+        },
+        {
+          "kind": "pml",
+          "side": "buy",
+          "price": 1.26604,
+          "source_tf": "1M",
+          "base_score": 4.2,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PML Đáy Tháng Trước (1.26604) [Hợp lưu: PDL (1.26604), 4H_LOW (1.26604), Râu Thanh Lý Đáy (1.26604)]",
+          "touch_count": 5,
+          "merged_count": 4,
+          "merged_kinds": [
+            "pml",
+            "pdl",
+            "4h_low",
+            "climax_low"
+          ]
+        }
+      ],
+      "avoid_zones": [
+        {
+          "lower": 1.27352,
+          "upper": 1.27483,
+          "min_pool_score": 3.05,
+          "reason": "Vùng cân bằng giằng co 4H Equilibrium (1.27352–1.27483) khi cấu trúc 1h/4h lệch pha (buy/sell)"
+        }
+      ]
+    },
+    "USTECc": {
+      "symbol": "USTECc",
+      "last_price": 27242.33,
+      "base_min_pool_score": 2.5,
+      "regime_volatility": {
+        "atr_15m_med": 56.893571,
+        "atr_15m_p85": 91.982893,
+        "ref_atr_15m": 71.7,
+        "ref_price": 26680.0,
+        "regime_scale": 0.7935,
+        "last_price": 27242.33,
+        "window_bars": 2400
+      },
+      "dealing_range_4h": {
+        "high": 27887.24,
+        "low": 27034.2,
+        "equilibrium": 27460.72,
+        "macro_tf": "1h",
+        "setup_tf": "15min",
+        "bias_4h": "sell",
+        "bias_1h": "buy"
+      },
+      "key_levels": [
+        {
+          "kind": "d1_high",
+          "side": "sell",
+          "price": 28858.13,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-11-04T00:00:00+00:00",
+          "label": "D1 Swing High (28858.1)"
+        },
+        {
+          "kind": "d1_high",
+          "side": "sell",
+          "price": 28614.79,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-11-11T00:00:00+00:00",
+          "label": "D1 Swing High (28614.8)"
+        },
+        {
+          "kind": "pmh",
+          "side": "sell",
+          "price": 28140.15,
+          "source_tf": "1M",
+          "base_score": 4.1,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PMH Đỉnh Tháng Trước (28140.2) [Hợp lưu: PWH (28140.2), D1 High (28140.2)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pmh",
+            "pwh",
+            "d1_high"
+          ]
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 28088.15,
+          "source_tf": "15min",
+          "base_score": 3.95,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần Đỉnh OB (28088.2)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 27948.15,
+          "source_tf": "15min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 1H Bán (27948.2)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 27867.16,
+          "source_tf": "15min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 1H Bán (27867.2)"
+        },
+        {
+          "kind": "pdh",
+          "side": "sell",
+          "price": 27650.94,
+          "source_tf": "1d",
+          "base_score": 3.8,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDH Đỉnh Ngày Trước (27650.9) [Hợp lưu: D1 FVG (27650.9), 1H_HIGH (27650.9)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pdh",
+            "d1_fvg",
+            "1h_high"
+          ]
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 27557.14,
+          "source_tf": "1d",
+          "base_score": 3.9,
+          "formed_at": "2026-11-17T00:00:00+00:00",
+          "label": "D1 FVG Edge (27557.1) [Hợp lưu: NY_HIGH (27554.7), 1H_HIGH (27554.7)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "ny_high",
+            "1h_high",
+            "d1_fvg"
+          ]
+        },
+        {
+          "kind": "1h_high",
+          "side": "sell",
+          "price": 27514.7,
+          "source_tf": "1h",
+          "base_score": 3.1,
+          "formed_at": "2026-12-31T10:00:00+00:00",
+          "label": "1H Swing High (27514.7)"
+        },
+        {
+          "kind": "climax_low",
+          "side": "buy",
+          "price": 27172.7,
+          "source_tf": "15min",
+          "base_score": 3.75,
+          "touch_count": 2,
+          "formed_at": "2026-12-31T20:45:00+00:00",
+          "label": "💥 Râu Thanh Lý Đáy 15MIN (27172.7)"
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "buy",
+          "price": 27110.46,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-18T00:00:00+00:00",
+          "label": "D1 FVG Edge (27110.5)"
+        },
+        {
+          "kind": "pdl",
+          "side": "buy",
+          "price": 27034.2,
+          "source_tf": "1d",
+          "base_score": 3.9,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDL Đáy Ngày Trước (27034.2) [Hợp lưu: NY_LOW (27034.2), 1H_LOW (27034.2)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pdl",
+            "ny_low",
+            "1h_low"
+          ]
+        },
+        {
+          "kind": "d1_low",
+          "side": "buy",
+          "price": 25642.86,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-12-11T00:00:00+00:00",
+          "label": "D1 Swing Low (25642.9)"
+        },
+        {
+          "kind": "pml",
+          "side": "buy",
+          "price": 25556.96,
+          "source_tf": "1M",
+          "base_score": 3.75,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PML Đáy Tháng Trước (25557) [Hợp lưu: D1 Low (25557)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pml",
+            "d1_low"
+          ]
+        }
+      ],
+      "avoid_zones": [
+        {
+          "lower": 27426.6,
+          "upper": 27494.84,
+          "min_pool_score": 3.05,
+          "reason": "Vùng cân bằng giằng co 1H Equilibrium (27426.6–27494.8) khi cấu trúc 15min/1h lệch pha (buy/sell)"
+        }
+      ]
+    },
+    "USOILc": {
+      "symbol": "USOILc",
+      "last_price": 80.652,
+      "base_min_pool_score": 2.5,
+      "regime_volatility": {
+        "atr_15m_med": 0.251786,
+        "atr_15m_p85": 0.347471,
+        "ref_atr_15m": 0.325,
+        "ref_price": 81.8,
+        "regime_scale": 0.7747,
+        "last_price": 80.652,
+        "window_bars": 2400
+      },
+      "dealing_range_4h": {
+        "high": 81.276,
+        "low": 75.96,
+        "equilibrium": 78.618,
+        "macro_tf": "1h",
+        "setup_tf": "15min",
+        "bias_4h": "buy",
+        "bias_1h": "buy"
+      },
+      "key_levels": [
+        {
+          "kind": "d1_high",
+          "side": "sell",
+          "price": 88.588,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-11-13T00:00:00+00:00",
+          "label": "D1 Swing High (88.588)"
+        },
+        {
+          "kind": "pmh",
+          "side": "sell",
+          "price": 87.482,
+          "source_tf": "1M",
+          "base_score": 3.75,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PMH Đỉnh Tháng Trước (87.482) [Hợp lưu: D1 High (87.482)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pmh",
+            "d1_high"
+          ]
+        },
+        {
+          "kind": "pwh",
+          "side": "sell",
+          "price": 84.851,
+          "source_tf": "1w",
+          "base_score": 3.55,
+          "formed_at": "2026-12-20T00:00:00+00:00",
+          "label": "PWH Đỉnh Tuần Trước (84.851) [Hợp lưu: D1 High (84.851)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pwh",
+            "d1_high"
+          ]
+        },
+        {
+          "kind": "d1_fvg",
+          "side": "sell",
+          "price": 83.884,
+          "source_tf": "1d",
+          "base_score": 3.1,
+          "formed_at": "2026-12-04T00:00:00+00:00",
+          "label": "D1 FVG Edge (83.884)"
+        },
+        {
+          "kind": "d1_high",
+          "side": "sell",
+          "price": 81.812,
+          "source_tf": "1d",
+          "base_score": 3.2,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "D1 Swing High (81.812)"
+        },
+        {
+          "kind": "pdh",
+          "side": "sell",
+          "price": 81.276,
+          "source_tf": "1d",
+          "base_score": 3.45,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDH Đỉnh Ngày Trước (81.276) [Hợp lưu: 1H_HIGH (81.276)]",
+          "touch_count": 2,
+          "merged_count": 2,
+          "merged_kinds": [
+            "pdh",
+            "1h_high"
+          ]
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 80.92,
+          "source_tf": "15min",
+          "base_score": 3.95,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần Đỉnh OB (80.92)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 80.43,
+          "source_tf": "15min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 1H Bán (80.43)"
+        },
+        {
+          "kind": "1h_low",
+          "side": "buy",
+          "price": 80.175,
+          "source_tf": "1h",
+          "base_score": 3.1,
+          "formed_at": "2026-12-31T17:00:00+00:00",
+          "label": "1H Swing Low (80.175)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "sell",
+          "price": 80.068,
+          "source_tf": "15min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 1H Bán (80.068)"
+        },
+        {
+          "kind": "weekly_sr_anchor",
+          "side": "buy",
+          "price": 79.974,
+          "source_tf": "15min",
+          "base_score": 3.9,
+          "touch_count": 2,
+          "persistent_sr": true,
+          "formed_at": "2026-12-28T00:00:00+00:00",
+          "label": "🎯 Điểm Tựa Tuần 1H Mua (79.974)"
+        },
+        {
+          "kind": "1h_low",
+          "side": "buy",
+          "price": 79.832,
+          "source_tf": "1h",
+          "base_score": 3.1,
+          "formed_at": "2026-12-31T13:00:00+00:00",
+          "label": "1H Swing Low (79.832)"
+        },
+        {
+          "kind": "pdl",
+          "side": "buy",
+          "price": 76.927,
+          "source_tf": "1d",
+          "base_score": 3.0,
+          "formed_at": "2026-12-31T00:00:00+00:00",
+          "label": "PDL Đáy Ngày Trước (76.927)"
+        },
+        {
+          "kind": "ny_low",
+          "side": "buy",
+          "price": 75.96,
+          "source_tf": "1h",
+          "base_score": 3.2,
+          "formed_at": "2026-12-30T20:00:00+00:00",
+          "label": "NYMEX Session Low (75.96)"
+        },
+        {
+          "kind": "pml",
+          "side": "buy",
+          "price": 75.194,
+          "source_tf": "1M",
+          "base_score": 4.1,
+          "formed_at": "2026-12-01T00:00:00+00:00",
+          "label": "PML Đáy Tháng Trước (75.194) [Hợp lưu: D1 Low (75.194), D1 Low (75.218)]",
+          "touch_count": 3,
+          "merged_count": 3,
+          "merged_kinds": [
+            "pml",
+            "d1_low",
+            "d1_low"
+          ]
+        }
+      ],
+      "avoid_zones": []
+    },
+    "EURJPYc": {
+      "symbol": "EURJPYc",
+      "key_levels": [],
+      "avoid_zones": []
+    }
+  },
+  "updated_at": "2027-01-01T07:00:13.417342+00:00"
+}

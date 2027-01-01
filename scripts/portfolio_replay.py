@@ -77,6 +77,14 @@ def replay_portfolio(
             return en_ts
         return ex_ts if ex_ts >= en_ts else en_ts
 
+    def _safe_r(tr: Any) -> float:
+        raw_r = getattr(tr, "r_mult", 0.0)
+        try:
+            rv = float(0.0 if raw_r is None else raw_r)
+        except (TypeError, ValueError):
+            return 0.0
+        return rv if math.isfinite(rv) else 0.0
+
     valid_trades = [t for t in trades if not pd.isna(_norm_utc(getattr(t, "entry_utc", None)))]
     ordered = sorted(
         valid_trades,
@@ -124,9 +132,7 @@ def replay_portfolio(
                 if p_ex > t_en:
                     continue
                 if p_ex.date() == day:
-                    rv_day = float(prev.r_mult)
-                    if math.isfinite(rv_day):
-                        flow_day_r += rv_day
+                    flow_day_r += _safe_r(prev)
             if flow_day_r <= flow_daily_stop_r:
                 res.rejected.append((t, "flow_daily_stop"))
                 continue
@@ -143,8 +149,8 @@ def replay_portfolio(
         if cd_delta is not None and "BTC" in sym_up and not _is_open_trade(t):
             sd = str(getattr(t, "side", "")).strip().lower()
             oc = str(getattr(t, "outcome", "")).strip().upper()
-            rv_t = float(t.r_mult)
-            is_sl = (oc == "SL") if oc else (math.isfinite(rv_t) and rv_t < -0.05)
+            rv_t = _safe_r(t)
+            is_sl = (oc == "SL") if oc else (rv_t < -0.05)
             if is_sl and sd in ("buy", "sell"):
                 btc_sl_exits_by_flow_side.setdefault((fid_up, sd), []).append(t_ex)
 
@@ -171,22 +177,12 @@ def replay_portfolio(
                 res.peak_open = open_now
         else:
             open_now = max(0, open_now - 1)
-            r_val = float(accepted[i].r_mult)
-            if not math.isfinite(r_val):
-                r_val = 0.0
+            r_val = _safe_r(accepted[i])
             risk_base = max(0.0, eq_at_entry.get(i, equity))
             equity = max(0.0, equity + r_val * eff_risk_frac * risk_base)
             peak_equity = max(peak_equity, equity)
             if peak_equity > 0:
                 max_dd = max(max_dd, (peak_equity - equity) / peak_equity * 100.0)
-
-    def _safe_r(tr: Any) -> float:
-        raw_r = getattr(tr, "r_mult", 0.0)
-        try:
-            rv = float(0.0 if raw_r is None else raw_r)
-        except (TypeError, ValueError):
-            return 0.0
-        return rv if math.isfinite(rv) else 0.0
 
     res.accepted = accepted
     res.final_equity = equity

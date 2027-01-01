@@ -1627,10 +1627,13 @@ def apply_verified_flow_update(
         if changed_rows:
             changes_file = base_root / "data" / "tuning" / "param_changes.jsonl"
             try:
-                changes_file.parent.mkdir(parents=True, exist_ok=True)
-                with _AtomicFileLock(changes_file.with_suffix(".jsonl.lock")):
-                    with changes_file.open("a", encoding="utf-8") as fh:
-                        fh.write("\n".join(changed_rows) + "\n")
+                from tools.radartrading_ops.file_io import append_jsonl_lines_locked
+
+                append_jsonl_lines_locked(
+                    changes_file,
+                    changed_rows,
+                    lock_path=changes_file.with_suffix(".jsonl.lock"),
+                )
                 synced_layers.append("data/tuning/param_changes.jsonl")
             except OSError:
                 pass

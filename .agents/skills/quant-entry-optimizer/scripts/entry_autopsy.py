@@ -421,6 +421,12 @@ def _resolve_manifest(args: argparse.Namespace) -> Path:
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", default=None)
     parser.add_argument("--run-backtest", action="store_true")
@@ -460,15 +466,19 @@ def main() -> int:
         print(f"Only OPEN trades present (open={open_cnt}).")
         return 0
 
-    start_utc = pd.Timestamp(payload.get("start_utc") or closed["entry_utc"].min()).tz_convert("UTC")
+    raw_start_ts = pd.Timestamp(payload.get("start_utc") or closed["entry_utc"].min())
+    start_utc = raw_start_ts.tz_localize("UTC") if raw_start_ts.tzinfo is None else raw_start_ts.tz_convert("UTC")
     streams = _load_symbol_streams(closed["symbol"].astype(str).unique().tolist(), start_utc)
     roster_ssot = get_flows_roster_ssot(root_dir=ROOT)
     closed = _enrich_excursions(closed, streams)
     closed = _enrich_anti_hunt(closed, streams, roster_ssot["flows"])
     closed["session_utc"] = closed["entry_utc"].apply(_session_bucket)
-    closed["price_src"] = np.where(closed["tick_exact"].astype(bool), "TICK_EXACT", "OHLC_FALLBACK")
-    closed["poi_note"] = closed["note"].apply(_canonical_note)
-    closed["lifecycle_stage"] = closed["lifecycle_note"].apply(_canonical_lifecycle)
+    tick_exact_ser = closed["tick_exact"].astype(bool) if "tick_exact" in closed.columns else pd.Series(False, index=closed.index)
+    closed["price_src"] = np.where(tick_exact_ser, "TICK_EXACT", "OHLC_FALLBACK")
+    note_ser = closed["note"] if "note" in closed.columns else pd.Series("", index=closed.index)
+    lc_ser = closed["lifecycle_note"] if "lifecycle_note" in closed.columns else pd.Series("", index=closed.index)
+    closed["poi_note"] = note_ser.apply(_canonical_note)
+    closed["lifecycle_stage"] = lc_ser.apply(_canonical_lifecycle)
 
     mid_ts = closed["entry_utc"].min() + (closed["entry_utc"].max() - closed["entry_utc"].min()) / 2
     closed["wf_half"] = np.where(closed["entry_utc"] < mid_ts, "Half-1", "Half-2")
@@ -517,10 +527,11 @@ def main() -> int:
     _print_breakdown("LIFECYCLE EXIT STAGE", closed, "lifecycle_stage")
 
     if args.out_json:
+        from tools.radartrading_ops.file_io import atomic_write_text
+
         out_p = Path(args.out_json)
         if not out_p.is_absolute():
             out_p = (ROOT / out_p).resolve()
-        out_p.parent.mkdir(parents=True, exist_ok=True)
         summary = {
             "manifest": str(manifest_path),
             "overall": ov,
@@ -529,7 +540,7 @@ def main() -> int:
             "sl_pathology_counts": sl_df["sl_pathology"].value_counts().to_dict() if len(sl_df) else {},
             "trades_enriched": json.loads(closed.to_json(orient="records", date_format="iso")),
         }
-        out_p.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(out_p, json.dumps(summary, indent=2, ensure_ascii=False, default=str))
         print(f"\nSaved JSON autopsy to: {out_p}")
 
     return 0

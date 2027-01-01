@@ -84,7 +84,6 @@ class ReactionFlagsTests(unittest.TestCase):
 
     def test_detect_divergences_regular_bearish_and_bullish(self) -> None:
         from app.liquidity import _detect_divergences
-        from app.models import DivergenceSignal
 
         # Frame with 10 bars
         df = pd.DataFrame(

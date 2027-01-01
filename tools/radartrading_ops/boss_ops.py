@@ -695,6 +695,10 @@ def _simulate_setup_forward_ohlc(
     risk = abs(entry - sl)
     if risk <= 0:
         return {"simulated": False, "reason": "zero_risk"}
+    if side == "buy" and not (sl < entry < tp):
+        return {"simulated": False, "reason": "invalid_setup_geometry"}
+    if side == "sell" and not (tp < entry < sl):
+        return {"simulated": False, "reason": "invalid_setup_geometry"}
 
     sim_tf = "1m"
     end_ts = as_of_ts + pd.Timedelta(hours=max(0.5, float(horizon_hours)))

@@ -935,11 +935,15 @@ def build_symbol(symbol: str, swing_lefts: list[int], tols: list[float], days: i
     mode = "full"
     if not full and path.exists() and meta.get("signature") == signature:
         old = pd.read_parquet(path)
-        if not old.empty:
-            inc_from = max(window_cutoff, old["entry_time"].max() - RECOMPUTE_TAIL)
-            old = old[(old["entry_time"] >= window_cutoff) & (old["entry_time"] < inc_from)]
-            emit_from = inc_from
-            mode = "incremental"
+        if not old.empty and "entry_time" in old.columns:
+            old_max = pd.to_datetime(old["entry_time"], utc=True, errors="coerce").max()
+            if pd.notna(old_max):
+                inc_from = max(window_cutoff, old_max - RECOMPUTE_TAIL)
+                old = old[(old["entry_time"] >= window_cutoff) & (old["entry_time"] < inc_from)]
+                emit_from = inc_from
+                mode = "incremental"
+            else:
+                old = pd.DataFrame()
 
     win_bars = df_trig[df_trig["datetime"] >= window_cutoff]
     tf_desc = f"{'/'.join(l1_tfs)}" if l2_tfs == l1_tfs else f"L1:{'/'.join(l1_tfs)} | L2:{'/'.join(l2_tfs)}"
@@ -2331,6 +2335,36 @@ def replay_specialized_flow(
     return rows
 
 
+def _resample_htf_from_frames(target_tf: str, tfs: list[str], frames: list[pd.DataFrame]) -> pd.DataFrame:
+    tgt_min = timeframe_minutes(target_tf)
+    for b_tf, b_df in reversed(list(zip(tfs, frames))):
+        b_min = timeframe_minutes(b_tf)
+        if not b_df.empty and tgt_min > b_min and (tgt_min % b_min == 0):
+            agg_map: dict[str, str] = {"open": "first", "high": "max", "low": "min", "close": "last"}
+            if "volume" in b_df.columns:
+                agg_map["volume"] = "sum"
+            b_sorted = b_df.assign(datetime=pd.to_datetime(b_df["datetime"], utc=True)).sort_values("datetime")
+            b_first = pd.Timestamp(b_sorted["datetime"].iloc[0])
+            b_last = pd.Timestamp(b_sorted["datetime"].iloc[-1])
+            resampled_df = (
+                b_sorted.set_index("datetime")
+                .resample(target_tf)
+                .agg(agg_map)
+                .dropna(subset=["close"])
+                .reset_index()
+            )
+            if not resampled_df.empty:
+                min_c = b_first.ceil(target_tf)
+                max_c = b_last + pd.Timedelta(minutes=b_min)
+                resampled_df = resampled_df[
+                    (resampled_df["datetime"] >= min_c)
+                    & (resampled_df["datetime"] + pd.Timedelta(minutes=tgt_min) <= max_c)
+                ].reset_index(drop=True)
+            if not resampled_df.empty:
+                return resampled_df
+    return pd.DataFrame()
+
+
 def build_specialized_flow(
     cfg,
     base_swing_lefts: list[int],
@@ -2379,33 +2413,9 @@ def build_specialized_flow(
             except RuntimeError:
                 if has_ob_room_req:
                     raise
-                tgt_min_x = timeframe_minutes(tf_x)
-                for b_tf_x, b_df_x in reversed(list(zip(tfs, frames))):
-                    b_min_x = timeframe_minutes(b_tf_x)
-                    if not b_df_x.empty and tgt_min_x > b_min_x and (tgt_min_x % b_min_x == 0):
-                        agg_x: dict[str, str] = {"open": "first", "high": "max", "low": "min", "close": "last"}
-                        if "volume" in b_df_x.columns:
-                            agg_x["volume"] = "sum"
-                        b_srt_x = b_df_x.assign(datetime=pd.to_datetime(b_df_x["datetime"], utc=True)).sort_values("datetime")
-                        b_f_x = pd.Timestamp(b_srt_x["datetime"].iloc[0])
-                        b_l_x = pd.Timestamp(b_srt_x["datetime"].iloc[-1])
-                        res_x = (
-                            b_srt_x.set_index("datetime")
-                            .resample(tf_x)
-                            .agg(agg_x)
-                            .dropna(subset=["close"])
-                            .reset_index()
-                        )
-                        if not res_x.empty:
-                            min_cx = b_f_x.ceil(tf_x)
-                            max_cx = b_l_x + pd.Timedelta(minutes=b_min_x)
-                            res_x = res_x[
-                                (res_x["datetime"] >= min_cx)
-                                & (res_x["datetime"] + pd.Timedelta(minutes=tgt_min_x) <= max_cx)
-                            ].reset_index(drop=True)
-                        if not res_x.empty:
-                            extra_htf[tf_x] = res_x
-                            break
+                res_x = _resample_htf_from_frames(tf_x, tfs, frames)
+                if not res_x.empty:
+                    extra_htf[tf_x] = res_x
     if cfg.poi_kind == "range_mean_reversion" and getattr(cfg, "d1_trend_align_adx", None) is not None and "1d" not in extra_htf:
         if "1d" in tfs:
             extra_htf["1d"] = frames[tfs.index("1d")]
@@ -2422,33 +2432,7 @@ def build_specialized_flow(
             try:
                 extra_htf[htf_bias_x] = _load_merged_tf(store, live_store, htf_bias_x, key, symbol)
             except RuntimeError:
-                tgt_min = timeframe_minutes(htf_bias_x)
-                resampled_df = pd.DataFrame()
-                for b_tf, b_df in reversed(list(zip(tfs, frames))):
-                    b_min = timeframe_minutes(b_tf)
-                    if not b_df.empty and tgt_min > b_min and (tgt_min % b_min == 0):
-                        agg_map: dict[str, str] = {"open": "first", "high": "max", "low": "min", "close": "last"}
-                        if "volume" in b_df.columns:
-                            agg_map["volume"] = "sum"
-                        b_sorted = b_df.assign(datetime=pd.to_datetime(b_df["datetime"], utc=True)).sort_values("datetime")
-                        b_first = pd.Timestamp(b_sorted["datetime"].iloc[0])
-                        b_last = pd.Timestamp(b_sorted["datetime"].iloc[-1])
-                        resampled_df = (
-                            b_sorted.set_index("datetime")
-                            .resample(htf_bias_x)
-                            .agg(agg_map)
-                            .dropna(subset=["close"])
-                            .reset_index()
-                        )
-                        if not resampled_df.empty:
-                            min_c = b_first.ceil(htf_bias_x)
-                            max_c = b_last + pd.Timedelta(minutes=b_min)
-                            resampled_df = resampled_df[
-                                (resampled_df["datetime"] >= min_c)
-                                & (resampled_df["datetime"] + pd.Timedelta(minutes=tgt_min) <= max_c)
-                            ].reset_index(drop=True)
-                        if not resampled_df.empty:
-                            break
+                resampled_df = _resample_htf_from_frames(htf_bias_x, tfs, frames)
                 if resampled_df.empty:
                     raise
                 extra_htf[htf_bias_x] = resampled_df
@@ -2511,11 +2495,15 @@ def build_specialized_flow(
     mode = "full"
     if not full and d_path.exists() and meta.get("signature") == signature:
         old = pd.read_parquet(d_path)
-        if not old.empty:
-            inc_from = max(window_cutoff, old["entry_time"].max() - RECOMPUTE_TAIL)
-            old = old[(old["entry_time"] >= window_cutoff) & (old["entry_time"] < inc_from)]
-            emit_from = inc_from
-            mode = "incremental"
+        if not old.empty and "entry_time" in old.columns:
+            old_max = pd.to_datetime(old["entry_time"], utc=True, errors="coerce").max()
+            if pd.notna(old_max):
+                inc_from = max(window_cutoff, old_max - RECOMPUTE_TAIL)
+                old = old[(old["entry_time"] >= window_cutoff) & (old["entry_time"] < inc_from)]
+                emit_from = inc_from
+                mode = "incremental"
+            else:
+                old = pd.DataFrame()
 
     win_bars = df_trig[df_trig["datetime"] >= window_cutoff]
     new_rows: list[dict] = []
@@ -2582,18 +2570,26 @@ def build_specialized_flow(
     )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build dataset ứng viên tín hiệu 1 tuần cho tinh chỉnh tham số.")
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--swing-lefts", default="2,3")
     parser.add_argument("--eqh-tols", default="0.06,0.08,0.10,0.12,0.14,0.16")
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
     parser.add_argument("--full", action="store_true", help="Bỏ incremental, build lại toàn bộ cửa sổ.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
+    swing_lefts = [int(x) for x in args.swing_lefts.split(",") if x.strip()]
+    eqh_tols = [float(x) for x in args.eqh_tols.split(",") if x.strip()]
+    if not swing_lefts or not eqh_tols:
+        print("[!] --swing-lefts và --eqh-tols không được rỗng.", file=sys.stderr)
+        return 1
     build_symbol(
         args.symbol,
-        [int(x) for x in args.swing_lefts.split(",") if x],
-        [float(x) for x in args.eqh_tols.split(",") if x],
+        swing_lefts,
+        eqh_tols,
         args.days,
         args.full,
     )
