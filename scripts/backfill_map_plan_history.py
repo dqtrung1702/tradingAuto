@@ -71,7 +71,10 @@ def main(argv: list[str] | None = None) -> int:
 
     t0 = time.time()
     settings = get_settings()
-    live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    live_ohlcv_p = Path(settings.ohlcv_dir)
+    if not live_ohlcv_p.is_absolute():
+        live_ohlcv_p = ROOT / live_ohlcv_p
+    live_store = ParquetOHLCVStore(str(live_ohlcv_p))
     tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
     if not symbols:

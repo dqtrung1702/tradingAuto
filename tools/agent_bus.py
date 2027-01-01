@@ -1622,12 +1622,16 @@ def _load_boss_scorecard(
 
     for obj in reviews:
         raw_fid = str(obj.get("origin_flow_id") or obj.get("flow_id") or "").strip().upper()
-        if raw_fid.startswith("WATCH(") and raw_fid.endswith(")"):
-            fid = raw_fid[6:-1].strip()
-        elif raw_fid.startswith("MANUAL(") and raw_fid.endswith(")"):
-            fid = raw_fid[7:-1].strip()
-        else:
-            fid = raw_fid
+        while raw_fid:
+            if raw_fid.startswith("WATCH(") and raw_fid.endswith(")"):
+                raw_fid = raw_fid[6:-1].strip()
+            elif raw_fid.startswith("MANUAL(") and raw_fid.endswith(")"):
+                raw_fid = raw_fid[7:-1].strip()
+            elif raw_fid.startswith(("REPLAY:", "PIT:", "WATCH:", "MANUAL:")):
+                raw_fid = raw_fid.split(":", 1)[1].strip()
+            else:
+                break
+        fid = raw_fid
         sig_id = str(obj.get("signal_id") or "").strip()
         sig_up = sig_id.upper()
         if sig_up.startswith(("WATCH:", "MANUAL:", "REPLAY:", "PIT:")):
@@ -1847,13 +1851,16 @@ def find_cached_manifest(
     want_syms = {str(s).strip().upper() for s in (symbols or []) if str(s).strip()}
     want_start = _parse_ts(start_utc) if start_utc else None
     want_end = _parse_ts(end_utc) if end_utc else None
+    if not math.isfinite(float(max_age_hours)):
+        raise BusError(f"max_age_hours phải là số hữu hạn (nhận {max_age_hours!r}).")
     for row in idx.get("manifests") or []:
         p = (paths.root / str(row.get("path") or "")).resolve()
         if not p.exists():
             continue
         gen_ts = _parse_ts(row.get("generated_at_utc")) or _parse_ts(row.get("mtime_utc"))
-        if gen_ts is not None and max_age_hours > 0 and gen_ts < ref - timedelta(hours=float(max_age_hours)):
-            continue
+        if max_age_hours > 0:
+            if gen_ts is None or gen_ts < ref - timedelta(hours=float(max_age_hours)):
+                continue
         if config_sha256:
             c_want = str(config_sha256)
             if str(row.get("config_sha256") or "") != c_want and str(row.get("effective_config_hash") or "") != c_want:
@@ -1929,6 +1936,11 @@ def update_locks(
             continue
         if fid in locks:
             locks[fid]["last_alert_run_id"] = run_id
+            locks[fid]["alerts"] = int(row.get("LOGIC_PARITY_ALERT") or 0)
+            if parity_ts is not None:
+                prev_alert_ts = _parse_ts(locks[fid].get("last_alert_utc")) or _parse_ts(locks[fid].get("since_utc"))
+                if prev_alert_ts is None or parity_ts > prev_alert_ts:
+                    locks[fid]["last_alert_utc"] = _iso(parity_ts)
             continue
         if run_id and (fid, str(run_id)) in released_keys:
             continue
@@ -1938,6 +1950,7 @@ def update_locks(
             "reason": "LOGIC_PARITY_ALERT",
             "alerts": int(row.get("LOGIC_PARITY_ALERT") or 0),
             "since_utc": _iso(parity_ts or now),
+            "last_alert_utc": _iso(parity_ts or now),
             "parity_run_id": run_id,
             "last_alert_run_id": run_id,
         }
@@ -1973,6 +1986,8 @@ def update_locks(
         ):
             release_by = f"parity_clean:{run_id}"
         if release_by is None:
+            last_alert_ts = _parse_ts(lock.get("last_alert_utc")) or since
+            journal_floor = max(since, last_alert_ts)
             for e in entries:
                 ts = _parse_ts(e.get("logged_at_utc"))
                 if (
@@ -1980,7 +1995,7 @@ def update_locks(
                     and e.get("verdict") in LOCK_RELEASE_VERDICTS
                     and _entry_matches_flow(e, fid, allow_all=False)
                     and ts is not None
-                    and ts >= since
+                    and ts >= journal_floor
                 ):
                     release_by = f"journal:{e.get('id')}"
                     break
@@ -2574,8 +2589,10 @@ def build(
 
 def check_staleness(paths: BusPaths, digest: dict[str, Any]) -> list[str]:
     stale: list[str] = []
+    sources_map = digest.get("sources") if isinstance(digest.get("sources"), dict) else {}
     for name, path in paths.source_map().items():
-        recorded = (digest.get("sources") or {}).get(name, {}).get("sha16")
+        rec_meta = sources_map.get(name)
+        recorded = rec_meta.get("sha16") if isinstance(rec_meta, dict) else None
         current = _sha16(path) if path.exists() else None
         if recorded != current:
             stale.append(name)
@@ -2595,17 +2612,20 @@ def load_digest(root: Path | None = None, *, allow_stale: bool = False) -> dict[
 
 
 def load_cards(root: Path | None, flows: list[str], *, allow_stale: bool = False) -> dict[str, Any]:
+    clean_flows = [str(f).strip().upper() for f in (flows or []) if str(f).strip()]
+    if not clean_flows:
+        raise BusError("Phải cung cấp ít nhất một mã luồng cho flow card.")
     paths = BusPaths(root)
     digest = load_digest(root, allow_stale=allow_stale)
     out: dict[str, Any] = {}
     missing: list[str] = []
-    for fid in flows:
-        path = paths.cards / f"{fid.upper()}.json"
+    for fid in clean_flows:
+        path = paths.cards / f"{fid}.json"
         card = _load_json_file(path, None)
         if not isinstance(card, dict) or card.get("schema") != CARD_SCHEMA:
-            missing.append(fid.upper())
+            missing.append(fid)
             continue
-        out[fid.upper()] = card
+        out[fid] = card
     if missing:
         raise BusError(f"Không có flow card cho: {', '.join(missing)}")
     return {"generated_at_utc": digest.get("generated_at_utc"), "stale_sources": digest.get("stale_sources"), "cards": out}
@@ -2773,6 +2793,8 @@ def _find_task(tasks: list[dict[str, Any]], task_id: str) -> dict[str, Any]:
 def task_add(root: Path | None, *, kind: str, flows: list[str], title: str, source: str, priority: int | None = None, evidence: list[str] | None = None, ttl_days: int = DEFAULT_TASK_TTL_DAYS, now: datetime | None = None) -> list[dict[str, Any]]:
     paths = BusPaths(root)
     ts = now or _utc_now()
+    if int(ttl_days) < 1:
+        raise BusError(f"ttl_days phải >= 1 (nhận {ttl_days!r}).")
     if kind not in TASK_COMPLETION_KINDS:
         raise BusError(f"kind không hợp lệ: {kind} (chọn {', '.join(sorted(TASK_COMPLETION_KINDS))})")
     known = rj.load_known_flows(paths.seed)
@@ -2854,9 +2876,10 @@ def task_complete(
         if task.get("status") not in OPEN_TASK_STATUSES:
             raise BusError(f"Task {task_id} đang {task.get('status')}, không đóng được.")
         claimed_owner = str(task.get("claimed_by") or "").strip()
-        if task.get("status") == "CLAIMED" and claimed_owner and caller and caller != claimed_owner and not force:
+        if task.get("status") == "CLAIMED" and claimed_owner and caller != claimed_owner and not force:
+            caller_lbl = caller or "<unidentified>"
             raise BusError(
-                f"Task {task_id} đang được giữ bởi '{claimed_owner}', agent '{caller}' không được đóng đè (dùng --force nếu cần cưỡng chế)."
+                f"Task {task_id} đang được giữ bởi '{claimed_owner}', agent '{caller_lbl}' không được đóng đè (dùng --force nếu cần cưỡng chế)."
             )
         if not _entry_matches_flow(entry, str(task.get("flow"))):
             raise BusError(f"Mục {journal_id} không bao phủ luồng {task.get('flow')}.")
@@ -2900,9 +2923,10 @@ def task_dismiss(
         if task.get("status") not in OPEN_TASK_STATUSES:
             raise BusError(f"Task {task_id} đang {task.get('status')}, không dismiss được.")
         claimed_owner = str(task.get("claimed_by") or "").strip()
-        if task.get("status") == "CLAIMED" and claimed_owner and caller and caller != claimed_owner and not force:
+        if task.get("status") == "CLAIMED" and claimed_owner and caller != claimed_owner and not force:
+            caller_lbl = caller or "<unidentified>"
             raise BusError(
-                f"Task {task_id} đang được giữ bởi '{claimed_owner}', agent '{caller}' không được dismiss đè (dùng --force nếu cần cưỡng chế)."
+                f"Task {task_id} đang được giữ bởi '{claimed_owner}', agent '{caller_lbl}' không được dismiss đè (dùng --force nếu cần cưỡng chế)."
             )
         task["status"] = "DISMISSED"
         task["done_at_utc"] = _iso(ts)
@@ -3067,6 +3091,8 @@ def main(argv: list[str] | None = None) -> int:
             print(out if isinstance(out, str) else _dumps_compact(out))
             return 0
         if args.cmd == "events":
+            if not math.isfinite(float(args.since_hours)) or float(args.since_hours) <= 0.0:
+                raise BusError(f"--since-hours phải là số hữu hạn > 0 (nhận {args.since_hours!r}).")
             paths = BusPaths(root)
             cutoff = _utc_now() - timedelta(hours=args.since_hours)
             floor = SEVERITY_RANK[args.min_severity]
@@ -3077,12 +3103,16 @@ def main(argv: list[str] | None = None) -> int:
             print(_dumps_compact(rows))
             return 0
         if args.cmd == "rollup":
+            if int(args.days) < 1:
+                raise BusError(f"--days phải >= 1 (nhận {args.days!r}).")
             print(_dumps_compact(rollup(root, days=args.days)))
             return 0
         if args.cmd == "locks":
             print(_dumps_compact(find_blocking_locks(root, flow=args.flow, symbol=args.symbol) if (args.flow or args.symbol) else _load_json_file(BusPaths(root).locks, {"locks": []})))
             return 0
         if args.cmd == "manifests":
+            if not math.isfinite(float(args.max_age_hours)) or float(args.max_age_hours) <= 0.0:
+                raise BusError(f"--max-age-hours phải là số hữu hạn > 0 (nhận {args.max_age_hours!r}).")
             want_f = [f.strip().upper() for f in (args.flows or "").split(",") if f.strip()] or None
             if want_f or args.config_sha256:
                 hit = find_cached_manifest(root, config_sha256=args.config_sha256, flows=want_f, max_age_hours=args.max_age_hours)

@@ -200,6 +200,16 @@ def _parse_iso_utc(val: str) -> str:
     return dt.isoformat()
 
 
+def _normalize_tag_list(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return sorted({p.strip().upper() for p in raw.split(",") if p.strip()})
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return sorted({str(c).strip().upper() for c in raw if str(c).strip()})
+    return []
+
+
 def _validate_windows(items: list[dict[str, Any]], *, is_thin: bool = False) -> list[dict[str, Any]]:
     now_utc = datetime.now(timezone.utc)
     cleaned: list[dict[str, Any]] = []
@@ -215,7 +225,12 @@ def _validate_windows(items: list[dict[str, Any]], *, is_thin: bool = False) -> 
         title = str(raw.get("title") or raw.get("label") or "").strip()
         if not title:
             raise ValueError(f"Thiếu tên sự kiện cho cửa sổ {start_s} -> {end_s}")
-        currencies = sorted({str(c).strip().upper() for c in (raw.get("currencies") or ["USD"]) if str(c).strip()})
+        currencies = _normalize_tag_list(raw.get("currencies"))
+        if not currencies:
+            currencies = _normalize_tag_list(raw.get("currency"))
+        symbols = _normalize_tag_list(raw.get("symbols"))
+        if not currencies and not symbols:
+            currencies = ["USD"]
         entry: dict[str, Any] = {
             "title": title,
             "currencies": currencies,
@@ -223,8 +238,27 @@ def _validate_windows(items: list[dict[str, Any]], *, is_thin: bool = False) -> 
             "end_utc": end_s,
             "source": str(raw.get("source") or "economic_calendar").strip(),
         }
+        if symbols:
+            entry["symbols"] = symbols
+        excl_ccys = _normalize_tag_list(raw.get("exclude_currencies"))
+        if excl_ccys:
+            entry["exclude_currencies"] = excl_ccys
+        holiday_tier = str(raw.get("holiday_tier") or "").strip().lower()
+        if holiday_tier:
+            entry["holiday_tier"] = holiday_tier
+        if raw.get("manual"):
+            entry["manual"] = True
+        if raw.get("enabled") is False:
+            entry["enabled"] = False
         if is_thin:
-            entry["min_pool_score"] = round(float(raw.get("min_pool_score", 3.5)), 2)
+            raw_sc = raw.get("min_pool_score", 3.5)
+            try:
+                sc_val = float(3.5 if raw_sc is None or isinstance(raw_sc, bool) else raw_sc)
+                if not math.isfinite(sc_val):
+                    sc_val = 3.5
+            except (TypeError, ValueError):
+                sc_val = 3.5
+            entry["min_pool_score"] = round(sc_val, 2)
         cleaned.append(entry)
     return sorted(cleaned, key=lambda x: x["start_utc"])
 
@@ -337,6 +371,9 @@ def extract_symbol_map(
     else:
         last_price = float(ref_df["close"].iloc[-1])
         closed_check = ref_df.iloc[:-1] if len(ref_df) > 2 else ref_df
+
+    if not math.isfinite(last_price) or last_price <= 0.0:
+        return {"symbol": symbol, "status": "missing_data", "key_levels": [], "avoid_zones": []}
 
     def intact_since(price: float, side: str, formed_at: pd.Timestamp) -> bool:
         sub = closed_check[closed_check["datetime"] > formed_at]
@@ -891,12 +928,16 @@ def refresh_regime_volatility_in_map(
         if len(df_15) < 20:
             continue
         last_px = float(df_15["close"].iloc[-1])
+        if not math.isfinite(last_px) or last_px <= 0.0:
+            continue
         a15 = atr(df_15.iloc[:-1].tail(REGIME_ATR_WINDOW_BARS_15M + 20).reset_index(drop=True), 14).dropna()
         a15_win = a15.tail(REGIME_ATR_WINDOW_BARS_15M)
         if a15_win.empty:
             continue
         med_a15 = float(a15_win.median())
         p85_a15 = float(a15_win.quantile(0.85))
+        if not (math.isfinite(med_a15) and math.isfinite(p85_a15) and med_a15 > 0.0):
+            continue
         rprof = get_risk_profile(sym)
         sc = compute_regime_scale_factor(sym, regime_atr_15m=med_a15, current_price=last_px)
         scales[sym] = sc

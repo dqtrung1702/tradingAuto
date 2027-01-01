@@ -878,6 +878,8 @@ def should_execute_position_close(
     review: dict[str, Any],
     min_close_score: int = DEFAULT_MIN_CLOSE_SCORE,
 ) -> tuple[bool, str]:
+    if not isinstance(review, dict):
+        return False, "invalid_review_payload"
     decision = str(review.get("decision") or "").strip().upper()
     if decision != "CLOSE_NOW":
         return False, f"decision={decision or 'UNKNOWN'}"
@@ -902,15 +904,19 @@ def should_execute_position_close(
 
 
 def extract_close_reason_summary(review: dict[str, Any]) -> tuple[str, str, float | None]:
+    if not isinstance(review, dict):
+        return "AI khuyến nghị đóng lệnh (PROFIT_PROTECTION).", "PROFIT_PROTECTION", None
     raw_code = str(review.get("close_reason_code") or "").strip().upper()
     code = raw_code if raw_code in VALID_CLOSE_REASON_CODES else "PROFIT_PROTECTION"
     score_val: float | None = None
-    try:
-        sc = float(review.get("close_confidence_score"))
-        if math.isfinite(sc):
-            score_val = round(sc, 1)
-    except (TypeError, ValueError):
-        score_val = None
+    score_raw = review.get("close_confidence_score")
+    if not isinstance(score_raw, bool) and score_raw is not None:
+        try:
+            sc = float(score_raw)
+            if math.isfinite(sc):
+                score_val = round(sc, 1)
+        except (TypeError, ValueError):
+            score_val = None
 
     raw_note = str(review.get("close_reason") or "").strip()
     if not raw_note:

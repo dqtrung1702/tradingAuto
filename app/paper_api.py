@@ -2120,6 +2120,8 @@ def _auto_engine(request: Request, symbol: str | None = None) -> Any:
 
 
 def _http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, HTTPException):
+        return exc
     if isinstance(exc, (TradingUnavailableError, MarketDataError)):
         return HTTPException(status_code=503, detail=str(exc))
     if isinstance(exc, PositionAlreadyClosedError):
@@ -2945,6 +2947,8 @@ _LAST_EXPORTED_HISTORY_SIG: dict[str, tuple[int, str, int, str]] = {}
 
 @router.get("/history")
 def get_history(request: Request, limit: int = 100) -> list[dict[str, Any]]:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 5000:
+        raise HTTPException(status_code=400, detail="Tham số limit phải là số nguyên từ 1 đến 5000.")
     try:
         svc = _service(request)
         trades = svc.history(limit)
@@ -3036,7 +3040,15 @@ def _trade_data(trade: PaperTrade, close_info: dict[str, Any] | None = None) -> 
     c_note = str(info.get("close_note") or "").strip() or None
     c_src = str(info.get("close_source") or "").strip() or None
     c_code = str(info.get("close_reason_code") or "").strip() or None
-    c_score = info.get("ai_score")
+    raw_score = info.get("ai_score")
+    c_score: float | None = None
+    if not isinstance(raw_score, bool) and raw_score is not None:
+        try:
+            f_sc = float(raw_score)
+            if math.isfinite(f_sc):
+                c_score = f_sc
+        except (TypeError, ValueError):
+            c_score = None
     outcome = classify_close_outcome(
         trade.reason,
         trade.realized_pnl,

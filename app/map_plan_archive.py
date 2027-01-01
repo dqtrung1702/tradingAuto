@@ -50,11 +50,33 @@ def _normalize_tag_list(raw_val: Any) -> list[str]:
     return [str(x).strip().upper() for x in items if str(x).strip()]
 
 
-def _to_utc_ts(val: Any) -> pd.Timestamp:
-    if val is None or val == "":
-        return pd.Timestamp(datetime.now(timezone.utc))
-    ts = pd.Timestamp(val)
+def _safe_finite_float(val: Any, default: float) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        out = float(val)
+    except (TypeError, ValueError):
+        return default
+    return out if math.isfinite(out) else default
+
+
+def _try_utc_ts(val: Any) -> pd.Timestamp | None:
+    if val is None or val == "" or val is pd.NaT:
+        return None
+    try:
+        ts = pd.Timestamp(val)
+    except Exception:
+        return None
+    if pd.isna(ts):
+        return None
     return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+
+
+def _to_utc_ts(val: Any) -> pd.Timestamp:
+    parsed = _try_utc_ts(val)
+    if parsed is not None:
+        return parsed
+    return pd.Timestamp(datetime.now(timezone.utc))
 
 
 def _compute_snapshot_id(map_data: dict[str, Any]) -> str:
@@ -147,7 +169,7 @@ def _atomic_append_parquet(path: Path, new_rows: list[dict[str, Any]], snapshot_
             else:
                 if not old_df.empty and "snapshot_id" in old_df.columns and snapshot_id in set(old_df["snapshot_id"].astype(str)):
                     return 0
-                out_df = pd.concat([old_df, new_df], ignore_index=True)
+                out_df = new_df if old_df.empty else pd.concat([old_df, new_df], ignore_index=True)
         else:
             out_df = new_df
         tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
@@ -198,8 +220,8 @@ def append_map_plan_snapshot(
         dr = bucket.get("dealing_range_4h") or {}
         rv = bucket.get("regime_volatility") or {}
         last_px = bucket.get("last_price")
-        min_sc = float(bucket.get("base_min_pool_score") or 2.5)
-        reg_sc = float(rv.get("regime_scale") or 1.0)
+        min_sc = _safe_finite_float(bucket.get("base_min_pool_score"), 2.5)
+        reg_sc = _safe_finite_float(rv.get("regime_scale"), 1.0)
         b_m = str(dr.get("bias_4h") or "")
         b_s = str(dr.get("bias_1h") or "")
 
@@ -221,14 +243,14 @@ def append_map_plan_snapshot(
                 "side": str(kl.get("side") or "").strip().lower(),
                 "price": kl_px,
                 "source_tf": str(kl.get("source_tf") or "1d"),
-                "base_score": float(kl.get("base_score") or 3.0),
+                "base_score": _safe_finite_float(kl.get("base_score"), 3.0),
                 "touch_count": int(kl.get("touch_count") or 1),
                 "persistent_sr": bool(kl.get("persistent_sr", False)),
                 "formed_at_utc": str(kl.get("formed_at") or ""),
                 "label": str(kl.get("label") or ""),
                 "manual": bool(kl.get("manual", False)),
                 "enabled": kl.get("enabled", True) is not False,
-                "last_price": float(last_px) if last_px is not None else float("nan"),
+                "last_price": _safe_finite_float(last_px, float("nan")),
                 "macro_bias": b_m,
                 "setup_bias": b_s,
                 "base_min_pool_score": min_sc,
@@ -252,7 +274,7 @@ def append_map_plan_snapshot(
                 "symbol": str(sym_k).strip(),
                 "lower": az_lo,
                 "upper": az_hi,
-                "min_pool_score": float(az.get("min_pool_score") or 3.5),
+                "min_pool_score": _safe_finite_float(az.get("min_pool_score"), 3.5),
                 "reason": str(az.get("reason") or az.get("label") or ""),
                 "manual": bool(az.get("manual", False)),
                 "enabled": az.get("enabled", True) is not False,
@@ -290,7 +312,7 @@ def append_map_plan_snapshot(
                 "exclude_currencies": excl_ccys,
                 "start_utc": str(w.get("start_utc") or w.get("start") or ""),
                 "end_utc": str(w.get("end_utc") or w.get("end") or ""),
-                "min_pool_score": float(w["min_pool_score"]) if w.get("min_pool_score") is not None else float("nan"),
+                "min_pool_score": _safe_finite_float(w.get("min_pool_score"), float("nan")),
                 "event_source": str(w.get("source") or ""),
                 "manual": bool(w.get("manual", False)),
                 "enabled": w.get("enabled", True) is not False,
@@ -320,7 +342,9 @@ class MapPlanArchiveIndex:
     def snapshot_pos_at(self, at_utc: Any) -> int:
         if not self._snap_times_msc:
             return -1
-        ts = _to_utc_ts(at_utc)
+        ts = _try_utc_ts(at_utc)
+        if ts is None:
+            return -1
         at_msc = int(ts.timestamp() * 1000)
         return bisect.bisect_right(self._snap_times_msc, at_msc) - 1
 
@@ -389,7 +413,9 @@ class MapPlanArchiveIndex:
     ) -> list[LiquidityPool] | None:
         if not self._snap_times_msc:
             return None
-        at_ts = _to_utc_ts(at_utc)
+        at_ts = _try_utc_ts(at_utc)
+        if at_ts is None:
+            return None
         at_msc = int(at_ts.timestamp() * 1000)
         idx = bisect.bisect_right(self._snap_times_msc, at_msc) - 1
         if idx < 0:
@@ -475,7 +501,9 @@ class MapPlanAvoidZoneArchiveIndex:
     ) -> tuple[bool, float | None, str | None]:
         if not self._snap_times_msc:
             return False, None, None
-        at_ts = _to_utc_ts(at_utc)
+        at_ts = _try_utc_ts(at_utc)
+        if at_ts is None:
+            return False, None, None
         at_msc = int(at_ts.timestamp() * 1000)
         idx = bisect.bisect_right(self._snap_times_msc, at_msc) - 1
         if idx < 0:

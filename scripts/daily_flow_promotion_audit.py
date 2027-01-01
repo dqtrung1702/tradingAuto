@@ -17,9 +17,15 @@ from tools.radartrading_ops.file_io import atomic_write_text as _atomic_write_te
 
 
 def _fmt(val: float | None, nd: int = 2) -> str:
-    if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
+    if val is None:
         return "-"
-    return f"{val:.{nd}f}"
+    try:
+        fval = float(val)
+    except (TypeError, ValueError):
+        return "-"
+    if math.isnan(fval) or math.isinf(fval):
+        return "-"
+    return f"{fval:.{nd}f}"
 
 
 def _format_stats_cell(st: dict[str, Any], *, include_dd: bool = False) -> str:

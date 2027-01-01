@@ -530,6 +530,13 @@ def _split_unquoted_command_segments(cmd_line: str) -> list[str]:
                 buf.clear()
                 i += 1
                 continue
+            if i + 1 < n and cmd_line[i : i + 2] in ("&&", "||"):
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                i += 2
+                continue
             buf.append(ch)
             i += 1
             continue

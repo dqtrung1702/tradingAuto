@@ -92,6 +92,12 @@ def evaluate_graduation_gates(
     min_scalp_tick_coverage_pct: float = DEFAULT_MIN_SCALP_TICK_COVERAGE_PCT,
     min_scalp_tick_trades: int = DEFAULT_MIN_SCALP_TICK_TRADES,
 ) -> dict[str, Any]:
+    if isinstance(min_trades, bool) or int(min_trades) < 1:
+        raise ValueError("min_trades must be an integer >= 1.")
+    if isinstance(min_pf, bool) or not math.isfinite(float(min_pf)) or float(min_pf) < 0.0:
+        raise ValueError("min_pf must be a finite number >= 0.")
+    if isinstance(max_dd_r, bool) or not math.isfinite(float(max_dd_r)) or float(max_dd_r) < 0.0:
+        raise ValueError("max_dd_r must be a finite number >= 0.")
     manifest_p = Path(manifest_path).resolve()
     if not manifest_p.exists():
         raise FileNotFoundError(f"Manifest not found: {manifest_p}")
@@ -112,7 +118,9 @@ def evaluate_graduation_gates(
     if not closed_df.empty:
         closed_df["flow_id_up"] = closed_df["flow_id"].astype(str).str.strip().str.upper()
         closed_df["entry_utc"] = pd.to_datetime(closed_df["entry_utc"], format="ISO8601", utc=True)
-        closed_df["r_mult"] = closed_df["r_mult"].astype(float)
+        closed_df["r_mult"] = pd.to_numeric(closed_df["r_mult"], errors="coerce").astype(float)
+        if not bool(np.isfinite(closed_df["r_mult"].to_numpy(dtype=np.float64)).all()):
+            raise ValueError(f"Manifest contains non-finite r_mult in closed trades: {manifest_p}")
         if "tick_exact" in closed_df.columns:
             closed_df["tick_exact_bool"] = closed_df["tick_exact"].fillna(False).astype(bool)
         else:
@@ -923,7 +931,7 @@ def inspect_trade_xray(
     manifest_p = Path(manifest_path).resolve()
     if not manifest_p.exists():
         raise FileNotFoundError(f"Manifest not found: {manifest_p}")
-    if int(limit) <= 0:
+    if isinstance(limit, bool) or int(limit) <= 0:
         raise ValueError("limit must be a positive integer.")
 
     payload = json.loads(manifest_p.read_text(encoding="utf-8"))

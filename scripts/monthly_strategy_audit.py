@@ -152,13 +152,13 @@ def generate_audit_report(
 
     def _sym_meta_file(sym_name: str) -> Path:
         if custom_root:
-            safe = sym_name.upper().replace(".", "_")
+            safe = sym_name.strip().upper()
             return root_resolved / "data" / "tuning" / "datasets" / f"{safe}_meta.json"
         return meta_path(sym_name)
 
     def _sym_dataset_file(sym_name: str) -> Path:
         if custom_root:
-            safe = sym_name.upper().replace(".", "_")
+            safe = sym_name.strip().upper()
             return root_resolved / "data" / "tuning" / "datasets" / f"{safe}_signals.parquet"
         return dataset_path(sym_name)
 
@@ -231,6 +231,13 @@ def generate_audit_report(
             t["flow"] = core_slot_flow_id(sym_up, 2)
         elif (
             orig_raw.startswith("auto_")
+            and len(orig_raw) >= 7
+            and orig_raw[5] in ("x", "b", "j", "g", "e", "t", "o")
+            and orig_raw[6:].isdigit()
+        ):
+            t["flow"] = orig_raw[5:].upper()
+        elif (
+            orig_raw.startswith("flow_")
             and len(orig_raw) >= 7
             and orig_raw[5] in ("x", "b", "j", "g", "e", "t", "o")
             and orig_raw[6:].isdigit()
@@ -816,12 +823,16 @@ def generate_audit_report(
         if l2_active_for_sym and not df_ds.empty and "pool_score" in df_ds.columns and f"r_{tag_rr}" in df_ds.columns:
             try:
                 lp = load_live_params_readonly(db_path, sym)
+                l2_sw_val = int(lp.get("l2_swing_left", lp["swing_left"]))
+                r_num = pd.to_numeric(df_ds[f"r_{tag_rr}"], errors="coerce")
                 sub_l2 = df_ds[
                     (df_ds["flow"] == "L2")
-                    & (df_ds["swing_left"] == int(lp["swing_left"]))
+                    & (df_ds["swing_left"] == l2_sw_val)
                     & (df_ds["pen_atr"] <= float(lp["max_penetration_atr"]))
                     & ((df_ds["wick_ratio"] >= float(lp["min_wick_body_ratio"])) | (df_ds["wick_range"] >= 0.35))
-                    & (df_ds[f"out_{tag_rr}"] != "OPEN")
+                    & (~df_ds[f"out_{tag_rr}"].isin(["OPEN", "SKIP"]))
+                    & r_num.notna()
+                    & r_num.map(math.isfinite)
                 ].sort_values(["entry_time", "pool_score"], ascending=[True, False]).drop_duplicates("entry_time")
                 if not sub_l2.empty:
                     t_parts = []
@@ -1001,20 +1012,37 @@ def generate_audit_report(
     return "\n".join(md_lines), summary_payload
 
 
-def run_and_save_audit_report(days: int = 30) -> dict[str, Any]:
-    md_text, summary = generate_audit_report(days=days)
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    TUNING_DIR.mkdir(parents=True, exist_ok=True)
+def run_and_save_audit_report(
+    days: int = 30,
+    *,
+    root_dir: Path | None = None,
+    live_db_path: Path | None = None,
+) -> dict[str, Any]:
+    custom_root = root_dir is not None
+    root_resolved = Path(root_dir).resolve() if custom_root else ROOT
+    reports_dir = (root_resolved / "reports") if custom_root else REPORTS_DIR
+    tuning_dir = (root_resolved / "data" / "tuning") if custom_root else TUNING_DIR
+    summary_json_path = (tuning_dir / "monthly_audit_summary.json") if custom_root else MONTHLY_SUMMARY_JSON
+
+    md_text, summary = generate_audit_report(
+        days=days,
+        root_dir=root_resolved if custom_root else None,
+        live_db_path=live_db_path,
+    )
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    tuning_dir.mkdir(parents=True, exist_ok=True)
 
     month_tag = datetime.now(HCM).strftime("%Y_%m")
-    dated_path = REPORTS_DIR / f"monthly_strategy_audit_{month_tag}.md"
-    latest_path = REPORTS_DIR / "monthly_strategy_audit_latest.md"
+    dated_path = reports_dir / f"monthly_strategy_audit_{month_tag}.md"
+    latest_path = reports_dir / "monthly_strategy_audit_latest.md"
     _atomic_write_text(dated_path, md_text)
     _atomic_write_text(latest_path, md_text)
-    _atomic_write_text(MONTHLY_SUMMARY_JSON, json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+    _atomic_write_text(summary_json_path, json.dumps(summary, indent=2, ensure_ascii=False, default=str))
 
     state_res = update_routine_context_state(
         updated_by="monthly_strategy_audit",
+        root_dir=root_resolved if custom_root else None,
+        live_db_path=live_db_path,
         extra_audit={
             "window_days": days,
             "active_regime_flags": summary.get("flags", [])[:12],
@@ -1032,7 +1060,7 @@ def run_and_save_audit_report(days: int = 30) -> dict[str, Any]:
     return {
         "dated_path": dated_path,
         "latest_path": latest_path,
-        "summary_path": MONTHLY_SUMMARY_JSON,
+        "summary_path": summary_json_path,
         "summary": summary,
     }
 
@@ -1063,7 +1091,9 @@ def main() -> int:
         from app.llm_audit import run_llm_monthly_analysis
 
         ai_res = run_llm_monthly_analysis()
-        print(f"[✓] AI Mục 8 ({ai_res.get('status')}): {ai_res.get('message')}")
+        status_str = str(ai_res.get("status") or "").strip().lower()
+        prefix = "[✓]" if status_str in ("ok", "success", "skipped") else "[!]"
+        print(f"{prefix} AI Mục 8 ({ai_res.get('status')}): {ai_res.get('message')}")
     return 0
 
 

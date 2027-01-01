@@ -66,7 +66,10 @@ def resolve_flow_db_path(
     )
     for cfg in configs:
         if cfg.flow_id.upper() == fid:
-            cand = data_dir / Path(cfg.db_path).name
+            db_name = Path(str(cfg.db_path or "").strip()).name
+            if not db_name:
+                return None
+            cand = data_dir / db_name
             if cand.exists() or cfg.poi_kind not in ("smc_poi_stack", "key_liquidity_sfp"):
                 return cand
             slot = 1 if cfg.poi_kind == "smc_poi_stack" else 2
@@ -86,7 +89,8 @@ def resolve_flow_db_path(
             return legacy if legacy.exists() else cand
     for cfg in DEFAULT_EXPERIMENTAL_FLOWS:
         if cfg.flow_id.upper() == fid:
-            return data_dir / Path(cfg.db_path).name
+            db_name = Path(str(cfg.db_path or "").strip()).name
+            return (data_dir / db_name) if db_name else None
     if len(fid) >= 2 and fid[0].isascii() and fid[0].isalpha() and fid[1:].isascii() and fid[1:].isdigit():
         pfx = symbol_short_prefix(sym_clean).strip().lower()
         if pfx:

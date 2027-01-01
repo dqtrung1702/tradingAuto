@@ -313,7 +313,11 @@ def extract_intraday_tick_gaps(
         out = np.empty((0, 3), dtype=np.float64)
         out.setflags(write=False)
         return out
-    diffs_sec = np.diff(ts).astype(np.float64) / 1000.0
+    diffs_raw = np.diff(ts)
+    if bool((diffs_raw < 0).any()):
+        ts = np.sort(ts)
+        diffs_raw = np.diff(ts)
+    diffs_sec = diffs_raw.astype(np.float64) / 1000.0
     if is_24_7:
         hit = np.flatnonzero(diffs_sec > float(threshold_sec))
     else:

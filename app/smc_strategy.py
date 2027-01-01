@@ -192,6 +192,8 @@ def find_fvgs(frame: pd.DataFrame, side: Bias) -> list[SMCZone]:
             lower, upper = float(highs[index + 2]), float(lows[index])
         else:
             continue
+        if not (math.isfinite(lower) and math.isfinite(upper)):
+            continue
         zones.append(
             SMCZone(
                 lower=lower,
@@ -240,7 +242,7 @@ def find_order_blocks(
         if broken_swing.index in processed_swings:
             continue
         close = float(closes[break_index])
-        if (side == "buy" and close <= broken_swing.price) or (
+        if not math.isfinite(close) or (side == "buy" and close <= broken_swing.price) or (
             side == "sell" and close >= broken_swing.price
         ):
             continue
@@ -258,11 +260,15 @@ def find_order_blocks(
                 break
         if source_index is None:
             continue
+        ob_lo = float(lows[source_index])
+        ob_hi = float(highs[source_index])
+        if not (math.isfinite(ob_lo) and math.isfinite(ob_hi)):
+            continue
 
         zones.append(
             SMCZone(
-                lower=float(lows[source_index]),
-                upper=float(highs[source_index]),
+                lower=ob_lo,
+                upper=ob_hi,
                 side=side,
                 kind="order_block",
                 formed_at=pd.Timestamp(dts[source_index]),
@@ -606,7 +612,11 @@ def check_silver_bullet_killzone(
     bar_close_utc: pd.Timestamp,
     window_mode: str = "ldn_nyam_90m",
 ) -> tuple[str | None, int]:
+    if bar_close_utc is None:
+        return None, 0
     ts = pd.Timestamp(bar_close_utc)
+    if pd.isna(ts):
+        return None, 0
     ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
     ny_ts = ts.tz_convert(NY_TZ)
     ny_min = int(ny_ts.hour) * 60 + int(ny_ts.minute)
@@ -1018,6 +1028,8 @@ def find_institutional_pois(
     dr_win = sub.tail(45)
     dr_hi = float(dr_win["high"].max())
     dr_lo = float(dr_win["low"].min())
+    if not (math.isfinite(dr_hi) and math.isfinite(dr_lo)):
+        return []
     dr_span = max(dr_hi - dr_lo, 1e-9)
 
     raw_fvgs = find_fvgs(sub, side)
@@ -1046,8 +1058,8 @@ def find_institutional_pois(
         bsw = rel_swings[sw_ptr - 1]
         if bsw.index in processed_sw:
             continue
-        cl = closes[b_idx]
-        if (side == "buy" and cl <= bsw.price) or (side == "sell" and cl >= bsw.price):
+        cl = float(closes[b_idx])
+        if not math.isfinite(cl) or (side == "buy" and cl <= bsw.price) or (side == "sell" and cl >= bsw.price):
             continue
         processed_sw.add(bsw.index)
         src_idx = None
@@ -1058,11 +1070,15 @@ def find_institutional_pois(
                 break
         if src_idx is None:
             continue
+        src_lo = float(lows[src_idx])
+        src_hi = float(highs[src_idx])
+        if not (math.isfinite(src_lo) and math.isfinite(src_hi)):
+            continue
         src_ts = raw_times[src_idx]
         raw_obs.append(
             SMCZone(
-                lower=float(lows[src_idx]),
-                upper=float(highs[src_idx]),
+                lower=src_lo,
+                upper=src_hi,
                 side=side,
                 kind="order_block",
                 formed_at=src_ts,
@@ -1322,18 +1338,21 @@ def find_liquidity_pools(
 
     if external_pools:
         for ep in external_pools:
-            if _is_intact_since(ep.price, ep.side, ep.formed_at):
+            ep_px = float(ep.price)
+            if not math.isfinite(ep_px) or ep_px <= 0.0:
+                continue
+            if _is_intact_since(ep_px, ep.side, ep.formed_at):
                 pools.append(
                     LiquidityPool(
                         kind=ep.kind,
-                        price=float(ep.price),
+                        price=ep_px,
                         side=ep.side,
                         formed_at=ep.formed_at,
                         touch_count=max(1, int(ep.touch_count)),
                         tolerance=0.0,
                         priority=1,
                         tier="major",
-                        name=ep.name or f"HTF {ep.kind.upper()} ({ep.price:.2f})",
+                        name=ep.name or f"HTF {ep.kind.upper()} ({ep_px:.2f})",
                         score=float(ep.score) if ep.score > 0 else 3.2,
                         confluence_tags=ep.confluence_tags or (f"ext:{ep.kind}",),
                         source_tf=ep.source_tf or "1d",
@@ -2050,25 +2069,26 @@ def check_smart_antitrap_shield(
 
     if confirm_time is not None:
         ts = pd.Timestamp(confirm_time)
-        ts_utc = ts.tz_convert("UTC") if ts.tzinfo is not None else ts.tz_localize("UTC")
-        hr_utc = int(ts_utc.hour)
-        mn_utc = int(ts_utc.minute)
-        wd = int(ts_utc.weekday())
-        if is_in_dead_rollover(hr_utc, mn_utc):
-            return (
-                "dead_rollover_session",
-                f"Khiên chống bẫy: Giờ giao phiên mỏng thanh khoản ({hr_utc:02d}:{mn_utc:02d} UTC / 04:00-07:30 VN).",
+        if not pd.isna(ts):
+            ts_utc = ts.tz_convert("UTC") if ts.tzinfo is not None else ts.tz_localize("UTC")
+            hr_utc = int(ts_utc.hour)
+            mn_utc = int(ts_utc.minute)
+            wd = int(ts_utc.weekday())
+            if is_in_dead_rollover(hr_utc, mn_utc):
+                return (
+                    "dead_rollover_session",
+                    f"Khiên chống bẫy: Giờ giao phiên mỏng thanh khoản ({hr_utc:02d}:{mn_utc:02d} UTC / 04:00-07:30 VN).",
+                )
+            wknd_req_mss = (
+                bool(weekend_require_mss)
+                if weekend_require_mss is not None
+                else (sym_prof.weekend_require_mss if sym_prof is not None else any(k in sym_u for k in ("BTC", "ETH")))
             )
-        wknd_req_mss = (
-            bool(weekend_require_mss)
-            if weekend_require_mss is not None
-            else (sym_prof.weekend_require_mss if sym_prof is not None else any(k in sym_u for k in ("BTC", "ETH")))
-        )
-        if wknd_req_mss and wd in (5, 6) and flow_u == "L1" and not has_mss:
-            return (
-                "weekend_crypto_no_mss",
-                f"Khiên chống bẫy: {symbol} phiên cuối tuần Luồng 1 yêu cầu nến MSS phá cấu trúc (tránh râu đơn lẻ).",
-            )
+            if wknd_req_mss and wd in (5, 6) and flow_u == "L1" and not has_mss:
+                return (
+                    "weekend_crypto_no_mss",
+                    f"Khiên chống bẫy: {symbol} phiên cuối tuần Luồng 1 yêu cầu nến MSS phá cấu trúc (tránh râu đơn lẻ).",
+                )
 
     if frame_trigger is None or len(frame_trigger) < 4:
         return None, None
@@ -2132,6 +2152,11 @@ def check_smart_antitrap_shield(
             if s_a <= 0:
                 s_a = a * 2.0
 
+            if "datetime" not in frame_trigger.columns or pd.isna(frame_trigger["datetime"].iloc[-1]):
+                return None, None
+            planned_stop_f = float(planned_stop)
+            if not math.isfinite(planned_stop_f):
+                return None, None
             bar_raw = pd.Timestamp(frame_trigger["datetime"].iloc[-1])
             bar_utc = bar_raw.tz_convert("UTC") if bar_raw.tzinfo is not None else bar_raw.tz_localize("UTC")
             s_times = (

@@ -150,10 +150,10 @@ def compute_rolling_sl_drift(
         if not t_key or not o_key:
             continue
         oc_raw = rec.get(o_key)
-        if oc_raw is None:
+        if oc_raw is None or (isinstance(oc_raw, (float, np.floating)) and not math.isfinite(float(oc_raw))):
             continue
         oc_up = str(oc_raw).strip().upper()
-        if not oc_up or oc_up == "OPEN":
+        if not oc_up or oc_up in ("OPEN", "NAN", "NONE", "NAT"):
             continue
         msc = _to_utc_msc(rec.get(t_key))
         if msc is None:

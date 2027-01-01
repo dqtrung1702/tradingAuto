@@ -553,3 +553,18 @@
 - Kết luận: Completed Wave 4 (4 subagents) and Wave 5 (5 subagents) deep audit and cross-QA verification: fixed off-by-one swing slicing in _scan_broken_liq_pools_fast/backtest_sfp_flow, 3-way entry tick snapping parity, spread-gate ordering before seen_zones/used_windows/seen_ote_zones mutation, PIT exclude_currencies persistence/filtering in map_plan_archive, UTC-safe _to_utc_msc, check_max_spread_gate fail-closed stop_loss_dist, resolve_effective_trade_risk_fraction fail-closed validation, econ_calendar multi-currency yellow holiday & red-tier merge priority, Windows lock-stealing & sqlite_readonly_uri escaping, and O(Z)/O(log N) pure-equivalence optimizations. All shift-left, --no-comments, strict ruff checks pass.
 - Cấu hình chốt (effective_runtime): B1=`b762ddc1d2af7e82`, B10=`d0ff8bc6982150a5`, B11=`75d13e3437d5fb15`, B12=`31125317a84a9891`, B2=`80bc2c1df15f41c1`, B3=`62d1f48c631e3255`, B4=`cba0b49848f05527`, B5=`57533fcf129922fa`, B6=`c5d3a7284979f178`, B7=`8794376d59d39ad0`, B8=`f5b67ab0ff6eb930`, B9=`ba77160622450f1d`, E1=`10fe4fbc3c41f1b2`, E2=`87a63c0440bccd66`, E3=`8f2cbac964d0189c`, G1=`577d34bd4088ff9e`, G2=`bfced1a3f653d493`, G4=`a0b0f04df4d7e068`, J1=`4cd4a761a63364ea`, O1=`e1ce2d01594e0c7e`, O2=`7078eb29971c6647`, O3=`e08a3d99cc057d75`, T1=`7e690010b265c09c`, X1=`0aca181feac3ba76`, X10=`7202a0ea2d8c8ce2`, X11=`4cc9a6ae83962297`, X2=`35212c5c0e315a67`, X3=`c35f8d3806e2285f`, X4=`848e350bf73ef615`, X5=`1f4c94898a074c89`, X6=`5dda0028a167d205`, X7=`88fa8eb0ed9080a4`, X8=`87383e1ed36b8e32`, X9=`97f4a22aeed0d951`
 
+## 2027-01-01 11:33 UTC — [deep_audit] Wave 6 bug-hunt multi-domain (không đổi tham số chiến lược) (ALL) — `IN_PROGRESS`
+- ID: `rj_20270101T113355Z_170a19` | Applied: `False` | Commit: `b5a8553` | Review sau: `2027-01-15`
+- Giả thuyết: Rà soát 5 miền tìm lỗi ẩn NaN/Inf/fail-open/parity; sửa code thuần kỹ thuật, không đổi ngưỡng
+- Tham số kiểm định: `Không đổi tham số; chỉ guard finite/fail-closed, xóa failed_pool_cooldown_hours không dùng khỏi backtest_liq_flip_retest_flow`
+- Artifacts: `tests/test_wave6_core_parity_fixes.py`
+- Kết luận: 5 subagent sửa ~60 file; full suite 1301 test OK; ruff/no-comments sạch; Cross-QA liên miền đang chạy lại. Không thay đổi cấu hình luồng.
+
+## 2027-01-01 13:08 UTC — [deep_audit] Wave 6 Cross-QA hoàn tất & xóa tham số thừa failed_pool_cooldown_hours (ALL) — `ADOPTED`
+- ID: `rj_20270101T130810Z_94752f` | Applied: `True` | Commit: `b5a8553` | Review sau: `2027-01-15`
+- Giả thuyết: Đối soát liên miền 5 domain Wave 6 và bỏ tham số thừa không làm thay đổi ngưỡng chiến lược
+- Tham số kiểm định: `Xóa failed_pool_cooldown_hours khỏi backtest_liq_flip_retest_flow; sửa guard trig_df is None trong _compute_live_sl_tp; đồng bộ _coerce_setting_bool trong llm_audit.save_llm_settings`
+- Tham số được chứng minh: `0 thay đổi tham số chiến lược/rủi ro; 141/141 test Wave 6 + parity + experimental_flows pass, full suite 1301+ test OK`
+- Artifacts: `tests/test_wave6_cross_qa_verification.py`
+- Kết luận: Hoàn tất vòng Cross-QA liên miền Wave 6: bắt thêm 2 lệch liên miền (trig_df is None ở _compute_live_sl_tp và bool() ở save_llm_settings), bỏ failed_pool_cooldown_hours không dùng ở backtest_liq_flip_retest_flow, bổ sung 9 test đối kháng liên miền trong tests/test_wave6_cross_qa_verification.py. Toàn bộ lint, --no-comments và test đều pass.
+

@@ -277,6 +277,8 @@ def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Request) ->
     }
 
     def _valid_float(name: str, val: float, *, allow_zero: bool = False, digits: int = 2) -> float:
+        if isinstance(val, bool):
+            raise HTTPException(status_code=400, detail=f"Tham số {name} phải là số thực, không nhận boolean.")
         f_val = float(val)
         if not math.isfinite(f_val) or (f_val < 0.0 if allow_zero else f_val <= 0.0):
             op = ">= 0" if allow_zero else "> 0"
@@ -517,7 +519,13 @@ def bridge_update_smc_params(req: BridgeParamUpdateRequest, request: Request) ->
 
     if req.log_cooldown and changed:
         db_res = store.db_path.resolve()
-        eff_data_dir = db_res.parent if db_res.parent.name.lower() == "data" else (ROOT_DIR / "data")
+        app_root = getattr(request.app.state, "root_dir", None)
+        if db_res.parent.name.lower() == "data":
+            eff_data_dir = db_res.parent
+        elif app_root is not None:
+            eff_data_dir = Path(app_root).resolve() / "data"
+        else:
+            eff_data_dir = ROOT_DIR / "data"
         changes_path = eff_data_dir / "tuning" / "param_changes.jsonl"
         changes_path.parent.mkdir(parents=True, exist_ok=True)
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -550,24 +558,30 @@ def bridge_export_ohlcv(
     limit: int = Query(default=2500, ge=10, le=10000),
 ) -> dict[str, Any]:
     verify_bridge_access(request)
+    sym_clean = symbol.strip()
+    tf_clean = tf.strip()
+    if not sym_clean or not tf_clean:
+        raise HTTPException(status_code=400, detail="Tham số symbol và tf không được để trống.")
     settings = get_settings()
     market_data = getattr(request.app.state, "market_data", None)
     feed = getattr(market_data, "feed", None) if market_data is not None else None
+    app_root = getattr(request.app.state, "root_dir", None)
+    eff_root = Path(app_root).resolve() if app_root is not None else ROOT_DIR
 
     df = None
     if feed is not None and callable(getattr(feed, "fetch_rates", None)) and getattr(market_data, "connected", False):
         try:
-            df = feed.fetch_rates(symbol, tf, count=limit)
+            df = feed.fetch_rates(sym_clean, tf_clean, count=limit)
         except Exception:
             df = None
 
     try:
         if df is None or df.empty:
             live_store = ParquetOHLCVStore(settings.ohlcv_dir)
-            df = live_store.load_frame(tf, symbol.strip().upper())
+            df = live_store.load_frame(tf_clean, sym_clean.upper())
         if df is None or df.empty:
-            tuning_store = ParquetOHLCVStore(str(ROOT_DIR / "data" / "tuning" / "ohlcv"))
-            df = tuning_store.load_frame(tf, symbol.strip().upper())
+            tuning_store = ParquetOHLCVStore(str(eff_root / "data" / "tuning" / "ohlcv"))
+            df = tuning_store.load_frame(tf_clean, sym_clean.upper())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

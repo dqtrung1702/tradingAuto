@@ -38,12 +38,29 @@ def _settings_path(data_dir: Path | None = None) -> Path:
     return base / "llm_settings.json"
 
 
+def _coerce_setting_bool(raw: Any, default: bool) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int) and raw in (0, 1):
+        return bool(raw)
+    if isinstance(raw, str):
+        s = raw.strip().lower()
+        if s in ("true", "1", "yes", "on"):
+            return True
+        if s in ("false", "0", "no", "off"):
+            return False
+    return default
+
+
 def _read_raw_llm_settings(data_dir: Path | None = None) -> dict[str, Any]:
     path = _settings_path(data_dir)
     stored: dict[str, Any] = {}
     if path.exists():
         try:
-            stored = json.loads(path.read_text(encoding="utf-8"))
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            stored = loaded if isinstance(loaded, dict) else {}
         except Exception:
             stored = {}
 
@@ -51,9 +68,9 @@ def _read_raw_llm_settings(data_dir: Path | None = None) -> dict[str, Any]:
         model = DEFAULT_MODEL
     else:
         model = str(stored.get("model") or DEFAULT_MODEL).strip()
-    auto_monthly_cli = bool(stored.get("auto_monthly_cli", True))
+    auto_monthly_cli = _coerce_setting_bool(stored.get("auto_monthly_cli"), True)
     last_auto_run_month = str(stored.get("last_auto_run_month") or "").strip()
-    auto_daily_cli = bool(stored.get("auto_daily_cli", True))
+    auto_daily_cli = _coerce_setting_bool(stored.get("auto_daily_cli"), True)
     last_auto_run_date = str(stored.get("last_auto_run_date") or "").strip()
     return {
         "provider": "agy",
@@ -89,9 +106,9 @@ def save_llm_settings(
 ) -> dict[str, Any]:
     cur = _read_raw_llm_settings(data_dir)
     new_model = (model or "").strip() or cur["model"] or DEFAULT_MODEL
-    new_auto = cur["auto_monthly_cli"] if auto_monthly_cli is None else bool(auto_monthly_cli)
+    new_auto = cur["auto_monthly_cli"] if auto_monthly_cli is None else _coerce_setting_bool(auto_monthly_cli, cur["auto_monthly_cli"])
     new_last = cur["last_auto_run_month"] if last_auto_run_month is None else str(last_auto_run_month).strip()
-    new_auto_daily = cur["auto_daily_cli"] if auto_daily_cli is None else bool(auto_daily_cli)
+    new_auto_daily = cur["auto_daily_cli"] if auto_daily_cli is None else _coerce_setting_bool(auto_daily_cli, cur["auto_daily_cli"])
     new_last_daily = cur["last_auto_run_date"] if last_auto_run_date is None else str(last_auto_run_date).strip()
     path = _settings_path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -554,7 +571,8 @@ def apply_monthly_patch(
         if plan_file.exists():
             shutil.copy2(plan_file, backups_dir / f"symbol_plan_overrides_{ts_tag}.json")
             try:
-                existing_plan = json.loads(plan_file.read_text(encoding="utf-8"))
+                loaded_plan = json.loads(plan_file.read_text(encoding="utf-8"))
+                existing_plan = loaded_plan if isinstance(loaded_plan, dict) else {}
             except Exception:
                 existing_plan = {}
         for sym, fields in raw_plan.items():
@@ -605,7 +623,11 @@ def apply_monthly_patch(
             fid = str(item.get("flow_id") or "").strip().upper()
             if not fid or "live_mode" not in item:
                 continue
-            live_val = bool(item["live_mode"])
+            raw_live = item["live_mode"]
+            if not isinstance(raw_live, bool):
+                skipped_flows.append({"flow_id": fid, "reason": "invalid_live_mode_type"})
+                continue
+            live_val = raw_live
             sym_hint = str(item.get("symbol") or "").strip()
 
             try:

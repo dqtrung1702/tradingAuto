@@ -39,20 +39,23 @@ def _run(cmd: list[str]) -> int:
     return proc.returncode
 
 
-def _staged_python_files() -> list[str]:
-    proc = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+def _staged_python_files() -> list[str] | None:
+    try:
+        proc = subprocess.run(
+            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return None
     if proc.returncode != 0:
-        return []
+        return None
     files: list[str] = []
     for line in proc.stdout.splitlines():
-        path = line.strip()
+        path = line.strip().replace("\\", "/")
         if not path.endswith(".py"):
             continue
         if any(path.startswith(prefix) for prefix in ("app/", "scripts/", "tools/", "tests/")):
@@ -85,6 +88,18 @@ def _has_added_comments_or_docstrings(new_src: str, base_src: str) -> bool:
     if extract_standalone_triple_docstrings(new_src) - extract_standalone_triple_docstrings(base_src):
         return True
     return False
+
+
+def find_missing_files(files: list[str], root: Path = ROOT) -> list[str]:
+    missing: list[str] = []
+    for raw in files:
+        norm = raw.strip().replace("\\", "/")
+        if not norm:
+            continue
+        target = Path(norm) if Path(norm).is_absolute() else (root / norm)
+        if not target.exists() or not target.is_file():
+            missing.append(norm)
+    return missing
 
 
 def check_files_zero_comments(files: list[str], root: Path = ROOT) -> list[str]:
@@ -168,6 +183,13 @@ def main(argv: list[str] | None = None) -> int:
     py_exe = _resolve_python()
 
     if args.no_comments is not None:
+        missing_files = find_missing_files(list(args.no_comments))
+        if missing_files:
+            print(
+                f"[shift-left] --no-comments target file(s) not found: {', '.join(missing_files)}",
+                file=sys.stderr,
+            )
+            return 1
         bad_files = check_files_zero_comments(list(args.no_comments))
         if bad_files:
             print(
@@ -179,6 +201,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.staged:
         staged = _staged_python_files()
+        if staged is None:
+            print("[shift-left] Failed to read staged files from git (fail-closed).", file=sys.stderr)
+            return 1
         if not staged:
             print("[shift-left] No staged Python files in app/scripts/tools/tests.")
             return 0

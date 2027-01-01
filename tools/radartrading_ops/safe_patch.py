@@ -172,7 +172,9 @@ def _load_closed_manifest_df(path: Path, wanted_flows: set[str] | None) -> tuple
         df["exit_utc"] = pd.to_datetime(df["exit_utc"], format="ISO8601", utc=True)
     else:
         df["exit_utc"] = df["entry_utc"]
-    df["r_mult"] = df["r_mult"].astype(float)
+    df["r_mult"] = pd.to_numeric(df["r_mult"], errors="coerce").astype(float)
+    if not bool(df["r_mult"].map(math.isfinite).all()):
+        raise ValueError(f"Manifest contains non-finite r_mult in closed trades: {p}")
     df = df.sort_values(["entry_utc", "symbol", "flow_id"], kind="mergesort").reset_index(drop=True)
     return payload, df
 
@@ -407,6 +409,20 @@ def compare_manifests_programmatic(
     }
 
 
+def _parse_bool_field(fid: str, key: str, raw: Any) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int) and raw in (0, 1):
+        return bool(raw)
+    if isinstance(raw, str):
+        s = raw.strip().lower()
+        if s in ("true", "1", "yes", "on"):
+            return True
+        if s in ("false", "0", "no", "off"):
+            return False
+    raise ValueError(f"{fid}: {key} must be a boolean (got {raw!r}).")
+
+
 def _parse_mode_to_live_bool(raw: Any, key_name: str) -> bool:
     if isinstance(raw, bool):
         return raw
@@ -480,7 +496,7 @@ def _validate_and_draft_experimental_config(
     if "live_mode" in updates and updates["live_mode"] is not None:
         draft.live_mode = _parse_mode_to_live_bool(updates["live_mode"], "live_mode")
     if "enabled" in updates and updates["enabled"] is not None:
-        draft.enabled = bool(updates["enabled"])
+        draft.enabled = _parse_bool_field(fid, "enabled", updates["enabled"])
     if "symbol" in updates and updates["symbol"]:
         draft.symbol = str(updates["symbol"]).strip()
     if "name" in updates and updates["name"]:
@@ -606,10 +622,10 @@ def _validate_and_draft_experimental_config(
     for bool_fld in bool_fields:
         handled_fields.add(bool_fld)
         if bool_fld in updates and updates[bool_fld] is not None:
-            setattr(draft, bool_fld, bool(updates[bool_fld]))
+            setattr(draft, bool_fld, _parse_bool_field(fid, bool_fld, updates[bool_fld]))
 
     if "align_setup_bias" in updates and updates["align_setup_bias"] is not None:
-        next_align = bool(updates["align_setup_bias"])
+        next_align = _parse_bool_field(fid, "align_setup_bias", updates["align_setup_bias"])
         if draft.poi_kind == "ema_pullback" and not next_align:
             raise ValueError(f"{fid}: ema_pullback requires align_setup_bias=True.")
         draft.align_setup_bias = next_align
@@ -869,17 +885,26 @@ def _validate_and_draft_core_auto_state(
             "l2_max_sl_chase_atr": "l2_max_sl_chase_atr",
         }
 
+    clearable_targets = L1_CLEARABLE_KEYS if slot == 1 else L2_CLEARABLE_KEYS
     for k, raw_v in updates.items():
+        if k.startswith("clear_"):
+            raw_target = k[len("clear_") :]
+            mapped_clear = alias_map.get(raw_target, raw_target)
+            if mapped_clear in clearable_targets:
+                if _parse_bool_field(fid, k, raw_v):
+                    state_dict[mapped_clear] = None
+                continue
+            raise ValueError(f"{fid}: unsupported update field {k!r} for core flow slot {slot}.")
         if k not in alias_map:
             raise ValueError(f"{fid}: unsupported update field {k!r} for core flow slot {slot}.")
         target = alias_map[k]
         if target == "__invert_l2_counter__":
-            state_dict["l2_allow_counter_setup"] = not bool(raw_v)
+            state_dict["l2_allow_counter_setup"] = not _parse_bool_field(fid, k, raw_v)
             continue
         if target in ("l1_live_mode", "l2_live_mode"):
             state_dict[target] = _parse_mode_to_live_bool(raw_v, k)
         elif target in ("enabled", "l2_enabled", "l1_ob_only", "l1_align_setup", "l1_london_ny_only", "l2_allow_counter_setup", "l2_exclude_htf_swing"):
-            state_dict[target] = None if raw_v is None and target not in ("enabled", "l2_enabled") else bool(raw_v)
+            state_dict[target] = None if raw_v is None and target not in ("enabled", "l2_enabled") else _parse_bool_field(fid, k, raw_v)
         elif target in ("trigger_tf", "setup_tf", "macro_tf", "l2_trigger_tf", "l2_setup_tf", "l2_macro_tf"):
             tf_s = str(raw_v).strip()
             if tf_s not in TIMEFRAMES:
@@ -1432,7 +1457,14 @@ def apply_verified_flow_update(
 
             if json_target is not None:
                 existing_json_payload[fid] = cfg_dict
-                _write_json_atomic(json_target, existing_json_payload)
+                try:
+                    _write_json_atomic(json_target, existing_json_payload)
+                except BaseException:
+                    try:
+                        store.save_experimental_flow_config(fid, prev_exp_dict)
+                    except Exception:
+                        pass
+                    raise
                 synced_layers.append(json_target.resolve().relative_to(base_root).as_posix())
     else:
         store = PaperStore(main_db)
@@ -1557,6 +1589,7 @@ def apply_verified_flow_update(
         else:
             core_updates = updates
 
+        saved_core_auto = False
         if core_updates:
             next_core_state = _validate_and_draft_core_auto_state(
                 fid,
@@ -1567,6 +1600,7 @@ def apply_verified_flow_update(
                 acct_bal,
             )
             store.save_auto_state(next_core_state, symbol=desc["symbol"])
+            saved_core_auto = True
             synced_layers.append("data/paper_trading.sqlite3:paper_symbol_auto_state")
         else:
             next_core_state = cur_state
@@ -1574,18 +1608,33 @@ def apply_verified_flow_update(
         if draft_core_exp is not None:
             core_exp_dict = asdict(draft_core_exp)
             next_exp_dict = core_exp_dict
-            store.save_experimental_flow_config(fid, core_exp_dict)
-            synced_layers.append("data/paper_trading.sqlite3:experimental_flow_configs")
-            json_target_core = base_root / "configs" / "flows_seed.json"
-            seed_lock_core = (base_root / "configs" / ".flows_seed.lock").resolve()
-            with _AtomicFileLock(seed_lock_core):
-                if json_target_core.exists():
-                    parsed_core_json = json.loads(json_target_core.read_text(encoding="utf-8"))
-                    if isinstance(parsed_core_json, dict):
-                        next_core_json = dict(parsed_core_json)
-                        next_core_json[fid] = core_exp_dict
-                        _write_json_atomic(json_target_core, next_core_json)
-                        synced_layers.append(json_target_core.resolve().relative_to(base_root).as_posix())
+            saved_core_exp = False
+            try:
+                store.save_experimental_flow_config(fid, core_exp_dict)
+                saved_core_exp = True
+                synced_layers.append("data/paper_trading.sqlite3:experimental_flow_configs")
+                json_target_core = base_root / "configs" / "flows_seed.json"
+                seed_lock_core = (base_root / "configs" / ".flows_seed.lock").resolve()
+                with _AtomicFileLock(seed_lock_core):
+                    if json_target_core.exists():
+                        parsed_core_json = json.loads(json_target_core.read_text(encoding="utf-8"))
+                        if isinstance(parsed_core_json, dict):
+                            next_core_json = dict(parsed_core_json)
+                            next_core_json[fid] = core_exp_dict
+                            _write_json_atomic(json_target_core, next_core_json)
+                            synced_layers.append(json_target_core.resolve().relative_to(base_root).as_posix())
+            except BaseException:
+                if saved_core_exp and prev_exp_dict is not None:
+                    try:
+                        store.save_experimental_flow_config(fid, prev_exp_dict)
+                    except Exception:
+                        pass
+                if saved_core_auto:
+                    try:
+                        store.save_auto_state(cur_state, symbol=desc["symbol"])
+                    except Exception:
+                        pass
+                raise
 
     hot_reload_info = _sync_live_engine_hot_reload(
         fid=fid,

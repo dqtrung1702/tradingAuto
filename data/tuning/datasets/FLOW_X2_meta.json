@@ -156,7 +156,7 @@
       true
     ]
   },
-  "built_at": "2027-01-01T09:33:20.925257+00:00",
+  "built_at": "2027-01-01T12:23:17.222201+00:00",
   "mode": "full",
   "rows": 0,
   "window_days": 5,
@@ -192,5 +192,5 @@
     "min_pool_score": 2.5,
     "exclude_htf_swing": true
   },
-  "elapsed_s": 0.8
+  "elapsed_s": 1.1
 }

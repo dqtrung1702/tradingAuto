@@ -120,10 +120,12 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
         old = store.load_frame(tf, key)
         live_df = live_store.load_frame(tf, key) if live_store is not None else None
         fresh = None
+        feed_err: Exception | None = None
         if feed is not None:
             try:
                 fresh = feed.fetch_rates(symbol, tf, count=bars_needed(tf, eff_days))
             except Exception as exc:
+                feed_err = exc
                 if (old is None or old.empty) and (live_df is None or live_df.empty) and live_store is None:
                     raise
                 print(f"  [i] {symbol} {tf}: bỏ qua MT5 IPC ({exc}), dùng nến từ data/ohlcv + tuning cache.")
@@ -135,13 +137,17 @@ def backfill_symbol(feed, store, symbol: str, days: int, live_store=None) -> dic
             synth_df = _resample_fallback_frame(m1_cached, tf)
         parts = [to_utc(x) for x in (synth_df, old, live_df, fresh) if x is not None and not x.empty]
         if not parts:
+            if feed_err is not None:
+                raise feed_err
             result[tf] = coverage_row(pd.DataFrame(), eff_days, tf_min)
             continue
         merged = to_utc(pd.concat(parts, ignore_index=True))
         now_utc = pd.Timestamp.now(tz="UTC")
         closed_only = merged[merged["datetime"] + pd.Timedelta(minutes=tf_min) <= now_utc]
-        if not closed_only.empty:
-            merged = closed_only.reset_index(drop=True)
+        if closed_only.empty:
+            result[tf] = coverage_row(pd.DataFrame(), eff_days, tf_min)
+            continue
+        merged = closed_only.reset_index(drop=True)
         keep_from = merged["datetime"].iloc[-1] - pd.Timedelta(days=eff_days + 2) - pd.Timedelta(
             minutes=tf_min * warmup_bars_for(tf)
         )
@@ -165,7 +171,13 @@ def main() -> int:
     if int(args.days) <= 0:
         print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
         return 1
-    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    symbols: list[str] = []
+    seen_syms: set[str] = set()
+    for raw_s in args.symbols.split(","):
+        s = raw_s.strip()
+        if s and s.upper() not in seen_syms:
+            seen_syms.add(s.upper())
+            symbols.append(s)
     if not symbols:
         print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
         return 1

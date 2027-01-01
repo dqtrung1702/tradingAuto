@@ -25,7 +25,7 @@ from tuning_common import (
     BUILDER_VERSION, DATASET_DIR, DEFAULT_WINDOW_DAYS, EFFECTIVE_BUFFER_CAP_ATR,
     FLOW_TUNABLE_PARAMS_BY_POI, L1_ALLOW_SFP_WITHOUT_MSS, L1_EXPIRE_RUNAWAY_ATR,
     L1_MAX_CHASE_ATR, L1_MAX_MSS_BODY_ATR, LIVE_SFP_TRIGGER, MAX_COUNTER_EXT_POOL_SCORE,
-    MAX_SL_CHASE_ATR_L1, MAX_SL_CHASE_ATR_L2, MIN_SWEEP_PENETRATION_ATR, OHLCV_DIR, PRIMARY_RR, RR_LEVELS,
+    MAX_SL_CHASE_ATR_L1, MAX_SL_CHASE_ATR_L2, MIN_SWEEP_PENETRATION_ATR, OHLCV_DIR, PRIMARY_RR, ROOT, RR_LEVELS,
     THICK_ZONE_CE_THRESHOLD_ATR, asset_spec, atomic_write_parquet, atomic_write_text, clean_symbol, dataset_path, flow_dataset_path,
     flow_meta_path, flow_sl_tp_spec, get_symbol_profile, is_forex_l2_only_symbol,
     load_live_params, load_specialized_flow_configs, meta_path, read_json, session_of,
@@ -827,7 +827,10 @@ def build_symbol(symbol: str, swing_lefts: list[int], tols: list[float], days: i
     tols = sorted(set(round(t, 3) for t in tols) | {round(params["eqh_tolerance_atr"], 3)})
     from app.config import get_settings
     store = ParquetOHLCVStore(str(OHLCV_DIR))
-    live_store = ParquetOHLCVStore(str(OHLCV_DIR.parent.parent.parent / get_settings().ohlcv_dir))
+    live_ohlcv_p = Path(get_settings().ohlcv_dir)
+    if not live_ohlcv_p.is_absolute():
+        live_ohlcv_p = ROOT / live_ohlcv_p
+    live_store = ParquetOHLCVStore(str(live_ohlcv_p))
     key = clean_symbol(symbol)
     spec_all = load_specialized_flow_configs(symbol)
     legacy_l1_on, legacy_l2_on, delegated_core_fids = undelegated_legacy_core_slots(symbol, spec_all)
@@ -936,7 +939,9 @@ def build_symbol(symbol: str, swing_lefts: list[int], tols: list[float], days: i
     if not full and path.exists() and meta.get("signature") == signature:
         old = pd.read_parquet(path)
         if not old.empty and "entry_time" in old.columns:
-            old_max = pd.to_datetime(old["entry_time"], utc=True, errors="coerce").max()
+            old = old.assign(entry_time=pd.to_datetime(old["entry_time"], utc=True, errors="coerce"))
+            old = old[old["entry_time"].notna()]
+            old_max = old["entry_time"].max() if not old.empty else pd.NaT
             if pd.notna(old_max):
                 inc_from = max(window_cutoff, old_max - RECOMPUTE_TAIL)
                 old = old[(old["entry_time"] >= window_cutoff) & (old["entry_time"] < inc_from)]
@@ -1588,7 +1593,7 @@ def replay_specialized_flow(
                 if w_val <= 0 or (w_val / body < PREFILTER_WICK_BODY and w_val / rng < 0.35):
                     continue
                 pivs = np.nonzero(mask_arr[p_start:p_end])[0] + p_start
-                cand_pivs: list[tuple[int, float, float, bool]] = []
+                cand_pivs: list[tuple[int, float, float, bool, float]] = []
                 for rank_idx, p1 in enumerate(pivs[::-1][:3]):
                     px = float(l[p1]) if cand_side == "buy" else float(h[p1])
                     if cand_side == "buy":
@@ -2496,7 +2501,9 @@ def build_specialized_flow(
     if not full and d_path.exists() and meta.get("signature") == signature:
         old = pd.read_parquet(d_path)
         if not old.empty and "entry_time" in old.columns:
-            old_max = pd.to_datetime(old["entry_time"], utc=True, errors="coerce").max()
+            old = old.assign(entry_time=pd.to_datetime(old["entry_time"], utc=True, errors="coerce"))
+            old = old[old["entry_time"].notna()]
+            old_max = old["entry_time"].max() if not old.empty else pd.NaT
             if pd.notna(old_max):
                 inc_from = max(window_cutoff, old_max - RECOMPUTE_TAIL)
                 old = old[(old["entry_time"] >= window_cutoff) & (old["entry_time"] < inc_from)]
@@ -2581,10 +2588,20 @@ def main(argv: list[str] | None = None) -> int:
     if int(args.days) <= 0:
         print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
         return 1
-    swing_lefts = [int(x) for x in args.swing_lefts.split(",") if x.strip()]
-    eqh_tols = [float(x) for x in args.eqh_tols.split(",") if x.strip()]
+    try:
+        swing_lefts = [int(x) for x in args.swing_lefts.split(",") if x.strip()]
+        eqh_tols = [float(x) for x in args.eqh_tols.split(",") if x.strip()]
+    except ValueError as exc:
+        print(f"[!] --swing-lefts hoặc --eqh-tols không hợp lệ: {exc}", file=sys.stderr)
+        return 1
     if not swing_lefts or not eqh_tols:
         print("[!] --swing-lefts và --eqh-tols không được rỗng.", file=sys.stderr)
+        return 1
+    if any(x <= 0 for x in swing_lefts):
+        print(f"[!] --swing-lefts phải gồm các số nguyên > 0 (nhận {swing_lefts}).", file=sys.stderr)
+        return 1
+    if any((not math.isfinite(x)) or x <= 0.0 for x in eqh_tols):
+        print(f"[!] --eqh-tols phải gồm các số thực hữu hạn > 0 (nhận {eqh_tols}).", file=sys.stderr)
         return 1
     build_symbol(
         args.symbol,

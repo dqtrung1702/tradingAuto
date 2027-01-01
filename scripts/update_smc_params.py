@@ -1,6 +1,7 @@
 import argparse
 import json
 import logging
+import math
 import os
 import sqlite3
 import sys
@@ -155,6 +156,28 @@ def _resolve_seed_target(seed_path: Path | None, db_path: Path | None, eff_root:
     return None
 
 
+def _validate_finite_float(name: str, value: float, *, min_val: float | None = None, strictly_positive: bool = False) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"Tham số {name} phải là số thực, không nhận boolean (nhận {value!r}).")
+    fval = float(value)
+    if not math.isfinite(fval):
+        raise ValueError(f"Tham số {name} phải là số hữu hạn (nhận {value!r}).")
+    if strictly_positive and fval <= 0.0:
+        raise ValueError(f"Tham số {name} phải > 0 (nhận {value!r}).")
+    if min_val is not None and fval < min_val:
+        raise ValueError(f"Tham số {name} phải >= {min_val} (nhận {value!r}).")
+    return fval
+
+
+def _validate_positive_int(name: str, value: int) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"Tham số {name} phải là số nguyên >= 1 (nhận {value!r}).")
+    ival = int(value)
+    if ival < 1:
+        raise ValueError(f"Tham số {name} phải >= 1 (nhận {value!r}).")
+    return ival
+
+
 def _atomic_write_text(target: Path, content: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
@@ -166,7 +189,7 @@ def _atomic_write_text(target: Path, content: str) -> None:
                 os.replace(tmp_path, target)
                 last_err = None
                 break
-            except PermissionError as exc:
+            except OSError as exc:
                 last_err = exc
                 time.sleep(0.015 * (attempt + 1))
         if last_err is not None:
@@ -352,17 +375,17 @@ def update_params(
     if macro_tf:
         updates["macro_tf"] = str(macro_tf).strip()
     if displacement_mult is not None:
-        updates["displacement_mult"] = round(float(displacement_mult), 2)
+        updates["displacement_mult"] = round(_validate_finite_float("displacement_mult", displacement_mult, strictly_positive=True), 2)
     if buffer_atr_mult is not None:
-        updates["buffer_atr_mult"] = round(float(buffer_atr_mult), 2)
+        updates["buffer_atr_mult"] = round(_validate_finite_float("buffer_atr_mult", buffer_atr_mult, min_val=0.0), 2)
     if swing_left is not None:
-        updates["swing_left"] = int(swing_left)
+        updates["swing_left"] = _validate_positive_int("swing_left", swing_left)
     if max_penetration_atr is not None:
-        updates["max_penetration_atr"] = round(float(max_penetration_atr), 2)
+        updates["max_penetration_atr"] = round(_validate_finite_float("max_penetration_atr", max_penetration_atr, strictly_positive=True), 2)
     if min_wick_body_ratio is not None:
-        updates["min_wick_body_ratio"] = round(float(min_wick_body_ratio), 2)
+        updates["min_wick_body_ratio"] = round(_validate_finite_float("min_wick_body_ratio", min_wick_body_ratio, min_val=0.0), 2)
     if eqh_tolerance_atr is not None:
-        updates["eqh_tolerance_atr"] = round(float(eqh_tolerance_atr), 3)
+        updates["eqh_tolerance_atr"] = round(_validate_finite_float("eqh_tolerance_atr", eqh_tolerance_atr, strictly_positive=True), 3)
     if l2_enabled is not None:
         updates["l2_enabled"] = bool(l2_enabled)
     if l2_timeframe_preset:
@@ -374,19 +397,19 @@ def update_params(
     if l2_macro_tf:
         updates["l2_macro_tf"] = str(l2_macro_tf).strip()
     if l2_buffer_atr_mult is not None:
-        updates["l2_buffer_atr_mult"] = round(float(l2_buffer_atr_mult), 2)
+        updates["l2_buffer_atr_mult"] = round(_validate_finite_float("l2_buffer_atr_mult", l2_buffer_atr_mult, min_val=0.0), 2)
     if l2_swing_left is not None:
-        updates["l2_swing_left"] = int(l2_swing_left)
+        updates["l2_swing_left"] = _validate_positive_int("l2_swing_left", l2_swing_left)
     if l2_min_penetration_atr is not None:
-        updates["l2_min_penetration_atr"] = round(float(l2_min_penetration_atr), 4)
+        updates["l2_min_penetration_atr"] = round(_validate_finite_float("l2_min_penetration_atr", l2_min_penetration_atr, min_val=0.0), 4)
     if l2_primary_rr is not None:
-        updates["l2_primary_rr"] = round(float(l2_primary_rr), 2)
+        updates["l2_primary_rr"] = round(_validate_finite_float("l2_primary_rr", l2_primary_rr, strictly_positive=True), 2)
     if l2_min_opposing_rr is not None:
-        updates["l2_min_opposing_rr"] = round(float(l2_min_opposing_rr), 2)
+        updates["l2_min_opposing_rr"] = round(_validate_finite_float("l2_min_opposing_rr", l2_min_opposing_rr, strictly_positive=True), 2)
     if l2_max_opposing_rr is not None:
-        updates["l2_max_opposing_rr"] = round(float(l2_max_opposing_rr), 2)
+        updates["l2_max_opposing_rr"] = round(_validate_finite_float("l2_max_opposing_rr", l2_max_opposing_rr, strictly_positive=True), 2)
     if l2_min_pool_score is not None:
-        updates["l2_min_pool_score"] = round(float(l2_min_pool_score), 2)
+        updates["l2_min_pool_score"] = round(_validate_finite_float("l2_min_pool_score", l2_min_pool_score, min_val=0.0), 2)
     if l2_allow_counter_setup is not None:
         updates["l2_allow_counter_setup"] = bool(l2_allow_counter_setup)
 
@@ -501,8 +524,8 @@ def update_params(
                         c2_dict = asdict(replace(cur_c2, **c2_upd))
                         store.save_experimental_flow_config(s2_fid, c2_dict)
                         seed_updates[s2_fid] = c2_dict
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Không đồng bộ được cấu hình experimental_flow_configs cho %s: %s", symbol, exc)
 
     seed_info = sync_seed_flow_configs(_resolve_seed_target(seed_path, db_path, eff_root), seed_updates)
     new_state = _state_snapshot(state)
@@ -640,6 +663,7 @@ def update_params(
 
     return {
         "symbol": symbol,
+        "db_path": str(resolved_db),
         "old": old_state,
         "new": new_state,
         "api_synced": api_synced,
@@ -719,17 +743,17 @@ def update_specialized_flow_params(
     if macro_tf:
         updates["macro_tf"] = str(macro_tf).strip()
     if displacement_mult is not None:
-        updates["displacement_mult"] = round(float(displacement_mult), 2)
+        updates["displacement_mult"] = round(_validate_finite_float("displacement_mult", displacement_mult, strictly_positive=True), 2)
     if buffer_atr_mult is not None:
-        updates["buffer_atr_mult"] = round(float(buffer_atr_mult), 2)
+        updates["buffer_atr_mult"] = round(_validate_finite_float("buffer_atr_mult", buffer_atr_mult, min_val=0.0), 2)
     if swing_left is not None:
-        updates["swing_left"] = max(1, int(swing_left))
+        updates["swing_left"] = _validate_positive_int("swing_left", swing_left)
     if max_penetration_atr is not None:
-        updates["max_penetration_atr"] = round(float(max_penetration_atr), 2)
+        updates["max_penetration_atr"] = round(_validate_finite_float("max_penetration_atr", max_penetration_atr, strictly_positive=True), 2)
     if min_wick_body_ratio is not None:
-        updates["min_wick_body_ratio"] = round(float(min_wick_body_ratio), 2)
+        updates["min_wick_body_ratio"] = round(_validate_finite_float("min_wick_body_ratio", min_wick_body_ratio, min_val=0.0), 2)
     if eqh_tolerance_atr is not None:
-        updates["eqh_tolerance_atr"] = round(float(eqh_tolerance_atr), 3)
+        updates["eqh_tolerance_atr"] = round(_validate_finite_float("eqh_tolerance_atr", eqh_tolerance_atr, strictly_positive=True), 3)
 
     if any(k in updates for k in ("trigger_tf", "setup_tf", "macro_tf")):
         _validate_tf_hierarchy(
@@ -1078,6 +1102,9 @@ def main() -> int:
         except OpenPositionLockError as exc:
             print(f"[✗] {exc}", file=sys.stderr)
             return 3
+        except ValueError as exc:
+            print(f"[✗] {exc}", file=sys.stderr)
+            return 2
         sym = result["symbol"]
         fid = result["flow"]
         old_s = result["old"]
@@ -1148,7 +1175,7 @@ def main() -> int:
     print(f"  • Max Pen ATR (L2)  : {old_s.get('max_penetration_atr', 1.0)}x ➔ {new_s['max_penetration_atr']}x")
     print(f"  • Min Wick Ratio(L2): {old_s.get('min_wick_body_ratio', 1.2)}x ➔ {new_s['min_wick_body_ratio']}x")
     print(f"  • EQH Tol ATR (L2)  : {old_s.get('eqh_tolerance_atr', 0.12)}x ➔ {new_s['eqh_tolerance_atr']}x")
-    print(f"  • SQLite DB         : Đã lưu thành công vào data/paper_trading.sqlite3")
+    print(f"  • SQLite DB         : Đã lưu thành công vào {result.get('db_path', 'data/paper_trading.sqlite3')}")
     print(f"  • Seed JSON         : {_seed_status_line(result)}")
     print(f"  • Live Engine       : {result.get('api_message', 'OK')}")
     print("=" * 60)

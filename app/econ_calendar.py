@@ -51,8 +51,18 @@ def is_tier1_high_impact(title: str, impact: str, currency: str) -> bool:
     return bool(t_low) and (any(k in t_low for k in TIER1_KEYWORDS) or imp == "high")
 
 
+def _iter_currency_tags(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [p.strip().upper() for p in raw.split(",") if p.strip()]
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return [str(c).strip().upper() for c in raw if str(c).strip()]
+    return []
+
+
 def _window_slot_sig(w: dict[str, Any]) -> tuple[str, str]:
-    ccy_sig = ",".join(sorted(str(c).strip().upper() for c in (w.get("currencies") or []) if str(c).strip()))
+    ccy_sig = ",".join(sorted(set(_iter_currency_tags(w.get("currencies")))))
     start_raw = str(w.get("start_utc") or w.get("start") or "")
     parsed_dt = _parse_event_dt(start_raw)
     slot_key = parsed_dt.strftime("%Y-%m-%dT%H:%M") if parsed_dt is not None else start_raw[:16]
@@ -67,6 +77,7 @@ def _merge_same_slot_window(existing: dict[str, Any], cand: dict[str, Any]) -> d
     ca_start = _parse_event_dt(ca_start_raw)
     if ex_start is not None and ca_start is not None and ca_start < ex_start:
         out["start_utc"] = cand.get("start_utc") or ca_start.isoformat()
+        out.pop("start", None)
         if "start_vn" in cand:
             out["start_vn"] = cand["start_vn"]
 
@@ -80,6 +91,7 @@ def _merge_same_slot_window(existing: dict[str, Any], cand: dict[str, Any]) -> d
     )
     if cand_extends:
         out["end_utc"] = cand.get("end_utc") or cand.get("end")
+        out.pop("end", None)
         if "end_vn" in cand:
             out["end_vn"] = cand["end_vn"]
 
@@ -105,11 +117,18 @@ def _merge_same_slot_window(existing: dict[str, Any], cand: dict[str, Any]) -> d
         out["title"] = f"{ex_title} / {ca_title}"
 
     merged_ccys = sorted(
-        {str(c).strip().upper() for c in (existing.get("currencies") or []) if str(c).strip()}
-        | {str(c).strip().upper() for c in (cand.get("currencies") or []) if str(c).strip()}
+        set(_iter_currency_tags(existing.get("currencies")))
+        | set(_iter_currency_tags(cand.get("currencies")))
     )
     if merged_ccys:
         out["currencies"] = merged_ccys
+    ex_excl = set(_iter_currency_tags(existing.get("exclude_currencies")))
+    ca_excl = set(_iter_currency_tags(cand.get("exclude_currencies")))
+    common_excl = sorted(ex_excl & ca_excl)
+    if common_excl:
+        out["exclude_currencies"] = common_excl
+    else:
+        out.pop("exclude_currencies", None)
     if "min_pool_score" in existing or "min_pool_score" in cand:
         scores: list[float] = []
         for raw_sc in (existing.get("min_pool_score"), cand.get("min_pool_score")):

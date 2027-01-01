@@ -439,7 +439,7 @@ def _read_account_balance_readonly(
                 if col in row_keys and row[col] is not None:
                     try:
                         val = float(row[col]) / scale
-                        if val > 0:
+                        if math.isfinite(val) and val > 0:
                             return val
                     except (TypeError, ValueError):
                         continue
@@ -451,7 +451,7 @@ def _read_account_balance_readonly(
             try:
                 val = float(row["balance"])
                 pa_ccy = str(row["currency"] or "").strip().upper() if "currency" in pa_cols else ""
-                if val > 0:
+                if math.isfinite(val) and val > 0:
                     if (
                         pa_ccy in _CENT_CURRENCIES
                         or (is_shared_db and val >= 10_000.0)
@@ -734,8 +734,10 @@ def _resolve_exp_param_source(
 def _cast_bool(val: Any) -> bool:
     if isinstance(val, bool):
         return val
-    if isinstance(val, (int, float)):
-        return bool(int(val))
+    if isinstance(val, int):
+        return bool(val)
+    if isinstance(val, float):
+        return math.isfinite(val) and val != 0.0
     if isinstance(val, str):
         s = val.strip().lower()
         if s in ("1", "true", "yes", "on", "live"):

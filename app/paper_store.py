@@ -266,8 +266,15 @@ class PaperStore:
             with _WAL_ANCHORS_LOCK:
                 if resolved not in _WAL_ANCHORS:
                     anchor = sqlite3.connect(resolved, timeout=15, isolation_level=None, check_same_thread=False)
-                    anchor.execute("PRAGMA journal_mode = WAL")
-                    anchor.execute("PRAGMA wal_autocheckpoint = 1000")
+                    try:
+                        anchor.execute("PRAGMA journal_mode = WAL")
+                        anchor.execute("PRAGMA wal_autocheckpoint = 1000")
+                    except Exception:
+                        try:
+                            anchor.close()
+                        except Exception:
+                            pass
+                        raise
                     _WAL_ANCHORS[resolved] = anchor
         except Exception:
             pass

@@ -58,7 +58,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"$ {' '.join(cmd)}", flush=True)
         if args.dry_run:
             continue
-        rc = subprocess.call(cmd, cwd=ROOT, env=child_env)
+        try:
+            rc = subprocess.call(cmd, cwd=ROOT, env=child_env)
+        except OSError as exc:
+            print(f"[!] Failed to launch command ({exc}): {' '.join(cmd)}", file=sys.stderr, flush=True)
+            return 1
         if rc != 0:
             print(f"[!] Command failed with exit code {rc}: {' '.join(cmd)}", flush=True)
             return rc

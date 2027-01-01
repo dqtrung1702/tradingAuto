@@ -26,6 +26,7 @@ from app.boss_flow import (
 from app.ohlcv_store import ParquetOHLCVStore
 from tools import agent_bus
 from tools.radartrading_ops.diagnostics import resolve_main_ohlcv_dir
+from tools.radartrading_ops.file_io import sqlite_readonly_uri
 from tools.radartrading_ops.roster_ssot import get_flows_roster_ssot, resolve_root_dir
 
 PEER_UNIVERSE: tuple[str, ...] = (
@@ -409,7 +410,7 @@ def _safe_finite_float(val: Any) -> float | None:
 def _read_boss_paper_summary_readonly(boss_db: Path, cutoff_msc: int) -> dict[str, Any] | None:
     conn: sqlite3.Connection | None = None
     try:
-        uri = f"file:{boss_db.resolve().as_posix()}?mode=ro"
+        uri = sqlite_readonly_uri(boss_db)
         conn = sqlite3.connect(uri, uri=True, timeout=1.5)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only = ON")
@@ -561,19 +562,23 @@ def audit_boss_operations(
         if rec.get("watch_plan") or isinstance(rev.get("watch_plan"), dict):
             watch_plan_cnt += 1
 
-        sc = rev.get("total_score")
-        if isinstance(sc, (int, float)) and math.isfinite(float(sc)):
-            total_scores.append(float(sc))
+        sc = _safe_finite_float(rev.get("total_score"))
+        if sc is not None:
+            total_scores.append(sc)
 
         scores_obj = rev.get("scores")
         if isinstance(scores_obj, dict):
             for grp in ("structure", "location", "momentum", "psychology", "risk"):
                 g_obj = scores_obj.get(grp)
-                if isinstance(g_obj, dict) and isinstance(g_obj.get("subtotal"), (int, float)):
-                    sub_lists[grp].append(float(g_obj["subtotal"]))
+                if isinstance(g_obj, dict):
+                    sub_v = _safe_finite_float(g_obj.get("subtotal"))
+                    if sub_v is not None:
+                        sub_lists[grp].append(sub_v)
             psy_obj = scores_obj.get("psychology")
-            if isinstance(psy_obj, dict) and isinstance(psy_obj.get("positioning"), (int, float)):
-                sub_lists["positioning"].append(float(psy_obj["positioning"]))
+            if isinstance(psy_obj, dict):
+                pos_v = _safe_finite_float(psy_obj.get("positioning"))
+                if pos_v is not None:
+                    sub_lists["positioning"].append(pos_v)
 
         for m_item in rev.get("missing_data") or []:
             missing_cnt[str(m_item)] += 1
@@ -701,7 +706,13 @@ def _simulate_setup_forward_ohlc(
         return {"simulated": False, "reason": "invalid_setup_geometry"}
 
     sim_tf = "1m"
-    end_ts = as_of_ts + pd.Timedelta(hours=max(0.5, float(horizon_hours)))
+    try:
+        h_val = float(horizon_hours)
+    except (TypeError, ValueError):
+        return {"simulated": False, "reason": "invalid_horizon_hours"}
+    if not math.isfinite(h_val) or h_val <= 0.0:
+        return {"simulated": False, "reason": "invalid_horizon_hours"}
+    end_ts = as_of_ts + pd.Timedelta(hours=max(0.5, h_val))
     fwd = pd.DataFrame()
     for cand_tf in ("1m", "5m", "15m", "30m", "1h"):
         df_c = _load_tf_frame_from_store(ohlcv_store, symbol, cand_tf)
@@ -718,9 +729,15 @@ def _simulate_setup_forward_ohlc(
 
     mfe_px = 0.0
     mae_px = 0.0
+    last_valid_close: float | None = None
     for _, row in fwd.iterrows():
         hi = float(row["high"])
         lo = float(row["low"])
+        cl = float(row["close"])
+        if math.isfinite(cl):
+            last_valid_close = cl
+        if not (math.isfinite(hi) and math.isfinite(lo)):
+            continue
         if side == "buy":
             mfe_px = max(mfe_px, hi - entry)
             mae_px = max(mae_px, entry - lo)
@@ -760,8 +777,9 @@ def _simulate_setup_forward_ohlc(
                 "mae_r": round(mae_px / risk, 2),
             }
 
-    last_cl = float(fwd.iloc[-1]["close"])
-    floating_r = ((last_cl - entry) / risk) if side == "buy" else ((entry - last_cl) / risk)
+    if last_valid_close is None:
+        return {"simulated": False, "reason": "non_finite_forward_ohlc"}
+    floating_r = ((last_valid_close - entry) / risk) if side == "buy" else ((entry - last_valid_close) / risk)
     return {
         "simulated": True,
         "sim_tf": sim_tf,

@@ -2729,7 +2729,7 @@
   },
   "G2": {
     "flow_id": "G2",
-    "name": "GBP G2: Liquidity Breakout (15m/1h/2h · Âu–Mỹ)",
+    "name": "GBP G2: Liquidity Breakout (15m/1h/4h · Âu–Mỹ)",
     "poi_kind": "liq_breakout",
     "symbol": "GBPUSDc",
     "enabled": true,

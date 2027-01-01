@@ -208,13 +208,38 @@ def greedy(events: pd.DataFrame, tag: str = TAG) -> pd.DataFrame:
     return ev.loc[keep]
 
 
+def _parse_ts_or(raw: object, fallback: pd.Timestamp) -> pd.Timestamp:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    ts = pd.to_datetime(raw, utc=True, errors="coerce")
+    return fallback if pd.isna(ts) else pd.Timestamp(ts)
+
+
+def _parse_iso_utc(raw: object) -> datetime | None:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _sub_wr_exp(sub: pd.DataFrame, tag: str = TAG) -> tuple[int, float, float]:
     if sub.empty:
         return 0, math.nan, math.nan
     out = sub[f"out_{tag}"]
     w, l = int((out == "WIN").sum()), int((out == "LOSS").sum())
     wr = (w / (w + l) * 100.0) if (w + l) > 0 else math.nan
-    return int(len(sub)), wr, float(sub[f"r_{tag}"].mean())
+    r_vals = pd.to_numeric(sub[f"r_{tag}"], errors="coerce")
+    return int(len(sub)), wr, float(r_vals.mean())
 
 
 def metrics(
@@ -249,6 +274,7 @@ def metrics(
     out = closed[f"out_{tag}"]
     gain, loss = float(r[r > 0].sum()), float(-r[r < 0].sum())
     cum = np.cumsum(r)
+    peak = np.maximum(0.0, np.maximum.accumulate(cum))
     wins, losses = int((out == "WIN").sum()), int((out == "LOSS").sum())
 
     def half(mask: np.ndarray) -> float:
@@ -272,7 +298,7 @@ def metrics(
         "pf": float(gain / loss) if loss > 0 else (99.0 if gain > 0 else 0.0),
         "wr": wins / (wins + losses) * 100 if wins + losses else 0.0,
         "sum_r": float(r.sum()),
-        "max_dd": float((np.maximum.accumulate(cum) - cum).max()),
+        "max_dd": float((peak - cum).max()),
         "h1": h1,
         "h2": h2,
         "n_l1": n_l1, "wr_l1": wr_l1, "exp_l1": exp_l1,
@@ -486,9 +512,6 @@ def decide(
     coverage_ok: bool,
     cooldown_since: str | None,
 ) -> dict:
-    vals = sorted(table)
-    live_key = nearest(vals, live_val)
-    cur = table[live_key]
     limit = RULES["step_limit"][name]
     flow_focus = PARAM_FLOW.get(name, "ALL")
     min_flow_n = int(RULES.get("min_flow_trades", 8))
@@ -499,6 +522,12 @@ def decide(
         "delta_exp_r": 0.0, "delta_flow_exp_r": None, "delta_sum_r": 0.0, "affected_trades": 0,
         "trigger_mode": "standard", "reason": "", "failed": [], "cli": None,
     }
+    if not table:
+        result["reason"] = "không có bảng dữ liệu để đánh giá."
+        return result
+    vals = sorted(table)
+    live_key = nearest(vals, live_val)
+    cur = table[live_key]
     sprof = get_symbol_profile(symbol)
     if flow_focus == "L1" and is_forex_l2_only_symbol(symbol):
         result["reason"] = "Mã Forex chuyên biệt Luồng 2 (L1 đã tắt để chống nhiễu bẫy cấu trúc liên ngân hàng)."
@@ -974,15 +1003,22 @@ def live_sections_md(days: int) -> str:
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     try:
         from app.tuning_journal import read_events
-        ev = [e for e in read_events(JOURNAL_PATH) if e.get("logged_at", "") >= cutoff.isoformat()]
+        ev = [
+            e for e in read_events(JOURNAL_PATH)
+            if (_parse_iso_utc(e.get("logged_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= cutoff
+        ]
     except Exception:
         ev = []
     if ev:
         d = pd.DataFrame(ev)
         if "symbol" in d:
             d["symbol"] = d["symbol"].map(_tag_roster_symbol)
-        sig = d[d["event"] == "signal"].groupby(["symbol", "flow"]).size().reset_index(name="n") if "flow" in d else pd.DataFrame()
-        if "event" in d and "gate" in d:
+        sig = (
+            d[d["event"] == "signal"].groupby(["symbol", "flow"]).size().reset_index(name="n")
+            if ("event" in d and "symbol" in d and "flow" in d)
+            else pd.DataFrame()
+        )
+        if "event" in d and "gate" in d and "symbol" in d:
             d_blk = d[d["event"] == "blocked"].copy()
             if not d_blk.empty:
                 d_blk["flow"] = d_blk["flow"].fillna("-") if "flow" in d_blk else "-"
@@ -991,7 +1027,11 @@ def live_sections_md(days: int) -> str:
                 blk = pd.DataFrame()
         else:
             blk = pd.DataFrame()
-        fil = d[d["event"] == "filled"].groupby("symbol").size().reset_index(name="n")
+        fil = (
+            d[d["event"] == "filled"].groupby("symbol").size().reset_index(name="n")
+            if ("event" in d and "symbol" in d)
+            else pd.DataFrame()
+        )
         parts.append(f"**Live journal {days} ngày:** {len(ev)} sự kiện.")
         if not sig.empty:
             parts.append("Tín hiệu live theo luồng:\n" + md_table(["symbol", "flow", "n"], sig.values.tolist()))
@@ -1002,7 +1042,10 @@ def live_sections_md(days: int) -> str:
     else:
         parts.append(f"_Live journal {days} ngày chưa có sự kiện._")
 
-    changes = [c for c in read_jsonl(PARAM_CHANGES_PATH) if str(c.get("logged_at", "")) >= cutoff.isoformat()]
+    changes = [
+        c for c in read_jsonl(PARAM_CHANGES_PATH)
+        if (_parse_iso_utc(c.get("logged_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= cutoff
+    ]
     if changes:
         c_rows = [
             [
@@ -1151,9 +1194,6 @@ def decide_specialized_flow(
     cooldown_since: str | None,
 ) -> dict:
     fid = cfg.flow_id.upper()
-    vals = sorted(table)
-    live_key = nearest(vals, live_val)
-    cur = table[live_key]
     limit = RULES["step_limit"][name]
     min_flow_n = int(RULES.get("min_flow_trades", 8))
     min_flow_dexp = float(RULES.get("min_delta_flow_exp_r", 0.15))
@@ -1173,6 +1213,12 @@ def decide_specialized_flow(
         "failed": [],
         "cli": None,
     }
+    if not table:
+        result["reason"] = "không có bảng dữ liệu để đánh giá."
+        return result
+    vals = sorted(table)
+    live_key = nearest(vals, live_val)
+    cur = table[live_key]
     if not coverage_ok:
         result["reason"] = f"Độ phủ cửa sổ < {min_cov_days} ngày giao dịch."
         return result
@@ -1405,7 +1451,7 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
         df = df.assign(entry_time=pd.to_datetime(df["entry_time"], utc=True, errors="coerce"))
         df = df[df["entry_time"].notna()].reset_index(drop=True)
     if not df.empty:
-        max_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
+        max_dt = _parse_ts_or(meta.get("eval_last"), df["entry_time"].max())
         df = df[df["entry_time"] >= max_dt - pd.Timedelta(days=flow_days)].reset_index(drop=True)
 
     if df.empty:
@@ -1447,8 +1493,8 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
     tols = sorted(set(meta.get("tols_evaluated", [round(float(cfg.eqh_tolerance_atr), 3)])) | {round(float(cfg.eqh_tolerance_atr), 3)})
     sl_live = int(nearest([float(s) for s in sls], float(cfg.swing_left))) if sls else int(cfg.swing_left)
     tol_live = float(nearest([float(t) for t in tols], float(cfg.eqh_tolerance_atr)))
-    eval_first_dt = pd.to_datetime(meta.get("eval_first", df["entry_time"].min()), utc=True)
-    eval_last_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
+    eval_first_dt = _parse_ts_or(meta.get("eval_first"), df["entry_time"].min())
+    eval_last_dt = _parse_ts_or(meta.get("eval_last"), df["entry_time"].max())
     t_min = min(eval_first_dt, df["entry_time"].min())
     t_max = max(eval_last_dt, df["entry_time"].max())
     mid = t_min + (t_max - t_min) / 2
@@ -1597,7 +1643,7 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
     except Exception:
         pass
     if not df.empty:
-        max_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
+        max_dt = _parse_ts_or(meta.get("eval_last"), df["entry_time"].max())
         df = df[df["entry_time"] >= max_dt - pd.Timedelta(days=days)].reset_index(drop=True)
 
     trading_days = float(meta.get("trading_days", meta.get("span_days", 0.0)))
@@ -1757,7 +1803,13 @@ def main() -> int:
 
     now = datetime.now(timezone.utc)
     cooldowns = active_cooldowns(now)
-    sym_list = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    sym_list: list[str] = []
+    seen_syms: set[str] = set()
+    for raw_s in args.symbols.split(","):
+        s = raw_s.strip()
+        if s and s.upper() not in seen_syms:
+            seen_syms.add(s.upper())
+            sym_list.append(s)
     if not sym_list:
         print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
         return 1

@@ -72,24 +72,24 @@ def _mid_price(tick: Dict[str, Any]) -> float:
 def downsample_per_second_extremes(ticks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not ticks:
         return []
-    ticks_sorted = sorted(ticks, key=lambda t: t.get("time_msc", 0))
+    ticks_sorted = sorted(ticks, key=lambda t: int(t.get("time_msc") or 0))
     per_second: dict[int, List[Dict[str, Any]]] = {}
     for tick in ticks_sorted:
-        sec = int(tick.get("time_msc", 0)) // 1000
+        sec = int(tick.get("time_msc") or 0) // 1000
         per_second.setdefault(sec, []).append(tick)
 
     result: List[Dict[str, Any]] = []
     for sec in sorted(per_second.keys()):
         bucket = per_second[sec]
-        low_tick = min(bucket, key=lambda t: (_mid_price(t), t.get("time_msc", 0)))
-        high_tick = max(bucket, key=lambda t: (_mid_price(t), -t.get("time_msc", 0)))
+        low_tick = min(bucket, key=lambda t: (_mid_price(t), int(t.get("time_msc") or 0)))
+        high_tick = max(bucket, key=lambda t: (_mid_price(t), -int(t.get("time_msc") or 0)))
         if low_tick is high_tick:
             snap = dict(low_tick)
             snap["time_msc"] = sec * 1000
             result.append(snap)
             continue
-        low_t = int(low_tick.get("time_msc", 0))
-        high_t = int(high_tick.get("time_msc", 0))
+        low_t = int(low_tick.get("time_msc") or 0)
+        high_t = int(high_tick.get("time_msc") or 0)
         if high_t < low_t:
             first_snap = dict(high_tick)
             second_snap = dict(low_tick)
@@ -143,10 +143,11 @@ class ParquetTickStore:
             raise ValueError(f"Path traversal rejected for symbol: {symbol!r}")
         return clean
 
-    def _symbol_dir(self, symbol: str) -> str:
+    def _symbol_dir(self, symbol: str, *, create: bool = True) -> str:
         sym_clean = self._validate_symbol(symbol)
         path = os.path.join(os.path.abspath(self.base_dir), sym_clean)
-        os.makedirs(path, exist_ok=True)
+        if create:
+            os.makedirs(path, exist_ok=True)
         return path
 
     def _file_path(self, symbol: str, day: date) -> str:
@@ -273,7 +274,7 @@ class ParquetTickStore:
         return await asyncio.to_thread(self.append_ticks_sync, rows)
 
     def _list_candidate_files(self, symbol: str, start_date: date) -> List[str]:
-        sym_dir = self._symbol_dir(symbol)
+        sym_dir = self._symbol_dir(symbol, create=False)
         files: List[str] = []
         if not os.path.isdir(sym_dir):
             return files
@@ -311,7 +312,12 @@ class ParquetTickStore:
         if df.empty or "time_msc" not in df.columns or "symbol" not in df.columns:
             return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
-        df = df[df["symbol"] == sym_clean]
+        df = df[df["symbol"] == sym_clean].copy()
+        t_num = pd.to_numeric(df["time_msc"], errors="coerce")
+        df = df[t_num.notna()].copy()
+        if df.empty:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        df["time_msc"] = t_num[t_num.notna()].astype("int64")
         df = df.drop_duplicates(subset=["time_msc"], keep="last")
         df = df[df["time_msc"] >= int(cutoff.timestamp() * 1000)]
         df = df.sort_values("time_msc")
@@ -323,11 +329,13 @@ class ParquetTickStore:
 
     def load_range_sync(self, symbol: str, start: datetime, end: datetime) -> pd.DataFrame:
         sym_clean = self._validate_symbol(symbol)
-        sym_dir = self._symbol_dir(sym_clean)
-        if not os.path.isdir(sym_dir):
-            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         start_utc = start.astimezone(timezone.utc) if start.tzinfo else start.replace(tzinfo=timezone.utc)
         end_utc = end.astimezone(timezone.utc) if end.tzinfo else end.replace(tzinfo=timezone.utc)
+        if start_utc > end_utc:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        sym_dir = self._symbol_dir(sym_clean, create=False)
+        if not os.path.isdir(sym_dir):
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         start_date = start_utc.date() - timedelta(days=1)
         end_date = end_utc.date() + timedelta(days=1)
         files: List[str] = []
@@ -358,56 +366,69 @@ class ParquetTickStore:
         if df.empty or "time_msc" not in df.columns or "symbol" not in df.columns:
             return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
         df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
-        df = df[df["symbol"] == sym_clean]
+        df = df[df["symbol"] == sym_clean].copy()
+        t_num = pd.to_numeric(df["time_msc"], errors="coerce")
+        df = df[t_num.notna()].copy()
+        if df.empty:
+            return pd.DataFrame(columns=["time_msc", "symbol", "bid", "ask", "last", "volume", "volume_real", "datetime"])
+        df["time_msc"] = t_num[t_num.notna()].astype("int64")
         df = df.drop_duplicates(subset=["time_msc"], keep="last")
-        df["datetime"] = pd.to_datetime(df["time_msc"], unit="ms", utc=True, errors="coerce")
-        df = df.dropna(subset=["datetime"])
-        mask = (df["datetime"] >= start_utc) & (df["datetime"] <= end_utc)
-        df = df[mask]
+        start_msc = int(start_utc.timestamp() * 1000)
+        end_msc = int(end_utc.timestamp() * 1000)
+        df = df[(df["time_msc"] >= start_msc) & (df["time_msc"] <= end_msc)].copy()
         df = df.sort_values("time_msc")
+        df["datetime"] = pd.to_datetime(df["time_msc"], unit="ms", utc=True)
         return df
 
     async def load_range(self, symbol: str, start: datetime, end: datetime) -> pd.DataFrame:
         return await asyncio.to_thread(self.load_range_sync, symbol, start, end)
 
     def latest_time_msc_sync(self, symbol: str) -> Optional[int]:
-        sym_dir = self._symbol_dir(symbol)
+        sym_dir = self._symbol_dir(symbol, create=False)
         if not os.path.isdir(sym_dir):
             return None
         files = sorted(self._list_candidate_files(symbol, start_date=date.min))
         if not files:
             return None
-        last_file = files[-1]
-        try:
-            with self._file_lock(last_file):
-                df = pd.read_parquet(last_file, columns=["time_msc"])
-            if df.empty:
-                return None
-            return int(df["time_msc"].max())
-        except Exception as exc:
-            logger.warning("ParquetTickStore failed reading %s: %s", last_file, exc)
-            return None
+        for path in reversed(files):
+            try:
+                with self._file_lock(path):
+                    df = pd.read_parquet(path, columns=["time_msc"])
+                if df.empty or "time_msc" not in df.columns:
+                    continue
+                vals = pd.to_numeric(df["time_msc"], errors="coerce").dropna()
+                if vals.empty:
+                    continue
+                return int(vals.max())
+            except Exception as exc:
+                logger.warning("ParquetTickStore failed reading %s: %s", path, exc)
+                continue
+        return None
 
     async def latest_time_msc(self, symbol: str) -> Optional[int]:
         return await asyncio.to_thread(self.latest_time_msc_sync, symbol)
 
     def earliest_time_msc_sync(self, symbol: str) -> Optional[int]:
-        sym_dir = self._symbol_dir(symbol)
+        sym_dir = self._symbol_dir(symbol, create=False)
         if not os.path.isdir(sym_dir):
             return None
         files = sorted(self._list_candidate_files(symbol, start_date=date.min))
         if not files:
             return None
-        first_file = files[0]
-        try:
-            with self._file_lock(first_file):
-                df = pd.read_parquet(first_file, columns=["time_msc"])
-            if df.empty:
-                return None
-            return int(df["time_msc"].min())
-        except Exception as exc:
-            logger.warning("ParquetTickStore failed reading %s: %s", first_file, exc)
-            return None
+        for path in files:
+            try:
+                with self._file_lock(path):
+                    df = pd.read_parquet(path, columns=["time_msc"])
+                if df.empty or "time_msc" not in df.columns:
+                    continue
+                vals = pd.to_numeric(df["time_msc"], errors="coerce").dropna()
+                if vals.empty:
+                    continue
+                return int(vals.min())
+            except Exception as exc:
+                logger.warning("ParquetTickStore failed reading %s: %s", path, exc)
+                continue
+        return None
 
     async def earliest_time_msc(self, symbol: str) -> Optional[int]:
         return await asyncio.to_thread(self.earliest_time_msc_sync, symbol)
@@ -432,7 +453,8 @@ class ParquetTickStore:
                 with self._file_lock(path):
                     part = pd.read_parquet(path, columns=["time_msc"])
                 if part is not None and not part.empty and "time_msc" in part.columns:
-                    vals = part["time_msc"].to_numpy(dtype=np.int64, copy=False)
+                    vals = pd.to_numeric(part["time_msc"], errors="coerce").dropna().to_numpy(dtype=np.int64)
+                    vals = vals[vals > 0]
                     if vals.size > 0:
                         chunks.append(vals)
             except Exception as exc:
@@ -480,6 +502,8 @@ class ParquetTickStore:
         ]
 
     def purge_older_than(self, days: int, symbol: Optional[str] = None) -> int:
+        if days <= 0:
+            return 0
         cutoff = datetime.now(timezone.utc).date() - timedelta(days=days)
         targets = [self._validate_symbol(symbol)] if symbol else self.list_symbols()
         removed = 0

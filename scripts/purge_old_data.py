@@ -71,7 +71,9 @@ def purge_parquet_ticks(
     protected_artifacts: set[Path] | None = None,
     root_dir: Path | str | None = None,
 ) -> Tuple[int, float]:
-    cutoff = datetime.now(timezone.utc).date() - timedelta(days=days)
+    if int(days) <= 0:
+        return 0, 0.0
+    cutoff = datetime.now(timezone.utc).date() - timedelta(days=int(days))
     removed_count = 0
     reclaimed_bytes = 0
     eff_root = Path(root_dir).resolve() if root_dir is not None else ROOT_DIR
@@ -111,6 +113,10 @@ def purge_parquet_ticks(
                     except Exception as exc:
                         print(f"  ❌ Lỗi khi xóa {file_path}: {exc}")
                         continue
+                    try:
+                        os.remove(file_path + ".lock")
+                    except OSError:
+                        pass
                 sym_removed += 1
                 sym_bytes += fsize
 
@@ -195,6 +201,8 @@ def purge_old_reports(
     protected_artifacts: set[Path] | None = None,
 ) -> Tuple[int, float]:
     eff_days = int(retention_days) if retention_days is not None else int(days)
+    if eff_days <= 0:
+        return 0, 0.0
     cutoff = datetime.now(timezone.utc).date() - timedelta(days=eff_days)
     removed_count = 0
     reclaimed_bytes = 0
@@ -302,11 +310,25 @@ def purge_stale_vector_mmap(
         else load_protected_journal_artifacts(eff_root)
     )
     cutoff_ts = time.time() - max(float(max_age_hours), 0.0) * 3600.0
+    protected_mmap_dir: Path | None = None
+    env_mmap = os.environ.get("RADAR_VECTOR_MMAP_DIR", "").strip()
+    if env_mmap:
+        try:
+            protected_mmap_dir = Path(env_mmap).resolve()
+        except OSError:
+            protected_mmap_dir = None
     removed_dirs = 0
     reclaimed_bytes = 0
     for name in sorted(os.listdir(eff_mmap_root)):
         sub = os.path.join(eff_mmap_root, name)
-        if not os.path.isdir(sub):
+        if not os.path.isdir(sub) or os.path.islink(sub):
+            continue
+        sub_res = Path(sub).resolve()
+        if protected_mmap_dir is not None and (
+            sub_res == protected_mmap_dir
+            or protected_mmap_dir in sub_res.parents
+            or sub_res in protected_mmap_dir.parents
+        ):
             continue
         if is_path_protected_by_journal(sub, protected):
             continue
@@ -316,6 +338,12 @@ def purge_stale_vector_mmap(
             continue
         if mtime >= cutoff_ts:
             continue
+        lock_fp = os.path.join(sub, ".active.lock")
+        if os.path.exists(lock_fp) and not dry_run:
+            try:
+                os.remove(lock_fp)
+            except OSError:
+                continue
         dir_bytes = 0
         for dp, _, fns in os.walk(sub):
             for fn in fns:
@@ -388,6 +416,12 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    if int(args.days) <= 0 or int(args.report_days) <= 0:
+        print(
+            f"[!] --days ({args.days}) và --report-days ({args.report_days}) phải > 0.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     print("=" * 65)
     print(f"🧹 CÔNG CỤ DỌN DẸP DỮ LIỆU RADARTRADING {'[DRY-RUN]' if args.dry_run else ''}")

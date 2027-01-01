@@ -1869,23 +1869,30 @@ class LiveMT5TradingService(PaperTradingService):
                     pid = str(r["position_id"] or "")
                     if owners.get(pid) == "manual":
                         continue
-                    rk = set(r.keys())
-                    cl_msc = int(r["closed_at_msc"] or 0)
-                    ent_dec = Decimal(str(r["entry_price"] or "0"))
-                    sl_dec = Decimal(str(r["stop_loss"] or "0"))
-                    ex_dec = Decimal(str(r["exit_price"] or "0"))
-                    vol_dec = Decimal(str(r["volume"] or "0")) if "volume" in rk else Decimal("0")
-                    raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
-                    pnl_usd, _, _ = normalize_closed_trade_pnl(
-                        r["realized_pnl"] or "0",
-                        pnl_currency=raw_pnl_ccy,
-                        symbol=str(r["symbol"] or ""),
-                        entry_price=ent_dec,
-                        exit_price=ex_dec,
-                        volume=vol_dec,
-                        is_isolated_paper=True,
-                        account_currency_hint=acct_ccy,
-                    )
+                    try:
+                        rk = set(r.keys())
+                        cl_msc = int(r["closed_at_msc"] or 0)
+                        ent_dec = Decimal(str(r["entry_price"] or "0"))
+                        sl_dec = Decimal(str(r["stop_loss"] or "0"))
+                        ex_dec = Decimal(str(r["exit_price"] or "0"))
+                        vol_dec = Decimal(str(r["volume"] or "0")) if "volume" in rk else Decimal("0")
+                        if not all(d.is_finite() for d in (ent_dec, sl_dec, ex_dec, vol_dec)):
+                            continue
+                        raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
+                        pnl_usd, _, _ = normalize_closed_trade_pnl(
+                            r["realized_pnl"] or "0",
+                            pnl_currency=raw_pnl_ccy,
+                            symbol=str(r["symbol"] or ""),
+                            entry_price=ent_dec,
+                            exit_price=ex_dec,
+                            volume=vol_dec,
+                            is_isolated_paper=True,
+                            account_currency_hint=acct_ccy,
+                        )
+                        if not pnl_usd.is_finite():
+                            continue
+                    except Exception:
+                        continue
                     r_side = str(r["side"] or "").strip().lower()
                     rsn_low = str(r["reason"] or "").strip().lower()
                     outcome = classify_close_outcome(
@@ -1916,9 +1923,13 @@ class LiveMT5TradingService(PaperTradingService):
                                 ir_dec = abs(ent_dec - sl_dec)
                         if ir_dec is not None and ir_dec > Decimal("0") and ent_dec > Decimal("0") and ex_dec > Decimal("0") and not partial_done_map.get(pid, False):
                             diff_dec = (ex_dec - ent_dec) if r_side == "buy" else (ent_dec - ex_dec)
-                            total_iso_r += diff_dec / ir_dec
+                            delta_r = diff_dec / ir_dec
+                            if delta_r.is_finite():
+                                total_iso_r += delta_r
                         elif acct_one_r > Decimal("0"):
-                            total_iso_r += pnl_usd / acct_one_r
+                            delta_r = pnl_usd / acct_one_r
+                            if delta_r.is_finite():
+                                total_iso_r += delta_r
             except Exception:
                 continue
             finally:

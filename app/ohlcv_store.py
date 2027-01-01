@@ -256,7 +256,12 @@ class ParquetOHLCVStore:
             for sym_name in sym_names:
                 if not sym_name:
                     continue
-                file_path = self._file_path(tf_name, sym_name, create=False)
+                if target_sym is None and not os.path.isdir(os.path.join(tf_path, sym_name)):
+                    continue
+                try:
+                    file_path = self._file_path(tf_name, sym_name, create=False)
+                except ValueError:
+                    continue
                 with self._write_lock_for(file_path):
                     if not os.path.isfile(file_path):
                         continue
@@ -271,8 +276,12 @@ class ParquetOHLCVStore:
                         if df.empty or "datetime" not in df.columns or len(df) <= max(0, min_bars):
                             continue
                         dt = pd.to_datetime(df["datetime"], utc=True, format="mixed", errors="coerce")
-                        valid_df = df[dt.notna()].copy()
-                        valid_dt = dt[dt.notna()]
+                        valid_mask = dt.notna()
+                        valid_df = df[valid_mask].copy()
+                        valid_dt = dt[valid_mask]
+                        order = valid_dt.argsort(kind="mergesort")
+                        valid_df = valid_df.iloc[order]
+                        valid_dt = valid_dt.iloc[order]
                         kept = valid_df[valid_dt >= cutoff]
                         if min_bars > 0 and len(kept) < min_bars:
                             kept = valid_df.tail(min_bars)

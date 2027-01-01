@@ -411,7 +411,11 @@ class TradingReportOriginFilterTest(unittest.TestCase):
 
             save_llm_settings(auto_monthly_cli=True, data_dir=data_dir)
             with (
-                patch("scripts.monthly_strategy_audit.run_and_save_audit_report", return_value={"ok": True}) as agg_mock,
+                patch(
+                    "scripts.monthly_strategy_audit.run_and_save_audit_report",
+                    autospec=True,
+                    return_value={"ok": True},
+                ) as agg_mock,
                 patch("app.llm_audit._call_agy", return_value="## 8. Tự động tháng 01") as agy_mock,
             ):
                 res_ok = run_monthly_audit_pipeline_if_due(now_dt=due_dt, root_dir=root, data_dir=data_dir)
@@ -422,3 +426,74 @@ class TradingReportOriginFilterTest(unittest.TestCase):
 
                 res_dup = run_monthly_audit_pipeline_if_due(now_dt=due_dt, root_dir=root, data_dir=data_dir)
                 self.assertEqual(res_dup["reason"], "already_ran")
+
+    def test_run_and_save_audit_report_respects_root_dir(self) -> None:
+        from scripts import monthly_strategy_audit as msa
+
+        sample_summary = {
+            "window_days": 30,
+            "flags": ["FLAG_A"],
+            "promotion_candidates": [],
+            "demotion_alerts": [],
+            "creeping_sl_alerts": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with (
+                patch.object(
+                    msa,
+                    "generate_audit_report",
+                    autospec=True,
+                    return_value=("# BÁO CÁO TEST", sample_summary),
+                ) as gen_mock,
+                patch.object(
+                    msa,
+                    "update_routine_context_state",
+                    autospec=True,
+                    return_value={"ok": True},
+                ) as state_mock,
+            ):
+                res = msa.run_and_save_audit_report(days=30, root_dir=root)
+
+            gen_mock.assert_called_once_with(days=30, root_dir=root, live_db_path=None)
+            state_mock.assert_called_once()
+            self.assertEqual(state_mock.call_args.kwargs["root_dir"], root)
+            self.assertEqual(state_mock.call_args.kwargs["live_db_path"], None)
+            self.assertEqual(res["latest_path"], root / "reports" / "monthly_strategy_audit_latest.md")
+            self.assertEqual(res["summary_path"], root / "data" / "tuning" / "monthly_audit_summary.json")
+            self.assertTrue(res["dated_path"].exists())
+            self.assertEqual(res["latest_path"].read_text(encoding="utf-8"), "# BÁO CÁO TEST")
+            self.assertEqual(
+                json.loads(res["summary_path"].read_text(encoding="utf-8"))["window_days"],
+                30,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            reports_dir = root / "reports_default"
+            tuning_dir = root / "tuning_default"
+            summary_json = tuning_dir / "monthly_audit_summary.json"
+            with (
+                patch.object(msa, "REPORTS_DIR", reports_dir),
+                patch.object(msa, "TUNING_DIR", tuning_dir),
+                patch.object(msa, "MONTHLY_SUMMARY_JSON", summary_json),
+                patch.object(
+                    msa,
+                    "generate_audit_report",
+                    autospec=True,
+                    return_value=("# DEFAULT", sample_summary),
+                ) as gen_mock,
+                patch.object(
+                    msa,
+                    "update_routine_context_state",
+                    autospec=True,
+                    return_value={"ok": True},
+                ) as state_mock,
+            ):
+                res_default = msa.run_and_save_audit_report(days=14)
+
+            gen_mock.assert_called_once_with(days=14, root_dir=None, live_db_path=None)
+            self.assertIsNone(state_mock.call_args.kwargs["root_dir"])
+            self.assertEqual(res_default["latest_path"], reports_dir / "monthly_strategy_audit_latest.md")
+            self.assertEqual(res_default["summary_path"], summary_json)
+            self.assertTrue(summary_json.exists())

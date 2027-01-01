@@ -479,8 +479,8 @@ def _reaction_flags(
     tol = (atr_val if atr_val is not None else 0.0) * 0.3
     tf_minutes = _tf_to_minutes(timeframe) or 20
     window_size = 60 if tf_minutes >= 60 else 40 if tf_minutes >= 30 else 25
-    ts_last = pd.to_datetime(df["datetime"].iloc[-1]) if "datetime" in df.columns else None
-    session_active = _is_active_session(ts_last) if ts_last is not None else True
+    ts_last = pd.to_datetime(df["datetime"].iloc[-1], errors="coerce") if "datetime" in df.columns else None
+    session_active = _is_active_session(ts_last) if (ts_last is not None and pd.notna(ts_last)) else True
     flags["session_active"] = session_active
     near_zones = []
     for z in zones:
@@ -868,7 +868,7 @@ def _detect_divergences(
             h1 = highs[-(offset + 1)]
             h2 = highs[-offset]
             p1, p2 = float(h1[1]), float(h2[1])
-            if abs(p2 - p1) / max(p1, 1e-6) < 0.0002:
+            if not (math.isfinite(p1) and math.isfinite(p2)) or abs(p2 - p1) / max(abs(p1), 1e-6) < 0.0002:
                 continue
 
             r1, r2 = _get_val(osc_rsi, h1[0]), _get_val(osc_rsi, h2[0])
@@ -930,7 +930,7 @@ def _detect_divergences(
             l1 = lows[-(offset + 1)]
             l2 = lows[-offset]
             p1, p2 = float(l1[1]), float(l2[1])
-            if abs(p2 - p1) / max(p1, 1e-6) < 0.0002:
+            if not (math.isfinite(p1) and math.isfinite(p2)) or abs(p2 - p1) / max(abs(p1), 1e-6) < 0.0002:
                 continue
 
             r1, r2 = _get_val(osc_rsi, l1[0]), _get_val(osc_rsi, l2[0])

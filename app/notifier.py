@@ -59,6 +59,15 @@ def _split_telegram_html_chunks(text: str, max_len: int = TELEGRAM_SAFE_MAX_CHAR
             cur_lines: list[str] = []
             line_len = 0
             for ln in blk.split("\n"):
+                if len(ln) > max_len:
+                    if cur_lines:
+                        chunks.append("\n".join(cur_lines).strip())
+                        cur_lines, line_len = [], 0
+                    for start_idx in range(0, len(ln), max_len):
+                        piece = ln[start_idx : start_idx + max_len].strip()
+                        if piece:
+                            chunks.append(piece)
+                    continue
                 add_ln = len(ln) + (1 if cur_lines else 0)
                 if cur_lines and line_len + add_ln > max_len:
                     chunks.append("\n".join(cur_lines).strip())
@@ -207,6 +216,8 @@ def _fmt_plan_price(val: Any, sym_name: str = "") -> str:
     try:
         num = float(val)
     except (TypeError, ValueError):
+        return str(val)
+    if not math.isfinite(num):
         return str(val)
     sym_up = sym_name.upper()
     if "BTC" in sym_up or "USTEC" in sym_up or "NAS" in sym_up or abs(num) >= 10000:
@@ -452,9 +463,12 @@ def _save_persisted_map_digest(state_path: Path, scope_key: str, digest: str) ->
         try:
             existing: dict[str, Any] = {}
             if state_path.exists():
-                raw = json.loads(state_path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    existing = raw
+                try:
+                    raw = json.loads(state_path.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        existing = raw
+                except Exception:
+                    existing = {}
             existing[scope_key] = digest
             existing["updated_at"] = datetime.now(timezone.utc).isoformat()
             state_path.parent.mkdir(parents=True, exist_ok=True)

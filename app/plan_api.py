@@ -209,15 +209,23 @@ def _load_map_for_mutation() -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+def _require_symbol(symbol: str) -> str:
+    clean = str(symbol or "").strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Symbol không được để trống.")
+    return clean
+
+
 @router.post("/key-level")
 def upsert_key_level(req: UpsertKeyLevelRequest) -> dict[str, Any]:
+    sym_req = _require_symbol(req.symbol)
     if not math.isfinite(req.price) or req.price <= 0:
         raise HTTPException(status_code=400, detail="Mức giá Key Level phải là số hữu hạn và lớn hơn 0.")
     if not math.isfinite(req.base_score) or req.base_score < 0:
         raise HTTPException(status_code=400, detail="Điểm base_score phải là số hữu hạn không âm.")
     with liquidity_context._MAP_WRITE_LOCK:
         data = _load_map_for_mutation()
-        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        sym_key, bucket = _ensure_symbol_bucket(data, sym_req)
         kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
 
         px = _round_for_symbol(sym_key, req.price)
@@ -254,12 +262,15 @@ def upsert_key_level(req: UpsertKeyLevelRequest) -> dict[str, Any]:
             if req.persistent_sr is None and "persistent_sr" in old:
                 item["persistent_sr"] = bool(old["persistent_sr"])
             if req.touch_count is None and "touch_count" in old:
-                item["touch_count"] = int(old["touch_count"])
+                try:
+                    item["touch_count"] = max(1, int(old["touch_count"]))
+                except (TypeError, ValueError):
+                    pass
             if old.get("source_tf") and old.get("source_tf") != "manual" and not old.get("manual"):
                 item["source_tf"] = old["source_tf"]
-            if not old.get("manual") and _round_for_symbol(sym_key, float(old.get("price", 0.0))) != px:
+            if not old.get("manual") and _round_for_symbol(sym_key, _safe_level_price(old)) != px:
                 hidden = bucket.setdefault("hidden_auto_keys", [])
-                hidden.append({"kind": old.get("kind", ""), "price": old.get("price", 0.0)})
+                hidden.append({"kind": old.get("kind", ""), "price": _safe_level_price(old)})
             kls[req.index] = item
         else:
             kls.insert(0, item)
@@ -270,9 +281,10 @@ def upsert_key_level(req: UpsertKeyLevelRequest) -> dict[str, Any]:
 
 @router.post("/key-level/toggle")
 def toggle_key_level(req: LevelIndexRequest) -> dict[str, Any]:
+    sym_req = _require_symbol(req.symbol)
     with liquidity_context._MAP_WRITE_LOCK:
         data = _load_map_for_mutation()
-        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        sym_key, bucket = _ensure_symbol_bucket(data, sym_req)
         kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
         if not (0 <= req.index < len(kls)):
             raise HTTPException(status_code=404, detail="Không tìm thấy mốc thanh khoản cần bật/tắt.")
@@ -285,9 +297,10 @@ def toggle_key_level(req: LevelIndexRequest) -> dict[str, Any]:
 
 @router.post("/key-level/delete")
 def delete_key_level(req: LevelIndexRequest) -> dict[str, Any]:
+    sym_req = _require_symbol(req.symbol)
     with liquidity_context._MAP_WRITE_LOCK:
         data = _load_map_for_mutation()
-        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        sym_key, bucket = _ensure_symbol_bucket(data, sym_req)
         kls: list[dict[str, Any]] = bucket.setdefault("key_levels", [])
         if not (0 <= req.index < len(kls)):
             raise HTTPException(status_code=404, detail="Không tìm thấy mốc thanh khoản cần xóa.")
@@ -300,9 +313,10 @@ def delete_key_level(req: LevelIndexRequest) -> dict[str, Any]:
 
 
 def _restore_hidden_sync(symbol: str) -> str:
+    sym_req = _require_symbol(symbol)
     with liquidity_context._MAP_WRITE_LOCK:
         data = _load_map_for_mutation()
-        sym_key, bucket = _ensure_symbol_bucket(data, symbol.strip())
+        sym_key, bucket = _ensure_symbol_bucket(data, sym_req)
         bucket["hidden_auto_keys"] = []
         _atomic_save_map(data)
         return sym_key
@@ -320,6 +334,7 @@ async def restore_hidden_auto_levels(request: Request, symbol: str = Query(...))
 
 @router.post("/avoid-zone")
 def add_avoid_zone(req: UpsertAvoidZoneRequest) -> dict[str, Any]:
+    sym_req = _require_symbol(req.symbol)
     if not math.isfinite(req.lower) or not math.isfinite(req.upper):
         raise HTTPException(status_code=400, detail="Khoảng giá Avoid Zone phải là số hữu hạn.")
     if not math.isfinite(req.min_pool_score) or req.min_pool_score < 0:
@@ -329,11 +344,15 @@ def add_avoid_zone(req: UpsertAvoidZoneRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Khoảng giá Avoid Zone không hợp lệ (cần Giá dưới < Giá trên).")
     with liquidity_context._MAP_WRITE_LOCK:
         data = _load_map_for_mutation()
-        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        sym_key, bucket = _ensure_symbol_bucket(data, sym_req)
+        r_lo = _round_for_symbol(sym_key, lo)
+        r_hi = _round_for_symbol(sym_key, hi)
+        if r_lo <= 0 or r_hi <= r_lo:
+            raise HTTPException(status_code=400, detail="Khoảng giá Avoid Zone sau làm tròn không hợp lệ (cần Giá dưới < Giá trên).")
         az_list: list[dict[str, Any]] = bucket.setdefault("avoid_zones", [])
         az_list.insert(0, {
-            "lower": _round_for_symbol(sym_key, lo),
-            "upper": _round_for_symbol(sym_key, hi),
+            "lower": r_lo,
+            "upper": r_hi,
             "min_pool_score": round(float(req.min_pool_score), 2),
             "reason": req.reason.strip() or "📌 Vùng hạn chế thủ công",
             "manual": True,
@@ -345,9 +364,10 @@ def add_avoid_zone(req: UpsertAvoidZoneRequest) -> dict[str, Any]:
 
 @router.post("/avoid-zone/delete")
 def delete_avoid_zone(req: DeleteAvoidZoneRequest) -> dict[str, Any]:
+    sym_req = _require_symbol(req.symbol)
     with liquidity_context._MAP_WRITE_LOCK:
         data = _load_map_for_mutation()
-        sym_key, bucket = _ensure_symbol_bucket(data, req.symbol.strip())
+        sym_key, bucket = _ensure_symbol_bucket(data, sym_req)
         az_list: list[dict[str, Any]] = bucket.setdefault("avoid_zones", [])
         if 0 <= req.index < len(az_list):
             az_list.pop(req.index)

@@ -63,7 +63,10 @@ def replay_portfolio(
     def _norm_utc(val: Any) -> pd.Timestamp:
         if val is None or pd.isna(val):
             return pd.NaT
-        ts = pd.Timestamp(val)
+        try:
+            ts = pd.Timestamp(val)
+        except Exception:
+            return pd.NaT
         if pd.isna(ts):
             return pd.NaT
         return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
@@ -107,6 +110,11 @@ def replay_portfolio(
     by_key: dict[tuple[str, str], list[Any]] = {}
     btc_sl_exits_by_flow_side: dict[tuple[str, str], list[pd.Timestamp]] = {}
     eff_cd_hours = float(btc_sl_cooldown_hours) if math.isfinite(float(btc_sl_cooldown_hours)) else 0.0
+    eff_daily_stop_r = (
+        float(flow_daily_stop_r)
+        if math.isfinite(float(flow_daily_stop_r))
+        else FLOW_DAILY_STOP_R
+    )
     cd_delta = pd.Timedelta(hours=eff_cd_hours) if eff_cd_hours > 0 else None
     cd_reason = f"btc_same_side_sl_cooldown_{eff_cd_hours:g}h"
 
@@ -133,7 +141,7 @@ def replay_portfolio(
                     continue
                 if p_ex.date() == day:
                     flow_day_r += _safe_r(prev)
-            if flow_day_r <= flow_daily_stop_r:
+            if flow_day_r <= eff_daily_stop_r:
                 res.rejected.append((t, "flow_daily_stop"))
                 continue
 

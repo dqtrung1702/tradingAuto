@@ -78,14 +78,23 @@ def _parse_utc_timestamp(val: datetime | pd.Timestamp | str | None) -> pd.Timest
     if val is None:
         return None
     if isinstance(val, pd.Timestamp):
+        if pd.isna(val):
+            return None
         return val.tz_localize("UTC") if val.tzinfo is None else val.tz_convert("UTC")
     if isinstance(val, datetime):
         ts = pd.Timestamp(val)
+        if pd.isna(ts):
+            return None
         return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
     txt = str(val).strip()
     if not txt:
         return None
-    ts = pd.Timestamp(txt)
+    try:
+        ts = pd.Timestamp(txt)
+    except (ValueError, TypeError):
+        return None
+    if pd.isna(ts):
+        return None
     return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
 
 
@@ -169,7 +178,7 @@ def _read_reference_one_r_usd(
                 if col in row_keys and row[col] is not None:
                     try:
                         val = float(row[col]) / scale
-                        if val > 0:
+                        if math.isfinite(val) and val > 0:
                             return max(val * risk_frac, 1e-9)
                     except (TypeError, ValueError):
                         continue
@@ -182,7 +191,7 @@ def _read_reference_one_r_usd(
             try:
                 bal = float(row["balance"])
                 pa_ccy = str(row["currency"] or "").strip().upper() if "currency" in pa_cols else ""
-                if bal > 0:
+                if math.isfinite(bal) and bal > 0:
                     if (
                         pa_ccy in CENT_CURRENCIES
                         or (is_shared_db and bal >= 10_000.0)
@@ -401,8 +410,10 @@ def _format_rel_label(path: Path, base_root: Path) -> str:
 def _cast_bool_flag(val: Any) -> bool:
     if isinstance(val, bool):
         return val
-    if isinstance(val, (int, float)):
-        return bool(int(val))
+    if isinstance(val, int):
+        return bool(val)
+    if isinstance(val, float):
+        return math.isfinite(val) and val != 0.0
     if isinstance(val, str):
         s = val.strip().lower()
         if s in ("1", "true", "yes", "on", "live"):
@@ -2408,6 +2419,16 @@ def _resolve_manifest_flow_trigger_tf(
     return _resolve_manifest_flow_timeframes(flow_id, manifest_payload, catalog, flows_meta)["trigger_tf"]
 
 
+def _safe_finite_float_opt(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        out = float(val)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
 def _normalize_bt_trade(raw: dict[str, Any]) -> dict[str, Any] | None:
     fid = str(raw.get("flow_id") or "").strip().upper()
     sym = str(raw.get("symbol") or "").strip()
@@ -2417,12 +2438,25 @@ def _normalize_bt_trade(raw: dict[str, Any]) -> dict[str, Any] | None:
         return None
     outcome = _normalize_outcome_label(str(raw.get("outcome") or ""))
     ex_ts = _parse_utc_timestamp(raw.get("exit_utc")) if outcome != "OPEN" else None
-    entry_px = float(raw.get("entry") if raw.get("entry") is not None else raw.get("entry_price", 0.0))
-    sl_px = float(raw.get("sl") if raw.get("sl") is not None else raw.get("stop_loss", 0.0))
-    tp_px = float(raw.get("tp") if raw.get("tp") is not None else raw.get("take_profit", entry_px))
-    exit_px = float(raw["exit_px"]) if raw.get("exit_px") is not None else None
-    risk_val = float(raw.get("risk") or abs(entry_px - sl_px))
-    r_mult = round(float(raw.get("r_mult", 0.0)), 4)
+    entry_raw = raw.get("entry") if raw.get("entry") is not None else raw.get("entry_price", 0.0)
+    entry_px = _safe_finite_float_opt(entry_raw)
+    if entry_px is None:
+        return None
+    sl_raw = raw.get("sl") if raw.get("sl") is not None else raw.get("stop_loss", 0.0)
+    sl_px = _safe_finite_float_opt(sl_raw)
+    if sl_px is None:
+        sl_px = 0.0
+    tp_raw = raw.get("tp") if raw.get("tp") is not None else raw.get("take_profit", entry_px)
+    tp_px = _safe_finite_float_opt(tp_raw)
+    if tp_px is None:
+        tp_px = entry_px
+    exit_px = _safe_finite_float_opt(raw.get("exit_px"))
+    risk_cand = _safe_finite_float_opt(raw.get("risk"))
+    risk_val = risk_cand if (risk_cand is not None and risk_cand > 0.0) else abs(entry_px - sl_px)
+    r_cand = _safe_finite_float_opt(raw.get("r_mult"))
+    if r_cand is None and raw.get("r_mult") is not None:
+        return None
+    r_mult = round(r_cand if r_cand is not None else 0.0, 4)
     return {
         "flow_id": fid,
         "symbol": sym,
@@ -2469,12 +2503,26 @@ def _normalize_loose_db_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         elif cl_ms is not None and ex_ts is None:
             ex_ts = pd.Timestamp(int(cl_ms), unit="ms", tz="UTC")
 
-    entry_px = float(raw.get("entry") if raw.get("entry") is not None else raw.get("entry_price", 0.0))
-    sl_px = float(raw.get("sl") if raw.get("sl") is not None else raw.get("stop_loss", 0.0))
-    tp_px = float(raw.get("tp") if raw.get("tp") is not None else raw.get("take_profit", 0.0))
+    entry_raw = raw.get("entry") if raw.get("entry") is not None else raw.get("entry_price", 0.0)
+    entry_px = _safe_finite_float_opt(entry_raw)
+    if entry_px is None:
+        return None
+    sl_raw = raw.get("sl") if raw.get("sl") is not None else raw.get("stop_loss", 0.0)
+    sl_px = _safe_finite_float_opt(sl_raw)
+    if sl_px is None:
+        sl_px = 0.0
+    tp_raw = raw.get("tp") if raw.get("tp") is not None else raw.get("take_profit", 0.0)
+    tp_px = _safe_finite_float_opt(tp_raw)
+    if tp_px is None:
+        tp_px = 0.0
     exit_px_raw = raw.get("exit_px") if raw.get("exit_px") is not None else raw.get("exit_price")
-    exit_px = float(exit_px_raw) if exit_px_raw is not None else None
-    r_mult = round(float(raw.get("r_mult", 0.0)), 4)
+    exit_px = _safe_finite_float_opt(exit_px_raw)
+    r_cand = _safe_finite_float_opt(raw.get("r_mult"))
+    if r_cand is None and raw.get("r_mult") is not None:
+        return None
+    r_mult = round(r_cand if r_cand is not None else 0.0, 4)
+    vol_val = _safe_finite_float_opt(raw.get("volume"))
+    pnl_val = _safe_finite_float_opt(raw.get("realized_pnl"))
 
     return {
         "position_id": str(raw.get("position_id") or f"{fid}_{int(op_ms)}"),
@@ -2489,10 +2537,10 @@ def _normalize_loose_db_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         "sl": sl_px,
         "tp": tp_px,
         "exit_px": exit_px,
-        "volume": float(raw.get("volume", 0.0) or 0.0),
+        "volume": vol_val if vol_val is not None else 0.0,
         "outcome": outcome,
         "reason": str(raw.get("reason") or outcome.lower()),
-        "realized_pnl": float(raw.get("realized_pnl", 0.0) or 0.0),
+        "realized_pnl": pnl_val if pnl_val is not None else 0.0,
         "r_mult": r_mult,
         "origin": str(raw.get("origin") or f"auto_{fid.lower()}"),
         "db_file": str(raw.get("db_file") or ""),

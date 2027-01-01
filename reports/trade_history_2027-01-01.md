@@ -1,13 +1,13 @@
 # 📊 NHẬT KÝ LỊCH SỬ GIAO DỊCH (TRADE HISTORY)
-> Cập nhật tự động lúc: **2027-01-01 16:36:47 (Giờ VN)**
+> Cập nhật tự động lúc: **2027-01-01 19:17:54 (Giờ VN)**
 
 ## 📈 Tổng quan hiệu suất
 - **Tổng số lệnh đã đóng:** 1
 - **Kết quả:** 1 Thắng (TP) | 0 Thua (SL) | 0 Hòa vốn
 - **Tỷ lệ thắng (Winrate):** 100.0%
-- **Tổng P&L đã chốt:** +25.00 USD
+- **Tổng P&L đã chốt:** +20.00 USD
 
 ## 📝 Danh sách chi tiết các lệnh
 | # | Thời gian đóng (VN) | Symbol | Chiều | Lot | Giá vào | Giá thoát | SL | TP | Lý do | P&L (USD) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1 | 2023-11-15 05:30:00 | XAUUSDc | BUY | 0.05 | 2600.00000 | 2650.0 | 2610.0 | 2660.0 | Take Profit ✅ | **+25.00** |
+| 1 | 2024-06-01 18:00:00 | XAUUSDc | BUY | 0.05 | 2500.30 | 2504.30 | 2495.00 | 2512.00 | 🤖 AGY: Chạm OB 1H [2504.5-2506.0] xuất hiện sweep_reject và gãy CHoCH 1m. | **+20.00** |

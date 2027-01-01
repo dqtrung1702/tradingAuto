@@ -38,6 +38,7 @@ DRIFT_DRIFTED = "DRIFTED"
 DRIFT_NO_SNAPSHOT = "NO_SNAPSHOT"
 DRIFT_NO_ENTRY = "NO_ENTRY"
 DRIFT_UNKNOWN_FLOW = "UNKNOWN_FLOW"
+_MISSING = object()
 
 ConfigResolver = Callable[[], tuple[dict[str, dict[str, Any]], str, list[str]]]
 
@@ -88,11 +89,15 @@ def normalize_flows(raw_flows: str | None, known: dict[str, str]) -> list[str]:
     return seen
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise JournalError(f"--metrics không được chứa hằng số phi chuẩn JSON: {token!r}.")
+
+
 def parse_metrics(raw: str | None) -> dict[str, Any]:
     if raw is None or not str(raw).strip():
         return {}
     try:
-        value = json.loads(raw)
+        value = json.loads(raw, parse_constant=_reject_json_constant)
     except json.JSONDecodeError as exc:
         raise JournalError(f"--metrics phải là JSON object hợp lệ: {exc}") from exc
     if not isinstance(value, dict):
@@ -145,7 +150,7 @@ def strategy_hash(config: dict[str, Any]) -> str:
 def diff_strategy_keys(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     a = strategy_view(old)
     b = strategy_view(new)
-    return sorted(k for k in set(a) | set(b) if a.get(k, "<missing>") != b.get(k, "<missing>"))
+    return sorted(k for k in set(a) | set(b) if a.get(k, _MISSING) != b.get(k, _MISSING))
 
 
 def resolve_effective_runtime_configs(
@@ -299,7 +304,11 @@ def compute_drift(
         row["current_hash"] = strategy_hash(current[f])
         anchor = latest_snapshot_for_flow(entries, f, ("ADOPTED",)) or latest_snapshot_for_flow(entries, f)
         if anchor is None:
-            has_entry = any(f in {str(x).upper() for x in e.get("flows") or []} for e in entries)
+            has_entry = any(
+                (f in e_flows or ALL_FLOWS_TOKEN in e_flows)
+                for e in entries
+                for e_flows in ({str(x).upper() for x in e.get("flows") or []},)
+            )
             row["status"] = DRIFT_NO_SNAPSHOT if has_entry else DRIFT_NO_ENTRY
             out.append(row)
             continue
@@ -589,10 +598,10 @@ def render_query_md(entries: list[dict[str, Any]], days: int | None, bad_lines: 
 
 def _infer_workspace_root(seed_path: Path, journal_path: Path) -> Path:
     sp = Path(seed_path).resolve()
-    if sp.parent.name == "configs":
+    if sp.parent.name.lower() == "configs":
         return sp.parent.parent
     jp = Path(journal_path).resolve()
-    if jp.parent.name == "research" and jp.parent.parent.name == "data":
+    if jp.parent.name.lower() == "research" and jp.parent.parent.name.lower() == "data":
         return jp.parent.parent.parent
     return ROOT_DIR
 

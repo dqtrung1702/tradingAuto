@@ -24,11 +24,11 @@ def resample_ticks(df: pd.DataFrame, timeframe: str = "1min") -> pd.DataFrame:
     if "volume" not in df.columns:
         df["volume"] = 0.0
     else:
-        df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0)
+        df["volume"] = _clean_series_inf(df["volume"]).fillna(0.0)
     if "volume_real" not in df.columns:
         df["volume_real"] = 0.0
     else:
-        df["volume_real"] = pd.to_numeric(df["volume_real"], errors="coerce").fillna(0.0)
+        df["volume_real"] = _clean_series_inf(df["volume_real"]).fillna(0.0)
     if "time_msc" not in df.columns:
         df["time_msc"] = 1
     tf_raw = (timeframe or "1min").strip()
@@ -220,11 +220,17 @@ def zigzag(df: pd.DataFrame, *, depth: int = 12, deviation: float = 0.0015) -> L
 def rolling_percentile(series: pd.Series, pct: float) -> float:
     if series is None or series.empty:
         return 0.0
+    try:
+        pct_f = float(pct)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(pct_f):
+        return 0.0
     clean = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     if clean.empty:
         return 0.0
-    pct = max(min(float(pct), 1.0), 0.0)
-    return float(np.nanpercentile(clean, pct * 100.0))
+    pct_clamped = max(min(pct_f, 1.0), 0.0)
+    return float(np.nanpercentile(clean, pct_clamped * 100.0))
 
 
 def adx(df: pd.DataFrame, period: int = 14) -> pd.Series:

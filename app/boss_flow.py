@@ -2483,6 +2483,7 @@ class BossFlowManager:
     ) -> dict[str, Any]:
         should_ensure_workers = False
         with self._lock:
+            prev_cfg = dict(self._config)
             if enabled is not None:
                 self._config["enabled"] = bool(enabled)
             if model is not None and model.strip():
@@ -2537,6 +2538,9 @@ class BossFlowManager:
                         time.sleep(0.015 * (attempt + 1))
                 if last_err is not None:
                     raise last_err
+            except Exception:
+                self._config = prev_cfg
+                raise
             finally:
                 if tmp_settings.exists():
                     try:

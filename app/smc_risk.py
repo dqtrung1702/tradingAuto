@@ -156,6 +156,7 @@ def check_break_even_trigger(
     paper_trading._validate_positive_finite(entry, "Entry price")
     paper_trading._validate_positive_finite(stop_loss, "Stop Loss")
     paper_trading._validate_positive_finite(current_price, "Current price")
+    paper_trading._validate_positive_finite(offset, "Break-even offset", allow_zero=True)
     paper_trading._validate_positive_finite(eff_trigger_rr, "Break-even trigger RR")
 
     if side == "buy":
@@ -289,7 +290,20 @@ def check_momentum_tp_extension(
     partial_closed: bool = False,
 ) -> tuple[bool, Decimal | None, Decimal | None, str]:
     paper_trading._validate_side(side)
-    if current_tp <= Decimal("0") or extension_count >= max_extensions:
+    if (
+        not (
+            entry.is_finite()
+            and current_sl.is_finite()
+            and current_tp.is_finite()
+            and current_price.is_finite()
+            and near_tp_fraction.is_finite()
+        )
+        or entry <= Decimal("0")
+        or current_tp <= Decimal("0")
+        or current_price <= Decimal("0")
+        or near_tp_fraction <= Decimal("0")
+        or extension_count >= max_extensions
+    ):
         return False, None, None, ""
     if frame_15m is None or frame_15m.empty or len(frame_15m) < 14:
         return False, None, None, ""
@@ -378,7 +392,7 @@ def check_momentum_tp_extension(
     atr_dec = Decimal(str(round(atr_val, 5)))
     one_r = (
         initial_risk
-        if (initial_risk is not None and initial_risk > Decimal("0"))
+        if (initial_risk is not None and initial_risk.is_finite() and initial_risk > Decimal("0"))
         else max(tp_span / Decimal("1.8"), atr_dec)
     )
     ext_dist = max(one_r * Decimal("0.9"), atr_dec)
@@ -429,7 +443,22 @@ def check_defensive_profit_lock(
     lock_ratio: Decimal = DEFENSIVE_PROFIT_LOCK_RATIO,
 ) -> tuple[bool, Decimal | None, str]:
     paper_trading._validate_side(side)
-    if current_tp <= Decimal("0"):
+    if (
+        not (
+            entry.is_finite()
+            and current_sl.is_finite()
+            and current_tp.is_finite()
+            and current_price.is_finite()
+            and near_tp_fraction.is_finite()
+            and lock_ratio.is_finite()
+        )
+        or entry <= Decimal("0")
+        or current_tp <= Decimal("0")
+        or current_price <= Decimal("0")
+        or near_tp_fraction <= Decimal("0")
+        or lock_ratio <= Decimal("0")
+        or lock_ratio >= Decimal("1")
+    ):
         return False, None, ""
 
     if side == "buy":
@@ -726,14 +755,16 @@ def compute_open_portfolio_risk(
     for pos in positions:
         if isinstance(pos, dict):
             sym = str(pos.get("symbol") or "").strip()
-            side = str(pos.get("side") or "").strip().lower()
+            raw_side = pos.get("side")
+            side = str(getattr(raw_side, "value", raw_side) or "").strip().lower()
             vol_raw = pos.get("volume", 0)
             entry_raw = pos.get("entry_price", 0)
             sl_raw = pos.get("stop_loss", 0)
             ref_msc = pos.get("opened_at_msc")
         else:
             sym = str(getattr(pos, "symbol", "") or "").strip()
-            side = str(getattr(pos, "side", "") or "").strip().lower()
+            raw_side = getattr(pos, "side", "")
+            side = str(getattr(raw_side, "value", raw_side) or "").strip().lower()
             vol_raw = getattr(pos, "volume", 0)
             entry_raw = getattr(pos, "entry_price", 0)
             sl_raw = getattr(pos, "stop_loss", 0)
@@ -779,7 +810,10 @@ def compute_open_portfolio_risk(
                     or "1"
                 )
                 raw_pccy = getattr(resolved_spec, "currency_profit", "USD") or "USD"
-            contract_size = Decimal(str(raw_cs))
+            try:
+                contract_size = Decimal(str(raw_cs))
+            except (InvalidOperation, ValueError, TypeError):
+                continue
             profit_ccy = str(raw_pccy).strip().upper()
         else:
             spec_dict = next(
@@ -795,12 +829,16 @@ def compute_open_portfolio_risk(
 
         profit_to_usd = Decimal("1")
         if profit_ccy not in ("USD", "USC", "CENT", "CENTS", "EUC"):
+            resolved_rate = False
             if profit_to_usd_resolver is not None:
                 try:
-                    profit_to_usd = Decimal(str(profit_to_usd_resolver(profit_ccy, ref_msc)))
+                    cand_rate = Decimal(str(profit_to_usd_resolver(profit_ccy, ref_msc)))
+                    if cand_rate.is_finite() and cand_rate > 0:
+                        profit_to_usd = cand_rate
+                        resolved_rate = True
                 except Exception:
-                    profit_to_usd = Decimal("1")
-            elif profit_ccy in ("JPY", "JPC") and "JPY" in sym.upper() and entry > 0:
+                    resolved_rate = False
+            if not resolved_rate and profit_ccy in ("JPY", "JPC") and "JPY" in sym.upper() and entry > 0:
                 profit_to_usd = Decimal("1") / entry
 
         if not profit_to_usd.is_finite() or profit_to_usd <= 0:

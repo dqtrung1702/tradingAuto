@@ -1579,14 +1579,30 @@ async def api_close_flow_position(
 
 
 async def _read_optional_json_dict(request: Request) -> dict[str, Any]:
-    try:
-        raw_bytes = await request.body()
-        if not raw_bytes or not raw_bytes.strip():
-            return {}
-        parsed = json.loads(raw_bytes)
-        return parsed if isinstance(parsed, dict) else {}
-    except Exception:
+    raw_bytes = await request.body()
+    if not raw_bytes or not raw_bytes.strip():
         return {}
+    try:
+        parsed = json.loads(raw_bytes)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Payload JSON không hợp lệ: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="Payload JSON bắt buộc là object (dict).")
+    return parsed
+
+
+def _optional_mode_field_or_400(body: dict[str, Any], key: str = "mode") -> str | None:
+    if key not in body or body[key] is None:
+        return None
+    raw = body[key]
+    if not isinstance(raw, str):
+        raise HTTPException(status_code=400, detail=f"Trường '{key}' phải là 'paper' hoặc 'live'.")
+    val = raw.strip().lower()
+    if not val:
+        return None
+    if val not in ("paper", "live"):
+        raise HTTPException(status_code=400, detail=f"Trường '{key}' chỉ nhận 'paper' hoặc 'live'.")
+    return val
 
 
 @app.post("/api/flows/{flow_id}/positions/{position_id}/evaluate-close")
@@ -1601,7 +1617,7 @@ async def api_evaluate_flow_position_close(
     body = await _read_optional_json_dict(request)
     auto_exec = _optional_bool_field_or_400(body, "auto_execute") if "auto_execute" in body else None
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
-    mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
+    mode_val = _optional_mode_field_or_400(body, "mode")
     try:
         return await asyncio.to_thread(
             boss_flow.evaluate_position_close,
@@ -1649,7 +1665,7 @@ async def api_evaluate_open_position_close(request: Request) -> dict[str, Any]:
     if not pid:
         raise HTTPException(status_code=400, detail="Thiếu trường 'position_id'.")
     fid = str(body["flow_id"]).strip() if body.get("flow_id") else None
-    mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
+    mode_val = _optional_mode_field_or_400(body, "mode")
     auto_exec = _optional_bool_field_or_400(body, "auto_execute") if "auto_execute" in body else None
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
     try:
@@ -1678,7 +1694,7 @@ async def api_evaluate_all_open_positions_close(request: Request) -> dict[str, A
     body = await _read_optional_json_dict(request)
     fid = str(body["flow_id"]).strip() if body.get("flow_id") else None
     sym = str(body["symbol"]).strip() if body.get("symbol") else None
-    mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
+    mode_val = _optional_mode_field_or_400(body, "mode")
     auto_exec = _optional_bool_field_or_400(body, "auto_execute") if "auto_execute" in body else None
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
     try:
@@ -1693,6 +1709,8 @@ async def api_evaluate_all_open_positions_close(request: Request) -> dict[str, A
         )
     except OverflowError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post("/api/flows/{flow_id}/trigger-boss")
@@ -1969,24 +1987,27 @@ async def update_boss_config(request: Request) -> dict[str, Any]:
     if boss_flow is None:
         return {"status": "error", "message": "Luồng Boss chưa được khởi tạo."}
     body = await _read_json_object_or_400(request)
-    cfg = boss_flow.update_config(
-        enabled=_optional_bool_field_or_400(body, "enabled"),
-        model=(str(body["model"]) if body.get("model") else None),
-        effort=(str(body["effort"]) if "effort" in body and body["effort"] is not None else None),
-        timeout_seconds=_optional_int_field_or_400(body, "timeout_seconds", minimum=60),
-        notify_telegram=_optional_bool_field_or_400(body, "notify_telegram"),
-        execute_entries=_optional_bool_field_or_400(body, "execute_entries"),
-        auto_execute_closes=_optional_bool_field_or_400(body, "auto_execute_closes"),
-        min_close_score=_optional_int_field_or_400(body, "min_close_score", minimum=0),
-        live_mode=_optional_bool_field_or_400(body, "live_mode"),
-        min_score=_optional_int_field_or_400(body, "min_score", minimum=0),
-        cooldown_seconds=_optional_int_field_or_400(body, "cooldown_seconds", minimum=0),
-        max_open_per_symbol=_optional_int_field_or_400(body, "max_open_per_symbol", minimum=1),
-        enable_break_even=_optional_bool_field_or_400(body, "enable_break_even"),
-        watch_wait_bars=_optional_int_field_or_400(body, "watch_wait_bars", minimum=0),
-        enable_external_positioning=_optional_bool_field_or_400(body, "enable_external_positioning"),
-        max_workers=_optional_int_field_or_400(body, "max_workers", minimum=1),
-    )
+    try:
+        cfg = boss_flow.update_config(
+            enabled=_optional_bool_field_or_400(body, "enabled"),
+            model=(str(body["model"]) if body.get("model") else None),
+            effort=(str(body["effort"]) if "effort" in body and body["effort"] is not None else None),
+            timeout_seconds=_optional_int_field_or_400(body, "timeout_seconds", minimum=60),
+            notify_telegram=_optional_bool_field_or_400(body, "notify_telegram"),
+            execute_entries=_optional_bool_field_or_400(body, "execute_entries"),
+            auto_execute_closes=_optional_bool_field_or_400(body, "auto_execute_closes"),
+            min_close_score=_optional_int_field_or_400(body, "min_close_score", minimum=0),
+            live_mode=_optional_bool_field_or_400(body, "live_mode"),
+            min_score=_optional_int_field_or_400(body, "min_score", minimum=0),
+            cooldown_seconds=_optional_int_field_or_400(body, "cooldown_seconds", minimum=0),
+            max_open_per_symbol=_optional_int_field_or_400(body, "max_open_per_symbol", minimum=1),
+            enable_break_even=_optional_bool_field_or_400(body, "enable_break_even"),
+            watch_wait_bars=_optional_int_field_or_400(body, "watch_wait_bars", minimum=0),
+            enable_external_positioning=_optional_bool_field_or_400(body, "enable_external_positioning"),
+            max_workers=_optional_int_field_or_400(body, "max_workers", minimum=1),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"status": "ok", "config": cfg}
 
 
@@ -2025,7 +2046,7 @@ async def api_evaluate_boss_position_close(
     body = await _read_optional_json_dict(request)
     auto_exec = _optional_bool_field_or_400(body, "auto_execute") if "auto_execute" in body else None
     sync_flag = bool(_optional_bool_field_or_400(body, "sync")) if "sync" in body else False
-    mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
+    mode_val = _optional_mode_field_or_400(body, "mode")
     try:
         return await asyncio.to_thread(
             boss_flow.evaluate_position_close,
@@ -2056,7 +2077,7 @@ async def api_close_boss_position(
     from .paper_api import _extract_optional_close_body, _trade_data
 
     close_note, close_meta = _extract_optional_close_body(body)
-    mode_val = str(body["mode"]).strip().lower() if body.get("mode") else None
+    mode_val = _optional_mode_field_or_400(body, "mode")
     try:
         trade = await asyncio.to_thread(
             boss_flow.close_boss_position,

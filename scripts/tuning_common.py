@@ -96,22 +96,40 @@ def timeframe_minutes(tf: str) -> int:
     if raw == "1M":
         return 30 * 1440
     if raw.endswith("M") and raw[:-1].isdigit():
-        return int(raw[:-1]) * 30 * 1440
+        val = int(raw[:-1])
+        if val > 0:
+            return val * 30 * 1440
+        raise ValueError(f"Không nhận diện được timeframe: {tf}")
     t = raw.lower()
     if t in ("month", "monthly", "1mo", "1mon", "1month"):
         return 30 * 1440
     if t in ("w", "1w", "w1", "week", "weekly", "1week"):
         return 7 * 1440
     if t.endswith("w") and t[:-1].isdigit():
-        return int(t[:-1]) * 7 * 1440
-    if t.endswith("min"):
-        return int(t[:-3])
-    if t.endswith("h"):
-        return int(t[:-1]) * 60
-    if t.endswith("d"):
-        return int(t[:-1]) * 1440
-    if t.endswith("m"):
-        return int(t[:-1])
+        val = int(t[:-1])
+        if val > 0:
+            return val * 7 * 1440
+        raise ValueError(f"Không nhận diện được timeframe: {tf}")
+    if t.endswith("min") and t[:-3].isdigit():
+        val = int(t[:-3])
+        if val > 0:
+            return val
+        raise ValueError(f"Không nhận diện được timeframe: {tf}")
+    if t.endswith("h") and t[:-1].isdigit():
+        val = int(t[:-1])
+        if val > 0:
+            return val * 60
+        raise ValueError(f"Không nhận diện được timeframe: {tf}")
+    if t.endswith("d") and t[:-1].isdigit():
+        val = int(t[:-1])
+        if val > 0:
+            return val * 1440
+        raise ValueError(f"Không nhận diện được timeframe: {tf}")
+    if t.endswith("m") and t[:-1].isdigit():
+        val = int(t[:-1])
+        if val > 0:
+            return val
+        raise ValueError(f"Không nhận diện được timeframe: {tf}")
     raise ValueError(f"Không nhận diện được timeframe: {tf}")
 
 
@@ -148,8 +166,10 @@ def sl_distance(
     ov_sl_max = sl_max_override if sl_max_override is not None else (getattr(sprof, f"{pfx}sl_max_dist", None) if sprof is not None else None)
     ov_max_atr = max_sl_atr_override if max_sl_atr_override is not None else (getattr(sprof, f"{pfx}max_sl_atr", None) if sprof is not None else None)
 
+    eff_atr = float(atr_value) if (math.isfinite(atr_value) and atr_value >= 0.0) else 0.0
+    eff_buf_mult = float(buffer_mult) if (math.isfinite(buffer_mult) and buffer_mult >= 0.0) else 0.0
     eff_buf_cap = float(ov_buf_cap) if ov_buf_cap is not None else EFFECTIVE_BUFFER_CAP_ATR
-    local_buffer = min(atr_value * buffer_mult, atr_value * eff_buf_cap)
+    local_buffer = min(eff_atr * eff_buf_mult, eff_atr * eff_buf_cap)
     stop = struct_extreme - local_buffer if side == "buy" else struct_extreme + local_buffer
     if zone_edge is not None and math.isfinite(zone_edge):
         zone_prot = zone_edge - local_buffer if side == "buy" else zone_edge + local_buffer
@@ -163,24 +183,26 @@ def sl_distance(
             sl_max_override=ov_sl_max,
             max_tf_scale=max_tf_scale,
             regime_atr_15m=regime_atr_15m,
-            current_price=entry,
+            current_price=entry if math.isfinite(entry) else None,
         )
         if dyn_b["sl_min_override"] is not None:
-            min_dist = max(float(dyn_b["sl_min_override"]), atr_value * spec["atr_floor_mult"])
+            min_dist = max(float(dyn_b["sl_min_override"]), eff_atr * spec["atr_floor_mult"])
         else:
-            min_dist = max(float(dyn_b["abs_min_dist"]), min(float(dyn_b["min_dist"]), atr_value * spec["atr_floor_mult"]))
+            min_dist = max(float(dyn_b["abs_min_dist"]), min(float(dyn_b["min_dist"]), eff_atr * spec["atr_floor_mult"]))
         max_dist = float(dyn_b["sl_max_dist"])
         if 14 <= hour_utc <= 21:
             max_dist *= 1.25
-            min_dist = max(min_dist, min(max_dist * 0.35, atr_value * 0.95))
+            min_dist = max(min_dist, min(max_dist * 0.35, eff_atr * 0.95))
         eff_max_atr = float(ov_max_atr) if ov_max_atr is not None else (MAX_SL_ATR_L1 if is_l1 else MAX_SL_ATR_L2)
-        atr_cap = atr_value * eff_max_atr
+        atr_cap = eff_atr * eff_max_atr
         max_dist = max(min_dist, min(max_dist, atr_cap))
     else:
         factor = 1.25 if 14 <= hour_utc <= 21 else 1.0
         min_dist = spec["min_dist"] * factor
         max_dist = spec["max_dist"] * factor
 
+    if not math.isfinite(entry) or not math.isfinite(struct_extreme) or not math.isfinite(stop):
+        return min_dist, "floor"
     if side == "buy":
         if stop >= entry:
             return min_dist, "floor"
@@ -189,7 +211,7 @@ def sl_distance(
         if stop <= entry:
             return min_dist, "floor"
         dist = stop - entry
-    if dist < min_dist:
+    if not math.isfinite(dist) or dist < min_dist:
         return min_dist, "floor"
     if dist > max_dist:
         return max_dist, "cap"
@@ -219,6 +241,10 @@ def simulate_trade(
     opens: np.ndarray | None = None,
     opposing_levels: Any = (),
 ) -> dict[str, Any]:
+    if not math.isfinite(entry) or not math.isfinite(sl_dist) or sl_dist <= 0.0:
+        raise ValueError(f"simulate_trade requires finite entry and positive sl_dist (entry={entry}, sl_dist={sl_dist})")
+    if not math.isfinite(rr) or rr <= 0.0:
+        raise ValueError(f"simulate_trade requires finite positive rr (rr={rr})")
     spec = asset_spec(symbol)
     tf_scale = (
         round(min(1.15, max(0.55, math.sqrt(max(trig_min, 1) / 15.0))), 3)
@@ -229,7 +255,7 @@ def simulate_trade(
     pfx = "l1_" if flow == "L1" else "l2_"
     if tp_floor_override is not None and tp_ceiling_override is not None:
         tp_floor = float(tp_floor_override)
-        tp_ceiling = float(tp_ceiling_override)
+        tp_ceiling = max(tp_floor, float(tp_ceiling_override))
     else:
         ov_tpf = tp_floor_override if tp_floor_override is not None else (getattr(sprof, f"{pfx}tp_floor", None) if sprof is not None else None)
         ov_tpc = tp_ceiling_override if tp_ceiling_override is not None else (getattr(sprof, f"{pfx}tp_ceiling", None) if sprof is not None else None)

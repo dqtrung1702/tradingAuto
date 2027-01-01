@@ -169,13 +169,14 @@ SYMBOL_CANONICAL_MAP: Dict[str, str] = {
 
 
 def resolve_canonical_symbol(symbol: str) -> str:
-    cleaned = symbol.strip().casefold()
+    raw = str(symbol or "").strip()
+    cleaned = raw.casefold()
     if cleaned in SYMBOL_CANONICAL_MAP:
         return SYMBOL_CANONICAL_MAP[cleaned]
     for key, spec in CENT_SYMBOL_SPECS.items():
         if key.casefold() == cleaned or spec["external_symbol"].casefold() == cleaned:
             return key
-    return symbol.strip()
+    return raw
 
 
 def get_external_symbol(canonical_symbol: str) -> str:

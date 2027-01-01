@@ -248,10 +248,15 @@ def compute_memory_aware_worker_limit(
     headroom_gb: float = DEFAULT_MIN_HEADROOM_GB,
     max_workers_cap: int = MAX_PARALLEL_WORKERS,
 ) -> int:
-    eff_headroom = max(DEFAULT_MIN_HEADROOM_GB, float(headroom_gb)) if headroom_gb is not None else DEFAULT_MIN_HEADROOM_GB
+    avail_f = float(available_ram_gb)
+    worker_f = float(worker_ram_gb)
+    hr_f = float(headroom_gb) if headroom_gb is not None else DEFAULT_MIN_HEADROOM_GB
+    if not (math.isfinite(avail_f) and math.isfinite(worker_f) and math.isfinite(hr_f)):
+        return MIN_PARALLEL_WORKERS
+    eff_headroom = max(DEFAULT_MIN_HEADROOM_GB, hr_f)
     cap = max(MIN_PARALLEL_WORKERS, min(MAX_PARALLEL_WORKERS, int(max_workers_cap)))
-    per_worker = max(0.1, float(worker_ram_gb))
-    usable_gb = max(0.0, float(available_ram_gb) - eff_headroom)
+    per_worker = max(0.1, worker_f)
+    usable_gb = max(0.0, avail_f - eff_headroom)
     slots = int(math.floor((usable_gb / per_worker) + 1e-9))
     return max(MIN_PARALLEL_WORKERS, min(cap, slots))
 
@@ -647,6 +652,8 @@ def _resolve_locked_window_args(spec: dict[str, Any]) -> tuple[str | None, str |
         ts_utc = pd.Timestamp(dt_vn).tz_convert("UTC")
         return ts_utc.isoformat(), str(raw_since_vn).strip(), False
     days = float(spec.get("days") if spec.get("days") is not None else 14.0)
+    if not math.isfinite(days) or days <= 0.0:
+        raise ValueError(f"Grid spec 'days' must be finite > 0 (got {spec.get('days')!r}).")
     ts_utc = (pd.Timestamp(_now_utc()) - pd.Timedelta(days=days)).floor("min")
     since_vn = ts_utc.tz_convert(VN_TZ).strftime("%Y-%m-%d %H:%M")
     return ts_utc.isoformat(), since_vn, False
@@ -694,6 +701,8 @@ def _normalize_grid_points(
             if not default_flows:
                 raise ValueError("Numeric shorthand in 'points' requires top-level 'flow_id' or 'flows'.")
             p_val = float(item)
+            if not math.isfinite(p_val):
+                raise ValueError(f"Grid point at index {idx} has non-finite numeric value: {item!r}.")
             p_id = f"pt_{idx + 1:02d}_{default_param}_{p_val:g}"
             ov_map = {fid: {default_param: item} for fid in default_flows}
             normalized_points.append(
@@ -716,6 +725,8 @@ def _normalize_grid_points(
         if "param_value" not in item or item["param_value"] is None or isinstance(item["param_value"], bool):
             raise ValueError(f"Grid point at index {idx} missing numeric 'param_value'.")
         p_val = float(item["param_value"])
+        if not math.isfinite(p_val):
+            raise ValueError(f"Grid point at index {idx} has non-finite 'param_value': {item['param_value']!r}.")
 
         pt_flows_raw = item.get("flows")
         if isinstance(pt_flows_raw, str):
@@ -2325,7 +2336,7 @@ def run_referee(
         cmp_res = compare_manifests_programmatic(bp, cand["manifest_path"], flows=flows_set)
         b_start = cmp_res.get("baseline_start_utc")
         c_start = cmp_res.get("candidate_start_utc")
-        window_ok = True if (b_start is None or c_start is None) else bool(b_start == c_start)
+        window_ok = bool(b_start == c_start)
         cand_n = int(cmp_res["candidate"]["n"])
         cand_tick_n = int(cmp_res["candidate"].get("tick_n", 0))
         cand_tick_cov_pct = float(cmp_res["candidate"].get("tick_coverage_pct", 0.0))

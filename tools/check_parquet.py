@@ -1,25 +1,50 @@
+from __future__ import annotations
+
+import argparse
 from pathlib import Path
+from typing import Any
+
 import pyarrow.parquet as pq
 
-root = Path('data/parquet_ticks')
-if not root.exists():
-    print('No parquet dir', root)
-    raise SystemExit(1)
 
-bad = []
-for symbol_dir in sorted(root.iterdir()):
-    if not symbol_dir.is_dir():
-        continue
-    for f in sorted(symbol_dir.glob('*.parquet')):
+def check_parquet_dir(root: Path | str) -> dict[str, Any]:
+    root_path = Path(root)
+    if not root_path.exists() or not root_path.is_dir():
+        return {"ok": False, "exists": False, "root": str(root_path), "scanned": 0, "bad": []}
+    files = sorted(p for p in root_path.rglob("*.parquet") if p.is_file())
+    bad: list[tuple[Path, Exception]] = []
+    for f in files:
         try:
             pq.read_table(f)
-            print('OK', f)
+            print("OK", f)
         except Exception as e:
-            print('BAD', f, type(e).__name__, str(e)[:200])
+            print("BAD", f, type(e).__name__, str(e)[:200])
             bad.append((f, e))
+    return {
+        "ok": len(bad) == 0,
+        "exists": True,
+        "root": str(root_path),
+        "scanned": len(files),
+        "bad": bad,
+    }
 
-print('\nSummary:')
-print('Total files scanned:', sum(1 for _ in root.rglob('*.parquet')))
-print('Bad files:', len(bad))
-for f, e in bad:
-    print('-', f)
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="check_parquet.py")
+    parser.add_argument("--dir", default="data/parquet_ticks", dest="parquet_dir")
+    args = parser.parse_args(argv)
+    res = check_parquet_dir(args.parquet_dir)
+    if not res["exists"]:
+        print("No parquet dir", res["root"])
+        return 1
+    bad = res["bad"]
+    print("\nSummary:")
+    print("Total files scanned:", res["scanned"])
+    print("Bad files:", len(bad))
+    for f, _ in bad:
+        print("-", f)
+    return 0 if res["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

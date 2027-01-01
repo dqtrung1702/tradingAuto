@@ -104,16 +104,32 @@ def _estimate_r(
     return round(r_val, 2)
 
 
+def _safe_finite_float(raw: Any, default: float = 0.0) -> float:
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        val = float(raw)
+        return val if math.isfinite(val) else default
+    except (TypeError, ValueError):
+        return default
+
+
 def _fmt_vn(msc: int | None) -> str:
     if not msc:
         return "-"
-    return datetime.fromtimestamp(int(msc) / 1000.0, tz=VN_TZ).strftime("%d/%m %H:%M")
+    try:
+        return datetime.fromtimestamp(int(msc) / 1000.0, tz=VN_TZ).strftime("%d/%m %H:%M")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "-"
 
 
 def _day_vn(msc: int | None) -> str:
     if not msc:
         return "-"
-    return datetime.fromtimestamp(int(msc) / 1000.0, tz=VN_TZ).strftime("%Y-%m-%d")
+    try:
+        return datetime.fromtimestamp(int(msc) / 1000.0, tz=VN_TZ).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "-"
 
 
 def _build_symbol_flow_roster(symbol: str, data_dir: Path) -> list[dict[str, Any]]:
@@ -294,105 +310,111 @@ def _read_db_trades(
                 params.append(int(until_msc))
             sql = f"SELECT * FROM closed_trades WHERE {' AND '.join(conds)} ORDER BY closed_at_msc DESC"
             for r in cur.execute(sql, params):
-                rk = set(r.keys())
-                pid = r["position_id"]
-                origin = owners.get(pid, "")
-                flow_id = forced_flow_id or _resolve_live_flow_id(symbol, origin)
-                entry = float(r["entry_price"] or 0.0)
-                sl = float(r["stop_loss"] or 0.0)
-                tp = float(r["take_profit"] or 0.0)
-                exit_px = float(r["exit_price"] or 0.0)
-                vol_val = float(r["volume"] or 0.0)
-                raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
-                pnl_usd_dec, _, eff_pnl_ccy = normalize_closed_trade_pnl(
-                    r["realized_pnl"] or 0.0,
-                    pnl_currency=raw_pnl_ccy,
-                    symbol=str(r["symbol"] or symbol),
-                    entry_price=entry,
-                    exit_price=exit_px,
-                    volume=vol_val,
-                    is_isolated_paper=is_isolated_paper,
-                    account_currency_hint=acct_ccy_hint if acct_ccy_hint in CENT_ACCOUNT_CURRENCIES else None,
-                )
-                pnl = float(pnl_usd_dec)
-                side = str(r["side"] or "").lower()
-                r_est = _estimate_r(side, entry, sl, exit_px, initial_risk=init_risks.get(str(pid)))
-                c_info = close_notes.get(str(pid)) or {}
-                sem_outcome = classify_close_outcome(
-                    r["reason"],
-                    pnl_usd_dec,
-                    side=side,
-                    entry_price=entry,
-                    stop_loss=sl,
-                    symbol=str(r["symbol"] or symbol),
-                    exit_price=exit_px,
-                    partial_tp_done=partial_done_map.get(str(pid), False),
-                    close_note=c_info.get("close_note"),
-                )
-                sem_to_short = {
-                    "take_profit": "TP",
-                    "trailing_profit": "TRAIL",
-                    "break_even": "BE",
-                    "stop_loss": "SL",
-                    "manual": "MANUAL",
-                }
-                outcome = sem_to_short.get(sem_outcome) or _classify_outcome(r["reason"], pnl, r_est)
-                open_msc = int(r["opened_at_msc"] or 0)
-                close_msc = int(r["closed_at_msc"] or 0)
-                dur_min = round(max(0, close_msc - open_msc) / 60000.0, 1) if (open_msc and close_msc) else 0.0
-                closed_list.append(
-                    {
-                        "position_id": str(pid),
-                        "symbol": r["symbol"],
-                        "flow_id": flow_id,
-                        "mode": mode_tag,
-                        "origin": origin or ("paper" if mode_tag == "paper" else "manual"),
-                        "side": side,
-                        "volume": vol_val,
-                        "entry_price": entry,
-                        "stop_loss": sl,
-                        "take_profit": tp,
-                        "exit_price": exit_px,
-                        "opened_at_msc": open_msc,
-                        "closed_at_msc": close_msc,
-                        "opened_vn": _fmt_vn(open_msc),
-                        "closed_vn": _fmt_vn(close_msc),
-                        "day_vn": _day_vn(close_msc),
-                        "duration_min": dur_min,
-                        "reason": str(r["reason"] or ""),
-                        "close_note": c_info.get("close_note") or None,
-                        "close_source": c_info.get("close_source") or None,
-                        "close_reason_code": c_info.get("close_reason_code") or None,
-                        "ai_close_score": c_info.get("ai_score"),
-                        "outcome": outcome,
-                        "realized_pnl": round(pnl, 2),
-                        "pnl_currency": eff_pnl_ccy,
-                        "r_est": r_est,
+                try:
+                    rk = set(r.keys())
+                    pid = r["position_id"]
+                    origin = owners.get(pid, "")
+                    flow_id = forced_flow_id or _resolve_live_flow_id(symbol, origin)
+                    entry = _safe_finite_float(r["entry_price"])
+                    sl = _safe_finite_float(r["stop_loss"])
+                    tp = _safe_finite_float(r["take_profit"])
+                    exit_px = _safe_finite_float(r["exit_price"])
+                    vol_val = _safe_finite_float(r["volume"])
+                    raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
+                    pnl_usd_dec, _, eff_pnl_ccy = normalize_closed_trade_pnl(
+                        r["realized_pnl"] or 0.0,
+                        pnl_currency=raw_pnl_ccy,
+                        symbol=str(r["symbol"] or symbol),
+                        entry_price=entry,
+                        exit_price=exit_px,
+                        volume=vol_val,
+                        is_isolated_paper=is_isolated_paper,
+                        account_currency_hint=acct_ccy_hint if acct_ccy_hint in CENT_ACCOUNT_CURRENCIES else None,
+                    )
+                    pnl = _safe_finite_float(pnl_usd_dec)
+                    side = str(r["side"] or "").lower()
+                    r_est = _estimate_r(side, entry, sl, exit_px, initial_risk=init_risks.get(str(pid)))
+                    c_info = close_notes.get(str(pid)) or {}
+                    sem_outcome = classify_close_outcome(
+                        r["reason"],
+                        pnl_usd_dec,
+                        side=side,
+                        entry_price=entry,
+                        stop_loss=sl,
+                        symbol=str(r["symbol"] or symbol),
+                        exit_price=exit_px,
+                        partial_tp_done=partial_done_map.get(str(pid), False),
+                        close_note=c_info.get("close_note"),
+                    )
+                    sem_to_short = {
+                        "take_profit": "TP",
+                        "trailing_profit": "TRAIL",
+                        "break_even": "BE",
+                        "stop_loss": "SL",
+                        "manual": "MANUAL",
                     }
-                )
+                    outcome = sem_to_short.get(sem_outcome) or _classify_outcome(r["reason"], pnl, r_est)
+                    open_msc = int(r["opened_at_msc"] or 0)
+                    close_msc = int(r["closed_at_msc"] or 0)
+                    dur_min = round(max(0, close_msc - open_msc) / 60000.0, 1) if (open_msc and close_msc) else 0.0
+                    closed_list.append(
+                        {
+                            "position_id": str(pid),
+                            "symbol": r["symbol"],
+                            "flow_id": flow_id,
+                            "mode": mode_tag,
+                            "origin": origin or ("paper" if mode_tag == "paper" else "manual"),
+                            "side": side,
+                            "volume": vol_val,
+                            "entry_price": entry,
+                            "stop_loss": sl,
+                            "take_profit": tp,
+                            "exit_price": exit_px,
+                            "opened_at_msc": open_msc,
+                            "closed_at_msc": close_msc,
+                            "opened_vn": _fmt_vn(open_msc),
+                            "closed_vn": _fmt_vn(close_msc),
+                            "day_vn": _day_vn(close_msc),
+                            "duration_min": dur_min,
+                            "reason": str(r["reason"] or ""),
+                            "close_note": c_info.get("close_note") or None,
+                            "close_source": c_info.get("close_source") or None,
+                            "close_reason_code": c_info.get("close_reason_code") or None,
+                            "ai_close_score": c_info.get("ai_score"),
+                            "outcome": outcome,
+                            "realized_pnl": round(pnl, 2),
+                            "pnl_currency": eff_pnl_ccy,
+                            "r_est": r_est,
+                        }
+                    )
+                except Exception:
+                    continue
 
         if "open_positions" in tables:
             for r in cur.execute("SELECT * FROM open_positions WHERE UPPER(symbol) = ? ORDER BY opened_at_msc DESC", (sym_u,)):
-                pid = r["position_id"]
-                origin = owners.get(pid, "")
-                flow_id = forced_flow_id or _resolve_live_flow_id(symbol, origin)
-                open_msc = int(r["opened_at_msc"] or 0)
-                open_list.append(
-                    {
-                        "position_id": str(pid),
-                        "symbol": r["symbol"],
-                        "flow_id": flow_id,
-                        "mode": mode_tag,
-                        "origin": origin or mode_tag,
-                        "side": str(r["side"] or "").lower(),
-                        "volume": float(r["volume"] or 0.0),
-                        "entry_price": float(r["entry_price"] or 0.0),
-                        "stop_loss": float(r["stop_loss"] or 0.0),
-                        "take_profit": float(r["take_profit"] or 0.0),
-                        "opened_at_msc": open_msc,
-                        "opened_vn": _fmt_vn(open_msc),
-                    }
-                )
+                try:
+                    pid = r["position_id"]
+                    origin = owners.get(pid, "")
+                    flow_id = forced_flow_id or _resolve_live_flow_id(symbol, origin)
+                    open_msc = int(r["opened_at_msc"] or 0)
+                    open_list.append(
+                        {
+                            "position_id": str(pid),
+                            "symbol": r["symbol"],
+                            "flow_id": flow_id,
+                            "mode": mode_tag,
+                            "origin": origin or mode_tag,
+                            "side": str(r["side"] or "").lower(),
+                            "volume": _safe_finite_float(r["volume"]),
+                            "entry_price": _safe_finite_float(r["entry_price"]),
+                            "stop_loss": _safe_finite_float(r["stop_loss"]),
+                            "take_profit": _safe_finite_float(r["take_profit"]),
+                            "opened_at_msc": open_msc,
+                            "opened_vn": _fmt_vn(open_msc),
+                        }
+                    )
+                except Exception:
+                    continue
     except Exception as exc:
         logger.warning("Không thể đọc giao dịch từ DB %s: %s", db_path, exc)
     finally:

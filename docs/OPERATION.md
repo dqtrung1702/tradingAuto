@@ -15,7 +15,7 @@
 
 ### 1.2 Cài đặt môi trường ảo
 ```powershell
-cd c:\Users\trung\OneDrive\Projects\tradingAuto
+cd C:\tradingAuto
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt

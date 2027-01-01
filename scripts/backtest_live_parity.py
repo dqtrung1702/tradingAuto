@@ -667,7 +667,7 @@ def _compute_live_sl_tp(
     dol_params: liquidity_context.TieredDOLParams | None = None,
     dol_htf_lookup: tuple[pd.DataFrame, pd.Series, pd.DataFrame, pd.Series] | None = None,
 ) -> tuple[float, float, float] | None:
-    if len(trig_df) < 14:
+    if trig_df is None or len(trig_df) < 14 or not math.isfinite(float(entry)) or float(entry) <= 0:
         return None
     cur_atr = float(atr(trig_df, period=14).iloc[-1])
     if not math.isfinite(cur_atr) or cur_atr <= 0:
@@ -685,25 +685,37 @@ def _compute_live_sl_tp(
     is_sfp = str(zone.kind).lower() == "sfp_sweep"
     include_zone_edge = not is_sfp
 
-    zone_w = float(zone.upper) - float(zone.lower)
+    z_lo_f = float(zone.lower)
+    z_hi_f = float(zone.upper)
+    if not (math.isfinite(z_lo_f) and math.isfinite(z_hi_f)):
+        return None
+    zone_w = z_hi_f - z_lo_f
     if include_zone_edge and zone_w > THICK_ZONE_CE_THRESHOLD_ATR * cur_atr:
-        zone_anchor = Decimal(str(round(0.5 * (float(zone.lower) + float(zone.upper)), 6)))
+        zone_anchor = Decimal(str(round(0.5 * (z_lo_f + z_hi_f), 6)))
     else:
-        zone_anchor = Decimal(str(zone.lower if side == "buy" else zone.upper))
+        zone_anchor = Decimal(str(z_lo_f if side == "buy" else z_hi_f))
     zone_prot = zone_anchor - local_buf if side == "buy" else zone_anchor + local_buf
 
     if side == "buy":
-        local_ext = Decimal(str(float(recent["low"].min())))
+        ext_f = float(recent["low"].min())
+        if not math.isfinite(ext_f):
+            return None
+        local_ext = Decimal(str(ext_f))
         stop_cand = local_ext - local_buf
         if include_zone_edge:
             stop_cand = min(stop_cand, zone_prot)
         raw_dist_f = float(entry_d - stop_cand)
     else:
-        local_ext = Decimal(str(float(recent["high"].max())))
+        ext_f = float(recent["high"].max())
+        if not math.isfinite(ext_f):
+            return None
+        local_ext = Decimal(str(ext_f))
         stop_cand = local_ext + local_buf
         if include_zone_edge:
             stop_cand = max(stop_cand, zone_prot)
         raw_dist_f = float(stop_cand - entry_d)
+    if not math.isfinite(raw_dist_f):
+        return None
 
     chase_sl_cap = (
         float(max_sl_chase_atr)
@@ -881,6 +893,8 @@ def _compute_live_sl_tp(
             raise RuntimeError(f"INVALID_DATA: TP barrier adjustment failed for {symbol}") from exc
 
     target_d = _snap_dec(symbol, target_d)
+    if stop_cand <= Decimal("0") or target_d <= Decimal("0"):
+        return None
     return float(stop_cand), float(target_d), float(risk_d)
 
 
@@ -4725,7 +4739,6 @@ def backtest_liq_flip_retest_flow(
     session_start_utc: int | None = None,
     session_end_utc: int | None = None,
     max_macro_e21_counter_atr: float | None = None,
-    failed_pool_cooldown_hours: float = 0.0,
     same_side_sl_cooldown_hours: float = 0.0,
     min_opposing_htf_ob_room_r: float | None = None,
     live_cent_mode: bool = True,

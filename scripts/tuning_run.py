@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -19,9 +20,13 @@ DEFAULT_WINDOW_DAYS, LIVE_SYMBOLS, ROOT = _load_tuning_common()
 PY = sys.executable
 
 
+def _child_env() -> dict[str, str]:
+    return {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+
+
 def run(cmd: list[str]) -> int:
     print(f"$ {' '.join(cmd)}", flush=True)
-    return subprocess.call(cmd, cwd=ROOT)
+    return subprocess.call(cmd, cwd=ROOT, env=_child_env())
 
 
 def main() -> int:
@@ -41,7 +46,13 @@ def main() -> int:
     if int(args.days) <= 0:
         print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
         return 1
-    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    symbols: list[str] = []
+    seen_syms: set[str] = set()
+    for raw_s in args.symbols.split(","):
+        s = raw_s.strip()
+        if s and s.upper() not in seen_syms:
+            seen_syms.add(s.upper())
+            symbols.append(s)
     if not symbols:
         print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
         return 1
@@ -65,20 +76,26 @@ def main() -> int:
 
     failed = []
     batch_size = 3
+    env = _child_env()
     for i in range(0, len(symbols), batch_size):
-        procs = []
+        procs: list[tuple[str, subprocess.Popen]] = []
         try:
             for sym in symbols[i : i + batch_size]:
                 cmd = [PY, "-u", "scripts/tuning_build_dataset.py", "--symbol", sym, "--days", str(args.days)]
                 if args.full:
                     cmd.append("--full")
                 print(f"$ {' '.join(cmd)}", flush=True)
-                procs.append((sym, subprocess.Popen(cmd, cwd=ROOT)))
+                procs.append((sym, subprocess.Popen(cmd, cwd=ROOT, env=env)))
             failed.extend(sym for sym, p in procs if p.wait() != 0)
-        except KeyboardInterrupt:
+        except BaseException:
             for _, p in procs:
                 if p.poll() is None:
                     p.terminate()
+            for _, p in procs:
+                try:
+                    p.wait(timeout=5)
+                except Exception:
+                    pass
             raise
     if failed:
         print(f"[!] Build dataset lỗi cho: {failed}. Dừng pipeline fail-closed.", flush=True)

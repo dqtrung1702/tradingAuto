@@ -479,6 +479,15 @@ def _coerce_float(val: Any, field_name: str) -> float:
     return out
 
 
+def _coerce_str_opt(val: Any, field_name: str) -> str | None:
+    if val is None:
+        return None
+    if not isinstance(val, str):
+        raise ValueError(f"Parameter '{field_name}' must be a string.")
+    s = val.strip()
+    return s if s else None
+
+
 def _reject_unknown_keys(arguments: dict[str, Any], allowed: set[str], tool_name: str) -> None:
     extra = sorted(set(arguments.keys()) - allowed)
     if extra:
@@ -772,15 +781,25 @@ def execute_mcp_tool(
         if max_cache_age <= 0.0:
             raise ValueError("Parameter 'max_cache_age_hours' must be > 0.")
 
+        flows_str = _coerce_str_opt(args.get("flows"), "flows")
+        syms_str = _coerce_str_opt(args.get("symbols"), "symbols")
+        since_vn_str = _coerce_str_opt(args.get("since_vn"), "since_vn")
+        until_vn_str = _coerce_str_opt(args.get("until_vn"), "until_vn")
+        days_opt: float | None = None
+        if args.get("days") is not None:
+            days_opt = _coerce_float(args["days"], "days")
+            if days_opt <= 0.0:
+                raise ValueError("Parameter 'days' must be > 0.")
+
         if reuse_cache and not bool(args.get("compare_db")):
             want_flows_cache = (
-                [f.strip().upper() for f in str(args["flows"]).split(",") if f.strip()]
-                if (args.get("flows") is not None and str(args["flows"]).strip())
+                [f.strip().upper() for f in flows_str.split(",") if f.strip()]
+                if flows_str
                 else None
             )
             want_syms_cache = (
-                [s.strip() for s in str(args["symbols"]).split(",") if s.strip()]
-                if (args.get("symbols") is not None and str(args["symbols"]).strip())
+                [s.strip() for s in syms_str.split(",") if s.strip()]
+                if syms_str
                 else None
             )
             want_full_cache: bool = (
@@ -794,28 +813,23 @@ def execute_mcp_tool(
             want_start_cache: str | None = None
             want_end_cache: str | None = None
             cache_window_valid = True
-            if args.get("since_vn") is not None and str(args["since_vn"]).strip() and not want_full_cache:
-                raw_svn = str(args["since_vn"]).strip()
+            if since_vn_str and not want_full_cache:
                 for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
                     try:
-                        dt_vn = datetime.strptime(raw_svn, fmt).replace(tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
+                        dt_vn = datetime.strptime(since_vn_str, fmt).replace(tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
                         want_start_cache = dt_vn.astimezone(timezone.utc).isoformat()
                         break
                     except ValueError:
                         continue
                 if want_start_cache is None:
                     cache_window_valid = False
-            elif args.get("days") is not None and not want_full_cache:
-                d_val = _coerce_float(args["days"], "days")
-                if d_val <= 0.0:
-                    raise ValueError("Parameter 'days' must be > 0.")
-                want_start_cache = (datetime.now(timezone.utc) - timedelta(days=d_val)).isoformat()
+            elif days_opt is not None and not want_full_cache:
+                want_start_cache = (datetime.now(timezone.utc) - timedelta(days=days_opt)).isoformat()
 
-            if args.get("until_vn") is not None and str(args["until_vn"]).strip() and not want_full_cache:
-                raw_uvn = str(args["until_vn"]).strip()
+            if until_vn_str and not want_full_cache:
                 for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
                     try:
-                        dt_end_vn = datetime.strptime(raw_uvn, fmt).replace(tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
+                        dt_end_vn = datetime.strptime(until_vn_str, fmt).replace(tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
                         want_end_cache = dt_end_vn.astimezone(timezone.utc).isoformat()
                         break
                     except ValueError:
@@ -880,21 +894,18 @@ def execute_mcp_tool(
         before_files = {p.resolve() for p in eff_manifest_dir.glob("run_*.json")}
 
         cmd: list[str] = [sys.executable, str(script_path), "--manifest-dir", str(eff_manifest_dir)]
-        if args.get("flows") is not None and str(args["flows"]).strip():
-            cmd.extend(["--flows", str(args["flows"]).strip()])
-        if args.get("symbols") is not None and str(args["symbols"]).strip():
-            cmd.extend(["--symbols", str(args["symbols"]).strip()])
-        if args.get("days") is not None:
-            days_val = _coerce_float(args["days"], "days")
-            if days_val <= 0.0:
-                raise ValueError("Parameter 'days' must be > 0.")
-            cmd.extend(["--days", str(days_val)])
-        if args.get("until_vn") is not None and str(args["until_vn"]).strip():
+        if flows_str:
+            cmd.extend(["--flows", flows_str])
+        if syms_str:
+            cmd.extend(["--symbols", syms_str])
+        if days_opt is not None:
+            cmd.extend(["--days", str(days_opt)])
+        if until_vn_str:
             raise ValueError(
                 "Parameter 'until_vn' cannot be enforced on backtest cache miss because scripts/backtest_live_parity.py does not accept --until-vn."
             )
-        if args.get("since_vn") is not None and str(args["since_vn"]).strip():
-            cmd.extend(["--since-vn", str(args["since_vn"]).strip()])
+        if since_vn_str:
+            cmd.extend(["--since-vn", since_vn_str])
         if args.get("full") is not None and _coerce_bool(args["full"], "full"):
             cmd.append("--full")
         if args.get("compare_db") is not None and _coerce_bool(args["compare_db"], "compare_db"):
@@ -962,6 +973,8 @@ def execute_mcp_tool(
             raise ValueError("Parameter 'flows' must be a non-empty comma-separated string.")
         allow = _coerce_bool(args["allow_stale"], "allow_stale") if args.get("allow_stale") is not None else False
         flows_list = [f.strip().upper() for f in raw_flows.split(",") if f.strip()]
+        if not flows_list:
+            raise ValueError("Parameter 'flows' must contain at least one flow ID.")
         return agent_bus.load_cards(base_root, flows_list, allow_stale=allow)
 
     if name == "radartrading_bus_detail":
@@ -1146,9 +1159,8 @@ def handle_jsonrpc_message(
             return None
         return _jsonrpc_error(req_id, -32600, "Invalid Request: 'method' must be a non-empty string.")
 
-    if is_notification or method.startswith("notifications/"):
-        if is_notification:
-            return None
+    if is_notification:
+        return None
 
     params = msg.get("params")
     if params is not None and not isinstance(params, dict):

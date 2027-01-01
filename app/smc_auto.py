@@ -5242,7 +5242,7 @@ class SMCAutoEngine:
         if len(frame3) < 14:
             raise ValueError(f"{trig_tf_used} ATR(14) requires 14 closed candles.")
         current_atr = float(atr(frame3, period=14).iloc[-1]) if atr_val is None else float(atr_val)
-        if pd.isna(current_atr) or current_atr <= 0:
+        if not math.isfinite(current_atr) or current_atr <= 0:
             raise ValueError(f"{trig_tf_used} ATR(14) is unavailable.")
         ov = self._flow_sl_tp_overrides(is_l2)
         atr_dec = Decimal(str(round(current_atr, 6)))
@@ -5254,20 +5254,30 @@ class SMCAutoEngine:
         recent = frame3.tail(retest_window)
         include_zone_edge = str(getattr(zone, "kind", "")).lower() != "sfp_sweep"
 
-        zone_width = float(zone.upper) - float(zone.lower)
+        z_lo_f = float(zone.lower)
+        z_hi_f = float(zone.upper)
+        if not (math.isfinite(z_lo_f) and math.isfinite(z_hi_f)):
+            raise ValueError("Zone bounds are non-finite.")
+        zone_width = z_hi_f - z_lo_f
         if include_zone_edge and zone_width > THICK_ZONE_CE_THRESHOLD_ATR * current_atr:
-            zone_anchor = Decimal(str(round(0.5 * (float(zone.lower) + float(zone.upper)), 6)))
+            zone_anchor = Decimal(str(round(0.5 * (z_lo_f + z_hi_f), 6)))
         else:
-            zone_anchor = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
+            zone_anchor = Decimal(str(z_lo_f if zone.side == "buy" else z_hi_f))
         zone_protective = zone_anchor - local_buffer if zone.side == "buy" else zone_anchor + local_buffer
 
         if zone.side == "buy":
-            local_lowest = Decimal(str(float(recent["low"].min())))
+            loc_low_f = float(recent["low"].min())
+            if not math.isfinite(loc_low_f):
+                raise ValueError("Recent low is non-finite.")
+            local_lowest = Decimal(str(loc_low_f))
             stop_candidate = local_lowest - local_buffer
             if include_zone_edge:
                 stop_candidate = min(stop_candidate, zone_protective)
         else:
-            local_highest = Decimal(str(float(recent["high"].max())))
+            loc_high_f = float(recent["high"].max())
+            if not math.isfinite(loc_high_f):
+                raise ValueError("Recent high is non-finite.")
+            local_highest = Decimal(str(loc_high_f))
             stop_candidate = local_highest + local_buffer
             if include_zone_edge:
                 stop_candidate = max(stop_candidate, zone_protective)
@@ -5288,11 +5298,14 @@ class SMCAutoEngine:
         if len(frame3) < 14:
             raise ValueError(f"{trig_tf_used} ATR(14) requires 14 closed candles.")
         current_atr = float(atr(frame3, period=14).iloc[-1]) if atr_val is None else float(atr_val)
-        if pd.isna(current_atr) or current_atr <= 0:
+        if not math.isfinite(current_atr) or current_atr <= 0:
             raise ValueError(f"{trig_tf_used} ATR(14) is unavailable.")
         atr_dec = Decimal(str(round(current_atr, 6)))
         buffer = atr_dec * Decimal(str(buf_mult_used))
-        zone_edge = Decimal(str(zone.lower if zone.side == "buy" else zone.upper))
+        z_edge_f = float(zone.lower if zone.side == "buy" else zone.upper)
+        if not math.isfinite(z_edge_f):
+            raise ValueError("Zone edge is non-finite.")
+        zone_edge = Decimal(str(z_edge_f))
         zone_stop = zone_edge - buffer if zone.side == "buy" else zone_edge + buffer
 
         if entry is None:

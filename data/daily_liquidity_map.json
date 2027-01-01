@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2027-01-01T07:00:07.305247+00:00",
+  "generated_at": "2027-01-01T12:00:09.246018+00:00",
   "macro_summary": "Tự động quét lịch kinh tế (48h tới): 1 cửa sổ Tin Đỏ (Multi-Bank Holiday Blackout (EUR/GBP/JPY/USD): EUR: French Bank Holiday, GBP: Bank Holiday, JPY: Bank Holiday +1) | 0 phiên nghỉ lễ thanh khoản mỏng.",
   "news_blackout_windows": [
     {
@@ -68,15 +68,15 @@
   "symbols": {
     "BTCUSDc": {
       "symbol": "BTCUSDc",
-      "last_price": 49321.02,
+      "last_price": 49407.94,
       "base_min_pool_score": 2.5,
       "regime_volatility": {
-        "atr_15m_med": 206.543214,
-        "atr_15m_p85": 303.954143,
+        "atr_15m_med": 204.714286,
+        "atr_15m_p85": 300.630286,
         "ref_atr_15m": 280.0,
         "ref_price": 47500.0,
         "regime_scale": 0.7788,
-        "last_price": 49321.02,
+        "last_price": 49323.54,
         "window_bars": 2400
       },
       "dealing_range_4h": {
@@ -86,7 +86,7 @@
         "macro_tf": "4h",
         "setup_tf": "1h",
         "bias_4h": "buy",
-        "bias_1h": null
+        "bias_1h": "buy"
       },
       "key_levels": [
         {
@@ -165,13 +165,13 @@
           "label": "🎯 Điểm Tựa Ngày FVG Bán (49730.1)"
         },
         {
-          "kind": "asia_high",
+          "kind": "london_high",
           "side": "sell",
-          "price": 49433.07,
+          "price": 49597.5,
           "source_tf": "1h",
-          "base_score": 2.9,
-          "formed_at": "2027-01-01T06:00:00+00:00",
-          "label": "Asian Session High (49433.1)"
+          "base_score": 3.0,
+          "formed_at": "2027-01-01T11:00:00+00:00",
+          "label": "London Session High (49597.5)"
         },
         {
           "kind": "weekly_sr_anchor",
@@ -183,6 +183,15 @@
           "persistent_sr": true,
           "formed_at": "2026-12-28T00:00:00+00:00",
           "label": "🎯 Điểm Tựa Tuần 4H Bán (49302.6)"
+        },
+        {
+          "kind": "london_low",
+          "side": "buy",
+          "price": 49239.58,
+          "source_tf": "1h",
+          "base_score": 3.0,
+          "formed_at": "2027-01-01T11:00:00+00:00",
+          "label": "London Session Low (49239.6)"
         },
         {
           "kind": "asia_low",
@@ -1513,5 +1522,5 @@
       "avoid_zones": []
     }
   },
-  "updated_at": "2027-01-01T07:00:13.417342+00:00"
+  "updated_at": "2027-01-01T12:00:22.800391+00:00"
 }

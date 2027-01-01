@@ -247,10 +247,14 @@ def _prepare_htf_intact_arrays(
     if "datetime" not in htf_frame.columns:
         return closes, None, True
     try:
-        dt_ser = pd.to_datetime(htf_frame["datetime"].iloc[:-1], utc=True)
-        dt_ns = dt_ser.dt.as_unit("ns").astype("int64").to_numpy()
+        dt_ser = pd.to_datetime(htf_frame["datetime"].iloc[:-1], utc=True, format="mixed", errors="coerce")
+        valid_mask = dt_ser.notna().to_numpy(dtype=bool)
+        if not bool(valid_mask.any()):
+            return closes, None, True
+        closes_valid = closes[valid_mask]
+        dt_ns = dt_ser.loc[valid_mask].dt.as_unit("ns").astype("int64").to_numpy()
         is_sorted = bool(len(dt_ns) <= 1 or (dt_ns[:-1] <= dt_ns[1:]).all())
-        return closes, dt_ns, is_sorted
+        return closes_valid, dt_ns, is_sorted
     except Exception:
         return closes, None, False
 
@@ -329,7 +333,18 @@ def get_external_liquidity_pools(
             if not is_pers:
                 if not _is_level_intact_prepared(price, side, formed_ts, prepared_htf):
                     continue
-            score = float(item.get("base_score", 3.2))
+            raw_score = item.get("base_score", 3.2)
+            try:
+                score = float(3.2 if raw_score is None or isinstance(raw_score, bool) else raw_score)
+                if not math.isfinite(score):
+                    score = 3.2
+            except (TypeError, ValueError):
+                score = 3.2
+            raw_touches = item.get("touch_count", 1)
+            try:
+                touch_count = int(1 if raw_touches is None or isinstance(raw_touches, bool) else raw_touches)
+            except (TypeError, ValueError):
+                touch_count = 1
             source_tf = str(item.get("source_tf", "1d"))
             label = str(item.get("label") or f"{kind.upper()} ({price:g})")
             tags = (f"ext:{kind}", "persistent_sr") if is_pers else (f"ext:{kind}",)
@@ -339,7 +354,7 @@ def get_external_liquidity_pools(
                     price=price,
                     side=side,
                     formed_at=formed_ts,
-                    touch_count=int(item.get("touch_count", 1)),
+                    touch_count=touch_count,
                     tolerance=0.0,
                     priority=1,
                     tier="major",
@@ -499,7 +514,15 @@ def get_effective_min_pool_score(
                     req = min_sc
                 reasons.append(f"thin_liquidity:{win.get('title', 'holiday')}")
 
-    if price is not None and math.isfinite(float(price)) and float(price) > 0:
+    price_f: float | None = None
+    if price is not None and not isinstance(price, bool):
+        try:
+            cand_px = float(price)
+            if math.isfinite(cand_px) and cand_px > 0:
+                price_f = cand_px
+        except (TypeError, ValueError):
+            price_f = None
+    if price_f is not None:
         entry = _find_symbol_entry(data, sym_up)
         avoid_zones = entry.get("avoid_zones")
         if isinstance(avoid_zones, list):
@@ -511,7 +534,7 @@ def get_effective_min_pool_score(
                 try:
                     lo = float(az["lower"])
                     hi = float(az["upper"])
-                    if math.isfinite(lo) and math.isfinite(hi) and lo <= float(price) <= hi:
+                    if math.isfinite(lo) and math.isfinite(hi) and lo <= price_f <= hi:
                         raw_az_sc = az.get("min_pool_score")
                         try:
                             min_sc = float(3.5 if raw_az_sc is None else raw_az_sc)
@@ -1010,7 +1033,7 @@ def merge_preserving_manual_plan(
     if not existing_map or not isinstance(existing_map, dict):
         return fresh_auto_map
 
-    ref_now = now_utc or datetime.now(timezone.utc)
+    ref_now = _to_utc_dt(now_utc) or datetime.now(timezone.utc)
     merged = json.loads(json.dumps(fresh_auto_map))
 
     for win_key in ("news_blackout_windows", "thin_liquidity_windows"):

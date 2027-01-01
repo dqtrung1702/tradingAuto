@@ -484,6 +484,8 @@ def evaluate_range_mean_reversion_signal(
     prev = trig_df.iloc[-2]
     o, h, l, c = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
     po, ph, pl, pc = float(prev["open"]), float(prev["high"]), float(prev["low"]), float(prev["close"])
+    if not all(math.isfinite(v) for v in (o, h, l, c, po, ph, pl, pc)):
+        return None, None, "Chờ dữ liệu nến Trigger hợp lệ"
 
     lookback = max(4, int(sweep_lookback_bars)) if require_sweep_confirm else 4
     recent_hi = float(trig_df["high"].tail(lookback).max())
@@ -648,9 +650,18 @@ def check_late_session_setup_e21_exhaustion(
 ) -> tuple[bool, float | None]:
     if late_session_start_utc is None or max_setup_e21_stretch_atr is None:
         return False, None
-    if int(bar_close_utc.hour) < int(late_session_start_utc):
+    if bar_close_utc is None:
+        return False, None
+    ts_bc = pd.Timestamp(bar_close_utc)
+    if pd.isna(ts_bc):
+        return False, None
+    ts_utc = ts_bc.tz_convert("UTC") if ts_bc.tzinfo is not None else ts_bc.tz_localize("UTC")
+    if int(ts_utc.hour) < int(late_session_start_utc):
         return False, None
     if setup_df is None or len(setup_df) < 21:
+        return False, None
+    ref_f = float(ref_price)
+    if not math.isfinite(ref_f):
         return False, None
     s_closes = setup_df["close"].astype(float)
     e21 = float(s_closes.ewm(span=21, adjust=False).mean().iloc[-1])
@@ -659,9 +670,9 @@ def check_late_session_setup_e21_exhaustion(
         return False, None
     side_norm = str(side).strip().lower()
     if side_norm == "sell":
-        stretch = (e21 - float(ref_price)) / s_atr
+        stretch = (e21 - ref_f) / s_atr
     elif side_norm == "buy":
-        stretch = (float(ref_price) - e21) / s_atr
+        stretch = (ref_f - e21) / s_atr
     else:
         return False, None
     return bool(stretch > float(max_setup_e21_stretch_atr)), stretch
@@ -1712,19 +1723,20 @@ def in_session_window(
     session_start_utc: int | None = None,
     session_end_utc: int | None = None,
 ) -> bool:
+    hr = int(hour_utc) % 24
     if asia_weekend_only:
         is_wknd = weekday_utc is not None and int(weekday_utc) >= 5
-        return is_wknd or int(hour_utc) >= 22 or int(hour_utc) < 7
+        return is_wknd or hr >= 22 or hr < 7
     if session_start_utc is not None and session_end_utc is not None:
         st = int(session_start_utc) % 24
         en = int(session_end_utc) % 24
         if st == en:
             return True
         if st < en:
-            return st <= hour_utc < en
-        return hour_utc >= st or hour_utc < en
+            return st <= hr < en
+        return hr >= st or hr < en
     if london_ny_only:
-        return LONDON_NY_SESSION_START_HOUR_UTC <= hour_utc < LONDON_NY_SESSION_END_HOUR_UTC
+        return LONDON_NY_SESSION_START_HOUR_UTC <= hr < LONDON_NY_SESSION_END_HOUR_UTC
     return True
 
 
@@ -2273,6 +2285,8 @@ class ExperimentalFlowRunner:
         zone: SMCZone,
         trig_df: pd.DataFrame,
     ) -> tuple[Decimal, Decimal] | None:
+        if trig_df is None or len(trig_df) < 14 or not entry.is_finite() or entry <= Decimal("0"):
+            return None
         cur_atr = float(atr(trig_df, period=14).iloc[-1])
         if not math.isfinite(cur_atr) or cur_atr <= 0:
             return None
@@ -2287,21 +2301,33 @@ class ExperimentalFlowRunner:
         retest_win = min(len(trig_df), max(6, self.config.swing_left * 3))
         recent = trig_df.tail(retest_win)
         is_sfp = str(getattr(zone, "kind", "")).lower() == "sfp_sweep"
-        zone_w = float(zone.upper) - float(zone.lower)
+        z_lo_f = float(zone.lower)
+        z_hi_f = float(zone.upper)
+        if not (math.isfinite(z_lo_f) and math.isfinite(z_hi_f)):
+            return None
+        zone_w = z_hi_f - z_lo_f
         if not is_sfp and zone_w > THICK_ZONE_CE_THRESHOLD_ATR * cur_atr:
-            zone_anchor = Decimal(str(round(0.5 * (float(zone.lower) + float(zone.upper)), 6)))
+            zone_anchor = Decimal(str(round(0.5 * (z_lo_f + z_hi_f), 6)))
         else:
-            zone_anchor = Decimal(str(zone.lower if side == "buy" else zone.upper))
+            zone_anchor = Decimal(str(z_lo_f if side == "buy" else z_hi_f))
         zone_prot = zone_anchor - local_buffer if side == "buy" else zone_anchor + local_buffer
 
         if side == "buy":
-            struct_ext = Decimal(str(float(recent["low"].min())))
+            ext_f = float(recent["low"].min())
+            if not math.isfinite(ext_f):
+                return None
+            struct_ext = Decimal(str(ext_f))
             stop = struct_ext - local_buffer if is_sfp else min(struct_ext - local_buffer, zone_prot)
             raw_dist_f = float(entry - stop)
         else:
-            struct_ext = Decimal(str(float(recent["high"].max())))
+            ext_f = float(recent["high"].max())
+            if not math.isfinite(ext_f):
+                return None
+            struct_ext = Decimal(str(ext_f))
             stop = struct_ext + local_buffer if is_sfp else max(struct_ext + local_buffer, zone_prot)
             raw_dist_f = float(stop - entry)
+        if not math.isfinite(raw_dist_f):
+            return None
 
         chase_sl_cap = (
             float(self.config.max_sl_chase_atr)
@@ -2392,6 +2418,8 @@ class ExperimentalFlowRunner:
         target = entry + reward if side == "buy" else entry - reward
         if tick_sz > 0:
             target = ((target / tick_sz).quantize(Decimal("1")) * tick_sz).quantize(tick_sz)
+        if stop <= Decimal("0") or target <= Decimal("0"):
+            return None
         return stop, target
 
     def _evaluate_closed_bar(

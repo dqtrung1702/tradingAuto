@@ -421,7 +421,17 @@ class MT5MarketDataService:
             if rows:
                 combined_condensed.extend(downsample_per_second_extremes(rows))
         if combined_condensed:
-            self._tick_store.append_ticks_sync(combined_condensed)
+            try:
+                self._tick_store.append_ticks_sync(combined_condensed)
+            except Exception:
+                with self._pending_parquet_lock:
+                    for sym_k, rows in pending_snapshot:
+                        existing = self._pending_parquet_rows.get(sym_k, [])
+                        merged_rows = rows + existing
+                        if len(merged_rows) > 50_000:
+                            merged_rows = merged_rows[-50_000:]
+                        self._pending_parquet_rows[sym_k] = merged_rows
+                raise
         self._last_parquet_flush_mono = time.monotonic()
 
     def _poll_watchlist_batches_sync(self, symbols: list[str]) -> tuple[list[tuple[str, list[dict[str, Any]]]], list[tuple[str, Exception]]]:
@@ -692,11 +702,6 @@ class MT5MarketDataService:
         if current is None or current.cursor != quote.cursor:
             tick_age = max(0.0, time.time() - quote.time_msc / 1000)
             self._quote_age[symbol] = (tick_age, time.monotonic())
-
-    def _is_new_tick(self, symbol: str, tick: dict[str, Any]) -> bool:
-        cursor = _tick_cursor(tick)
-        seen = self._seen_cursors.get(symbol)
-        return seen is None or cursor not in seen
 
     def _remember_tick(self, symbol: str, tick: dict[str, Any], *, cursor: str | None = None) -> None:
         timestamp = int(tick["time_msc"])

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import sys
 from typing import Any
@@ -85,12 +86,14 @@ def main(argv: list[str] | None = None) -> int:
     root_p = Path(args.root_dir).resolve() if args.root_dir else None
 
     if args.command == "audit":
+        if int(args.days) < 1:
+            raise ValueError("--days must be >= 1.")
         res = audit_boss_operations(root_dir=root_p, days=args.days)
         if args.format == "md":
             sys.stdout.write(_format_audit_markdown(res))
         else:
             sys.stdout.write(json.dumps(res, ensure_ascii=False, indent=2) + "\n")
-        return 0
+        return 0 if res.get("ok", True) else 1
 
     if args.command == "payload":
         res = build_pit_boss_payload(
@@ -104,9 +107,15 @@ def main(argv: list[str] | None = None) -> int:
             model=args.model,
         )
         sys.stdout.write(json.dumps(res, ensure_ascii=False, indent=2) + "\n")
-        return 0
+        return 0 if res.get("ok", True) else 1
 
     if args.command == "replay":
+        if int(args.days) < 1:
+            raise ValueError("--days must be >= 1.")
+        if int(args.limit) < 1:
+            raise ValueError("--limit must be >= 1.")
+        if not math.isfinite(float(args.horizon_hours)) or float(args.horizon_hours) <= 0.0:
+            raise ValueError("--horizon-hours must be finite > 0.")
         flows_set = (
             {f.strip().upper() for f in str(args.flows).split(",") if f.strip()}
             if args.flows
@@ -132,13 +141,13 @@ def main(argv: list[str] | None = None) -> int:
             out_p = Path(args.out_json).resolve()
             atomic_write_text(out_p, out_txt)
         sys.stdout.write(out_txt + "\n")
-        return 0
+        return 0 if res.get("ok", True) else 1
 
     if args.command == "refresh-external":
         syms = [s.strip() for s in str(args.symbols or "").split(",") if s.strip()]
         res = refresh_boss_external_feeds(root_dir=root_p, symbols=syms)
         sys.stdout.write(json.dumps(res, ensure_ascii=False, indent=2) + "\n")
-        return 0
+        return 0 if res.get("ok", False) else 1
 
     return 1
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -94,7 +95,14 @@ def append_event(
         line = json.dumps(record, ensure_ascii=False, default=_json_default)
         with _LOCK:
             target.parent.mkdir(parents=True, exist_ok=True)
+            need_nl = False
+            if target.exists() and target.stat().st_size > 0:
+                with target.open("rb") as rfh:
+                    rfh.seek(-1, os.SEEK_END)
+                    need_nl = rfh.read(1) != b"\n"
             with target.open("a", encoding="utf-8") as handle:
+                if need_nl:
+                    handle.write("\n")
                 handle.write(line + "\n")
             _WRITE_OK_COUNT += 1
         return True
@@ -121,18 +129,21 @@ def append_event(
 
 def read_events(path: Path | str | None = None) -> list[dict[str, Any]]:
     target = Path(path) if path is not None else DEFAULT_JOURNAL_PATH
-    if not target.exists():
+    if not target.is_file():
         return []
     events: list[dict[str, Any]] = []
-    with target.open("r", encoding="utf-8", errors="replace") as handle:
-        for raw in handle:
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                obj = json.loads(raw)
-                if isinstance(obj, dict):
-                    events.append(obj)
-            except json.JSONDecodeError:
-                continue
+    try:
+        with target.open("r", encoding="utf-8", errors="replace") as handle:
+            for raw in handle:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    obj = json.loads(raw)
+                    if isinstance(obj, dict):
+                        events.append(obj)
+                except json.JSONDecodeError:
+                    continue
+    except OSError:
+        return []
     return events

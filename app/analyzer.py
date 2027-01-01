@@ -86,7 +86,6 @@ def _refresh_frame_with_latest_ticks(
     ticks_df: Optional[pd.DataFrame] = None,
     persist: bool = True,
 ) -> pd.DataFrame:
-    """Cập nhật lại cây nến cuối cùng của frame bằng ticks mới nhất."""
     if frame is None or frame.empty or latest_tick_msc is None:
         return frame
     try:
@@ -95,7 +94,10 @@ def _refresh_frame_with_latest_ticks(
         return frame
     if last_dt is None or pd.isna(last_dt):
         return frame
-    latest_dt = datetime.fromtimestamp(latest_tick_msc / 1000, tz=timezone.utc)
+    try:
+        latest_dt = datetime.fromtimestamp(latest_tick_msc / 1000, tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return frame
     if latest_dt <= last_dt:
         return frame
     tf_delta = _tf_to_timedelta(tf)
@@ -141,15 +143,16 @@ ANALYSIS_TIMEFRAMES = [
 
 _SNAPSHOT_CACHE_TTL_SECONDS = 5.0
 _SNAPSHOT_CACHE_LOCK = threading.Lock()
-_SNAPSHOT_CACHE: Dict[str, tuple[float, Any]] = {}
+_SNAPSHOT_CACHE: Dict[tuple[str, str, str], tuple[float, Any]] = {}
 
 
 def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> Optional[object]:
     t0 = time.perf_counter()
     sym = (symbol or settings.symbol).upper()
+    cache_key = (sym, str(settings.ohlcv_dir), str(settings.parquet_dir))
     now_mono = time.monotonic()
     with _SNAPSHOT_CACHE_LOCK:
-        cached = _SNAPSHOT_CACHE.get(sym)
+        cached = _SNAPSHOT_CACHE.get(cache_key)
         if cached is not None and (now_mono - cached[0]) <= _SNAPSHOT_CACHE_TTL_SECONDS:
             return cached[1]
 
@@ -162,7 +165,6 @@ def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> 
     frames: Dict[str, pd.DataFrame] = {}
     latest_tick_msc = tick_store.latest_time_msc_sync(sym)
 
-    # load ohlcv đã cache
     for tf in tf_set:
         frame = ohlcv_store.load_frame(tf, sym)
         if not frame.empty and _is_fresh(tf, frame, settings, latest_tick_msc):
@@ -175,17 +177,14 @@ def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> 
         if df_ticks.empty:
             logger.warning("Không có dữ liệu tick để phân tích.")
             return None
-        # chỉ resample các khung còn thiếu/stale để tiết kiệm thời gian
         for tf in missing_tfs:
             logger.info("Resample OHLCV vì cache thiếu/stale | tf=%s", tf)
             res = resample_ticks(df_ticks, tf)
             ohlcv_store.merge_frame(tf, sym, res)
             frames[tf] = ohlcv_store.load_frame(tf, sym)
     else:
-        # Chỉ cần đọc 1 ngày tick gần nhất để làm mới cây nến cuối và volatility forecast
         df_ticks = load_ticks_window(settings, symbol=sym, days=1)
 
-    # Cập nhật nến cuối cùng bằng ticks mới nhất trong RAM (giới hạn 350 nến cho hiển thị & tính toán nhanh)
     refreshed_frames: Dict[str, pd.DataFrame] = {}
     for tf, frame in frames.items():
         capped_frame = frame.tail(350).reset_index(drop=True) if len(frame) > 350 else frame
@@ -203,7 +202,7 @@ def snapshot_from_store(settings: Settings, *, symbol: Optional[str] = None) -> 
 
     snap = build_snapshot(df_ticks, settings, symbol=sym, frames_override=refreshed_frames)
     with _SNAPSHOT_CACHE_LOCK:
-        _SNAPSHOT_CACHE[sym] = (time.monotonic(), snap)
+        _SNAPSHOT_CACHE[cache_key] = (time.monotonic(), snap)
     logger.info(
         "snapshot_from_store done | symbol=%s ticks=%s elapsed=%.3fs",
         sym,

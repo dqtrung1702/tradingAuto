@@ -46,26 +46,47 @@ def downsample_raw_ticks_array(raw: Any, symbol_upper: str, start_msc: int, end_
         "flags": np.asarray(raw["flags"], dtype=np.int64)[mask] if "flags" in raw.dtype.names else 0,
     })
     df = df.sort_values("time_msc", kind="mergesort").reset_index(drop=True)
-    both_valid = df["bid"].notna() & df["ask"].notna()
-    df["mid"] = np.where(both_valid, (df["bid"] + df["ask"]) * 0.5, df["last"].fillna(0.0))
+    bid_fin = np.isfinite(df["bid"]) & (df["bid"] > 0.0)
+    ask_fin = np.isfinite(df["ask"]) & (df["ask"] > 0.0)
+    last_fin = np.isfinite(df["last"]) & (df["last"] > 0.0)
+    both_valid = bid_fin & ask_fin & (df["ask"] >= df["bid"])
+    valid_row = both_valid | ((~bid_fin) & (~ask_fin) & last_fin)
+    df = df.loc[valid_row].reset_index(drop=True)
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+    both_v2 = np.isfinite(df["bid"]) & (df["bid"] > 0.0) & np.isfinite(df["ask"]) & (df["ask"] > 0.0)
+    df["mid"] = np.where(both_v2, (df["bid"] + df["ask"]) * 0.5, df["last"])
     df["sec"] = df["time_msc"] // 1000
 
     grp = df.groupby("sec", sort=True)["mid"]
     low_idx = grp.idxmin().to_numpy()
     high_idx = grp.idxmax().to_numpy()
 
-    low_df = df.loc[low_idx, ["sec", "bid", "ask", "volume", "volume_real", "flags"]].copy()
-    low_df["time_msc"] = low_df["sec"].astype(np.int64) * 1000
-
-    diff_mask = low_idx != high_idx
+    same_mask = low_idx == high_idx
+    diff_mask = ~same_mask
+    parts: list[pd.DataFrame] = []
+    if np.any(same_mask):
+        same_df = df.loc[low_idx[same_mask], ["sec", "bid", "ask", "volume", "volume_real", "flags"]].copy()
+        same_df["time_msc"] = same_df["sec"].astype(np.int64) * 1000
+        parts.append(same_df)
     if np.any(diff_mask):
-        high_df = df.loc[high_idx[diff_mask], ["sec", "bid", "ask", "volume", "volume_real", "flags"]].copy()
-        high_df["time_msc"] = high_df["sec"].astype(np.int64) * 1000 + 1
-        out = pd.concat([low_df, high_df], ignore_index=True)
-    else:
-        out = low_df
+        d_low = low_idx[diff_mask]
+        d_high = high_idx[diff_mask]
+        low_t = df.loc[d_low, "time_msc"].to_numpy(dtype=np.int64)
+        high_t = df.loc[d_high, "time_msc"].to_numpy(dtype=np.int64)
+        high_first = high_t < low_t
+        first_idx = np.where(high_first, d_high, d_low)
+        second_idx = np.where(high_first, d_low, d_high)
+        first_df = df.loc[first_idx, ["sec", "bid", "ask", "volume", "volume_real", "flags"]].copy()
+        first_df["time_msc"] = first_df["sec"].astype(np.int64) * 1000
+        second_df = df.loc[second_idx, ["sec", "bid", "ask", "volume", "volume_real", "flags"]].copy()
+        second_df["time_msc"] = second_df["sec"].astype(np.int64) * 1000 + 1
+        parts.extend([first_df, second_df])
 
-    out = out.drop(columns=["sec"]).sort_values("time_msc", kind="mergesort").reset_index(drop=True)
+    out = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=cols)
+    if out.empty:
+        return pd.DataFrame(columns=cols)
+    out = out.drop(columns=["sec"], errors="ignore").sort_values("time_msc", kind="mergesort").reset_index(drop=True)
     out["symbol"] = symbol_upper
     return out[cols]
 
@@ -75,11 +96,12 @@ def raw_ticks_to_m1_ohlcv(raw: Any, start_msc: int, end_msc: int) -> pd.DataFram
     if raw is None or len(raw) == 0:
         return pd.DataFrame(columns=cols)
     t_msc = np.asarray(raw["time_msc"], dtype=np.int64)
-    mask = (t_msc >= int(start_msc)) & (t_msc <= int(end_msc))
+    bid_all = np.asarray(raw["bid"], dtype=np.float64)
+    mask = (t_msc >= int(start_msc)) & (t_msc <= int(end_msc)) & np.isfinite(bid_all) & (bid_all > 0.0)
     if not np.any(mask):
         return pd.DataFrame(columns=cols)
     dt = pd.to_datetime(t_msc[mask], unit="ms", utc=True)
-    bid = np.asarray(raw["bid"], dtype=np.float64)[mask]
+    bid = bid_all[mask]
     v_real = (
         np.asarray(raw["volume_real"], dtype=np.float64)[mask]
         if "volume_real" in raw.dtype.names
@@ -292,8 +314,17 @@ def main() -> int:
     parser.add_argument("--skip-ohlcv", action="store_true")
     parser.add_argument("--force-ticks", action="store_true")
     args = parser.parse_args()
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
+    if int(args.chunk_days) <= 0:
+        print(f"[!] --chunk-days phải > 0 (nhận {args.chunk_days}).", file=sys.stderr)
+        return 1
 
     symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if not symbols:
+        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
+        return 1
     feed = MT5Feed(settings)
     api = feed._initialize()
     ohlcv_root = Path(settings.ohlcv_dir)
