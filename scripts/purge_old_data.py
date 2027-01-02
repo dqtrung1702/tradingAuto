@@ -422,6 +422,9 @@ def main() -> None:
             file=sys.stderr,
         )
         sys.exit(1)
+    if int(args.min_ohlcv_bars) < 0:
+        print("[!] --min-ohlcv-bars phải >= 0.", file=sys.stderr)
+        sys.exit(1)
 
     print("=" * 65)
     print(f"🧹 CÔNG CỤ DỌN DẸP DỮ LIỆU RADARTRADING {'[DRY-RUN]' if args.dry_run else ''}")

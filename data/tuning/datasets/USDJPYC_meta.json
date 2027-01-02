@@ -6,16 +6,16 @@
     "delegated_core_flows": [],
     "trigger_tf": "30min"
   },
-  "built_at": "2026-12-31T21:16:47.710521+00:00",
+  "built_at": "2027-01-01T21:18:35.513086+00:00",
   "mode": "specialized_only",
   "delegated_core_flows": [],
   "rows": 0,
   "window_days": 14,
-  "bars_trigger_total": 18623,
+  "bars_trigger_total": 18624,
   "bars_trigger_window": 433,
   "trading_days": 9.02,
-  "eval_first": "2026-12-17 21:00:00+00:00",
-  "eval_last": "2026-12-31 21:00:00+00:00",
+  "eval_first": "2026-12-17 21:30:00+00:00",
+  "eval_last": "2026-12-31 21:30:00+00:00",
   "eval_span_days": 14.0,
   "tols_evaluated": [
     0.06,
@@ -68,5 +68,5 @@
     "l2_max_sl_chase_atr": null,
     "l2_exclude_htf_swing": null
   },
-  "elapsed_s": 29.7
+  "elapsed_s": 35.1
 }

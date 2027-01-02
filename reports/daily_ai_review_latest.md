@@ -1,63 +1,61 @@
-## 2027-01-01 04:19 (GMT+7) — Daily Parity 24h, SMC Tuning & Flow Gate (AI Review)
+## 2027-01-02 04:20 (GMT+7) — Daily Parity 24h, SMC Tuning & Flow Gate (AI Review)
 
-- **Chế độ vận hành:** `100% READ-ONLY / CHỈ PHÂN TÍCH` — **KHÔNG** thực thi `scripts/update_smc_params.py`, **KHÔNG** thay đổi `live_mode` hay `enabled`.
-- **Provenance:** `run_id=tune_20261231T211806Z` | `generated_at_utc=2026-12-31T21:18:06Z` (digest `21:19:12Z`) | `git_commit=c0c48497` | `builder_version=33` | `window_days=14` (`28d` cho luồng chậm như `B2`) | `active_flows=34` (`7` mã: `BTCUSDc, XAUUSDc, EURUSDc, USDJPYc, GBPUSDc, USTECc, USOILc`) | `sources=9/9 ok`, `degraded=[]`, `bad_lines=0`.
-- **Độ phủ & Fail-Closed:** `BTCUSDc` (`14.0d`), `EURUSDc` (`9.02d`), `USDJPYc` (`9.02d`) đạt `coverage_ok=true`; **`4` mã TradFi không đạt chuẩn `min_trading_days=9.0`** do lịch nghỉ lễ cuối năm: `GBPUSDc` (`8.98d`), `XAUUSDc` (`8.49d`), `USOILc` (`8.48d`), `USTECc` (`8.47d`) → `11` luồng gắn cờ `DATA_DEGRADED` (`X1, X2, X4, X6, X9, X10, X11, O1, O2, O3, T1`). Theo quy tắc **Fail-Closed**, bắt buộc giữ nguyên 100% tham số.
-- **Đã áp dụng:** **Không đổi tham số nào** (`apply_count=0`, `apply=[]`, kèm Fail-Closed do `DATA_DEGRADED`).
-- **Config Drift vs Nhật ký:** `CONFIG_DRIFTED=0` trong `attention` của digest (`drift_source=effective_runtime`). Tuy nhiên có **`6` luồng gắn cờ `PENDING_RUNTIME_SYNC`** (`X1, X2, X6, X10, X11, B2`) chưa đồng bộ xong vào runtime. *(Chi tiết phân nhóm `MATCH / NO_SNAPSHOT / NO_ENTRY` từng luồng chưa có trong L0 digest kèm theo).*
-- **Agent Bus:** `attention=12` (đều mức `warn`: `11` `DATA_DEGRADED`, `6` `PENDING_RUNTIME_SYNC`, `1` `LOSING_STREAK` [`B2`]) | `healthy=22` | `locks=0` | `degraded=[]` | **`open_tasks=6`** (đều là `parity_investigation` mở từ `2026-12-29`, chưa có task mới phát sinh hôm nay: `T20261229004435f4b7` [`B4`, prio 3], `T2026122900443566f5` [`X10`, prio 3], `T20261229004435d4e7` [`X6`, prio 3], `T20261229004435c42b` [`O1`, prio 2], `T20261229010712b4cd` [`B2`, prio 2], `T20261229010712eb82` [`T1`, prio 2]).
+- **Chế độ vận hành:** `100% READ-ONLY` (không thực thi `update_smc_params.py`, không thay đổi `live_mode` hay `enabled`).
+- **Provenance:** `run_id=tune_20270101T211911Z` | `generated_at_utc=2027-01-01T21:19:11Z` | `git_commit=83829404` | `builder_version=33` | `window_days=14` (`28d` cho các luồng tần suất thấp như `B2`) | `active_flows=34` trên 7 mã (`BTCUSDc, XAUUSDc, EURUSDc, USDJPYc, GBPUSDc, USTECc, USOILc`).
+- **Trạng thái Fail-Closed & Độ phủ dữ liệu:** **KÍCH HOẠT FAIL-CLOSED** — ngoài việc `apply_count=0`, có **4/7 mã không đạt ngưỡng độ phủ** `min_trading_days=9.0` do kỳ nghỉ lễ cuối năm/Tết Dương lịch: `XAUUSDc` (`8.49d`), `GBPUSDc` (`8.98d`), `USTECc` (`8.47d`), `USOILc` (`8.48d`) → gắn cờ `DATA_DEGRADED` cho 11 luồng (`X1, X2, X4, X6, X9, X10, X11, O1, O2, O3, T1`). Chỉ `BTCUSDc` (`14.0d`), `EURUSDc` (`9.02d`), `USDJPYc` (`9.02d`) đạt `coverage_ok=true`.
+- **Tổng quan hiệu suất 7d (Digest):** `LIVE 7d: n=21, WR=30.0%, PF=0.30, Net=-1257.0 USC` | `PAPER 7d: n=28, WR=17.9%, PF=0.24, Net=-1680.0 USC` | AI Boss Veto 30d đang bảo toàn vốn tốt (`44` lệnh khớp: cứu `32 SL`, bỏ lỡ `10 Win`, `net_saved_r=+22.1R`).
 
 ---
 
-### 1. Kiểm toán Parity 24h (`2026-12-31 04:00 -> 2027-01-01 04:19 GMT+7`)
+### 1. Kiểm toán Parity 24h (`04:00 -> 04:00 GMT+7`)
+- **Kết quả:** `status=PASS` (`trusted=true`, `run_id=run_20270101T212010Z_caa794db`, cửa sổ UTC `2026-12-31T21:00:00Z -> 2027-01-01T21:20:10Z`) | `MATCHED_CLEAN=1` | `EXECUTION_COST_DRIFT=0` | `LIFECYCLE_DRIFT=0` | `BT_ONLY_DATA_OR_GATE=0` | `LOGIC_PARITY_ALERT=0`.
 
-- **Tổng kết:** `status=PASS` (`trusted=true`, `run_id=run_20261231T211904Z_caa794db`) | `BT=3` | `DB=3` | **`CLEAN=3`** | `COST=0` | `LIFECYCLE=0` | `DATA_GATE=0` | **`LOGIC_ALERT=0`** (`100% Parity Clean`).
-
-| Mã & Luồng (Mode) | BT Parity | Thực tế DB | Phân loại & Nguyên nhân gốc |
+| Nhóm & Luồng (Mode) | BT Parity | Thực tế DB | Phân loại & Giải trình |
 | :--- | :---: | :---: | :--- |
-| **Nhóm LIVE MT5** | | | |
-| `XAUUSDc X11` (`LIVE`) | 1 | 1 | `MATCHED_CLEAN` — khớp tín hiệu, outcome & `\|r_db - r_bt\| <= 0.15` |
-| **Nhóm PAPER cô lập** | | | |
-| `BTCUSDc B2` (`PAPER`) | 1 | 1 | `MATCHED_CLEAN` — khớp hoàn toàn (vẫn còn task parity cũ `2026-12-29`) |
-| `EURUSDc E3` (`PAPER`) | 1 | 1 | `MATCHED_CLEAN` — khớp hoàn toàn |
+| **LIVE MT5 (14 luồng)** | 0 | 0 | `CLEAN` — 0 lệnh phát sinh (thị trường TradFi nghỉ lễ 01/01; nhóm BTC Live không kích hoạt setup). |
+| **PAPER cô lập — `BTCUSDc [B11]`** | 1 | 1 | `MATCHED_CLEAN` — khớp tín hiệu, cùng outcome, `|r_db - r_bt| <= 0.15`. |
+
+- **Khóa Parity & Task tồn đọng:** `locks=0` (không phát sinh khóa mới). Lưu ý còn **5 task `parity_investigation` mở từ `2026-12-29`** chưa đóng (`X10` prio 3, `X6` prio 3, `O1` prio 2, `B2` prio 2, `T1` prio 2) — tiếp tục theo dõi qua Parity Auditor.
 
 ---
 
-### 2. Kết quả Tuning (`apply=[]`), Thẩm định Định tính AI & Change Attribution
-
-- **Bối cảnh hiệu suất 7d & Regime:** Cả hai nhóm đều suy yếu nặng trong tuần nghỉ lễ thanh khoản mỏng: **`LIVE 7d`** `n=25, WR=34.8%, PF=0.42, Net=-1104.0 USC`; **`PAPER 7d`** `n=28, WR=17.9%, PF=0.24, Net=-1759.0 USC`. Lớp Boss AI (30d) đang tạo giá trị dương rõ rệt (`169` review, `avg_score=58.8`, `veto_matched_n=43` → chặn `31` SL / lỡ `10` thắng, **`veto_net_saved_r=+21.1R`**). Cờ nền từ Monthly Audit (`2026-12-29`): `BTCUSDc` suy yếu (`46` lệnh/30d, `PF=0.49`, `-1566 USC`), `Phiên Á 07-14h` yếu (`24` lệnh, `PF=0.70`, `-387 USC`), `USTECc` lệch biên SL theo ATR (`Med ATR15=56.33`, `P85=88.95`).
-
-#### Thẩm định Định tính AI — Near-Miss & Suy thoái *(do `apply=[]`, không có ứng viên cần chấm `APPROVE/VETO` thực thi)*
-
-| Mã & Luồng (Mode) | Baseline Tuning | Ứng viên Near-Miss / Cổng trượt chính | Nhận định Định tính AI (SMC / Anti-Hunt / Regime) |
-| :--- | :--- | :--- | :--- |
-| `BTCUSDc B2` (`PAPER`, `28d`, `ema_pullback`) | `n=16`, `WR=43.8%` (`7W/9L`), `PF=0.87`, `exp=-0.075R`, `ΣR=-1.20R`, `MaxDD=7.0R`; `H1=+0.54R -> H2=-0.45R`; `Train(7)=+0.61R -> OOS(9)=-0.61R` | **`displacement_mult: 0.5 -> 0.7`** (`Δexp=+0.11R`): trượt `Δexp>=0.15R` và bị chặn cứng **`CREEPING_SL_ALERT` (`tail_sl=100%`)**.<br>`swing_left: 3.0 -> 4.0` (`Δexp=-0.13R`, `ΔΣR=-2.42R`): trượt 6 cổng, OOS xấu hơn (`-0.75R`). | **Suy thoái nặng cuối kỳ:** `prior_sl=41.7%` → **`tail_sl=100.0%`** (`+58.3%`), chuỗi **`7` lệnh SL liên tiếp** (`5` ngày), `slope=+9.49%/ngày`, Paper 30d `4L (0% WR, -396 USC)`. Hướng tăng `displacement_mult -> 0.7` **hợp lý về nguyên lý Anti-Hunt** (lọc nhịp hồi yếu/thiếu xung lực dễ dính *Single-Wick Trap* trong biên sideway cuối năm), nhưng mức cải thiện chưa đủ bù suy thoái OOS (`-5.47R`) và luồng còn `PENDING_RUNTIME_SYNC` + task parity mở → **Giữ nguyên**, chỉ xếp làm giả thuyết R&D *backtest-first* (kiểm tra thêm lọc phiên Á & cấu trúc H1/H4). |
-| `BTCUSDc B1` (`LIVE`, `14d`, `smc_poi_stack`) | `n=3` (`2W/1L`), `WR=66.7%`, `PF=2.11`, `exp=+0.37R`, `ΣR=+1.11R`, `OOS n=0` | `displacement_mult -> 0.6` (`Δexp=-0.34R`); `swing_left -> 2.0` (`Δexp=-0.34R`): trượt 7 cổng (`n=4<8`, `OOS=0`, `Δexp<0`). | **Định hướng phản Anti-Hunt:** Hạ `displacement_mult` hoặc giảm `swing_left` đều làm nới lọc và tăng rủi ro nhảy sớm vào nhịp nhử thanh khoản. **Giữ nguyên 100%**. |
-| Các luồng còn lại (`B3..X11`) | *Đầu ra JSON `recommendations` & `digest.rows` kèm theo bị cắt sau `B3` / `T1`.* | `apply_count=0` toàn cục (`symbol_candidates=[]`). | Các luồng cần lưu ý theo dõi thêm từ Digest/30d: **`B4`** (`LIVE`, digest `n=10, PF=0.76, exp=-0.14R`, còn task parity prio 3), **`B11`** (`PAPER`, 30d `4 lệnh, WR=25%, PF=0.33, -202 USC`), và nhóm **`XAUUSDc LIVE`** (`X2, X6, X11` khởi đầu âm 1–2 lệnh kèm `DATA_DEGRADED` + `PENDING_RUNTIME_SYNC`). |
-
-- **Điểm nhấn kỹ thuật & tâm lý thị trường:**
-  1. **Rủi ro thanh khoản mỏng dịp lễ (Christmas–New Year):** `4/7` mã thiếu ngày giao dịch (`<9.0d`), biên độ giật râu không kèm dòng tiền tổ chức làm cả `LIVE 7d` (`PF=0.42`) và `PAPER 7d` (`PF=0.24`) sụt sâu; tuyệt đối không tối ưu tham số trên mẫu méo dịp lễ.
-  2. **Sự phân kỳ giữa `BTCUSDc` tổng thể (`PF=0.49`) và nhóm luồng chọn lọc:** Trong khi `B2` (`-396 USC`, `7` SL liên tiếp) và `B11` (`-202 USC`) đang kéo hiệu suất `BTCUSDc` xuống, `B8` (`LIVE`, 30d `3 lệnh, WR=66.7%, PF=2.48, +142 USC`; digest `n=6, exp=+0.52R`) và `B5`/`B9` (digest `PF 1.57–2.44`) vẫn giữ cấu trúc dương — củng cố hướng phân vai chọn lọc thay vì nới ngưỡng vào lệnh.
-  3. **Hiệu quả lớp Veto định tính & khoảng trống dữ liệu:** Boss AI cứu ròng `+21.1R` trong 30d, dù thiếu dữ liệu `positioning.liquidations` (`125/169`) và `positioning.cot_weekly` (`123/169`); cần ưu tiên khắc phục 6 cờ `PENDING_RUNTIME_SYNC` (`X1, X2, X6, X10, X11, B2`) trước khi đánh giá hiệu quả cấu hình mới.
-
-#### Change Attribution (30d)
-- **Nguồn cập nhật gần nhất (từ `digest.sources`):** `param_changes.jsonl` (`2026-12-28T07:56:03Z`), `config_ledger.jsonl` (`2026-12-29T00:32:39Z`), `flows_seed.json` (`2026-12-29T13:18:53Z`), `research_journal.jsonl` (`2026-12-31T19:29:52Z`).
-- **Trạng thái dữ liệu & phán định:** Đầu ra CLI chỉ cung cấp L0 Digest (không kèm L1 Flow Cards chứa `ops.param_changes_30d`, khóa thay đổi và thống kê `Trước ↔ Sau` riêng từng lệnh) nên **chưa đủ dữ liệu để lập bảng `Trước ↔ Sau` chi tiết cho từng tham số**. Tuy nhiên, theo bảng Promotion 30d sau epoch mới:
-  - Toàn bộ **`14` luồng LIVE** đang ở `LIVE_WARMING_UP` (`n=0..5`; chỉ `X3` [`5 lệnh, WR=80%, PF=3.95, +280 USC`] và `X8` [`5 lệnh, WR=50%, PF=1.17, +27 USC`] chạm `n=5`, còn `12` luồng LIVE khác có `n=0..3`).
-  - Toàn bộ **`20` luồng PAPER** đang ở `ACCUMULATING_PAPER` (`n=0..4`, cao nhất `B2` và `B11` mới `n=4`).
-  - **Phán định tổng quát:** **`INSUFFICIENT`** (`n_after < 5` trên `32/34` luồng; riêng `6` luồng `X1, X2, X6, X10, X11, B2` còn `PENDING_RUNTIME_SYNC` có nguy cơ làm lệch phép đo Trước ↔ Sau nếu chưa đồng bộ runtime) → **không chồng thêm bất kỳ thay đổi tham số nào** cho tới khi tích lũy đủ mẫu.
+### 2. Kết quả SMC Tuning & Thẩm định Định tính AI (`apply = []`)
+- **Quyết định áp dụng:** **Giữ nguyên 100% cấu hình (`apply_count=0`, `symbol_candidates=[]`)**. Không có ứng viên nào vượt cổng định lượng và điều kiện Fail-Closed (`DATA_DEGRADED` + 6 luồng `PENDING_RUNTIME_SYNC`) đồng thời chặn mọi điều chỉnh tự động.
+- **Thẩm định định tính nhóm Near-Miss & Suy thoái (Giả thuyết R&D *backtest-first*, không áp dụng):**
+  1. **`BTCUSDc [B2]` (PAPER — Trend EMA21 Pullback 15m/1h/4h, 28d) — Suy thoái nặng (`CREEPING_SL_ALERT` + `LOSING_STREAK`):**
+     - *Số liệu 28d (`coverage_ok=true`):* `n=15`, `WR=40.0%` (6W/9L), `PF=0.67`, `exp=-0.20R`, `ΣR=-2.94R`, `MaxDD=7.0R`. Gãy hiệu suất rõ giữa 2 nửa (`H1=+0.30R` → `H2=-0.45R`; `Train n=6 exp=+0.42R` → `OOS n=9 exp=-0.61R, ΣR=-5.47R`), `tail_sl=100.0%` (4 lệnh cuối/3d, chuỗi `7` lệnh SL liên tiếp trong 5 ngày, `daily_sl_slope=+9.06%/ngày`). Paper epoch mới cũng đang `4 lệnh, WR=0%, -396 USC`.
+     - *Near-miss `displacement_mult: 0.5 -> 0.7` (`Δexp=+0.08R`):* Trượt `Δexp>=0.15R`, ổn định 2 nửa và bị chặn bởi `CREEPING_SL_ALERT`. **Đánh giá định tính:** Hướng *siết* xung lực hợp lý về vi cấu trúc SMC (lọc bớt nhịp hồi EMA21 thiếu lực đẩy trong vùng sideway thanh khoản mỏng), phù hợp *Contrarian Anti-Hunt*; xứng đáng đưa vào hàng đợi nghiên cứu *backtest-first* sau khi xử lý xong task parity `T20261229010712b4cd` và đồng bộ `PENDING_RUNTIME_SYNC`.
+     - *Near-miss `swing_left: 3.0 -> 2.0` (`Δexp=+0.10R`, `ΔΣR=+1.12R`):* Trượt `Δexp>=0.15R`, `ΔΣR>=1.5R`, ổn định 2 nửa và `CREEPING_SL_ALERT`. **Đánh giá định tính (`VETO` nguyên lý):** Nới lỏng cấu trúc đỉnh/đáy cục bộ (`3 -> 2`) trên luồng đang hứng chuỗi 7 SL liên tiếp làm tăng rủi ro nhảy vào nhịp nhử đầu tiên (*Pre-Sweep Inducement / Single-Wick Trap*) — bác bỏ cả ở góc độ giả thuyết R&D.
+  2. **`BTCUSDc [B1]` (LIVE — 3-Zone POI Stack 5m/1h/4h, 14d) — Mẫu quá nhỏ:**
+     - *Số liệu 14d:* `n=2`, `WR=50.0%`, `PF=1.06`, `exp=+0.03R`, `OOS n=0`. Ứng viên gần nhất `displacement_mult: 0.8 -> 0.6` làm giảm mạnh hiệu quả (`Δexp=-0.34R, ΔΣR=-1.00R`) và vi phạm *Anti-Hunt* (nới lỏng xung lực); `swing_left: 3.0 -> 4.0` không đổi kết quả (`Δexp=+0.00R`). Giữ nguyên tuyệt đối.
+  3. **Bối cảnh Regime & Vi cấu trúc hệ thống:**
+     - **BTCUSDc & Phiên Á:** Cờ Monthly chỉ ra `BTCUSDc` đang suy yếu diện rộng (`47` lệnh Auto 30d, `PF=0.51`, `-1501 USC`) và `Phiên Á (07–14h)` có `PF=0.74` (`-310 USC`); trên Digest các luồng `B4` (LIVE, `n=10, exp=-0.14R, PF=0.76`), `B11` (PAPER, `n=7, exp=-0.18R, PF=0.68`) cũng âm kỳ vọng.
+     - **USTECc ATR Drift:** `Med ATR15=54.68`, `P85=86.23` làm biên SL `[26.80–99.55]` lệch chuẩn (thuộc phạm vi kiểm định cấu trúc hàng tháng, không chỉnh trong ca ngày).
+     - **Nhiễu thanh khoản lễ:** Giai đoạn chuyển giao năm mới có thanh khoản mỏng, râu nến quét mạnh → tuyệt đối không nới ngưỡng tín hiệu hay chạy tối ưu dựa trên cửa sổ đang `DATA_DEGRADED`. *(Lưu ý dữ liệu: đầu vào CLI cắt bớt phần chi tiết sau `B3` trong `recommendations.json` và sau `X1` trong `digest.rows`, nhưng `global.apply_count=0` xác nhận không có ứng viên đạt chuẩn trên toàn bộ 34 luồng).*
 
 ---
 
-### 3. Đánh giá Cổng `Paper ⇄ Live` (30d — `100% Read-Only`, chờ duyệt)
+### 3. Change Attribution (30d) & Config Drift
+- **Dấu vết thay đổi trong 30 ngày (từ metadata nguồn):**
+  - `data/tuning/param_changes.jsonl`: cập nhật gần nhất `2026-12-28T07:56:03Z` (`bad_lines=0`).
+  - `configs/flows_seed.json` & `data/tuning/config_ledger.jsonl`: cập nhật gần nhất `2027-01-01T11:44:02Z` (`bad_lines=0`), kèm `research_journal.jsonl` lúc `2027-01-01T19:07:27Z`.
+  - **Cờ đồng bộ runtime (`PENDING_RUNTIME_SYNC`):** 6 luồng (`X1, X2, X6, X10, X11` [LIVE] và `B2` [PAPER]) đang chờ đồng bộ cấu hình mới vào runtime.
+- **Đánh giá Change Attribution Trước ↔ Sau:** **`INSUFFICIENT` (chưa đủ dữ liệu quy kết)** vì 2 lý do:
+  1. Đầu vào ca này chỉ gồm Digest tổng hợp (không có lát cắt `agent_bus.py card` / `ops.param_changes_30d` theo từng luồng để tách chỉ số Trước ↔ Sau cụ thể của bản ghi `2026-12-28` và `2027-01-01`).
+  2. Trên bảng Promotion 30d sau epoch mới, toàn bộ 34 luồng đều có số lệnh thực tế nhỏ (`n <= 5`, đa số `0–2` lệnh; chỉ `X3`, `X8`, `B11` đạt `n=5`) → theo quy tắc kỷ luật, cấm chồng thêm thay đổi tham số mới cho tới khi cấu hình hiện tại tích lũy đủ mẫu.
+- **Config Drift vs Nhật ký (`drift_source=effective_runtime`):** `0` cờ `CONFIG_DRIFTED` trong danh sách `attention` của Digest; tuy nhiên cần theo dõi việc đóng cờ `PENDING_RUNTIME_SYNC` cho 6 luồng nêu trên để tránh lệch trạng thái giữa đĩa và tiến trình chạy.
 
+---
+
+### 4. Đánh giá Cổng `Paper ⇄ Live` (30d — Read-Only, Chờ duyệt)
 - **Tổng kết:** `PROMOTE=0` | `DEMOTE=0` | `CREEPING_SL=0` | `KEEP_LIVE=0` | `WARMUP_LIVE=14` | `KEEP_PAPER=0` | `ACCUM_PAPER=20` | `OFF=0`.
-- **Khuyến nghị Nâng lên `LIVE` (`PROMOTE_TO_LIVE`):** **Không có luồng nào chạm ngưỡng nâng hạng** (`n>=15, PF>=1.30, Net>0, MaxDD<=12%, SL%<60%`).
-  - *Nhóm PAPER dương sớm cần theo dõi (chưa đủ mẫu):* `USOILc O2` (`n=2/15, WR=100%, PF=99.00, MaxDD=0, Net=+178 USC`), `USTECc T1` (`n=1/15, WR=100%, Net=+133 USC`), `EURUSDc E2` (`n=2/15, WR=50.0%, PF=1.43, MaxDD=-94, Net=+40 USC`).
-- **Cảnh báo Hạ xuống `PAPER` (`DEMOTE_TO_PAPER`):** **Không có luồng nào chạm ngưỡng hạ hạng** (`n>=10` với `PF<0.85` hoặc `Net<0 & SL%>=65%`). Toàn bộ `14` luồng LIVE đang ở kỳ `LIVE_WARMING_UP` sau epoch cập nhật cuối tháng 12.
-  - *Điểm sáng LIVE đang khởi động tốt:* `XAUUSDc X3` (`n=5, WR=80.0%, PF=3.95, +280 USC`), `BTCUSDc B8` (`n=3, WR=66.7%, PF=2.48, +142 USC`), `XAUUSDc X10` (`n=2, WR=100%, +126 USC`), `XAUUSDc X5` (`n=1, WR=100%, +126 USC`), `XAUUSDc X8` (`n=5, WR=50.0%, PF=1.17, +27 USC`).
-  - *Nhóm LIVE cần giám sát chặt (mẫu nhỏ nhưng khởi đầu âm / có cờ):* `XAUUSDc X6` (`n=2, WR=0%, -143 USC`, `PENDING_RUNTIME_SYNC`, `DATA_DEGRADED`, task parity prio 3), `XAUUSDc X2` (`n=1, -96 USC`), `XAUUSDc X11` (`n=1, -80 USC`), `BTCUSDc B4` (`n=0` LIVE epoch mới nhưng digest `n=10, PF=0.76`, task parity prio 3).
-- **Cảnh báo `CREEPING_SL_DRIFT` (30d Live/Paper):** **`0` luồng** (tất cả đang `Ít mẫu` trong epoch mới). *(Lưu ý tách bạch: trên backtest tuning `28d`, `BTCUSDc B2` [`PAPER`] đã kích hoạt `CREEPING_SL_ALERT` với `tail_sl=100%`, `7` SL liên tiếp và `Paper 30d: n=4, WR=0%, MaxDD=-396, Net=-396 USC`.)*
-- **Đề xuất chờ chủ tài khoản duyệt / vận hành:**
-  1. **Giữ nguyên 100% trạng thái `live_mode` & `enabled`** (không nâng/hạ luồng nào).
-  2. Kiểm tra đồng bộ runtime cho `6` luồng `PENDING_RUNTIME_SYNC` (`X1, X2, X6, X10, X11, B2`) và giao Parity Auditor xử lý `6` task `parity_investigation` tồn đọng từ `2026-12-29` (ưu tiên `prio 3`: `B4, X10, X6`).
+- **Ứng viên Nâng lên `LIVE` (`PROMOTE_TO_LIVE`):** **Không có luồng nào chạm ngưỡng** (`n >= 15, PF >= 1.30, Net > 0, MaxDD <= 12%, SL% < 60%`). Cả 20 luồng PAPER đều đang tích lũy mẫu (`0/15` đến `5/15`).
+  - *Theo dõi sớm (mẫu nhỏ, chưa đề xuất):* `USOILc [O2]` (`2 lệnh, WR=100%, PF=99.00, +178 USC`), `USTECc [T1]` (`1 lệnh, WR=100%, +133 USC`), `EURUSDc [E2]` (`2 lệnh, WR=50.0%, PF=1.43, +40 USC`), và `BTCUSDc [B5]` (backtest Digest `n=12, exp=+0.24R, PF=1.57`, nhưng Paper epoch mới mới `1 lệnh, -98 USC`).
+- **Cảnh báo Hạ xuống `PAPER` (`DEMOTE_TO_PAPER`):** **Không có luồng LIVE nào chạm ngưỡng** (`n >= 10` với `PF < 0.85` hoặc `Net < 0 & SL% >= 65%`). Toàn bộ 14 luồng LIVE đang ở pha `LIVE_WARMING_UP` (`0–5` lệnh trong epoch mới).
+  - *Nhóm LIVE tích cực đầu epoch:* `X3` (`5 lệnh, WR=80.0%, PF=3.95, +280 USC`), `B8` (`3 lệnh, WR=66.7%, PF=2.48, +142 USC`), `X10` (`2 lệnh, WR=100%, +126 USC`), `X5` (`1 lệnh, WR=100%, +126 USC`), `X8` (`5 lệnh, WR=50.0%, PF=1.17, +27 USC`).
+  - *Nhóm LIVE cần giám sát sát:* `X6` (`2 lệnh, WR=0%, -143 USC`, đang có `PENDING_RUNTIME_SYNC` + task parity mở), `X2` (`1 lệnh, -96 USC`), `X11` (`1 lệnh, -80 USC`), và `B4` (`0` lệnh Live epoch mới nhưng Digest 14d/28d âm `n=10, exp=-0.14R, PF=0.76`).
+- **Cảnh báo `CREEPING_SL_DRIFT` (cổng 30d):** `0` luồng (do ít mẫu Live/Paper sau epoch mới; riêng `BTCUSDc [B2]` PAPER đang có `CREEPING_SL_ALERT` trên chuỗi backtest 28d và `4` lệnh Paper toàn thua `-396 USC` → giữ nguyên `PAPER`, không xét nâng hạng).
+- **Khuyến nghị hành động (Chờ chủ tài khoản duyệt):**
+  1. **Giữ nguyên 100%** trạng thái `live_mode` và `enabled` của cả 34 luồng; không đổi tham số SMC.
+  2. Kiểm tra đồng bộ runtime cho 6 luồng đang gắn cờ `PENDING_RUNTIME_SYNC` (`X1, X2, X6, X10, X11, B2`) và tiếp tục xử lý 5 task `parity_investigation` mở từ `2026-12-29`.
+  3. Chờ thị trường TradFi ổn định trở lại sau kỳ nghỉ lễ (`coverage_ok=true` trên đủ 7 mã) và tích lũy thêm mẫu thực tế sau đợt cập nhật `2027-01-01` trước khi đánh giá lại cổng thăng/hạ hạng hoặc Change Attribution.

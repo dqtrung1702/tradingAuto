@@ -312,7 +312,12 @@ class LiveMT5TradingService(PaperTradingService):
         lc = None
         try:
             lc = self.store.get_position_lifecycle(str(ticket))
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Không thể khôi phục trạng thái vòng đời vị thế #%s từ SQLite: %s",
+                ticket,
+                exc,
+            )
             lc = None
         lc_risk = lc.get("initial_risk") if lc else None
         init_risk = lc_risk if (lc_risk is not None and lc_risk > Decimal("0")) else self._initial_risk_if_protective(side, entry, current_sl)

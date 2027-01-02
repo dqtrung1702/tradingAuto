@@ -31,7 +31,8 @@ def check_parquet_dir(root: Path | str) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="check_parquet.py")
-    parser.add_argument("--dir", default="data/parquet_ticks", dest="parquet_dir")
+    default_dir = Path(__file__).resolve().parents[1] / "data" / "parquet_ticks"
+    parser.add_argument("--dir", default=str(default_dir), dest="parquet_dir")
     args = parser.parse_args(argv)
     res = check_parquet_dir(args.parquet_dir)
     if not res["exists"]:

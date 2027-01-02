@@ -136,7 +136,10 @@ class InfraAuditRegressionTests(unittest.TestCase):
                 comment="SMC_auto_x1",
                 magic=888999,
             )
-            with patch("app.live_trading.mt5") as mock_mt5:
+            with (
+                patch("app.live_trading.mt5") as mock_mt5,
+                patch("app.paper_api.DEFAULT_REPORTS_DIR", Path(tmpdir) / "reports"),
+            ):
                 mock_mt5.ORDER_TYPE_BUY = 0
                 mock_mt5.symbol_info.return_value = None
                 mock_mt5.positions_get.return_value = (pos_ns,)
@@ -176,7 +179,10 @@ class InfraAuditRegressionTests(unittest.TestCase):
                 get_quote_age_seconds=lambda _s: None,
                 get_symbols=lambda: {},
             )
-            with patch("app.live_trading.mt5") as mock_mt5:
+            with (
+                patch("app.live_trading.mt5") as mock_mt5,
+                patch("app.paper_api.DEFAULT_REPORTS_DIR", Path(tmpdir) / "reports"),
+            ):
                 mock_mt5.account_info.return_value = None
                 svc = LiveMT5TradingService(market_data, settings, store)
                 with self.assertRaises(TradingUnavailableError):
@@ -222,7 +228,10 @@ class InfraAuditRegressionTests(unittest.TestCase):
                 trade_calc_mode=0,
             )
             market_data = SimpleNamespace(connected=True, settings=settings, get_latest_quote=lambda _s: q)
-            with patch("app.live_trading.mt5") as mock_mt5:
+            with (
+                patch("app.live_trading.mt5") as mock_mt5,
+                patch("app.paper_api.DEFAULT_REPORTS_DIR", Path(tmpdir) / "reports"),
+            ):
                 mock_mt5.account_info.return_value = SimpleNamespace(
                     login=1, company="Exness", equity=1000.0, balance=1000.0, leverage=100,
                     margin=0.0, margin_free=1000.0, currency="USD",

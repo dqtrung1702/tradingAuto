@@ -602,7 +602,17 @@ class CrossAuditBetaTests(unittest.TestCase):
             )
             for tf_k in ("30min", "1h", "4h", "15min", "1d"):
                 fake_ohlcv.save_frame(tf_k, "USDJPY", d1_bars)
-            res_bf = tuning_backfill.backfill_symbol(None, fake_ohlcv, "USDJPYc", 14, live_store=None)
+            with patch(
+                "app.config.get_settings",
+                return_value=Settings(
+                    _env_file=None,
+                    paper_db_path=str(root / "paper.sqlite3"),
+                    ohlcv_dir=str(root / "ohlcv"),
+                ),
+            ):
+                res_bf = tuning_backfill.backfill_symbol(
+                    None, fake_ohlcv, "USDJPYc", 14, live_store=None
+                )
             self.assertIn("1d", res_bf)
 
     def test_data_quality_ohlc_envelope_parquet_dedup_nan_guard_and_active_news_preservation(self) -> None:

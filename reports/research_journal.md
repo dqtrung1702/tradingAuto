@@ -568,3 +568,29 @@
 - Artifacts: `tests/test_wave6_cross_qa_verification.py`
 - Kết luận: Hoàn tất vòng Cross-QA liên miền Wave 6: bắt thêm 2 lệch liên miền (trig_df is None ở _compute_live_sl_tp và bool() ở save_llm_settings), bỏ failed_pool_cooldown_hours không dùng ở backtest_liq_flip_retest_flow, bổ sung 9 test đối kháng liên miền trong tests/test_wave6_cross_qa_verification.py. Toàn bộ lint, --no-comments và test đều pass.
 
+## 2027-01-01 19:07 UTC — [parity_investigation] B4 lifecycle drift: post-entry config migration (B4) — `INCONCLUSIVE`
+- ID: `rj_20270101T190726Z_9c70fd` | Applied: `False` | Commit: `8382940` | Review sau: `2027-01-15`
+- Giả thuyết: The matched B4 live/backtest lifecycle comparison may be confounded by a tp_mode change after the live entry; confirm whether that explains BE versus TRAIL.
+- Tham số kiểm định: `Existing manifest and ticks only; B4 tp_mode legacy_rr -> tiered_clear_path_dol at 2026-12-28T07:56:00Z; no new backtest.`
+- Artifacts: `scratch/parity_audits/b4_task_20261230.json`
+- Kết luận: The live position opened 2026-12-28T02:00:02.533Z; config_ledger records tp_mode legacy_rr -> tiered_clear_path_dol at 07:56:00.896Z. Manifest generated 2026-12-30 uses the later config; audit helper proves config_migrated_after_signal, but matched-pair classification does not apply that check. Existing ticks reached both 85% TP thresholds; lifecycle remains unexplained beyond the config confounder. No strategy change.
+- Cấu hình chốt (effective_runtime): B4=`cba0b49848f05527`
+
+## 2027-01-01 23:03 UTC — [config_change] Sync G2 display label with runtime (G2) — `ADOPTED`
+- ID: `rj_20270101T230322Z_8c3407` | Applied: `True` | Commit: `8382940` | Review sau: `2027-01-15`
+- Giả thuyết: The seed advertises a 4h macro timeframe while runtime G2 and macro_tf use 2h; synchronize the display label without changing strategy parameters.
+- Tham số kiểm định: `name: 15m/1h/4h -> 15m/1h/2h; no strategy parameters changed`
+- Tham số được chứng minh: `Display name only; runtime macro_tf remains 2h and all strategy parameters remain unchanged`
+- Artifacts: `configs/flows_seed.json`
+- Kết luận: Corrected the stale G2 seed display label to match the runtime's actual 2h macro timeframe. No strategy/risk logic or effective trading parameter changed.
+- Cấu hình chốt (effective_runtime): G2=`bfced1a3f653d493`
+
+## 2027-01-01 23:35 UTC — [deep_audit] Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review (ALL) — `ADOPTED`
+- ID: `rj_20270101T233521Z_c1965b` | Applied: `True` | Commit: `8382940` | Review sau: `2027-01-15`
+- Giả thuyết: Running all 1321 tests under an improved repository-data write guard and independent read-only review will surface and eliminate remaining test data-mutation leaks without altering any strategy or risk parameters
+- Tham số kiểm định: `Zero strategy/risk/parity parameter changes; read-only SQLite URI in env_settings.resolve_default_symbol, DEFAULT_REPORTS_DIR isolation, journal_path isolation, map archive and tuning backfill/run test isolation, plus 3 Low review polish fixes`
+- Tham số được chứng minh: `0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak fixed); 133/133 fixed/new test verification with 0 guard events; independent review 0 Blockers / 0 Medium`
+- Artifacts: `reports/audit_follow_up_2027-01-02.md`
+- Kết luận: Completed all actionable items from reports/audit_follow_up_2027-01-02.md: attributed all 282 guard events from the 1321-test run, eliminated every real mutation leak (SQLite, reports/trade_history.md, data/map_plan_history, tuning/live_journal.jsonl, tuning_run regime lock), confirmed FLOW_X2_signals.parquet untouched, completed independent read-only review and applied 3 Low polish fixes, kept live lifecycle fallback, B4 INCONCLUSIVE parity, and dirty user data untouched.
+- Cấu hình chốt (effective_runtime): B1=`b762ddc1d2af7e82`, B10=`d0ff8bc6982150a5`, B11=`75d13e3437d5fb15`, B12=`31125317a84a9891`, B2=`80bc2c1df15f41c1`, B3=`62d1f48c631e3255`, B4=`cba0b49848f05527`, B5=`57533fcf129922fa`, B6=`c5d3a7284979f178`, B7=`8794376d59d39ad0`, B8=`f5b67ab0ff6eb930`, B9=`ba77160622450f1d`, E1=`10fe4fbc3c41f1b2`, E2=`87a63c0440bccd66`, E3=`8f2cbac964d0189c`, G1=`577d34bd4088ff9e`, G2=`bfced1a3f653d493`, G4=`a0b0f04df4d7e068`, J1=`4cd4a761a63364ea`, O1=`e1ce2d01594e0c7e`, O2=`7078eb29971c6647`, O3=`e08a3d99cc057d75`, T1=`7e690010b265c09c`, X1=`0aca181feac3ba76`, X10=`7202a0ea2d8c8ce2`, X11=`4cc9a6ae83962297`, X2=`35212c5c0e315a67`, X3=`c35f8d3806e2285f`, X4=`848e350bf73ef615`, X5=`1f4c94898a074c89`, X6=`5dda0028a167d205`, X7=`88fa8eb0ed9080a4`, X8=`87383e1ed36b8e32`, X9=`97f4a22aeed0d951`
+

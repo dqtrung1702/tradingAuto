@@ -14,6 +14,7 @@ from app.bridge_api import router as bridge_router
 from app.paper_store import PaperStore
 from app.plan_api import router as plan_router
 from app.econ_calendar import transform_raw_calendar_events
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 class BridgeAndCalendarTests(unittest.TestCase):
@@ -290,7 +291,9 @@ class BridgeAndCalendarTests(unittest.TestCase):
                 paper_db_path=str(main_db_path),
                 trading_mode="paper",
             )
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                root_path,
+                ExperimentalFlowManager,
                 md,
                 settings,
                 config_path=cfg_dir / "flows_seed.json",
@@ -725,7 +728,7 @@ class BridgeAndCalendarTests(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from app import liquidity_context, plan_api
+        from app import liquidity_context, map_plan_archive, plan_api
 
         with tempfile.TemporaryDirectory() as tmp:
             map_path = Path(tmp) / "daily_liquidity_map.json"
@@ -733,6 +736,7 @@ class BridgeAndCalendarTests(unittest.TestCase):
             with (
                 patch.object(liquidity_context, "DEFAULT_MAP_PATH", map_path),
                 patch.object(plan_api, "_REAL_MAP_PATH", map_path.resolve()),
+                patch.object(map_plan_archive, "DEFAULT_ARCHIVE_DIR", Path(tmp) / "map_plan_history"),
                 patch.object(plan_api, "notify_liquidity_map_updated"),
             ):
                 req = plan_api.AddNewsBlackoutRequest(

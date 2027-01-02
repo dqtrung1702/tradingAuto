@@ -14,6 +14,7 @@ from app.market_data import MT5MarketDataService
 from app.paper_api import PaperTradingService
 from app.paper_store import PaperStore
 from app.smc_auto import SMCAutoEngine
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 class _DummyMT5:
@@ -66,7 +67,9 @@ class TestUnifiedFlows(unittest.TestCase):
             )
             settings = Settings(_env_file=None, paper_db_path=str(db_path))
             md = MT5MarketDataService(settings, _DummyMT5())
-            mgr = FlowManager(md, settings, config_store=store)
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path, FlowManager, md, settings, config_store=store
+            )
             self.assertEqual(len(mgr.runners), 34)
             self.assertFalse(mgr.runners["X1"].config.enabled)
             self.assertFalse(mgr.runners["X1"].config.live_mode)
@@ -86,7 +89,9 @@ class TestUnifiedFlows(unittest.TestCase):
             settings = Settings(_env_file=None, paper_db_path=str(db_path))
             md = MT5MarketDataService(settings, _DummyMT5())
             svc = PaperTradingService(store, md)
-            mgr = FlowManager(md, settings, config_store=store)
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path, FlowManager, md, settings, config_store=store
+            )
 
             eng_standalone = SMCAutoEngine(store, md, settings, svc, symbol="XAUUSDc")
             self.assertFalse(eng_standalone._flow_delegated_to_unified(1))

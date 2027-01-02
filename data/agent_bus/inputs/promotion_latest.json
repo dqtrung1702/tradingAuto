@@ -1,7 +1,7 @@
 {
  "window_days": 30,
- "generated_at_utc": "2026-12-31T21:19:09.023281+00:00",
- "generated_at_vn": "2027-01-01 04:19 GMT+7",
+ "generated_at_utc": "2027-01-01T21:20:15.037281+00:00",
+ "generated_at_vn": "2027-01-02 04:20 GMT+7",
  "total_flows": 34,
  "scorecard": [
   {
@@ -13,7 +13,7 @@
    "config_hash": "0aca181feac3ba76",
    "epoch_since_utc": "2026-12-25T02:54:32.548087+00:00",
    "epoch_source": "journal:rj_20261225T025432Z_0ffde9",
-   "prior_epoch_live_n": 10,
+   "prior_epoch_live_n": 9,
    "prior_epoch_paper_n": 0,
    "live_stats": {
     "n": 0,
@@ -75,7 +75,7 @@
    "sl_drift_badge": "⏳ Ít mẫu (0 lệnh/0d)",
    "verdict": "LIVE_WARMING_UP",
    "badge": "🟡 Live mẫu nhỏ (n=0)",
-   "note": "Đang tích lũy mẫu Live (0/8 lệnh). (Kỳ cấu hình mới từ 2026-12-25 02:54 UTC; bỏ qua 10 lệnh cấu hình cũ)."
+   "note": "Đang tích lũy mẫu Live (0/8 lệnh). (Kỳ cấu hình mới từ 2026-12-25 02:54 UTC; bỏ qua 9 lệnh cấu hình cũ)."
   },
   {
    "flow_key": "XAUUSDc:X2",
@@ -1567,48 +1567,48 @@
     "trail_saved_usd": 0.0
    },
    "paper_stats": {
-    "n": 4,
+    "n": 5,
     "wins": 1,
-    "losses": 3,
+    "losses": 4,
     "be": 0,
-    "wr": 25.0,
-    "pf": 0.33,
-    "payoff": 0.98,
-    "net_usd": -2.02,
-    "net_usc": -201.7,
+    "wr": 20.0,
+    "pf": 0.29,
+    "payoff": 1.14,
+    "net_usd": -2.44,
+    "net_usc": -244.2,
     "max_dd_usd": 2.99,
     "hold_med_min": 190.1,
     "tp_cnt": 0,
     "trail_cnt": 1,
     "be_cnt": 0,
-    "sl_cnt": 3,
+    "sl_cnt": 4,
     "trail_saved_usd": 0.98
    },
    "sl_drift": {
-    "n": 4,
-    "sl_cnt": 3,
-    "overall_sl_pct": 75.0,
-    "active_days": 3,
-    "daily_sl_slope_pct_per_day": -50.0,
+    "n": 5,
+    "sl_cnt": 4,
+    "overall_sl_pct": 80.0,
+    "active_days": 4,
+    "daily_sl_slope_pct_per_day": -11.54,
     "prior_days": 2,
     "prior_n": 3,
     "prior_sl_pct": 100.0,
-    "tail_days": 1,
-    "tail_n": 1,
-    "tail_sl_pct": 0.0,
-    "tail_sl_delta_pct": -100.0,
+    "tail_days": 2,
+    "tail_n": 2,
+    "tail_sl_pct": 50.0,
+    "tail_sl_delta_pct": -50.0,
     "roll3_start_sl_pct": 75.0,
     "roll3_latest_sl_pct": 75.0,
     "roll3_worsening_streak": 0,
-    "tail_sl_trade_streak": 0,
-    "tail_sl_day_streak": 0,
+    "tail_sl_trade_streak": 1,
+    "tail_sl_day_streak": 1,
     "drift_status": "INSUFFICIENT_SAMPLE",
     "alert": false
    },
-   "sl_drift_badge": "⏳ Ít mẫu (4 lệnh/3d)",
+   "sl_drift_badge": "⏳ Ít mẫu (5 lệnh/4d)",
    "verdict": "ACCUMULATING_PAPER",
-   "badge": "⏳ Tích lũy mẫu (4/15)",
-   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 4). (Kỳ cấu hình mới từ 2026-12-27 10:58 UTC; bỏ qua 1 lệnh cấu hình cũ)."
+   "badge": "⏳ Tích lũy mẫu (5/15)",
+   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 5). (Kỳ cấu hình mới từ 2026-12-27 10:58 UTC; bỏ qua 1 lệnh cấu hình cũ)."
   },
   {
    "flow_key": "BTCUSDc:B12",

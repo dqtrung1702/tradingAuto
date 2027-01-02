@@ -156,15 +156,15 @@
       true
     ]
   },
-  "built_at": "2026-12-31T21:16:22.937058+00:00",
+  "built_at": "2027-01-01T21:18:07.840707+00:00",
   "mode": "incremental",
   "rows": 11,
   "window_days": 28,
-  "bars_trigger_total": 37244,
+  "bars_trigger_total": 37246,
   "bars_trigger_window": 1822,
   "trading_days": 18.98,
-  "eval_first": "2026-12-03 21:15:00+00:00",
-  "eval_last": "2026-12-31 21:15:00+00:00",
+  "eval_first": "2026-12-03 21:45:00+00:00",
+  "eval_last": "2026-12-31 21:45:00+00:00",
   "eval_span_days": 28.0,
   "tols_evaluated": [
     0.12
@@ -192,5 +192,5 @@
     "min_pool_score": 0.0,
     "exclude_htf_swing": false
   },
-  "elapsed_s": 4.9
+  "elapsed_s": 7.3
 }

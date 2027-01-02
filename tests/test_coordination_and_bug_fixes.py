@@ -122,13 +122,20 @@ class TestCoordinationAndBugFixes(unittest.TestCase):
         eng_btc.set_bypass_daily_loss.assert_called_once_with(False, reset_capital=True)
 
     def test_rebuild_all_symbols_plan_sync_fails_closed_on_map_load_error(self) -> None:
-        with patch.object(plan_api.liquidity_context, "load_map_or_raise", side_effect=OSError("disk locked")):
-            with patch.object(plan_api, "_atomic_save_map") as mock_save:
-                with patch("app.econ_calendar.fetch_and_update_events", return_value={}):
-                    with patch("scripts.build_daily_liquidity_map.extract_symbol_map", return_value={}):
-                        with self.assertRaises(OSError):
-                            plan_api.rebuild_all_symbols_plan_sync()
-                        mock_save.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(
+                _env_file=None,
+                paper_db_path=str(Path(tmp) / "paper.sqlite3"),
+                ohlcv_dir=str(Path(tmp) / "ohlcv"),
+            )
+            with patch.object(plan_api, "get_settings", return_value=settings):
+                with patch.object(plan_api.liquidity_context, "load_map_or_raise", side_effect=OSError("disk locked")):
+                    with patch.object(plan_api, "_atomic_save_map") as mock_save:
+                        with patch("app.econ_calendar.fetch_and_update_events", return_value={}):
+                            with patch("scripts.build_daily_liquidity_map.extract_symbol_map", return_value={}):
+                                with self.assertRaises(OSError):
+                                    plan_api.rebuild_all_symbols_plan_sync()
+                                mock_save.assert_not_called()
 
     def test_live_ensure_ready_refreshes_degraded_snapshot_and_process_tick_skips_redundant_ipc(self) -> None:
         with tempfile.TemporaryDirectory() as td:

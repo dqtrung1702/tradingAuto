@@ -45,6 +45,7 @@ from app.smc_strategy import (
     detect_poi_zones_by_kind,
     evaluate_flow_context_gate,
 )
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 from scripts.backtest_live_parity import (
     SymbolPriceStream,
     _is_blocked_by_opposing_htf_ob,
@@ -764,7 +765,9 @@ class TestCrossAuditAlpha(unittest.TestCase):
             seed_path = tmp_path / "single_flows.json"
             md = _DummyMarketData("XAUUSDc", 2650.0)
             settings = Settings(_env_file=None, paper_db_path=str(tmp_path / "main.sqlite3"))
-            mgr = ExperimentalFlowManager(md, settings, config_path=seed_path)
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path, ExperimentalFlowManager, md, settings, config_path=seed_path
+            )
             for fid, r in mgr.runners.items():
                 r.config.db_path = str(tmp_path / f"{fid.lower()}.sqlite3")
 
@@ -861,7 +864,9 @@ class TestCrossAuditAlpha(unittest.TestCase):
             md = _DummyMarketData("XAUUSDc", 2650.0)
             settings = Settings(_env_file=None, paper_db_path=str(tmp_path / "main.sqlite3"))
 
-            mgr_unified = ExperimentalFlowManager(
+            mgr_unified = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 md,
                 settings,
                 config_path=unified_seed,
@@ -881,7 +886,9 @@ class TestCrossAuditAlpha(unittest.TestCase):
             xau_split = tmp_path / "xau_only.json"
             btc_split = tmp_path / "btc_only.json"
             extra_split = tmp_path / "extra_only.json"
-            mgr_split = ExperimentalFlowManager(
+            mgr_split = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 md,
                 settings,
                 config_path=xau_split,

@@ -110,7 +110,7 @@
       "zone_ttl_bars": 48
     },
     "primary_rr": 1.35,
-    "regime_scale": 0.777,
+    "regime_scale": 0.77,
     "effective_buffer": 1.0,
     "sl_bounds": [
       380.0,
@@ -162,15 +162,15 @@
       true
     ]
   },
-  "built_at": "2026-12-31T21:14:38.076175+00:00",
+  "built_at": "2027-01-01T21:15:52.998751+00:00",
   "mode": "full",
-  "rows": 150,
+  "rows": 147,
   "window_days": 14,
-  "bars_trigger_total": 175127,
+  "bars_trigger_total": 175608,
   "bars_trigger_window": 6721,
   "trading_days": 14.0,
-  "eval_first": "2026-12-17 21:09:00+00:00",
-  "eval_last": "2026-12-31 21:09:00+00:00",
+  "eval_first": "2026-12-18 21:12:00+00:00",
+  "eval_last": "2027-01-01 21:12:00+00:00",
   "eval_span_days": 14.0,
   "tols_evaluated": [
     0.06,
@@ -205,5 +205,5 @@
     "min_pool_score": 2.75,
     "exclude_htf_swing": true
   },
-  "elapsed_s": 159.3
+  "elapsed_s": 202.4
 }

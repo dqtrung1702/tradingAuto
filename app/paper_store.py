@@ -1393,8 +1393,10 @@ class PaperStore:
                     "SELECT * FROM paper_position_lifecycle WHERE position_id = ?",
                     (position_id,),
                 ).fetchone()
-        except sqlite3.OperationalError:
-            return None
+        except sqlite3.OperationalError as exc:
+            if "no such table: paper_position_lifecycle" in str(exc).lower():
+                return None
+            raise
         if row is None:
             return None
         risk_raw = row["initial_risk"]

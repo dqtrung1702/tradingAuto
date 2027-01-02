@@ -118,7 +118,8 @@ class PeriodicNotifierTests(unittest.TestCase):
         service = PaperTradingService(mock_store, mock_market_data)
 
         with patch("app.notifier.notify_position_opened") as mock_open_notify, \
-             patch("app.notifier.notify_position_closed") as mock_close_notify:
+             patch("app.notifier.notify_position_closed") as mock_close_notify, \
+             patch("app.paper_api.export_trade_history_md"):
             pos = SimpleNamespace(position_id="p1")
             trade = SimpleNamespace(position=pos)
 

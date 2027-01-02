@@ -9,7 +9,7 @@
     ],
     "trigger_tf": "5min"
   },
-  "built_at": "2026-12-31T21:10:51.665825+00:00",
+  "built_at": "2027-01-01T21:10:37.946254+00:00",
   "mode": "unified_delegated",
   "delegated_core_flows": [
     "X1",
@@ -17,11 +17,11 @@
   ],
   "rows": 0,
   "window_days": 14,
-  "bars_trigger_total": 102159,
+  "bars_trigger_total": 102168,
   "bars_trigger_window": 2446,
   "trading_days": 8.49,
-  "eval_first": "2026-12-17 21:10:00+00:00",
-  "eval_last": "2026-12-31 21:10:00+00:00",
+  "eval_first": "2026-12-17 21:55:00+00:00",
+  "eval_last": "2026-12-31 21:55:00+00:00",
   "eval_span_days": 14.0,
   "tols_evaluated": [
     0.06,
@@ -74,5 +74,5 @@
     "l2_max_sl_chase_atr": null,
     "l2_exclude_htf_swing": null
   },
-  "elapsed_s": 205.5
+  "elapsed_s": 239.1
 }

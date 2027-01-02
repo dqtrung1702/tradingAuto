@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-31T21:18:06.889808+00:00",
+  "generated_at": "2027-01-01T21:19:11.124500+00:00",
   "provenance": {
-    "run_id": "tune_20261231T211806Z",
-    "generated_at_utc": "2026-12-31T21:18:06.889808+00:00",
-    "git_commit": "c0c48497",
+    "run_id": "tune_20270101T211911Z",
+    "generated_at_utc": "2027-01-01T21:19:11.124500+00:00",
+    "git_commit": "83829404",
     "active_roster": [
       "BTCUSDc",
       "XAUUSDc",
@@ -199,18 +199,18 @@
       "trading_days": 14.0,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:05:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:17:00+00:00",
-        "end_utc": "2026-12-31T21:05:00+00:00",
+        "train_start_utc": "2026-12-18T21:05:00+00:00",
+        "holdout_start_utc": "2026-12-28T16:17:00+00:00",
+        "end_utc": "2027-01-01T21:05:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
-        "n": 3,
-        "exp": 0.3706666666666652,
-        "se": 0.6853333333333328,
-        "pf": 2.1119999999999957,
-        "wr": 66.66666666666666,
-        "sum_r": 1.1119999999999957,
+        "n": 2,
+        "exp": 0.027999999999995917,
+        "se": 1.027999999999996,
+        "pf": 1.0559999999999918,
+        "wr": 50.0,
+        "sum_r": 0.055999999999991834,
         "max_dd": 1.0,
         "h1": null,
         "h2": null,
@@ -220,33 +220,33 @@
         "n_l2": 0,
         "wr_l2": null,
         "exp_l2": null,
-        "wins": 2,
+        "wins": 1,
         "losses": 1,
         "be": 0,
         "sl_drift": {
-          "n": 3,
+          "n": 2,
           "sl_cnt": 1,
-          "overall_sl_pct": 33.3,
-          "active_days": 3,
-          "daily_sl_slope_pct_per_day": 50.0,
-          "prior_days": 2,
-          "prior_n": 2,
+          "overall_sl_pct": 50.0,
+          "active_days": 2,
+          "daily_sl_slope_pct_per_day": 100.0,
+          "prior_days": 1,
+          "prior_n": 1,
           "prior_sl_pct": 0.0,
           "tail_days": 1,
           "tail_n": 1,
           "tail_sl_pct": 100.0,
           "tail_sl_delta_pct": 100.0,
-          "roll3_start_sl_pct": 33.3,
-          "roll3_latest_sl_pct": 33.3,
+          "roll3_start_sl_pct": 50.0,
+          "roll3_latest_sl_pct": 50.0,
           "roll3_worsening_streak": 1,
           "tail_sl_trade_streak": 1,
           "tail_sl_day_streak": 1,
           "drift_status": "INSUFFICIENT_SAMPLE",
           "alert": false
         },
-        "train_n": 3,
-        "train_exp": 0.3706666666666652,
-        "train_sum_r": 1.1119999999999957,
+        "train_n": 2,
+        "train_exp": 0.027999999999995917,
+        "train_sum_r": 0.055999999999991834,
         "train_exp_l1": null,
         "train_exp_l2": null,
         "oos_n": 0,
@@ -265,9 +265,9 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.6 (Δexp -0.34R) trượt: ['n>=8 (=4)', 'Δexp>=0.15R (=-0.34R)', 'ΔΣR>=1.5R (=-1.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/1-)', 'không đỉnh nhọn (lân cận >= live)', 'ngoài mẫu Holdout 30% OOS>=2 (m=1, live=0 — chưa đủ bằng chứng)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.6 (Δexp -0.34R) trượt: ['n>=8 (=3)', 'Δexp>=0.15R (=-0.34R)', 'ΔΣR>=1.5R (=-1.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/1-)', 'không đỉnh nhọn (lân cận >= live)', 'ngoài mẫu Holdout 30% OOS>=2 (m=1, live=0 — chưa đủ bằng chứng)']",
           "failed": [
-            "n>=8 (=4)",
+            "n>=8 (=3)",
             "Δexp>=0.15R (=-0.34R)",
             "ΔΣR>=1.5R (=-1.00)",
             "ổn định 2 nửa cửa sổ",
@@ -288,14 +288,14 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 2.0 (Δexp -0.34R) trượt: ['n>=8 (=4)', 'lệnh đổi>=3 (=1)', 'Δexp>=0.15R (=-0.34R)', 'ΔΣR>=1.5R (=-1.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/1-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 4.0 (Δexp +0.00R) trượt: ['n>=8 (=2)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)']",
           "failed": [
-            "n>=8 (=4)",
-            "lệnh đổi>=3 (=1)",
-            "Δexp>=0.15R (=-0.34R)",
-            "ΔΣR>=1.5R (=-1.00)",
+            "n>=8 (=2)",
+            "lệnh đổi>=3 (=0)",
+            "Δexp>=0.15R (=+0.00R)",
+            "ΔΣR>=1.5R (=+0.00)",
             "ổn định 2 nửa cửa sổ",
-            "ngày cải thiện>=2 & >xấu (0+/1-)",
+            "ngày cải thiện>=2 & >xấu (0+/0-)",
             "ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)"
           ],
           "cli": null
@@ -317,20 +317,20 @@
       "trading_days": 28.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-04T21:00:00+00:00",
+        "holdout_start_utc": "2026-12-24T11:24:00+00:00",
+        "end_utc": "2027-01-01T21:00:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
-        "n": 16,
-        "exp": -0.0750438851384857,
-        "se": 0.27757210707292207,
-        "pf": 0.8665886486426921,
-        "wr": 43.75,
-        "sum_r": -1.2007021622157712,
+        "n": 15,
+        "exp": -0.1962695052705784,
+        "se": 0.26694167077898456,
+        "pf": 0.6728841578823694,
+        "wr": 40.0,
+        "sum_r": -2.944042579058676,
         "max_dd": 7.0,
-        "h1": 0.5443624674213565,
+        "h1": 0.3045668775370469,
         "h2": -0.446687696674391,
         "n_l1": 0,
         "wr_l1": null,
@@ -338,23 +338,23 @@
         "n_l2": 0,
         "wr_l2": null,
         "exp_l2": null,
-        "wins": 7,
+        "wins": 6,
         "losses": 9,
         "be": 0,
         "sl_drift": {
-          "n": 16,
+          "n": 15,
           "sl_cnt": 9,
-          "overall_sl_pct": 56.2,
-          "active_days": 11,
-          "daily_sl_slope_pct_per_day": 9.49,
-          "prior_days": 8,
-          "prior_n": 12,
-          "prior_sl_pct": 41.7,
+          "overall_sl_pct": 60.0,
+          "active_days": 10,
+          "daily_sl_slope_pct_per_day": 9.06,
+          "prior_days": 7,
+          "prior_n": 11,
+          "prior_sl_pct": 45.5,
           "tail_days": 3,
           "tail_n": 4,
           "tail_sl_pct": 100.0,
-          "tail_sl_delta_pct": 58.3,
-          "roll3_start_sl_pct": 50.0,
+          "tail_sl_delta_pct": 54.5,
+          "roll3_start_sl_pct": 40.0,
           "roll3_latest_sl_pct": 100.0,
           "roll3_worsening_streak": 0,
           "tail_sl_trade_streak": 7,
@@ -362,9 +362,9 @@
           "drift_status": "CREEPING_SL_ALERT",
           "alert": true
         },
-        "train_n": 7,
-        "train_exp": 0.6095560124903459,
-        "train_sum_r": 4.266892087432421,
+        "train_n": 6,
+        "train_exp": 0.42059194509825265,
+        "train_sum_r": 2.523551670589516,
         "train_exp_l1": null,
         "train_exp_l2": null,
         "oos_n": 9,
@@ -383,9 +383,10 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.7 (Δexp +0.11R) trượt: ['Δexp>=0.15R (=+0.11R)', 'không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.7 (Δexp +0.08R) trượt: ['Δexp>=0.15R (=+0.08R)', 'ổn định 2 nửa cửa sổ', 'không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)']",
           "failed": [
-            "Δexp>=0.15R (=+0.11R)",
+            "Δexp>=0.15R (=+0.08R)",
+            "ổn định 2 nửa cửa sổ",
             "không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)"
           ],
           "cli": null
@@ -401,13 +402,11 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 4.0 (Δexp -0.13R) trượt: ['Δexp>=0.15R (=-0.13R)', 'ΔΣR>=1.5R (=-2.42)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (2+/4-)', 'ngoài mẫu Holdout 30% (OOS n=10/9, -0.75R vs live -0.61R)', 'không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 2.0 (Δexp +0.10R) trượt: ['Δexp>=0.15R (=+0.10R)', 'ΔΣR>=1.5R (=+1.12)', 'ổn định 2 nửa cửa sổ', 'không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)']",
           "failed": [
-            "Δexp>=0.15R (=-0.13R)",
-            "ΔΣR>=1.5R (=-2.42)",
+            "Δexp>=0.15R (=+0.10R)",
+            "ΔΣR>=1.5R (=+1.12)",
             "ổn định 2 nửa cửa sổ",
-            "ngày cải thiện>=2 & >xấu (2+/4-)",
-            "ngoài mẫu Holdout 30% (OOS n=10/9, -0.75R vs live -0.61R)",
             "không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)"
           ],
           "cli": null
@@ -429,9 +428,9 @@
       "trading_days": 14.0,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:05:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:17:00+00:00",
-        "end_utc": "2026-12-31T21:05:00+00:00",
+        "train_start_utc": "2026-12-18T21:05:00+00:00",
+        "holdout_start_utc": "2026-12-28T16:17:00+00:00",
+        "end_utc": "2027-01-01T21:05:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -441,7 +440,7 @@
         "pf": 0.0,
         "wr": 0.0,
         "sum_r": -3.0,
-        "max_dd": 2.0,
+        "max_dd": 3.0,
         "h1": null,
         "h2": -1.0,
         "n_l1": 0,
@@ -543,9 +542,9 @@
       "trading_days": 28.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-04T21:00:00+00:00",
+        "holdout_start_utc": "2026-12-24T11:24:00+00:00",
+        "end_utc": "2027-01-01T21:00:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -588,14 +587,14 @@
           "drift_status": "STABLE",
           "alert": false
         },
-        "train_n": 7,
-        "train_exp": -0.3285240429513819,
-        "train_sum_r": -2.299668300659673,
+        "train_n": 8,
+        "train_exp": -0.18496978784910106,
+        "train_sum_r": -1.4797583027928085,
         "train_exp_l1": null,
         "train_exp_l2": null,
-        "oos_n": 3,
-        "oos_exp": 0.29090968021269575,
-        "oos_sum_r": 0.8727290406380872
+        "oos_n": 2,
+        "oos_exp": 0.026409521385611145,
+        "oos_sum_r": 0.05281904277122229
       },
       "decisions": {
         "displacement_mult": {
@@ -629,11 +628,11 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 3.0 (Δexp +0.35R) trượt: ['n>=8 (=7)', 'ổn định 2 nửa cửa sổ', 'ngoài mẫu Holdout 30% OOS>=2 (m=1, live=3 — chưa đủ bằng chứng)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 3.0 (Δexp +0.35R) trượt: ['n>=8 (=7)', 'ổn định 2 nửa cửa sổ', 'ngoài mẫu Holdout 30% OOS>=2 (m=1, live=2 — chưa đủ bằng chứng)']",
           "failed": [
             "n>=8 (=7)",
             "ổn định 2 nửa cửa sổ",
-            "ngoài mẫu Holdout 30% OOS>=2 (m=1, live=3 — chưa đủ bằng chứng)"
+            "ngoài mẫu Holdout 30% OOS>=2 (m=1, live=2 — chưa đủ bằng chứng)"
           ],
           "cli": null
         }
@@ -654,9 +653,9 @@
       "trading_days": 28.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-04T21:00:00+00:00",
+        "holdout_start_utc": "2026-12-24T11:24:00+00:00",
+        "end_utc": "2027-01-01T21:00:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -666,7 +665,7 @@
         "pf": 1.5667239679541747,
         "wr": 50.0,
         "sum_r": 2.8336198397708747,
-        "max_dd": 1.0,
+        "max_dd": 2.0,
         "h1": 0.5123493383745105,
         "h2": -0.040079365079364715,
         "n_l1": 0,
@@ -785,9 +784,9 @@
       "trading_days": 28.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-04T21:00:00+00:00",
+        "holdout_start_utc": "2026-12-24T11:24:00+00:00",
+        "end_utc": "2027-01-01T21:00:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -896,9 +895,9 @@
       "trading_days": 14.0,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:10:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:22:00+00:00",
-        "end_utc": "2026-12-31T21:10:00+00:00",
+        "train_start_utc": "2026-12-18T21:10:00+00:00",
+        "holdout_start_utc": "2026-12-28T16:22:00+00:00",
+        "end_utc": "2027-01-01T21:10:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -910,7 +909,7 @@
         "sum_r": 0.4690000000000065,
         "max_dd": 2.0,
         "h1": null,
-        "h2": -0.16266666666666638,
+        "h2": null,
         "n_l1": 0,
         "wr_l1": null,
         "exp_l1": null,
@@ -941,14 +940,14 @@
           "drift_status": "INSUFFICIENT_SAMPLE",
           "alert": false
         },
-        "train_n": 2,
-        "train_exp": 1.2345000000000033,
-        "train_sum_r": 2.4690000000000065,
+        "train_n": 4,
+        "train_exp": 0.11725000000000163,
+        "train_sum_r": 0.4690000000000065,
         "train_exp_l1": null,
         "train_exp_l2": null,
-        "oos_n": 2,
-        "oos_exp": -1.0,
-        "oos_sum_r": -2.0
+        "oos_n": 0,
+        "oos_exp": 0.0,
+        "oos_sum_r": 0.0
       },
       "decisions": {
         "displacement_mult": {
@@ -962,13 +961,15 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.4 (Δexp +0.17R) trượt: ['n>=8 (=5)', 'lệnh đổi>=3 (=1)', 'ΔΣR>=1.5R (=+0.96)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (1+/0-)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.4 (Δexp +0.00R) trượt: ['n>=8 (=4)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)']",
           "failed": [
-            "n>=8 (=5)",
-            "lệnh đổi>=3 (=1)",
-            "ΔΣR>=1.5R (=+0.96)",
+            "n>=8 (=4)",
+            "lệnh đổi>=3 (=0)",
+            "Δexp>=0.15R (=+0.00R)",
+            "ΔΣR>=1.5R (=+0.00)",
             "ổn định 2 nửa cửa sổ",
-            "ngày cải thiện>=2 & >xấu (1+/0-)"
+            "ngày cải thiện>=2 & >xấu (0+/0-)",
+            "ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)"
           ],
           "cli": null
         },
@@ -983,11 +984,12 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.7 (Δexp +0.28R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=2)', 'ổn định 2 nửa cửa sổ']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.7 (Δexp +0.28R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=2)', 'ổn định 2 nửa cửa sổ', 'ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)']",
           "failed": [
             "n>=8 (=6)",
             "lệnh đổi>=3 (=2)",
-            "ổn định 2 nửa cửa sổ"
+            "ổn định 2 nửa cửa sổ",
+            "ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)"
           ],
           "cli": null
         },
@@ -1002,12 +1004,13 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 2.0 (Δexp -0.51R) trượt: ['Δexp>=0.15R (=-0.51R)', 'ΔΣR>=1.5R (=-4.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (1+/4-)', 'không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 2.0 (Δexp -0.51R) trượt: ['Δexp>=0.15R (=-0.51R)', 'ΔΣR>=1.5R (=-4.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (1+/4-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=1, live=0 — chưa đủ bằng chứng)', 'không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)']",
           "failed": [
             "Δexp>=0.15R (=-0.51R)",
             "ΔΣR>=1.5R (=-4.00)",
             "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (1+/4-)",
+            "ngoài mẫu Holdout 30% OOS>=2 (m=1, live=0 — chưa đủ bằng chứng)",
             "không trượt SL cuối kỳ (CREEPING_SL_ALERT, tail=100%)"
           ],
           "cli": null
@@ -1029,9 +1032,9 @@
       "trading_days": 14.0,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:09:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:21:00+00:00",
-        "end_utc": "2026-12-31T21:09:00+00:00",
+        "train_start_utc": "2026-12-18T21:12:00+00:00",
+        "holdout_start_utc": "2026-12-28T16:24:00+00:00",
+        "end_utc": "2027-01-01T21:12:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -1042,8 +1045,8 @@
         "wr": 66.66666666666666,
         "sum_r": 3.145000000000011,
         "max_dd": 1.0,
-        "h1": 0.5986403508771968,
-        "h2": 0.4496929824561402,
+        "h1": 0.8104605263157931,
+        "h2": null,
         "n_l1": 0,
         "wr_l1": null,
         "exp_l1": null,
@@ -1095,12 +1098,13 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.7 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.7 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
           "failed": [
             "n>=8 (=6)",
             "lệnh đổi>=3 (=0)",
             "Δexp>=0.15R (=+0.00R)",
             "ΔΣR>=1.5R (=+0.00)",
+            "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (0+/0-)"
           ],
           "cli": null
@@ -1116,12 +1120,13 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.95 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.95 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
           "failed": [
             "n>=8 (=6)",
             "lệnh đổi>=3 (=0)",
             "Δexp>=0.15R (=+0.00R)",
             "ΔΣR>=1.5R (=+0.00)",
+            "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (0+/0-)"
           ],
           "cli": null
@@ -1137,12 +1142,13 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.08 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.08 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
           "failed": [
             "n>=8 (=6)",
             "lệnh đổi>=3 (=0)",
             "Δexp>=0.15R (=+0.00R)",
             "ΔΣR>=1.5R (=+0.00)",
+            "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (0+/0-)"
           ],
           "cli": null
@@ -1183,20 +1189,20 @@
       "trading_days": 28.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-04T21:15:00+00:00",
+        "holdout_start_utc": "2026-12-24T11:39:00+00:00",
+        "end_utc": "2027-01-01T21:15:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
-        "n": 6,
-        "exp": 0.4811425666880087,
-        "se": 0.4766461225037863,
-        "pf": 2.443427700064026,
-        "wr": 66.66666666666666,
-        "sum_r": 2.886855400128052,
+        "n": 5,
+        "exp": 0.30649999997757593,
+        "se": 0.5431733148692319,
+        "pf": 1.7662499999439398,
+        "wr": 60.0,
+        "sum_r": 1.5324999998878797,
         "max_dd": 2.0,
-        "h1": 1.2989518000426836,
+        "h1": null,
         "h2": -0.33666666666666645,
         "n_l1": 0,
         "wr_l1": null,
@@ -1204,22 +1210,22 @@
         "n_l2": 0,
         "wr_l2": null,
         "exp_l2": null,
-        "wins": 4,
+        "wins": 3,
         "losses": 2,
         "be": 0,
         "sl_drift": {
-          "n": 6,
+          "n": 5,
           "sl_cnt": 2,
-          "overall_sl_pct": 33.3,
-          "active_days": 6,
-          "daily_sl_slope_pct_per_day": 22.86,
+          "overall_sl_pct": 40.0,
+          "active_days": 5,
+          "daily_sl_slope_pct_per_day": 30.0,
           "prior_days": 3,
           "prior_n": 3,
           "prior_sl_pct": 0.0,
-          "tail_days": 3,
-          "tail_n": 3,
-          "tail_sl_pct": 66.7,
-          "tail_sl_delta_pct": 66.7,
+          "tail_days": 2,
+          "tail_n": 2,
+          "tail_sl_pct": 100.0,
+          "tail_sl_delta_pct": 100.0,
           "roll3_start_sl_pct": 0.0,
           "roll3_latest_sl_pct": 66.7,
           "roll3_worsening_streak": 2,
@@ -1228,9 +1234,9 @@
           "drift_status": "INSUFFICIENT_SAMPLE",
           "alert": false
         },
-        "train_n": 3,
-        "train_exp": 1.2989518000426836,
-        "train_sum_r": 3.896855400128051,
+        "train_n": 2,
+        "train_exp": 1.2712499999439395,
+        "train_sum_r": 2.542499999887879,
         "train_exp_l1": null,
         "train_exp_l2": null,
         "oos_n": 3,
@@ -1249,12 +1255,13 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.4 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=2)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ngày cải thiện>=2 & >xấu (1+/1-)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.4 (Δexp +0.00R) trượt: ['n>=8 (=5)', 'lệnh đổi>=3 (=2)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (1+/1-)']",
           "failed": [
-            "n>=8 (=6)",
+            "n>=8 (=5)",
             "lệnh đổi>=3 (=2)",
             "Δexp>=0.15R (=+0.00R)",
             "ΔΣR>=1.5R (=+0.00)",
+            "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (1+/1-)"
           ],
           "cli": null
@@ -1270,13 +1277,13 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 2.0 (Δexp -0.11R) trượt: ['n>=8 (=5)', 'Δexp>=0.15R (=-0.11R)', 'ΔΣR>=1.5R (=-1.02)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (2+/2-)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 2.0 (Δexp +0.07R) trượt: ['n>=8 (=5)', 'lệnh đổi>=3 (=2)', 'Δexp>=0.15R (=+0.07R)', 'ΔΣR>=1.5R (=+0.34)', 'ổn định 2 nửa cửa sổ']",
           "failed": [
             "n>=8 (=5)",
-            "Δexp>=0.15R (=-0.11R)",
-            "ΔΣR>=1.5R (=-1.02)",
-            "ổn định 2 nửa cửa sổ",
-            "ngày cải thiện>=2 & >xấu (2+/2-)"
+            "lệnh đổi>=3 (=2)",
+            "Δexp>=0.15R (=+0.07R)",
+            "ΔΣR>=1.5R (=+0.34)",
+            "ổn định 2 nửa cửa sổ"
           ],
           "cli": null
         }
@@ -1297,9 +1304,9 @@
       "trading_days": 28.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-04T21:15:00+00:00",
+        "holdout_start_utc": "2026-12-24T11:39:00+00:00",
+        "end_utc": "2027-01-01T21:15:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -1309,7 +1316,7 @@
         "pf": 2.8000000000000034,
         "wr": 66.66666666666666,
         "sum_r": 1.8000000000000034,
-        "max_dd": 0.0,
+        "max_dd": 1.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -1392,21 +1399,21 @@
       "trading_days": 14.0,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:15:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:27:00+00:00",
-        "end_utc": "2026-12-31T21:15:00+00:00",
+        "train_start_utc": "2026-12-18T21:15:00+00:00",
+        "holdout_start_utc": "2026-12-28T16:27:00+00:00",
+        "end_utc": "2027-01-01T21:15:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
-        "n": 6,
-        "exp": -0.04666666666666688,
-        "se": 0.43154255616077736,
-        "pf": 0.9066666666666663,
-        "wr": 50.0,
-        "sum_r": -0.28000000000000125,
-        "max_dd": 2.0,
-        "h1": null,
-        "h2": -0.0840000000000001,
+        "n": 7,
+        "exp": -0.18285714285714302,
+        "se": 0.3893180502079077,
+        "pf": 0.6799999999999997,
+        "wr": 42.857142857142854,
+        "sum_r": -1.2800000000000011,
+        "max_dd": 2.3919999999999972,
+        "h1": 0.37066666666666537,
+        "h2": -0.5979999999999993,
         "n_l1": 0,
         "wr_l1": null,
         "exp_l1": null,
@@ -1414,32 +1421,32 @@
         "wr_l2": null,
         "exp_l2": null,
         "wins": 3,
-        "losses": 3,
+        "losses": 4,
         "be": 0,
         "sl_drift": {
-          "n": 6,
-          "sl_cnt": 3,
-          "overall_sl_pct": 50.0,
-          "active_days": 5,
-          "daily_sl_slope_pct_per_day": 0.0,
+          "n": 7,
+          "sl_cnt": 4,
+          "overall_sl_pct": 57.1,
+          "active_days": 6,
+          "daily_sl_slope_pct_per_day": 6.25,
           "prior_days": 3,
           "prior_n": 4,
           "prior_sl_pct": 50.0,
-          "tail_days": 2,
-          "tail_n": 2,
-          "tail_sl_pct": 50.0,
-          "tail_sl_delta_pct": 0.0,
+          "tail_days": 3,
+          "tail_n": 3,
+          "tail_sl_pct": 66.7,
+          "tail_sl_delta_pct": 16.7,
           "roll3_start_sl_pct": 50.0,
           "roll3_latest_sl_pct": 66.7,
           "roll3_worsening_streak": 0,
-          "tail_sl_trade_streak": 0,
-          "tail_sl_day_streak": 0,
+          "tail_sl_trade_streak": 1,
+          "tail_sl_day_streak": 1,
           "drift_status": "INSUFFICIENT_SAMPLE",
           "alert": false
         },
-        "train_n": 3,
-        "train_exp": 0.37066666666666537,
-        "train_sum_r": 1.111999999999996,
+        "train_n": 4,
+        "train_exp": 0.027999999999999026,
+        "train_sum_r": 0.1119999999999961,
         "train_exp_l1": null,
         "train_exp_l2": null,
         "oos_n": 3,
@@ -1458,13 +1465,12 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.8 (Δexp +0.00R) trượt: ['n>=8 (=6)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.8 (Δexp +0.00R) trượt: ['n>=8 (=7)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ngày cải thiện>=2 & >xấu (0+/0-)']",
           "failed": [
-            "n>=8 (=6)",
+            "n>=8 (=7)",
             "lệnh đổi>=3 (=0)",
             "Δexp>=0.15R (=+0.00R)",
             "ΔΣR>=1.5R (=+0.00)",
-            "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (0+/0-)"
           ],
           "cli": null
@@ -1480,14 +1486,12 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 3.0 (Δexp -0.72R) trượt: ['n>=8 (=7)', 'Δexp>=0.15R (=-0.72R)', 'ΔΣR>=1.5R (=-5.11)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/5-)', 'ngoài mẫu Holdout 30% (OOS n=4/3, -0.60R vs live -0.46R)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 3.0 (Δexp -0.62R) trượt: ['Δexp>=0.15R (=-0.62R)', 'ΔΣR>=1.5R (=-5.11)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/5-)']",
           "failed": [
-            "n>=8 (=7)",
-            "Δexp>=0.15R (=-0.72R)",
+            "Δexp>=0.15R (=-0.62R)",
             "ΔΣR>=1.5R (=-5.11)",
             "ổn định 2 nửa cửa sổ",
-            "ngày cải thiện>=2 & >xấu (0+/5-)",
-            "ngoài mẫu Holdout 30% (OOS n=4/3, -0.60R vs live -0.46R)"
+            "ngày cải thiện>=2 & >xấu (0+/5-)"
           ],
           "cli": null
         }
@@ -1508,9 +1512,9 @@
       "trading_days": 14.0,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:15:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:27:00+00:00",
-        "end_utc": "2026-12-31T21:15:00+00:00",
+        "train_start_utc": "2026-12-18T21:15:00+00:00",
+        "holdout_start_utc": "2026-12-28T16:27:00+00:00",
+        "end_utc": "2027-01-01T21:15:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -1520,7 +1524,7 @@
         "pf": 0.0,
         "wr": 0.0,
         "sum_r": -1.0,
-        "max_dd": 0.0,
+        "max_dd": 1.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -1553,14 +1557,14 @@
           "drift_status": "INSUFFICIENT_SAMPLE",
           "alert": false
         },
-        "train_n": 0,
-        "train_exp": 0.0,
-        "train_sum_r": 0.0,
+        "train_n": 1,
+        "train_exp": -1.0,
+        "train_sum_r": -1.0,
         "train_exp_l1": null,
         "train_exp_l2": null,
-        "oos_n": 1,
-        "oos_exp": -1.0,
-        "oos_sum_r": -1.0
+        "oos_n": 0,
+        "oos_exp": 0.0,
+        "oos_sum_r": 0.0
       },
       "decisions": {
         "displacement_mult": {
@@ -1574,7 +1578,7 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 0.4 (Δexp +0.00R) trượt: ['n>=8 (=1)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=1, live=1 — chưa đủ bằng chứng)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 0.4 (Δexp +0.00R) trượt: ['n>=8 (=1)', 'lệnh đổi>=3 (=0)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=+0.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/0-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)']",
           "failed": [
             "n>=8 (=1)",
             "lệnh đổi>=3 (=0)",
@@ -1582,7 +1586,7 @@
             "ΔΣR>=1.5R (=+0.00)",
             "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (0+/0-)",
-            "ngoài mẫu Holdout 30% OOS>=2 (m=1, live=1 — chưa đủ bằng chứng)"
+            "ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)"
           ],
           "cli": null
         },
@@ -1597,14 +1601,14 @@
           "delta_sum_r": 0.0,
           "affected_trades": 0,
           "trigger_mode": "standard",
-          "reason": "giữ nguyên; ứng viên gần nhất 3.0 (Δexp +0.00R) trượt: ['n>=8 (=2)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=-1.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/1-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=1, live=1 — chưa đủ bằng chứng)']",
+          "reason": "giữ nguyên; ứng viên gần nhất 3.0 (Δexp +0.00R) trượt: ['n>=8 (=2)', 'Δexp>=0.15R (=+0.00R)', 'ΔΣR>=1.5R (=-1.00)', 'ổn định 2 nửa cửa sổ', 'ngày cải thiện>=2 & >xấu (0+/1-)', 'ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)']",
           "failed": [
             "n>=8 (=2)",
             "Δexp>=0.15R (=+0.00R)",
             "ΔΣR>=1.5R (=-1.00)",
             "ổn định 2 nửa cửa sổ",
             "ngày cải thiện>=2 & >xấu (0+/1-)",
-            "ngoài mẫu Holdout 30% OOS>=2 (m=1, live=1 — chưa đủ bằng chứng)"
+            "ngoài mẫu Holdout 30% OOS>=2 (m=0, live=0 — chưa đủ bằng chứng)"
           ],
           "cli": null
         }
@@ -1625,9 +1629,9 @@
       "trading_days": 8.49,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:05:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:17:00+00:00",
-        "end_utc": "2026-12-31T21:05:00+00:00",
+        "train_start_utc": "2026-12-17T21:55:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:07:00+00:00",
+        "end_utc": "2026-12-31T21:55:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -1637,7 +1641,7 @@
         "pf": 0.0,
         "wr": 0.0,
         "sum_r": -1.0,
-        "max_dd": 0.0,
+        "max_dd": 1.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -1727,9 +1731,9 @@
       "trading_days": 8.49,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:05:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:17:00+00:00",
-        "end_utc": "2026-12-31T21:05:00+00:00",
+        "train_start_utc": "2026-12-17T21:55:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:07:00+00:00",
+        "end_utc": "2026-12-31T21:55:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -1829,9 +1833,9 @@
       "trading_days": 18.08,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -1970,9 +1974,9 @@
       "trading_days": 8.49,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:05:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:17:00+00:00",
-        "end_utc": "2026-12-31T21:05:00+00:00",
+        "train_start_utc": "2026-12-17T21:55:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:07:00+00:00",
+        "end_utc": "2026-12-31T21:55:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -1982,7 +1986,7 @@
         "pf": 1.6335000000000037,
         "wr": 50.0,
         "sum_r": 0.6335000000000037,
-        "max_dd": 0.0,
+        "max_dd": 1.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -2072,9 +2076,9 @@
       "trading_days": 18.08,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -2233,9 +2237,9 @@
       "trading_days": 8.49,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:09:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:21:00+00:00",
-        "end_utc": "2026-12-31T21:09:00+00:00",
+        "train_start_utc": "2026-12-17T21:57:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:09:00+00:00",
+        "end_utc": "2026-12-31T21:57:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -2245,7 +2249,7 @@
         "pf": 0.0,
         "wr": 0.0,
         "sum_r": -2.0,
-        "max_dd": 1.0,
+        "max_dd": 2.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -2365,9 +2369,9 @@
       "trading_days": 18.08,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -2481,9 +2485,9 @@
       "trading_days": 18.08,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -2597,9 +2601,9 @@
       "trading_days": 8.49,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:10:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:22:00+00:00",
-        "end_utc": "2026-12-31T21:10:00+00:00",
+        "train_start_utc": "2026-12-17T21:55:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:07:00+00:00",
+        "end_utc": "2026-12-31T21:55:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -2609,7 +2613,7 @@
         "pf": 2.132999999999993,
         "wr": 50.0,
         "sum_r": 1.132999999999993,
-        "max_dd": 0.0,
+        "max_dd": 1.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -2699,9 +2703,9 @@
       "trading_days": 8.49,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:09:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:21:00+00:00",
-        "end_utc": "2026-12-31T21:09:00+00:00",
+        "train_start_utc": "2026-12-17T21:57:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:09:00+00:00",
+        "end_utc": "2026-12-31T21:57:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -2786,9 +2790,9 @@
       "trading_days": 8.49,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:10:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:22:00+00:00",
-        "end_utc": "2026-12-31T21:10:00+00:00",
+        "train_start_utc": "2026-12-17T21:55:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:07:00+00:00",
+        "end_utc": "2026-12-31T21:55:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -2798,7 +2802,7 @@
         "pf": 0.0,
         "wr": 0.0,
         "sum_r": -2.0,
-        "max_dd": 1.0,
+        "max_dd": 2.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -2888,9 +2892,9 @@
       "trading_days": 19.02,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:30:00+00:00",
+        "holdout_start_utc": "2026-12-23T11:54:00+00:00",
+        "end_utc": "2026-12-31T21:30:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3056,9 +3060,9 @@
       "trading_days": 19.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3173,9 +3177,9 @@
       "trading_days": 19.01,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3311,9 +3315,9 @@
       "trading_days": 19.02,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:00:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:24:00+00:00",
-        "end_utc": "2026-12-31T21:00:00+00:00",
+        "train_start_utc": "2026-12-03T21:30:00+00:00",
+        "holdout_start_utc": "2026-12-23T11:54:00+00:00",
+        "end_utc": "2026-12-31T21:30:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3323,7 +3327,7 @@
         "pf": 0.0,
         "wr": 0.0,
         "sum_r": -1.0,
-        "max_dd": 0.0,
+        "max_dd": 1.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,
@@ -3406,9 +3410,9 @@
       "trading_days": 18.98,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:15:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:39:00+00:00",
-        "end_utc": "2026-12-31T21:15:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3519,9 +3523,9 @@
       "trading_days": 18.98,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:15:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:39:00+00:00",
-        "end_utc": "2026-12-31T21:15:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3636,9 +3640,9 @@
       "trading_days": 18.98,
       "coverage_ok": true,
       "holdout_window": {
-        "train_start_utc": "2026-12-03T21:15:00+00:00",
-        "holdout_start_utc": "2026-12-23T11:39:00+00:00",
-        "end_utc": "2026-12-31T21:15:00+00:00",
+        "train_start_utc": "2026-12-03T21:45:00+00:00",
+        "holdout_start_utc": "2026-12-23T12:09:00+00:00",
+        "end_utc": "2026-12-31T21:45:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3754,9 +3758,9 @@
       "trading_days": 8.47,
       "coverage_ok": false,
       "holdout_window": {
-        "train_start_utc": "2026-12-17T21:15:00+00:00",
-        "holdout_start_utc": "2026-12-27T16:27:00+00:00",
-        "end_utc": "2026-12-31T21:15:00+00:00",
+        "train_start_utc": "2026-12-17T21:55:00+00:00",
+        "holdout_start_utc": "2026-12-27T17:07:00+00:00",
+        "end_utc": "2026-12-31T21:55:00+00:00",
         "train_fraction": 0.7
       },
       "baseline": {
@@ -3766,7 +3770,7 @@
         "pf": 0.7469999999999938,
         "wr": 40.0,
         "sum_r": -0.7590000000000188,
-        "max_dd": 1.1089999999999955,
+        "max_dd": 2.1089999999999955,
         "h1": -0.5272499999999989,
         "h2": null,
         "n_l1": 0,
@@ -4087,7 +4091,7 @@
         "pf": 0.0,
         "wr": 0.0,
         "sum_r": -2.0,
-        "max_dd": 1.0,
+        "max_dd": 2.0,
         "h1": null,
         "h2": null,
         "n_l1": 0,

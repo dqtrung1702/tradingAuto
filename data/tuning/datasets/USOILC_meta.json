@@ -6,7 +6,7 @@
     "delegated_core_flows": [],
     "trigger_tf": "5min"
   },
-  "built_at": "2026-12-31T21:18:04.877558+00:00",
+  "built_at": "2027-01-01T21:19:08.635272+00:00",
   "mode": "specialized_only",
   "delegated_core_flows": [],
   "rows": 0,
@@ -68,5 +68,5 @@
     "l2_max_sl_chase_atr": null,
     "l2_exclude_htf_swing": null
   },
-  "elapsed_s": 61.0
+  "elapsed_s": 30.2
 }

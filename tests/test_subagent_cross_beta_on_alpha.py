@@ -43,6 +43,7 @@ import scripts.portfolio_replay as portfolio_replay
 from tools.parity_drift_audit import classify_parity_drift, load_closed_and_open_db_trades
 from tools.radartrading_ops.roster_ssot import get_flows_roster_ssot
 from tools.radartrading_ops.safe_patch import apply_verified_flow_update
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 class _SilentMT5:
@@ -576,7 +577,9 @@ class TestSubagentCrossBetaOnAlpha(unittest.TestCase):
                 self.assertEqual(sl_px % tick_sz, Decimal("0"))
                 self.assertEqual(tp_px % tick_sz, Decimal("0"))
 
-            mgr = ExperimentalFlowManager(md, settings, config_store=store)
+            mgr = create_isolated_experimental_flow_manager(
+                root, ExperimentalFlowManager, md, settings, config_store=store
+            )
             r_x2 = mgr.runners["X2"]
             sentinel_ts = pd.Timestamp("2026-12-22T10:00:00Z")
             r_x2._last_trigger_at = sentinel_ts

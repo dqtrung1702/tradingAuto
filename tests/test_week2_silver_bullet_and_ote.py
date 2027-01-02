@@ -32,6 +32,7 @@ from scripts.backtest_live_parity import (
     backtest_experimental_poi_flow,
     backtest_silver_bullet_flow,
 )
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 class _DummyMT5:
@@ -488,7 +489,13 @@ class TestWeek2SilverBulletAndOte(unittest.TestCase):
             store = PaperStore(db_p)
             store.initialize()
             settings = Settings(_env_file=None, paper_db_path=str(db_p))
-            mgr = ExperimentalFlowManager(MT5MarketDataService(settings, _DummyMT5()), settings, config_store=store)
+            mgr = create_isolated_experimental_flow_manager(
+                tmp,
+                ExperimentalFlowManager,
+                MT5MarketDataService(settings, _DummyMT5()),
+                settings,
+                config_store=store,
+            )
             rx11 = mgr.runners["X11"]
             rb12 = mgr.runners["B12"]
             rx11._silver_bullet_seen_zones.add(("buy", t_ts[-2]))

@@ -72,6 +72,7 @@ import tuning_report as tr
 import update_smc_params as usp
 from tools import agent_bus
 from tools import parity_drift_audit as pda
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 def _make_spec(symbol: str) -> SymbolSpec:
@@ -1295,6 +1296,7 @@ class Wave2CrossQAVerificationTests(unittest.TestCase):
 
             with (
                 patch.object(tbd, "DATASET_DIR", ds_dir),
+                patch.object(tbd, "OHLCV_DIR", td_p / "tuning_ohlcv"),
                 patch.object(tbd, "flow_meta_path", side_effect=lambda fid: ds_dir / f"FLOW_{fid}_meta.json"),
                 patch.object(tbd, "flow_dataset_path", side_effect=lambda fid: ds_dir / f"FLOW_{fid}_signals.parquet"),
                 patch.object(tr, "flow_meta_path", side_effect=lambda fid: ds_dir / f"FLOW_{fid}_meta.json"),
@@ -1406,6 +1408,7 @@ class Wave2CrossQAVerificationTests(unittest.TestCase):
 
             with (
                 patch.object(tbd, "DATASET_DIR", ds_dir),
+                patch.object(tbd, "OHLCV_DIR", td_p / "tuning_ohlcv"),
                 patch.object(tbd, "flow_meta_path", side_effect=lambda fid: ds_dir / f"FLOW_{fid}_meta.json"),
                 patch.object(tbd, "flow_dataset_path", side_effect=lambda fid: ds_dir / f"FLOW_{fid}_signals.parquet"),
                 patch.object(tr, "flow_meta_path", side_effect=lambda fid: ds_dir / f"FLOW_{fid}_meta.json"),
@@ -1494,7 +1497,9 @@ class Wave2CrossQAVerificationTests(unittest.TestCase):
                 str(x2_db.resolve()): (pre_store, pre_svc)
             }
 
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                ws,
+                ExperimentalFlowManager,
                 market_data=md,
                 settings=Settings(paper_db_path=str(ws / "paper_trading.sqlite3")),
                 config_path=seed_file,

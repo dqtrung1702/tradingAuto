@@ -731,9 +731,26 @@ class TuningPipelineUnitTests(unittest.TestCase):
     def test_tuning_replay_liq_breakout_htf_bias_gate_matches_independent_bias(self) -> None:
         import bisect
         from dataclasses import replace
+        import tempfile
         import pandas as pd
+        from unittest.mock import patch
         import tuning_build_dataset as tbd
         from app.smc_strategy import determine_structure_bias
+
+        dataset_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(dataset_tmp.cleanup)
+        original_dataset_dir = tbd.DATASET_DIR
+        original_common_dataset_dir = tc.DATASET_DIR
+        original_ohlcv_dir = tbd.OHLCV_DIR
+        original_common_ohlcv_dir = tc.OHLCV_DIR
+        tbd.DATASET_DIR = Path(dataset_tmp.name)
+        tc.DATASET_DIR = Path(dataset_tmp.name)
+        tbd.OHLCV_DIR = Path(dataset_tmp.name) / "ohlcv"
+        tc.OHLCV_DIR = tbd.OHLCV_DIR
+        self.addCleanup(setattr, tbd, "DATASET_DIR", original_dataset_dir)
+        self.addCleanup(setattr, tc, "DATASET_DIR", original_common_dataset_dir)
+        self.addCleanup(setattr, tbd, "OHLCV_DIR", original_ohlcv_dir)
+        self.addCleanup(setattr, tc, "OHLCV_DIR", original_common_ohlcv_dir)
 
         cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
         self.assertEqual(cfgs["X2"].htf_bias_tf, "2h")
@@ -780,8 +797,8 @@ class TuningPipelineUnitTests(unittest.TestCase):
         self.assertLess(len(got), len({_key(r) for r in rows_none}))
         self.assertEqual(got, expected)
 
-        import tempfile
         import tuning_backfill as tb
+        from app.config import Settings
         from app.ohlcv_store import ParquetOHLCVStore
 
         with tempfile.TemporaryDirectory() as td:
@@ -805,11 +822,20 @@ class TuningPipelineUnitTests(unittest.TestCase):
                 self.assertIn("2h", meta_x2["signature"]["filters"])
             finally:
                 tbd.DATASET_DIR = orig_d
-            bf_res = tb.backfill_symbol(None, t_st, "USOILc", 3, live_store=l_st)
+            with patch(
+                "app.config.get_settings",
+                return_value=Settings(
+                    _env_file=None,
+                    paper_db_path=str(td_p / "paper.sqlite3"),
+                ),
+            ):
+                bf_res = tb.backfill_symbol(None, t_st, "USOILc", 3, live_store=l_st)
             self.assertIn("4h", bf_res)
 
     def test_backfill_drops_unclosed_forming_bar_and_keeps_latest_duplicate(self) -> None:
         import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
         import pandas as pd
         import tuning_backfill as tb
         from app.ohlcv_store import ParquetOHLCVStore
@@ -838,7 +864,15 @@ class TuningPipelineUnitTests(unittest.TestCase):
             l_store = ParquetOHLCVStore(f"{td}/live")
             t_store.save_frame("1h", "USDJPYC", df_old)
             l_store.save_frame("1h", "USDJPYC", df_live)
-            tb.backfill_symbol(None, t_store, "USDJPYc", 5, live_store=l_store)
+            with (
+                patch.object(tb, "load_live_params", return_value={"trigger_tf": "1h", "setup_tf": "1h", "macro_tf": "1h"}),
+                patch.object(
+                    tb,
+                    "load_specialized_flow_configs",
+                    return_value=[SimpleNamespace(enabled=True, trigger_tf="1h", setup_tf="1h", macro_tf="1h", poi_kind="ema_pullback")],
+                ),
+            ):
+                tb.backfill_symbol(None, t_store, "USDJPYc", 5, live_store=l_store)
             saved = t_store.load_frame("1h", "USDJPYC")
             self.assertFalse(saved.empty)
             self.assertLess(pd.Timestamp(saved["datetime"].max()), forming_ts)
@@ -882,8 +916,10 @@ class TuningPipelineUnitTests(unittest.TestCase):
             orig_ds = tbd.DATASET_DIR
             orig_fm = tbd.flow_meta_path
             orig_fd = tbd.flow_dataset_path
+            orig_ohlcv = tbd.OHLCV_DIR
             try:
                 tbd.DATASET_DIR = td_path / "ds"
+                tbd.OHLCV_DIR = td_path / "ohlcv"
                 tbd.DATASET_DIR.mkdir(parents=True, exist_ok=True)
                 tbd.flow_meta_path = lambda fid: tbd.DATASET_DIR / f"FLOW_{fid}_meta.json"
                 tbd.flow_dataset_path = lambda fid: tbd.DATASET_DIR / f"FLOW_{fid}_signals.parquet"
@@ -901,6 +937,7 @@ class TuningPipelineUnitTests(unittest.TestCase):
                 tbd.DATASET_DIR = orig_ds
                 tbd.flow_meta_path = orig_fm
                 tbd.flow_dataset_path = orig_fd
+                tbd.OHLCV_DIR = orig_ohlcv
 
     def test_tuning_report_metrics_and_param_tables_include_rolling_sl_drift(self) -> None:
         import pandas as pd

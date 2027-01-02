@@ -805,6 +805,7 @@ class Wave2OpsTuningFixesTests(unittest.TestCase):
 
             with (
                 patch.object(tbd, "DATASET_DIR", td_p / "ds"),
+                patch.object(tbd, "OHLCV_DIR", td_p / "ohlcv"),
                 patch.object(tbd, "flow_meta_path", side_effect=lambda fid: td_p / "ds" / f"FLOW_{fid}_meta.json"),
                 patch.object(tbd, "flow_dataset_path", side_effect=lambda fid: td_p / "ds" / f"FLOW_{fid}_signals.parquet"),
             ):

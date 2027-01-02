@@ -135,6 +135,7 @@ class TestWave4CliOpsFixes(unittest.TestCase):
             patch.object(sys, "argv", ["tuning_run.py", "--symbols", "XAUUSDc", "--skip-backfill"]),
             patch.object(tuning_run.subprocess, "Popen", return_value=fake_proc),
             patch.object(tuning_run, "run", return_value=2),
+            patch("build_daily_liquidity_map.refresh_regime_volatility_in_map"),
             patch("scripts.purge_old_data.purge_parquet_ticks") as mock_purge_pq,
             patch("scripts.purge_old_data.purge_old_reports") as mock_purge_rep,
         ):

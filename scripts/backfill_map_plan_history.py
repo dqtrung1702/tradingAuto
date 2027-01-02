@@ -69,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
         return 1
 
+    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if not symbols:
+        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
+        return 1
+
     t0 = time.time()
     settings = get_settings()
     live_ohlcv_p = Path(settings.ohlcv_dir)
@@ -76,10 +81,6 @@ def main(argv: list[str] | None = None) -> int:
         live_ohlcv_p = ROOT / live_ohlcv_p
     live_store = ParquetOHLCVStore(str(live_ohlcv_p))
     tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
-    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    if not symbols:
-        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
-        return 1
     archive_dir = Path(args.archive_dir)
 
     all_frames: dict[str, dict[str, pd.DataFrame]] = {}

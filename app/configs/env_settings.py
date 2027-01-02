@@ -1,31 +1,33 @@
 from __future__ import annotations
 
+from contextlib import closing
 from functools import lru_cache
 import os
+from pathlib import Path
 import sqlite3
 from typing import List, Optional
 
-try:  # pydantic là tuỳ chọn để CLI vẫn chạy nếu thiếu dependency
-    from pydantic import Field  # type: ignore
-    from pydantic_settings import BaseSettings, SettingsConfigDict  # type: ignore
+try:
+    from pydantic import Field
+    from pydantic_settings import BaseSettings, SettingsConfigDict
 
     _HAS_PYDANTIC = True
-except Exception:  # pragma: no cover - optional dependency
+except Exception:
     _HAS_PYDANTIC = False
-    Field = None  # type: ignore
-    BaseSettings = object  # type: ignore
-    SettingsConfigDict = dict  # type: ignore
+    Field = None
+    BaseSettings = object
+    SettingsConfigDict = dict
 
 
 DEFAULT_TIMEFRAMES = ["5min", "9min", "15min", "20min", "30min", "45min", "1h", "3h", "4h", "1d", "1w", "1M"]
 
 
 def resolve_default_symbol(db_path: Optional[str] = None, fallback: str = "XAUUSDc") -> str:
-    """Ưu tiên lấy symbol đã chọn từ paper_selected_symbol trong SQLite."""
     path = db_path or os.getenv("PAPER_DB_PATH", "data/paper_trading.sqlite3")
     try:
         if os.path.exists(path):
-            with sqlite3.connect(path) as conn:
+            ro_uri = f"file:{Path(path).resolve().as_posix()}?mode=ro"
+            with closing(sqlite3.connect(ro_uri, uri=True)) as conn:
                 row = conn.execute("SELECT symbol FROM paper_selected_symbol WHERE id = 1").fetchone()
                 if row and row[0] and str(row[0]).strip():
                     return str(row[0]).strip()
@@ -36,11 +38,8 @@ def resolve_default_symbol(db_path: Optional[str] = None, fallback: str = "XAUUS
 
 if _HAS_PYDANTIC:
     class Settings(BaseSettings):
-        """Cấu hình lõi cho pipeline thanh khoản/zone."""
-
         model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-        # Dữ liệu & thu thập
         data_provider: str = Field(default="mt5", description="Nguồn dữ liệu thị trường ('binance' hoặc 'mt5').")
         symbol: str = Field(default_factory=resolve_default_symbol, description="Symbol chính (ưu tiên lấy theo paper_selected_symbol).")
         parquet_dir: str = Field(default="data/parquet_ticks", description="Thư mục lưu parquet ticks.")
@@ -51,7 +50,6 @@ if _HAS_PYDANTIC:
         batch_seconds: int = Field(default=5, description="Ghép tick trong X giây trước khi ghi parquet.")
         source_name: Optional[str] = Field(default="MetaTrader5", description="Tên nguồn upstream.")
 
-        # Phân tích
         resample_timeframes: List[str] = Field(default_factory=lambda: list(DEFAULT_TIMEFRAMES))
         fractal_window: int = Field(default=2, description="Trái/phải fractal window (2 = high/low 5-candle).")
         zigzag_depth: int = Field(default=12, description="Khoảng cách tối thiểu giữa swing đỉnh/đáy (bars).")
@@ -67,12 +65,10 @@ if _HAS_PYDANTIC:
         sweep_buffer_atr: float = Field(default=0.3, description="Buffer ATR khi tạo sweep zone quanh swing.")
         touch_tolerance_ratio: float = Field(default=0.001, description="Sai số chạm vùng so với giá (0.1%).")
 
-        # Webapp
         web_host: str = Field(default="127.0.0.1")
         web_port: int = Field(default=8000)
         notify_minutes: int = Field(default=45, description="Chu kỳ gửi thông báo Telegram (phút, dùng nếu notify_seconds không set).")
         notify_seconds: Optional[int] = Field(default=5, description="Chu kỳ gửi thông báo Telegram (giây). Ưu tiên dùng nếu cấu hình.")
-        #Mở ứng dụng Telegram, vào khung chat với @BotFather (bot có tích xanh chính chủ). Gửi lệnh:/mybots
         telegram_bot_token: Optional[str] = Field(default=None, description="Token bot Telegram mặc định.")
         telegram_bot_token_btc: Optional[str] = Field(default=None, description="Token bot Telegram cho BTCUSDc.")
         telegram_bot_token_xau: Optional[str] = Field(default=None, description="Token bot Telegram cho XAUUSDc.")
@@ -91,7 +87,6 @@ if _HAS_PYDANTIC:
         )
         live_magic_number: int = Field(default=888999, description="Magic Number phân biệt lệnh live của bot trên MT5.")
 
-        # Tuỳ chọn MT5 & Bridge liên kết App 1 <-> App 2
         mt5_login: Optional[int] = Field(default=None, description="Account login MT5.")
         mt5_password: Optional[str] = Field(default=None, description="Password MT5.")
         mt5_server: Optional[str] = Field(default=None, description="Broker server.")
@@ -101,8 +96,6 @@ if _HAS_PYDANTIC:
         protect_manual_positions: bool = Field(default=False, description="Tự gắn SL/TP ATR Swing cho lệnh mở tay thiếu SL/TP (False = không đụng lệnh tay).")
 else:
     class Settings:
-        """Fallback tối giản nếu thiếu pydantic_settings."""
-
         def __init__(
             self,
             data_provider: str = "mt5",
@@ -205,5 +198,4 @@ else:
 
 @lru_cache
 def get_settings() -> Settings:
-    """Trả về instance settings đã cache."""
     return Settings()

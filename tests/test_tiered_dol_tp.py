@@ -25,6 +25,7 @@ from app.paper_trading import Quote
 from app.smc_strategy import LiquidityPool, SMCZone
 import scripts.backtest_live_parity as blp
 from tools.radartrading_ops.safe_patch import _validate_and_draft_experimental_config
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 def _make_bars(
@@ -655,7 +656,9 @@ class TestTieredClearPathDOLTP(unittest.TestCase):
             store = PaperStore(tmp_p / "main.sqlite3")
             store.initialize()
             settings = Settings(_env_file=None, paper_db_path=str(tmp_p / "main.sqlite3"))
-            mgr = ExperimentalFlowManager(MagicMock(), settings, config_store=store)
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_p, ExperimentalFlowManager, MagicMock(), settings, config_store=store
+            )
             snap = mgr.update_flow_config("X2", tp_mode="tiered_clear_path_dol", max_dol_rr_cap=1.90)
             self.assertEqual(snap["tp_mode"], "tiered_clear_path_dol")
             self.assertEqual(snap["max_dol_rr_cap"], 1.90)

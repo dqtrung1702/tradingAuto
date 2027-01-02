@@ -55,6 +55,7 @@ from app.vector_core.market_tensor import (
     PriceStreamTensor,
     cleanup_stale_mmap_dirs,
 )
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 from scripts.backtest_live_parity import (
     SymbolPriceStream,
     _resolve_db_carry_sl_cooldowns,
@@ -411,7 +412,9 @@ class Wave2CoreInfraFixesTests(unittest.TestCase):
             shared_reg: dict[str, tuple[PaperStore, PaperTradingService]] = {
                 str(x1_db.resolve()): (pre_store, pre_svc)
             }
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                Path(tmp),
+                ExperimentalFlowManager,
                 market_data=md_stub,
                 settings=Settings(paper_db_path=str(Path(tmp) / "paper_trading.sqlite3")),
                 config_path=seed_json,
@@ -667,7 +670,9 @@ class Wave2CoreInfraFixesTests(unittest.TestCase):
                 settings=SimpleNamespace(symbol="XAUUSDc", parquet_dir=str(data_dir / "ticks"), ohlcv_dir=str(ohlcv_dir)),
             )
 
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                data_dir,
+                ExperimentalFlowManager,
                 market_data=md_stub,
                 settings=Settings(paper_db_path=str(main_db), ohlcv_dir=str(ohlcv_dir)),
                 config_path=seed_path,

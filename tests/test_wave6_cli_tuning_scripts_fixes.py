@@ -229,6 +229,7 @@ class TestWave6TuningReportAndRunFixes(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["tuning_run.py", "--skip-backfill", "--symbols", "XAUUSDc,BTCUSDc,XAUUSDc"]),
             patch.object(subprocess, "Popen", side_effect=fake_popen),
+            patch("build_daily_liquidity_map.refresh_regime_volatility_in_map"),
         ):
             with self.assertRaises(OSError):
                 tuning_run.main()

@@ -360,11 +360,12 @@ class PositionCloseReviewTests(unittest.TestCase):
                 "review_id": "CLOSE:X1:test",
                 "model": "gemini-4-carbon",
             }
-            trade = svc.close_position(
-                pos.position_id,
-                close_note=close_meta["close_note"],
-                close_meta=close_meta,
-            )
+            with patch("app.paper_api.DEFAULT_REPORTS_DIR", tmp_path / "reports"):
+                trade = svc.close_position(
+                    pos.position_id,
+                    close_note=close_meta["close_note"],
+                    close_meta=close_meta,
+                )
             self.assertEqual(trade.reason, "manual")
 
             stored_note = store.get_close_note(pos.position_id)

@@ -1133,6 +1133,7 @@ class LiquidityContextAndMapTests(unittest.TestCase):
         ds.ohlcv_dir = str(ohlcv_dir)
         lc.reset_liquidity_map_cache()
         with patch.object(lc, "DEFAULT_MAP_PATH", plan_map), \
+             patch("app.map_plan_archive.DEFAULT_ARCHIVE_DIR", plan_dir / "archive"), \
              patch.object(plan_api, "_REAL_MAP_PATH", plan_map.resolve()), \
              patch.object(plan_api, "get_settings", return_value=ds), \
              patch.object(plan_api, "LIVE_SYMBOLS", ("BTCUSDc",)):

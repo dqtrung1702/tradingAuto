@@ -487,6 +487,7 @@ class BetaWaveLiveAndPaperExecutionTests(unittest.TestCase):
             telegram_bot_token="",
             telegram_chat_id="",
             protect_manual_positions=protect_manual,
+            ohlcv_dir=str(tmp_dir / "ohlcv"),
         )
         svc = LiveMT5TradingService(md, settings, store)
         svc._initialized = True
@@ -735,8 +736,14 @@ class BetaWaveLiveAndPaperExecutionTests(unittest.TestCase):
                 cursor="1",
             )
             md = _FakeMarketData(q_open)
-            store = PaperStore(tmp_dir / "paper.sqlite3")
+            db_path = tmp_dir / "paper.sqlite3"
+            store = PaperStore(db_path)
             store.initialize(initial_balance=Decimal("1000"), leverage=200)
+            md.settings = Settings(
+                _env_file=None,
+                paper_db_path=str(db_path),
+                ohlcv_dir=str(tmp_dir / "ohlcv"),
+            )
             svc = PaperTradingService(store, md, isolated_paper_label="X1")
             svc.recovery_complete = True
             pos = svc.open_position(

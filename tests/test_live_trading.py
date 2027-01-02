@@ -1,11 +1,12 @@
 import unittest
 from decimal import Decimal
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.live_trading import LiveMT5TradingService
 from app.paper_store import PaperStore
 from app.paper_trading import PaperTradingError, Quote, SymbolSpec
@@ -69,6 +70,24 @@ class TestLiveTrading(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp_dir.name) / "test_paper.sqlite3"
+        self._settings_environment = patch.dict(
+            os.environ,
+            {
+                "OHLCV_DIR": str(Path(self.temp_dir.name) / "ohlcv"),
+                "PARQUET_DIR": str(Path(self.temp_dir.name) / "parquet_ticks"),
+                "PAPER_DB_PATH": str(self.db_path),
+            },
+        )
+        self._settings_environment.start()
+        self.addCleanup(self._settings_environment.stop)
+        self._reports_dir_patch = patch(
+            "app.paper_api.DEFAULT_REPORTS_DIR",
+            Path(self.temp_dir.name) / "reports",
+        )
+        self._reports_dir_patch.start()
+        self.addCleanup(self._reports_dir_patch.stop)
+        get_settings.cache_clear()
+        self.addCleanup(get_settings.cache_clear)
         self.store = PaperStore(self.db_path)
         self.store.initialize()
 
@@ -78,6 +97,7 @@ class TestLiveTrading(unittest.TestCase):
             live_magic_number=888999,
             symbol="BTCUSDc",
             paper_initial_capital=Decimal("1000"),
+            ohlcv_dir=str(Path(self.temp_dir.name) / "ohlcv"),
         )
         self.market_data = DummyMarketData()
 

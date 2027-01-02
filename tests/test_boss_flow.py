@@ -19,6 +19,7 @@ from app.boss_flow import (
     run_signal_review_with_agy,
 )
 from app.config import Settings
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 def _make_ohlcv_df(start_iso: str, periods: int, freq: str, base_price: float = 100.0) -> pd.DataFrame:
@@ -845,7 +846,9 @@ class BossFlowTests(unittest.TestCase):
             )
             boss.update_config(cooldown_seconds=300, watch_wait_bars=3)
 
-            mgr = FlowManager(fake_md, settings, config_store=store, boss_flow=boss)
+            mgr = create_isolated_experimental_flow_manager(
+                root, FlowManager, fake_md, settings, config_store=store, boss_flow=boss
+            )
             x1 = mgr.runners["X1"]
             x1_ltf = x1.config.trigger_tf
             x1_mtf = x1.config.setup_tf
@@ -959,7 +962,9 @@ class BossFlowTests(unittest.TestCase):
                 get_latest_quote=lambda _sym: quote_holder["quote"],
                 set_watchlist=lambda _syms: None,
             )
-            mgr = FlowManager(fake_md, settings, config_store=store, boss_flow=None)
+            mgr = create_isolated_experimental_flow_manager(
+                root, FlowManager, fake_md, settings, config_store=store, boss_flow=None
+            )
 
             with self.assertRaises(LookupError):
                 mgr.trigger_boss_manual("NO_SUCH_FLOW")
@@ -1550,7 +1555,9 @@ class BossFlowTests(unittest.TestCase):
             )
             boss.update_config(notify_telegram=False, cooldown_seconds=300, enable_external_positioning=False)
 
-            mgr = FlowManager(fake_md, settings, config_store=store, boss_flow=boss)
+            mgr = create_isolated_experimental_flow_manager(
+                root, FlowManager, fake_md, settings, config_store=store, boss_flow=boss
+            )
             boss.bind_runtime_sources(experimental_flows=mgr)
 
             b8 = mgr.runners["B8"]
@@ -1733,7 +1740,9 @@ class BossFlowTests(unittest.TestCase):
                 runner=_controlled_runner,
             )
             boss.update_config(notify_telegram=False, cooldown_seconds=300, enable_external_positioning=False)
-            mgr = FlowManager(fake_md, settings, config_store=store, boss_flow=boss)
+            mgr = create_isolated_experimental_flow_manager(
+                root, FlowManager, fake_md, settings, config_store=store, boss_flow=boss
+            )
             boss.bind_runtime_sources(experimental_flows=mgr)
 
             for fid_k in ("B1", "B8", "B4"):

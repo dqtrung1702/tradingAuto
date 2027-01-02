@@ -4,7 +4,7 @@
  "symbol": "BTCUSDc",
  "mode": "PAPER",
  "role": "swing_sweep_div (15min/1h/4h)",
- "generated_at_utc": "2026-12-31T21:19:12+00:00",
+ "generated_at_utc": "2027-01-01T21:20:18+00:00",
  "config_hash": "57533fcf129922fa",
  "perf": {
   "window_days": 28,
@@ -15,7 +15,7 @@
   "pf": 1.57,
   "wr": 50.0,
   "sum_r": 2.83,
-  "max_dd": 1.0,
+  "max_dd": 2.0,
   "oos_n": 3,
   "funnel": {
    "bars": 2689,
@@ -45,10 +45,10 @@
   "apply": []
  },
  "parity": {
-  "run_id": "run_20261231T211904Z_caa794db",
+  "run_id": "run_20270101T212010Z_caa794db",
   "window": [
-   "2026-12-30T21:00:00+00:00",
-   "2026-12-31T21:19:04.298000+00:00"
+   "2026-12-31T21:00:00+00:00",
+   "2027-01-01T21:20:10.179000+00:00"
   ],
   "covered": false
  },
@@ -75,6 +75,30 @@
  "journal": {
   "recent": [
    {
+    "id": "rj_20270101T130810Z_94752f",
+    "at": "2027-01-01T13:08",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Wave 6 Cross-QA hoàn tất & xóa tham số thừa failed_pool_cooldown_hours",
+    "proven": "0 thay đổi tham số chiến lược/rủi ro; 141/141 test Wave 6 + parity + experimental_flows pass, full …"
+   },
+   {
+    "id": "rj_20270101T113355Z_170a19",
+    "at": "2027-01-01T11:33",
+    "kind": "deep_audit",
+    "verdict": "IN_PROGRESS",
+    "title": "Wave 6 bug-hunt multi-domain (không đổi tham số chiến lược)",
+    "proven": null
+   },
+   {
+    "id": "rj_20270101T093303Z_5178b8",
+    "at": "2027-01-01T09:33",
+    "kind": "parity_investigation",
+    "verdict": "ADOPTED",
+    "title": "Wave 4 & Wave 5 Multi-Subagent Code Audit, Live-Backtest Parity & Shields Hardening",
+    "proven": "Parity fixes synced 1:1 across app/ and scripts/backtest_live_parity.py with 109 new Wave 4+5 unit …"
+   },
+   {
     "id": "rj_20261231T125541Z_9d4e5f",
     "at": "2026-12-31T12:55",
     "kind": "rnd",
@@ -89,30 +113,6 @@
     "verdict": "MONITOR",
     "title": "Wave 3 Multi-Subagent Deep Audit, Cross-QA & 60d All-34-Flows Live-Parity Backtest",
     "proven": null
-   },
-   {
-    "id": "rj_20261228T194135Z_2fb438",
-    "at": "2026-12-28T19:41",
-    "kind": "deep_audit",
-    "verdict": "MONITOR",
-    "title": "Wave 1 Read-Only Quantitative Baseline Audit & Deep Research Plan (34 Flows + BOSS)",
-    "proven": null
-   },
-   {
-    "id": "rj_20261228T102510Z_b9ed8e",
-    "at": "2026-12-28T10:25",
-    "kind": "ab_test",
-    "verdict": "REJECTED",
-    "title": "Group 1 Static Entry-Time SL Geometry R&D: True MSS Protected Swing (G1A) & Decoupled Liquidity-Poo…",
-    "proven": null
-   },
-   {
-    "id": "rj_20261228T081849Z_cdd2ec",
-    "at": "2026-12-28T08:18",
-    "kind": "config_change",
-    "verdict": "ADOPTED",
-    "title": "Sync ExperimentalFlowConfig DOL TP Schema Defaults (tp_mode=legacy_rr, BUILDER_VERSION=32)",
-    "proven": "tp_mode=legacy_rr,min_effective_rr=1.22,max_dol_rr_cap=1.90,outward_extra_rr=0.28,dol_front_run_atr…"
    }
   ],
   "rejected": [
@@ -152,7 +152,7 @@
  "ops": {
   "blocked_24h": [
    {
-    "gate": "dead_rollover",
+    "gate": "market_context",
     "n": 1
    }
   ],
@@ -164,6 +164,14 @@
     "saved_sl": 1,
     "clipped_win": 0,
     "net_saved_r": 1.0
+   },
+   {
+    "gate": "market_context",
+    "n": 1,
+    "eval_n": 1,
+    "saved_sl": 0,
+    "clipped_win": 1,
+    "net_saved_r": -1.5
    }
   ],
   "param_changes_30d": [
@@ -188,15 +196,15 @@
  "lock": null,
  "open_tasks": [],
  "sources": {
-  "flows_seed": "b2ec2d26fb68e76d",
-  "recommendations": "0e165edf8cb9ffff",
-  "parity": "8b782da4621d6517",
-  "promotion": "12115bd42434db0f",
-  "routine_state": "fd276670946c3e0f",
-  "monthly": "45cf6f4f0b35107a",
-  "research_journal": "e99dda78cf70a64e",
+  "flows_seed": "3f95ec3bb904185b",
+  "recommendations": "b85817907dc4642a",
+  "parity": "6946eb9d465d9019",
+  "promotion": "fbe3cc7538958144",
+  "routine_state": "053c7ca015978156",
+  "monthly": "697d72bd35f52675",
+  "research_journal": "ada98da6fb9f8554",
   "param_changes": "88c7a9214f4084b9",
-  "config_ledger": "9c126644ecc95ecb"
+  "config_ledger": "df8197970d92e130"
  },
  "boss": {
   "reviews": 3,

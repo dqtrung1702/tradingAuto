@@ -1,5 +1,5 @@
 # DAILY FLOW PROMOTION & DEMOTION AUDIT (30D) — RADARTRADING
-- Thời điểm kiểm định: `2027-01-01 04:19 GMT+7` | Tổng luồng: `34` | Chế độ: `100% Read-Only`
+- Thời điểm kiểm định: `2027-01-02 04:20 GMT+7` | Tổng luồng: `34` | Chế độ: `100% Read-Only`
 - Tổng kết phán quyết: `PROMOTE=0` | `DEMOTE=0` | `CREEPING_SL=0` | `KEEP_LIVE=0` | `WARMUP_LIVE=14` | `KEEP_PAPER=0` | `ACCUM_PAPER=20` | `OFF=0`
 
 ## 1. Ứng viên Nâng lên LIVE (`PROMOTE_TO_LIVE`)
@@ -35,7 +35,7 @@
 | BTCUSDc B8 | LIVE | 3 • 66.7% • 2.48 • +142 USC | 0 lệnh | ⏳ Ít mẫu (3 lệnh/3d) | 🟡 Live mẫu nhỏ (n=3) |
 | BTCUSDc B9 | PAPER | 2 • 50.0% • 0.78 • -26 USC | 1 • 0.0% • 0.00 • -96 • -96 USC | ⏳ Ít mẫu (1 lệnh/1d) | ⏳ Tích lũy mẫu (1/15) |
 | BTCUSDc B10 | PAPER | 0 lệnh | 0 lệnh | ⏳ Ít mẫu (0 lệnh/0d) | ⏳ Tích lũy mẫu (0/15) |
-| BTCUSDc B11 | PAPER | 0 lệnh | 4 • 25.0% • 0.33 • -299 • -202 USC | ⏳ Ít mẫu (4 lệnh/3d) | ⏳ Tích lũy mẫu (4/15) |
+| BTCUSDc B11 | PAPER | 0 lệnh | 5 • 20.0% • 0.29 • -299 • -244 USC | ⏳ Ít mẫu (5 lệnh/4d) | ⏳ Tích lũy mẫu (5/15) |
 | BTCUSDc B12 | PAPER | 0 lệnh | 1 • 0.0% • 0.00 • -116 • -116 USC | ⏳ Ít mẫu (1 lệnh/1d) | ⏳ Tích lũy mẫu (1/15) |
 | USTECc T1 | PAPER | 0 lệnh | 1 • 100.0% • 99.00 • -0 • +133 USC | ⏳ Ít mẫu (1 lệnh/1d) | ⏳ Tích lũy mẫu (1/15) |
 | USOILc O1 | PAPER | 0 lệnh | 1 • 0.0% • 0.00 • -20 • -20 USC | ⏳ Ít mẫu (1 lệnh/1d) | ⏳ Tích lũy mẫu (1/15) |

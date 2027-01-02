@@ -1,9 +1,9 @@
 {
   "ok": true,
   "schema_version": 1,
-  "updated_at_utc": "2027-01-01T07:57:14.307788+00:00",
-  "updated_at_vn": "2027-01-01 14:57 GMT+7",
-  "updated_by": "monthly_strategy_audit",
+  "updated_at_utc": "2027-01-01T21:19:24.818598+00:00",
+  "updated_at_vn": "2027-01-02 04:19 GMT+7",
+  "updated_by": "smc_param_tuning",
   "flow_modes": {
     "XAUUSDc:X1": {
       "mode": "LIVE",
@@ -144,22 +144,22 @@
   },
   "rolling_7d_health": {
     "live_7d": {
-      "n": 24,
-      "wins": 7,
-      "losses": 15,
-      "wr": 31.8,
-      "pf": 0.33,
-      "net_usd": -12.86,
-      "net_usc": -1286.4
+      "n": 21,
+      "wins": 6,
+      "losses": 14,
+      "wr": 30.0,
+      "pf": 0.3,
+      "net_usd": -12.57,
+      "net_usc": -1257.0
     },
     "paper_isolated_7d": {
-      "n": 27,
+      "n": 28,
       "wins": 5,
-      "losses": 22,
-      "wr": 18.5,
-      "pf": 0.25,
-      "net_usd": -16.38,
-      "net_usc": -1637.8
+      "losses": 23,
+      "wr": 17.9,
+      "pf": 0.24,
+      "net_usd": -16.8,
+      "net_usc": -1680.3
     },
     "legacy_unowned_7d_count": 0,
     "losing_streak_flows": [
@@ -181,14 +181,8 @@
     "top_blocked_gates_24h": [
       {
         "symbol": "BTCUSDc",
-        "flow": "B12",
+        "flow": "B3",
         "gate": "chase_filter",
-        "count": 2
-      },
-      {
-        "symbol": "BTCUSDc",
-        "flow": "B4",
-        "gate": "sl_chase_filter",
         "count": 1
       },
       {
@@ -200,14 +194,6 @@
     ]
   },
   "recent_param_changes_7d": [
-    {
-      "logged_at": "2026-12-25T16:31:29.521885+00:00",
-      "symbol": "BTCUSDc",
-      "flow": "B2",
-      "param": "min_opposing_htf_ob_room_r",
-      "old": null,
-      "new": 0.87
-    },
     {
       "logged_at": "2026-12-27T10:48:24.991076+00:00",
       "symbol": "BTCUSDc",
@@ -283,7 +269,7 @@
   ],
   "journal_health": {
     "healthy": true,
-    "ok_count": 3,
+    "ok_count": 0,
     "fail_count": 0,
     "last_error": null,
     "last_error_at": null
@@ -391,17 +377,17 @@
       "B1": {
         "symbol": "BTCUSDc",
         "window_days": 14,
-        "n": 3,
-        "exp": 0.3706666666666652,
-        "sum_r": 1.1119999999999957,
+        "n": 2,
+        "exp": 0.027999999999995917,
+        "sum_r": 0.055999999999991834,
         "sl_drift_status": "INSUFFICIENT_SAMPLE"
       },
       "B2": {
         "symbol": "BTCUSDc",
         "window_days": 28,
-        "n": 16,
-        "exp": -0.0750438851384857,
-        "sum_r": -1.2007021622157712,
+        "n": 15,
+        "exp": -0.1962695052705784,
+        "sum_r": -2.944042579058676,
         "sl_drift_status": "CREEPING_SL_ALERT"
       },
       "B3": {
@@ -455,9 +441,9 @@
       "B9": {
         "symbol": "BTCUSDc",
         "window_days": 28,
-        "n": 6,
-        "exp": 0.4811425666880087,
-        "sum_r": 2.886855400128052,
+        "n": 5,
+        "exp": 0.30649999997757593,
+        "sum_r": 1.5324999998878797,
         "sl_drift_status": "INSUFFICIENT_SAMPLE"
       },
       "B10": {
@@ -471,9 +457,9 @@
       "B11": {
         "symbol": "BTCUSDc",
         "window_days": 14,
-        "n": 6,
-        "exp": -0.04666666666666688,
-        "sum_r": -0.28000000000000125,
+        "n": 7,
+        "exp": -0.18285714285714302,
+        "sum_r": -1.2800000000000011,
         "sl_drift_status": "INSUFFICIENT_SAMPLE"
       },
       "B12": {
@@ -661,7 +647,7 @@
         "sl_drift_status": "INSUFFICIENT_SAMPLE"
       }
     },
-    "last_tuning_at_utc": "2026-12-31T21:18:16.632431+00:00",
+    "last_tuning_at_utc": "2027-01-01T21:19:24.818598+00:00",
     "creeping_sl_alerts": [
       "BTCUSDc:B2"
     ],

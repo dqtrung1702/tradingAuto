@@ -1159,6 +1159,9 @@ def main() -> int:
     except OpenPositionLockError as exc:
         print(f"[✗] {exc}", file=sys.stderr)
         return 3
+    except ValueError as exc:
+        print(f"[✗] {exc}", file=sys.stderr)
+        return 2
 
     sym = result["symbol"]
     old_s = result["old"]

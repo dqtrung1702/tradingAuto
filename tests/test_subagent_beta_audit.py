@@ -897,13 +897,19 @@ class TestFastApiSecurityAndValidationAudit(unittest.TestCase):
 
     def test_malformed_json_and_invalid_numeric_params_return_400_instead_of_500(self) -> None:
         client = TestClient(main_mod.app, client=("127.0.0.1", 51002))
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        paper_store = PaperStore(Path(temp_dir.name) / "paper.sqlite3")
+        paper_store.initialize()
 
         class _DummyBoss:
             def update_config(self, **kwargs):
                 return kwargs
 
         old_boss = getattr(main_mod.app.state, "boss_flow", None)
+        old_store = getattr(main_mod.app.state, "paper_store", None)
         main_mod.app.state.boss_flow = _DummyBoss()
+        main_mod.app.state.paper_store = paper_store
         try:
             r_bad_json = client.post(
                 "/api/boss/config",
@@ -938,6 +944,7 @@ class TestFastApiSecurityAndValidationAudit(unittest.TestCase):
             self.assertEqual(r_smc_rr.status_code, 400)
         finally:
             main_mod.app.state.boss_flow = old_boss
+            main_mod.app.state.paper_store = old_store
 
 
 class TestReadOnlyAuditsAndZeroCommentsGate(unittest.TestCase):

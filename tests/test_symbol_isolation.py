@@ -1,21 +1,35 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.paper_store import PaperStore, PaperAutoState, PaperPosition
 from app.smc_auto import SMCAutoManager, SMCAutoEngine
 from app import notifier
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 class SymbolIsolationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp_dir.name) / "test_isolation.sqlite3"
+        self._settings_environment = patch.dict(
+            os.environ,
+            {
+                "OHLCV_DIR": str(Path(self.temp_dir.name) / "ohlcv"),
+                "PARQUET_DIR": str(Path(self.temp_dir.name) / "parquet_ticks"),
+                "PAPER_DB_PATH": str(self.db_path),
+            },
+        )
+        self._settings_environment.start()
+        self.addCleanup(self._settings_environment.stop)
+        get_settings.cache_clear()
+        self.addCleanup(get_settings.cache_clear)
         self.store = PaperStore(self.db_path)
         self.store.initialize()
         self._journal_patcher = patch(
@@ -67,7 +81,10 @@ class SymbolIsolationTests(unittest.TestCase):
         self.assertEqual(loaded_xau.displacement_mult, 0.8)
 
     def test_smc_auto_manager_dispatches_timeframes_per_symbol(self) -> None:
-        settings = Settings(_env_file=None)
+        settings = Settings(
+            _env_file=None,
+            ohlcv_dir=str(Path(self.temp_dir.name) / "ohlcv"),
+        )
         market_data = MagicMock()
         service = MagicMock()
         service.selected_symbol = "BTCUSDc"
@@ -217,7 +234,10 @@ class SymbolIsolationTests(unittest.TestCase):
         service.recovery_complete = True
         service.selected_symbol = "BTCUSDc"
         service.current_equity.return_value = Decimal("10000.0")
-        settings = Settings(_env_file=None)
+        settings = Settings(
+            _env_file=None,
+            ohlcv_dir=str(Path(self.temp_dir.name) / "ohlcv"),
+        )
 
         manager = SMCAutoManager(
             self.store, market_data, settings, service, active_symbols=symbols
@@ -313,7 +333,10 @@ class SymbolIsolationTests(unittest.TestCase):
         service = MagicMock()
         service.selected_symbol = "XAUUSDc"
         service.current_equity.return_value = Decimal("30000.0")
-        settings = Settings(_env_file=None)
+        settings = Settings(
+            _env_file=None,
+            ohlcv_dir=str(Path(self.temp_dir.name) / "ohlcv"),
+        )
 
         xau_eng = SMCAutoEngine(self.store, market_data, settings, service, symbol="XAUUSDc")
         fx_eng = SMCAutoEngine(self.store, market_data, settings, service, symbol="EURUSDc")
@@ -1037,7 +1060,9 @@ class SymbolIsolationTests(unittest.TestCase):
             btc_cfg_path = tmp_path / "btc_flows.json"
             settings = Settings(_env_file=None)
             market_data = MagicMock()
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 market_data, settings, config_path=xau_cfg_path, btc_config_path=btc_cfg_path
             )
             self.assertEqual(
@@ -1207,7 +1232,9 @@ class SymbolIsolationTests(unittest.TestCase):
         from app.paper_api import PaperTradingService
         from app.paper_store import PaperStore
 
-        mgr = ExperimentalFlowManager(
+        mgr = create_isolated_experimental_flow_manager(
+            tmp_path,
+            ExperimentalFlowManager,
             MagicMock(), Settings(_env_file=None),
             config_path=tmp_path / "xau_flows.json", btc_config_path=tmp_path / "btc_flows.json",
             live_executor=live_executor,
@@ -1842,7 +1869,9 @@ class SymbolIsolationTests(unittest.TestCase):
                 ask=Decimal("45260.0"),
                 cursor="c",
             )
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 MagicMock(),
                 Settings(_env_file=None),
                 config_path=tmp_path / "xau.json",
@@ -2038,7 +2067,9 @@ class SymbolIsolationTests(unittest.TestCase):
                 ask=Decimal("44160.0"),
                 cursor="c",
             )
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 MagicMock(),
                 Settings(_env_file=None),
                 config_path=tmp_path / "xau.json",
@@ -2204,7 +2235,9 @@ class SymbolIsolationTests(unittest.TestCase):
             s_idx = pd.date_range("2026-12-03T00:00:00Z", periods=40, freq="1h")
             m_idx = pd.date_range("2026-11-28T00:00:00Z", periods=30, freq="4h")
 
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 MagicMock(),
                 Settings(_env_file=None),
                 config_path=tmp_path / "xau.json",
@@ -2344,7 +2377,9 @@ class SymbolIsolationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 MagicMock(),
                 Settings(_env_file=None),
                 config_path=tmp_path / "xau.json",
@@ -2443,7 +2478,9 @@ class SymbolIsolationTests(unittest.TestCase):
             cfg_db = tmp_path / "ssot_cfg.sqlite3"
             cfg_store = PaperStore(cfg_db)
             cfg_store.initialize()
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 market_data,
                 settings,
                 config_store=cfg_store,
@@ -2546,7 +2583,14 @@ class SymbolIsolationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 eng.set_l1_config(enabled=True)
 
-            exp_mgr = ExperimentalFlowManager(market_data, settings, live_executor=executor, config_store=store)
+            exp_mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
+                market_data,
+                settings,
+                live_executor=executor,
+                config_store=store,
+            )
             for r in exp_mgr.runners.values():
                 r.config.db_path = str(tmp_path / f"{r.config.flow_id.lower()}.sqlite3")
             auto_mgr = SMCAutoManager(store, market_data, settings, executor, experimental_flows=exp_mgr)
@@ -3075,7 +3119,9 @@ class SymbolIsolationTests(unittest.TestCase):
             x3_cfg = replace(cfg_map["X3"], db_path=str(tmp_path / "x3.sqlite3"), htf_bias_tf="1d")
             self.assertNotIn("1d", ExperimentalFlowRunner(x3_cfg, market_data, settings).required_timeframes())
 
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                tmp_path,
+                ExperimentalFlowManager,
                 market_data, settings, config_path=tmp_path / "xau.json", btc_config_path=tmp_path / "btc.json"
             )
             for fid, runner in mgr.runners.items():

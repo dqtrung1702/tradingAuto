@@ -55,6 +55,7 @@ from app.vector_core import (
     timeframe_to_ms,
     vector_adx,
 )
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 import backtest_live_parity as blp
 import portfolio_replay as pr
 
@@ -587,7 +588,9 @@ class TestRuntimeHotReloadAndParityFixes(unittest.TestCase):
             db_path=str(self.root / "b11.sqlite3"),
         )
         with patch("app.experimental_flows.DEFAULT_EXPERIMENTAL_FLOWS", (base_cfg,)):
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                self.root,
+                ExperimentalFlowManager,
                 market,
                 settings,
                 config_store=cfg_store,

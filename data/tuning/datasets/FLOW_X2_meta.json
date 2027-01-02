@@ -12,10 +12,11 @@
       "15min",
       "1h"
     ],
-    "window_days": 5,
+    "window_days": 14,
     "swing_lefts": [
       2,
-      3
+      3,
+      4
     ],
     "tols": [
       0.12
@@ -156,16 +157,16 @@
       true
     ]
   },
-  "built_at": "2027-01-01T12:23:17.222201+00:00",
+  "built_at": "2027-01-01T21:08:35.285302+00:00",
   "mode": "full",
-  "rows": 0,
-  "window_days": 5,
-  "bars_trigger_total": 400,
-  "bars_trigger_window": 400,
-  "trading_days": 1.39,
-  "eval_first": "2026-11-28 00:00:00+00:00",
-  "eval_last": "2026-11-29 09:15:00+00:00",
-  "eval_span_days": 1.39,
+  "rows": 8,
+  "window_days": 14,
+  "bars_trigger_total": 102168,
+  "bars_trigger_window": 2446,
+  "trading_days": 8.49,
+  "eval_first": "2026-12-17 21:55:00+00:00",
+  "eval_last": "2026-12-31 21:55:00+00:00",
+  "eval_span_days": 14.0,
   "tols_evaluated": [
     0.12
   ],
@@ -192,5 +193,5 @@
     "min_pool_score": 2.5,
     "exclude_htf_swing": true
   },
-  "elapsed_s": 1.1
+  "elapsed_s": 105.2
 }

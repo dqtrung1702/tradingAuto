@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from app.paper_store import PaperPosition, PaperStore, PaperTrade
 
@@ -161,6 +162,19 @@ class LifecyclePersistenceTests(unittest.TestCase):
 
     def test_unknown_position_returns_none(self) -> None:
         self.assertIsNone(self.store.get_position_lifecycle("missing"))
+
+    def test_uninitialized_store_has_no_lifecycle_state(self) -> None:
+        store = PaperStore(Path(self.tmp.name) / "uninitialized.sqlite3")
+        self.assertIsNone(store.get_position_lifecycle("p1"))
+
+    def test_lifecycle_database_errors_are_not_reported_as_missing_state(self) -> None:
+        with patch.object(
+            self.store,
+            "_connection",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "database is locked"):
+                self.store.get_position_lifecycle("p1")
 
     def test_flags_survive_new_store_instance(self) -> None:
         self.store.save_position_lifecycle("p1", tp_extensions=2, defensive_locked=True, initial_risk=D("10"))

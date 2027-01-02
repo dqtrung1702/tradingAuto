@@ -351,7 +351,12 @@ class PaperTradingService:
             return
         try:
             row = loader(position_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Không thể khôi phục trạng thái vòng đời vị thế %s từ SQLite: %s",
+                position_id,
+                exc,
+            )
             return
         if isinstance(row, dict) and row:
             if row.get("partial_tp_done"):
@@ -2628,6 +2633,25 @@ def _extract_optional_close_body(body: Any) -> tuple[str | None, dict[str, Any] 
     return note, meta
 
 
+async def _read_optional_close_body(request: Request) -> Any:
+    raw_bytes = await request.body()
+    if not raw_bytes or not raw_bytes.strip():
+        return None
+    try:
+        body = json.loads(raw_bytes)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        logger.warning(
+            "Malformed close metadata JSON; proceeding with the close without metadata."
+        )
+        return None
+    if not isinstance(body, dict):
+        logger.warning(
+            "Invalid close metadata body shape; proceeding with the close without metadata."
+        )
+        return None
+    return body
+
+
 @router.post("/experimental-flows/{flow_id}/positions/{position_id}/close")
 async def close_experimental_flow_position(
     flow_id: str,
@@ -2637,13 +2661,7 @@ async def close_experimental_flow_position(
     mgr = getattr(request.app.state, "experimental_flows", None)
     if mgr is None:
         raise HTTPException(status_code=503, detail="ExperimentalFlowManager is not initialized.")
-    body: Any = None
-    try:
-        raw_bytes = await request.body()
-        if raw_bytes and raw_bytes.strip():
-            body = json.loads(raw_bytes)
-    except Exception:
-        body = None
+    body = await _read_optional_close_body(request)
     close_note, close_meta = _extract_optional_close_body(body)
     try:
         if close_note is not None or close_meta is not None:
@@ -2767,13 +2785,7 @@ def create_position(payload: OpenPositionRequest, request: Request) -> dict[str,
 
 @router.post("/positions/{position_id}/close")
 async def close_position(position_id: str, request: Request) -> dict[str, Any]:
-    body: Any = None
-    try:
-        raw_bytes = await request.body()
-        if raw_bytes and raw_bytes.strip():
-            body = json.loads(raw_bytes)
-    except Exception:
-        body = None
+    body = await _read_optional_close_body(request)
     close_note, close_meta = _extract_optional_close_body(body)
     try:
         svc = _service(request)
@@ -2818,9 +2830,11 @@ def cancel_pending_order(order_id: str, request: Request) -> dict[str, Any]:
         raise _http_error(exc) from exc
 
 
+DEFAULT_REPORTS_DIR = Path(__file__).resolve().parent.parent / "reports"
+
+
 def export_trade_history_md(store: PaperStore, reports_dir: Any = None) -> Any:
-    from pathlib import Path
-    target_dir = reports_dir or (Path(__file__).resolve().parent.parent / "reports")
+    target_dir = Path(reports_dir) if reports_dir is not None else DEFAULT_REPORTS_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
     file_path = target_dir / "trade_history.md"
 

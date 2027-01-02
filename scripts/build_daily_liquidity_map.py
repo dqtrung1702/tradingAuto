@@ -978,6 +978,10 @@ def main() -> int:
     parser.add_argument("--no-notify", action="store_true", help="Tắt gửi thông báo Telegram sau khi lưu Map Plan.")
     args = parser.parse_args()
 
+    symbols = [symbol.strip() for symbol in args.symbols.split(",") if symbol.strip()]
+    if not symbols:
+        parser.error("--symbols phải chứa ít nhất một mã.")
+
     out_path = Path(args.output)
     existing: dict[str, Any] = {}
     if out_path.exists():
@@ -1003,7 +1007,7 @@ def main() -> int:
     run_now_utc = datetime.now(timezone.utc)
     symbols_data: dict[str, Any] = {}
     try:
-        for sym in [s.strip() for s in args.symbols.split(",") if s.strip()]:
+        for sym in symbols:
             frames: dict[str, pd.DataFrame] = {}
             key = sym.strip().upper()
             for tf, cnt in required_tf_counts_for_symbol(sym).items():

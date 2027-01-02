@@ -242,7 +242,9 @@ class TestWave5BusMcpScriptsFixes(unittest.TestCase):
             pd.testing.assert_frame_equal(actual, expected)
         self.assertTrue(bmp._slice_frame_up_to(pd.DataFrame(), ts[0]).empty)
         self.assertEqual(bmp.main(["--days", "0"]), 1)
-        self.assertEqual(bmp.main(["--days", "1", "--symbols", " , "]), 1)
+        with patch.object(bmp, "ParquetOHLCVStore") as store_constructor:
+            self.assertEqual(bmp.main(["--days", "1", "--symbols", " , "]), 1)
+        store_constructor.assert_not_called()
 
     def test_tuning_report_metrics_filters_non_finite_r(self) -> None:
         ts = pd.date_range("2026-06-01 00:00:00+00:00", periods=3, freq="1h")
