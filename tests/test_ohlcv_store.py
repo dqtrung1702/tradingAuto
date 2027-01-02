@@ -226,13 +226,16 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
                 )
                 self.assertEqual(len(calls), 0)
 
-    def test_one_year_retention_defaults_and_550k_bar_cap(self) -> None:
+    def test_732_day_retention_settings_default(self) -> None:
         from app.config import Settings
+
+        settings = Settings(_env_file=None, symbol="XAUUSDc")
+        self.assertEqual(settings.retention_days, 732)
+
+    def test_ohlcv_bar_cap_supports_732_days(self) -> None:
         from app.ohlcv_store import DEFAULT_MAX_OHLCV_BARS
 
-        self.assertGreaterEqual(DEFAULT_MAX_OHLCV_BARS, 527_040)
-        settings = Settings(_env_file=None)
-        self.assertEqual(settings.retention_days, 366)
+        self.assertEqual(DEFAULT_MAX_OHLCV_BARS, 1_054_080)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ParquetOHLCVStore(temp_dir)
@@ -322,19 +325,20 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
             _resample_rates_frame,
             bars_for_days,
         )
+        from app.ohlcv_store import DEFAULT_MAX_OHLCV_BARS
         from app.parquet_store import downsample_per_second_extremes
         from scripts.backfill_1y_mt5 import downsample_raw_ticks_array, raw_ticks_to_m1_ohlcv
 
         self.assertEqual(_CUSTOM_RESAMPLE_MAP["9min"], ("3min", "9min", 3))
-        self.assertGreaterEqual(bars_for_days("1min", 366), 527_040)
+        self.assertGreaterEqual(bars_for_days("1min", 732), 1_054_080)
 
         api_capped = MagicMock()
         api_capped.terminal_info.return_value.maxbars = 100_000
-        self.assertEqual(_clamp_mt5_bar_count(api_capped, 550_000), 99_999)
+        self.assertEqual(_clamp_mt5_bar_count(api_capped, DEFAULT_MAX_OHLCV_BARS), 99_999)
         self.assertEqual(_clamp_mt5_bar_count(api_capped, 500), 500)
 
         api_mock = MagicMock()
-        self.assertEqual(_clamp_mt5_bar_count(api_mock, 550_000), 550_000)
+        self.assertEqual(_clamp_mt5_bar_count(api_mock, DEFAULT_MAX_OHLCV_BARS), 1_054_080)
 
         m1_grid = pd.DataFrame({
             "datetime": pd.date_range("2026-06-01 00:00:00Z", periods=180, freq="1min"),
@@ -448,7 +452,7 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
     def test_merge_frame_quarantines_corrupt_parquet_and_recovers(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ParquetOHLCVStore(temp_dir)
-            path = Path(temp_dir, "1h", "XAUUSDc", "data.parquet")
+            path = Path(store._file_path("1h", "XAUUSDc"))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"not a valid parquet file")
 
@@ -488,7 +492,7 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
     def test_merge_frame_quarantines_corrupt_parquet_and_drops_nat_datetimes(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ParquetOHLCVStore(temp_dir)
-            path = Path(temp_dir, "1h", "XAUUSDc", "data.parquet")
+            path = Path(store._file_path("1h", "XAUUSDc"))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"corrupt")
             fresh = pd.DataFrame({

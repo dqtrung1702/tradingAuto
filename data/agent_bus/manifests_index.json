@@ -1,6 +1,6 @@
 {
  "schema": "agent_bus.manifests/v1",
- "updated_at_utc": "2027-01-02T03:43:11+00:00",
+ "updated_at_utc": "2027-01-02T05:24:55+00:00",
  "manifests": [
   {
    "run_id": "run_20270101T212010Z_caa794db",

@@ -109,7 +109,7 @@ def main() -> int:
             from scripts.purge_old_data import purge_old_reports, purge_parquet_ticks
 
             settings = get_settings()
-            keep_days = int(getattr(settings, "retention_days", 366) or 366)
+            keep_days = int(getattr(settings, "retention_days", 732) or 732)
             pq_path = Path(settings.parquet_dir)
             if not pq_path.is_absolute():
                 pq_path = ROOT / pq_path

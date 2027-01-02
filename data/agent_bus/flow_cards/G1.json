@@ -4,7 +4,7 @@
  "symbol": "GBPUSDc",
  "mode": "PAPER",
  "role": "smc_poi_stack (15min/1h/4h)",
- "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "generated_at_utc": "2027-01-02T05:24:53+00:00",
  "config_hash": "577d34bd4088ff9e",
  "perf": {
   "window_days": 28,
@@ -144,15 +144,15 @@
  "lock": null,
  "open_tasks": [],
  "sources": {
-  "flows_seed": "afa126ec3cdd9801",
+  "flows_seed": "c9e901772a820bb3",
   "recommendations": "b85817907dc4642a",
   "parity": "6946eb9d465d9019",
   "promotion": "8e098cdbc65f4c56",
   "routine_state": "053c7ca015978156",
   "monthly": "697d72bd35f52675",
-  "research_journal": "1b2837f15ff37a42",
-  "param_changes": "1b8a00e2397c1831",
-  "config_ledger": "1be4c547c4f746d9"
+  "research_journal": "7769c4aee878a704",
+  "param_changes": "7ba1c9e2e9029028",
+  "config_ledger": "15076b6b9193e476"
  },
  "boss": {
   "reviews": 1,

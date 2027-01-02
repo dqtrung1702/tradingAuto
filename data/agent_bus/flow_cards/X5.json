@@ -4,8 +4,8 @@
  "symbol": "XAUUSDc",
  "mode": "PAPER",
  "role": "key_liquidity_sfp (15min/1h/4h)",
- "generated_at_utc": "2027-01-02T03:43:09+00:00",
- "config_hash": "1f4c94898a074c89",
+ "generated_at_utc": "2027-01-02T05:24:53+00:00",
+ "config_hash": "dc02bce42da96dd9",
  "perf": {
   "window_days": 28,
   "status": "ok",
@@ -55,25 +55,39 @@
  "promotion": {
   "source": "promotion",
   "verdict": "ACCUMULATING_PAPER",
-  "live": {
-   "n": 1,
-   "wr": 100.0,
-   "pf": 99.0,
-   "net_usc": 126.0,
-   "max_dd_usd": 0.0
-  },
-  "paper": {
-   "n": 0,
-   "net_usc": 0.0,
-   "max_dd_usd": 0.0
-  },
+  "stale_verdict": "ACCUMULATING_PAPER",
+  "superseded": true,
+  "superseded_by": "config_hash:1f4c94898a074c89->dc02bce42da96dd9",
   "sl_drift": "INSUFFICIENT_SAMPLE",
   "sl_alert": false,
-  "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0).",
-  "epoch_since_utc": "2026-12-22T21:15"
+  "note": "Đã vô hiệu phán quyết cũ (ACCUMULATING_PAPER) sau cập nhật cấu hình (config_hash:1f4c94898a074c89->dc02bce42da96dd9); tích lũy mẫu kỳ mới."
  },
  "journal": {
   "recent": [
+   {
+    "id": "rj_20270102T052441Z_a3e4dd",
+    "at": "2027-01-02T05:24",
+    "kind": "plateau",
+    "verdict": "ADOPTED",
+    "title": "Áp dụng theo phê duyệt người dùng: B5 Wilder RSI 30/70, X4 ob_room=0.90, X5 max_macro_adx=25",
+    "proven": "B5: rsi_extreme_low=30.0, rsi_extreme_high=70.0; X4: min_opposing_htf_ob_room_r=0.90; X5: max_macro…"
+   },
+   {
+    "id": "rj_20270102T051658Z_15d4a5",
+    "at": "2027-01-02T05:16",
+    "kind": "plateau",
+    "verdict": "MONITOR",
+    "title": "Ứng viên plateau 2026 mạnh trên Tick/DD/H1 chờ duyệt (X4 ob_room=0.90, X5 max_macro_adx=25, B5 Wild…",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T035426Z_0d75be",
+    "at": "2027-01-02T03:54",
+    "kind": "autopsy",
+    "verdict": "IN_PROGRESS",
+    "title": "Khởi chạy Autopsy & R&D 2026 True Live-Parity 2 nhóm rủi ro (XAU LIVE + PAPER âm)",
+    "proven": null
+   },
    {
     "id": "rj_20270102T034248Z_26a868",
     "at": "2027-01-02T03:42",
@@ -89,30 +103,6 @@
     "verdict": "MONITOR",
     "title": "Tổng kết thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
     "proven": null
-   },
-   {
-    "id": "rj_20270102T031818Z_92f4b9",
-    "at": "2027-01-02T03:18",
-    "kind": "rnd",
-    "verdict": "REJECTED",
-    "title": "Review & Backtest Dual SuperTrend (10,4)+(10,1.5) tren XAUUSD 2026",
-    "proven": null
-   },
-   {
-    "id": "rj_20270102T024233Z_536cd1",
-    "at": "2027-01-02T02:42",
-    "kind": "deep_audit",
-    "verdict": "IN_PROGRESS",
-    "title": "Khởi chạy thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
-    "proven": null
-   },
-   {
-    "id": "rj_20270101T233521Z_c1965b",
-    "at": "2027-01-01T23:35",
-    "kind": "deep_audit",
-    "verdict": "ADOPTED",
-    "title": "Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review",
-    "proven": "0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak…"
    }
   ],
   "rejected": [
@@ -162,6 +152,12 @@
     "param": "live_mode",
     "old": true,
     "new": false
+   },
+   {
+    "at": "2027-01-02T05:23",
+    "param": "max_macro_adx",
+    "old": null,
+    "new": 25.0
    }
   ],
   "ledger_30d": [
@@ -172,23 +168,31 @@
      "live_mode"
     ],
     "api_synced": false
+   },
+   {
+    "at": "2027-01-02T05:23",
+    "actor": "mcp_verified_update",
+    "keys": [
+     "max_macro_adx"
+    ],
+    "api_synced": false
    }
   ],
   "pending_runtime_sync": true,
-  "pending_runtime_sync_reason": "mcp_verified_update(live_mode)@2027-01-02T03:40 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+  "pending_runtime_sync_reason": "mcp_verified_update(max_macro_adx)@2027-01-02T05:23 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
  },
  "lock": null,
  "open_tasks": [],
  "sources": {
-  "flows_seed": "afa126ec3cdd9801",
+  "flows_seed": "c9e901772a820bb3",
   "recommendations": "b85817907dc4642a",
   "parity": "6946eb9d465d9019",
   "promotion": "8e098cdbc65f4c56",
   "routine_state": "053c7ca015978156",
   "monthly": "697d72bd35f52675",
-  "research_journal": "1b2837f15ff37a42",
-  "param_changes": "1b8a00e2397c1831",
-  "config_ledger": "1be4c547c4f746d9"
+  "research_journal": "7769c4aee878a704",
+  "param_changes": "7ba1c9e2e9029028",
+  "config_ledger": "15076b6b9193e476"
  },
  "boss": {
   "reviews": 2,

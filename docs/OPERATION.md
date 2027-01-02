@@ -22,7 +22,7 @@ pip install -r requirements.txt
 ```
 
 ### 1.3 Cấu hình tệp `.env` (Hạ tầng kết nối — đọc bởi [`app/config.py`](../app/config.py))
-Sao chép [`.env template`](../.env%20template) thành `.env` ở thư mục gốc repo rồi điền thông tin MT5, Telegram đa kênh, bảo mật truy cập từ xa (`API_KEY` / `RADAR_REMOTE_PIN`), `BRIDGE_API_KEY`, `RETENTION_DAYS=366`, `PROTECT_MANUAL_POSITIONS=false`, `RADAR_VECTOR_MMAP_DIR` và tùy chọn `RADAR_HOST` / `RADAR_PORT` / `RADAR_APP_LOG_FILE` / `RADAR_DISABLE_FILE_LOG`. *(Không lặp lại mẫu khóa ở đây để tránh lệch với `.env template` SSOT).*
+Sao chép [`.env template`](../.env%20template) thành `.env` ở thư mục gốc repo rồi điền thông tin MT5, Telegram đa kênh, bảo mật truy cập từ xa (`API_KEY` / `RADAR_REMOTE_PIN`), `BRIDGE_API_KEY`, `RETENTION_DAYS=732`, `PROTECT_MANUAL_POSITIONS=false`, `RADAR_VECTOR_MMAP_DIR` và tùy chọn `RADAR_HOST` / `RADAR_PORT` / `RADAR_APP_LOG_FILE` / `RADAR_DISABLE_FILE_LOG`. *(Không lặp lại mẫu khóa ở đây để tránh lệch với `.env template` SSOT).*
 
 ---
 
@@ -115,7 +115,7 @@ Mỗi luồng có một trạng thái **hiệu lực** do server tính tập tru
 # Kiểm tra nhanh cú pháp & lint trước khi chạy test / commit:
 .venv\Scripts\python.exe scripts/shift_left_check.py --quick
 
-# Kéo lịch sử 1 năm từ MT5, dựng lịch sử Map Plan nhân quả (`data/map_plan_history/*.parquet`) & dọn dữ liệu cũ (bảo toàn artifact trong research_journal):
+# Kéo lịch sử 732 ngày từ MT5, dựng lịch sử Map Plan nhân quả (`data/map_plan_history/*.parquet`) & dọn dữ liệu cũ (bảo toàn artifact trong research_journal):
 .venv\Scripts\python.exe scripts/backfill_1y_mt5.py
 .venv\Scripts\python.exe scripts/backfill_map_plan_history.py
 .venv\Scripts\python.exe scripts/purge_old_data.py --dry-run

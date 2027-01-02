@@ -522,7 +522,7 @@ class AntiHuntForensicsDeepMineTests(unittest.TestCase):
             ohlcv_store.save_frame("15min", "XAUUSDc", bars_15m)
 
             pd.DataFrame({"sl_bound": ["cap"] * 5 + ["structure"] * 5}).to_parquet(
-                ds_dir / "XAUUSDc_signals.parquet",
+                ds_dir / "XAUUSDC_signals.parquet",
                 index=False,
             )
 
@@ -530,7 +530,7 @@ class AntiHuntForensicsDeepMineTests(unittest.TestCase):
             self.assertTrue(any("SL_CAP_MID_AIR_EXPOSURE — XAUUSDc" in fl for fl in summary_high_cap["flags"]))
 
             pd.DataFrame({"sl_bound": ["cap"] * 2 + ["structure"] * 8}).to_parquet(
-                ds_dir / "XAUUSDc_signals.parquet",
+                ds_dir / "XAUUSDC_signals.parquet",
                 index=False,
             )
             _, summary_low_cap = msa.generate_audit_report(days=30, root_dir=root)

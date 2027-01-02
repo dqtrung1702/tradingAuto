@@ -149,7 +149,7 @@ def _dir_parquet_bytes(root_dir: str) -> int:
 
 def purge_old_ohlcv(
     ohlcv_dir: str,
-    days: int = 366,
+    days: int = 732,
     min_bars: int = 500,
     dry_run: bool = False,
 ) -> Tuple[int, int, float]:
@@ -193,7 +193,7 @@ def _infer_root_from_target_dir(target_dir: str) -> Path:
 
 def purge_old_reports(
     reports_dir: str = str(ROOT_DIR / "reports"),
-    days: int = 366,
+    days: int = 732,
     dry_run: bool = False,
     *,
     retention_days: int | None = None,
@@ -368,7 +368,7 @@ def main() -> None:
             except Exception:
                 pass
     settings = get_settings()
-    default_days = getattr(settings, "retention_days", 366)
+    default_days = getattr(settings, "retention_days", 732)
 
     parser = argparse.ArgumentParser(
         description="Dọn dẹp dữ liệu cũ (Tick Parquet, OHLCV Parquet, Báo cáo, Nén SQLite) theo ngưỡng lưu trữ.",
