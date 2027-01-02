@@ -263,6 +263,15 @@ def main() -> int:
             ("wick=1.8", {"min_wick_body_ratio": 1.8}),
         ]
         run_batch("BTCUSDc", "B5", b5_vars, {"5min", "15min", "1h", "4h"}, "btc")
+    elif tag == "btc_plateau":
+        b5_p = [
+            ("rsi_ext=31/69", {"rsi_extreme_low": 31.0, "rsi_extreme_high": 69.0}),
+            ("rsi_ext=30/70", {"rsi_extreme_low": 30.0, "rsi_extreme_high": 70.0}),
+            ("rsi_ext=29/71", {"rsi_extreme_low": 29.0, "rsi_extreme_high": 71.0}),
+            ("rsi_ext=28/72", {"rsi_extreme_low": 28.0, "rsi_extreme_high": 72.0}),
+            ("rsi_ext=26/74", {"rsi_extreme_low": 26.0, "rsi_extreme_high": 74.0}),
+        ]
+        run_batch("BTCUSDc", "B5", b5_p, {"15min", "1h", "4h"}, "btc_plateau")
     elif tag == "jpy_plateau":
         j1_vars = [
             ("d1_adx=16", {"d1_trend_align_adx": 16.0}),

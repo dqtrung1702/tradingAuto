@@ -50,3 +50,11 @@
 {"logged_at": "2027-01-02T03:41:13.119615+00:00", "symbol": "BTCUSDc", "flow": "B9", "param": "live_mode", "old": false, "new": true, "api_synced": false}
 {"logged_at": "2027-01-02T03:41:18.313599+00:00", "symbol": "EURUSDc", "flow": "E1", "param": "live_mode", "old": false, "new": true, "api_synced": false}
 {"logged_at": "2027-01-02T03:41:23.689460+00:00", "symbol": "GBPUSDc", "flow": "G4", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T05:14:57.004374+00:00", "symbol": "XAUUSDc", "flow": "X10", "param": "session_start_utc", "old": null, "new": 6, "api_synced": false}
+{"logged_at": "2027-01-02T05:14:57.004374+00:00", "symbol": "XAUUSDc", "flow": "X10", "param": "session_end_utc", "old": null, "new": 14, "api_synced": false}
+{"logged_at": "2027-01-02T05:15:11.170146+00:00", "symbol": "USDJPYc", "flow": "J1", "param": "d1_trend_align_adx", "old": 25.0, "new": 18.0, "api_synced": false}
+{"logged_at": "2027-01-02T05:23:29.933231+00:00", "symbol": "BTCUSDc", "flow": "B5", "param": "rsi_extreme_low", "old": 38.0, "new": 30.0, "api_synced": false}
+{"logged_at": "2027-01-02T05:23:29.933231+00:00", "symbol": "BTCUSDc", "flow": "B5", "param": "rsi_extreme_high", "old": 62.0, "new": 70.0, "api_synced": false}
+{"logged_at": "2027-01-02T05:23:38.343001+00:00", "symbol": "XAUUSDc", "flow": "X4", "param": "min_opposing_htf_ob_room_r", "old": null, "new": 0.9, "api_synced": false}
+{"logged_at": "2027-01-02T05:23:46.840534+00:00", "symbol": "XAUUSDc", "flow": "X5", "param": "max_macro_adx", "old": null, "new": 25.0, "api_synced": false}
+{"logged_at": "2027-01-02T05:24:10.951832+00:00", "symbol": "GBPUSDc", "flow": "G2", "param": "enabled", "old": true, "new": false, "api_synced": false}

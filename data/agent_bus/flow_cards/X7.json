@@ -4,7 +4,7 @@
  "symbol": "XAUUSDc",
  "mode": "PAPER",
  "role": "ema_pullback (15min/1h/4h)",
- "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "generated_at_utc": "2027-01-02T05:24:53+00:00",
  "config_hash": "88fa8eb0ed9080a4",
  "perf": {
   "window_days": 28,
@@ -89,6 +89,30 @@
  "journal": {
   "recent": [
    {
+    "id": "rj_20270102T052444Z_219b13",
+    "at": "2027-01-02T05:24",
+    "kind": "config_change",
+    "verdict": "ADOPTED",
+    "title": "Hạ cấp LIVE->PAPER (X3, X7) và tạm dừng G2 theo phê duyệt người dùng",
+    "proven": "X3: live_mode=false; X7: live_mode=false; G2: enabled=false"
+   },
+   {
+    "id": "rj_20270102T051702Z_8d0be6",
+    "at": "2027-01-02T05:17",
+    "kind": "autopsy",
+    "verdict": "REJECTED",
+    "title": "Bác bỏ tối ưu tham số trên X3, X7, G2 — khuyến nghị hạ cấp/tạm dừng",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T035426Z_0d75be",
+    "at": "2027-01-02T03:54",
+    "kind": "autopsy",
+    "verdict": "IN_PROGRESS",
+    "title": "Khởi chạy Autopsy & R&D 2026 True Live-Parity 2 nhóm rủi ro (XAU LIVE + PAPER âm)",
+    "proven": null
+   },
+   {
     "id": "rj_20270102T034248Z_26a868",
     "at": "2027-01-02T03:42",
     "kind": "config_change",
@@ -103,33 +127,15 @@
     "verdict": "MONITOR",
     "title": "Tổng kết thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
     "proven": null
-   },
-   {
-    "id": "rj_20270102T031818Z_92f4b9",
-    "at": "2027-01-02T03:18",
-    "kind": "rnd",
-    "verdict": "REJECTED",
-    "title": "Review & Backtest Dual SuperTrend (10,4)+(10,1.5) tren XAUUSD 2026",
-    "proven": null
-   },
-   {
-    "id": "rj_20270102T024233Z_536cd1",
-    "at": "2027-01-02T02:42",
-    "kind": "deep_audit",
-    "verdict": "IN_PROGRESS",
-    "title": "Khởi chạy thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
-    "proven": null
-   },
-   {
-    "id": "rj_20270101T233521Z_c1965b",
-    "at": "2027-01-01T23:35",
-    "kind": "deep_audit",
-    "verdict": "ADOPTED",
-    "title": "Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review",
-    "proven": "0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak…"
    }
   ],
   "rejected": [
+   {
+    "id": "rj_20270102T051702Z_8d0be6",
+    "at": "2027-01-02T05:17",
+    "tested": "X3: align_setup, tiered_dol, sess [07-14,07-15]; X7: ob_room [0.75..1.05], mss_body=1.6, swing_left=3, sl_min=10, sess_07_14; G2: macro_tf=4h, tiered_dol, body…",
+    "config_hash": "88fa8eb0ed9080a4"
+   },
    {
     "id": "rj_20270102T031818Z_92f4b9",
     "at": "2027-01-02T03:18",
@@ -202,15 +208,15 @@
  "lock": null,
  "open_tasks": [],
  "sources": {
-  "flows_seed": "afa126ec3cdd9801",
+  "flows_seed": "c9e901772a820bb3",
   "recommendations": "b85817907dc4642a",
   "parity": "6946eb9d465d9019",
   "promotion": "8e098cdbc65f4c56",
   "routine_state": "053c7ca015978156",
   "monthly": "697d72bd35f52675",
-  "research_journal": "1b2837f15ff37a42",
-  "param_changes": "1b8a00e2397c1831",
-  "config_ledger": "1be4c547c4f746d9"
+  "research_journal": "7769c4aee878a704",
+  "param_changes": "7ba1c9e2e9029028",
+  "config_ledger": "15076b6b9193e476"
  },
  "boss": {
   "reviews": 3,

@@ -636,3 +636,47 @@
 - Kết luận: Đã hoàn tất X-Quang Autopsy toàn bộ 8 luồng (X3, X10, X7, X4, X5, B5, G2, J1) trên manifest full năm 2026; đang chạy chuỗi quét True Live-Parity plateau trong scratch/rnd_2027_8flows/ (task-214).
 - Cấu hình chốt (effective_runtime): B5=`57533fcf129922fa`, G2=`bfced1a3f653d493`, J1=`4cd4a761a63364ea`, X10=`7202a0ea2d8c8ce2`, X3=`c35f8d3806e2285f`, X4=`848e350bf73ef615`, X5=`1f4c94898a074c89`, X7=`88fa8eb0ed9080a4`
 
+## 2027-01-02 05:16 UTC — [ab_test] Áp dụng tối ưu 5/5 cổng A/B 2026 cho X10 (ICT Killzone 06-14 UTC) và J1 (D1 ADX=18) (X10, J1) — `ADOPTED`
+- ID: `rj_20270102T051654Z_7e7f12` | Applied: `True` | Commit: `475a7f9` | Review sau: `2027-01-16`
+- Giả thuyết: X10 (ict_2022 3m) thua -15.37R trên Tick trong phiên NY Lunch/PM (14-20 UTC) nên khóa Killzone Âu-đầu Mỹ 06-14 UTC; J1 (range_mean_reversion) thua ngược xu hướng carry-trade D1 (SELL -6.56R vs BUY +5.75R) nên siết d1_trend_align_adx 25->18.
+- Tham số kiểm định: `X10: ob_room [0.75..0.95], chase=1.2, sess [06-14, 07-14, 07-15]; J1: sweep_confirm [lb3..lb5], d1_trend_align_adx [16,18,20,22]`
+- Tham số được chứng minh: `X10: session_start_utc=6, session_end_utc=14; J1: d1_trend_align_adx=18.0`
+- Artifacts: `scratch/rnd_paper_3flows/winner_manifests/xau_base/run_20270102T051210Z_02631fba.json`, `scratch/rnd_paper_3flows/winner_manifests/xau/run_20270102T050919Z_dd9febdf.json`, `scratch/rnd_paper_3flows/winner_manifests/jpy_base/run_20270102T051426Z_40784d90.json`, `scratch/rnd_paper_3flows/winner_manifests/jpy/run_20270102T050649Z_f7a01ad5.json`
+- Kết luận: Cả X10 và J1 vượt trọn vẹn 5/5 cổng A/B trên radartrading_apply_verified_update (đồng bộ 5 tầng SSOT + 101/101 unit test pass): X10 Net +3.72R->+12.62R (Tick -5.65R->+9.72R, PF 1.29, DD 14.46R->5.93R, BOTH_POS, RejExp=-0.151R); J1 Net -0.81R->+4.09R (PF 0.97->1.21, DD 14.44R->9.81R, Drift 2.91R->1.30R, RejExp=-0.350R, 4-pt plateau 16..22).
+- Cấu hình chốt (effective_runtime): J1=`82d97a45cccca3e1`, X10=`af7fee0332232957`
+- Khóa thay đổi so với snapshot trước: J1: d1_trend_align_adx; X10: session_end_utc, session_start_utc
+
+## 2027-01-02 05:16 UTC — [plateau] Ứng viên plateau 2026 mạnh trên Tick/DD/H1 chờ duyệt (X4 ob_room=0.90, X5 max_macro_adx=25, B5 Wilder RSI 30/70) (X4, X5, B5) — `MONITOR`
+- ID: `rj_20270102T051658Z_15d4a5` | Applied: `False` | Commit: `475a7f9` | Review sau: `2027-01-16`
+- Giả thuyết: X4 GIVEBACK 39% dùng min_opposing_htf_ob_room_r [0.75..1.05]; X5 SFP ngược trend 4H & SL Drift 5.72R dùng max_macro_adx [22..31]; B5 phân kỳ RSI 38/62 quá nông trên BTC 24/7 nên đưa về chuẩn Wilder 30/70 [26/74..31/69].
+- Tham số kiểm định: `X4: ob_room [0.75..1.05], tiered_dol, align_setup; X5: max_macro_adx [22,25,28,31], sl_min [9,10,11]; B5: ob_room [0.75..1.05], double_sweep, 5m/15m/1h, rsi_diff [4..6], wick [1.5..1.8], rsi_extreme [26/74..32/68]`
+- Artifacts: `scratch/rnd_paper_3flows/winner_manifests/xau/run_20270102T050919Z_dd9febdf.json`, `scratch/rnd_paper_3flows/winner_manifests/btc/run_20270102T050501Z_7881558a.json`, `scratch/rnd_paper_3flows/parity_btc_plateau.json`
+- Kết luận: Cả 3 luồng đều đạt bình nguyên 4-5 điểm rất mạnh trên TICK-EXACT, MaxDD và H1 nhưng bị chặn bởi cổng h2_ok tự động nên giữ nguyên SSOT để xin người dùng phê duyệt: X4 ob_room=0.90 (Full +2.70R->+7.25R, Tick -2.72R->+3.46R, DD 14.85R->8.66R, H2 +15.06R->+13.43R); X5 max_macro_adx=25 (Tick +0.71R->+4.89R BOTH_POS, DD 19.55R->7.90R, Drift 5.72R->1.85R, Full +9.79R->+8.65R do bỏ 8 lệnh OHLC-fallback); B5 rsi_extreme=30/70 (5-pt plateau, Net -5.99R->+5.96R BOTH_POS, PF 0.90->1.20, DD 19.43R->8.38R, H2 +11.27R->+5.10R).
+- Cấu hình chốt (effective_runtime): B5=`57533fcf129922fa`, X4=`848e350bf73ef615`, X5=`1f4c94898a074c89`
+
+## 2027-01-02 05:17 UTC — [autopsy] Bác bỏ tối ưu tham số trên X3, X7, G2 — khuyến nghị hạ cấp/tạm dừng (X3, X7, G2) — `REJECTED`
+- ID: `rj_20270102T051702Z_8d0be6` | Applied: `False` | Commit: `475a7f9` | Review sau: `2027-01-16`
+- Giả thuyết: Kiểm định các bộ lọc SMC (ob_room, align_setup, tiered_dol, session, macro_tf=4h, mss_body, swing_left, sl_min) trên 3 luồng âm nặng X3, X7, G2 năm 2026.
+- Tham số kiểm định: `X3: align_setup, tiered_dol, sess [07-14,07-15]; X7: ob_room [0.75..1.05], mss_body=1.6, swing_left=3, sl_min=10, sess_07_14; G2: macro_tf=4h, tiered_dol, body=0.65, ob_room=0.85`
+- Artifacts: `scratch/rnd_paper_3flows/parity_gbp.json`
+- Kết luận: Giữ nguyên 100% cấu hình và bác bỏ mọi biến thể: X3 (Tick -8.92R, TK_medMFE=0.51R, tốt nhất sess_07_14 chỉ +0.69R n=19); X7 (Tick -4.78R, 9/9 biến thể không đạt Tick PF>=1.15; SL Drift 3.56R/6.48R đến từ 2 kỳ NFP 12:30/13:30 UTC); G2 (WRONG_BIAS_OR_CHASE 70.8%, chuyển 4H/lọc đều âm sâu -7.83R..-17.22R). Khuyến nghị hạ cấp LIVE->PAPER cho X3, X7 và tạm dừng/tắt G2.
+- Cấu hình chốt (effective_runtime): G2=`bfced1a3f653d493`, X3=`c35f8d3806e2285f`, X7=`88fa8eb0ed9080a4`
+
+## 2027-01-02 05:24 UTC — [plateau] Áp dụng theo phê duyệt người dùng: B5 Wilder RSI 30/70, X4 ob_room=0.90, X5 max_macro_adx=25 (B5, X4, X5) — `ADOPTED`
+- ID: `rj_20270102T052441Z_a3e4dd` | Applied: `True` | Commit: `475a7f9` | Review sau: `2027-01-16`
+- Giả thuyết: Áp dụng 3 ứng viên bình nguyên 4-5 điểm đã chứng minh tăng mạnh TICK-EXACT, PF, H1 và giảm 42%-60% MaxDD sau khi người dùng phê duyệt đánh đổi nhẹ H2/OHLC.
+- Tham số kiểm định: `B5: rsi_extreme [26/74..32/68]; X4: min_opposing_htf_ob_room_r [0.75..1.05]; X5: max_macro_adx [22,25,28,31]`
+- Tham số được chứng minh: `B5: rsi_extreme_low=30.0, rsi_extreme_high=70.0; X4: min_opposing_htf_ob_room_r=0.90; X5: max_macro_adx=25.0`
+- Artifacts: `scratch/rnd_paper_3flows/winner_manifests/btc/run_20270102T050501Z_7881558a.json`, `scratch/rnd_paper_3flows/winner_manifests/xau/run_20270102T050919Z_dd9febdf.json`
+- Kết luận: Đã đồng bộ 5 tầng SSOT qua radartrading_apply_verified_update cho B5 (30/70: -6.06R->+5.96R BOTH_POS, DD -57%), X4 (ob_room=0.90: Tick -2.72R->+3.46R, PF 1.31, DD -42%), X5 (max_macro_adx=25: Tick +0.71R->+4.89R BOTH_POS, DD -60%, SL Drift -68%).
+- Cấu hình chốt (effective_runtime): B5=`bf86493be2700fa5`, X4=`a57f41f2879d3d79`, X5=`dc02bce42da96dd9`
+- Khóa thay đổi so với snapshot trước: B5: rsi_extreme_high, rsi_extreme_low; X4: min_opposing_htf_ob_room_r; X5: max_macro_adx
+
+## 2027-01-02 05:24 UTC — [config_change] Hạ cấp LIVE->PAPER (X3, X7) và tạm dừng G2 theo phê duyệt người dùng (X3, X7, G2) — `ADOPTED`
+- ID: `rj_20270102T052444Z_219b13` | Applied: `True` | Commit: `475a7f9` | Review sau: `2027-01-16`
+- Giả thuyết: X3 (-8.92R Tick), X7 (-4.78R Tick) không vượt cổng Tick PF>=1.15 qua mọi biến thể; G2 (-5.69R, WRONG_BIAS 70.8%) không hợp vi cấu trúc GBPUSD.
+- Tham số kiểm định: `X3: live_mode=false; X7: live_mode=false; G2: enabled=false`
+- Tham số được chứng minh: `X3: live_mode=false; X7: live_mode=false; G2: enabled=false`
+- Kết luận: Đã hạ X3, X7 từ LIVE xuống PAPER và tạm dừng (enabled=false) G2 qua radartrading_apply_verified_update (đồng bộ SQLite + flows_seed.json + Config Ledger + Agent Bus).
+- Cấu hình chốt (effective_runtime): G2=`bfced1a3f653d493`, X3=`c35f8d3806e2285f`, X7=`88fa8eb0ed9080a4`
+

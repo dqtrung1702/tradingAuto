@@ -1,12 +1,12 @@
 {
  "schema": "agent_bus.digest/v1",
- "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "generated_at_utc": "2027-01-02T05:24:53+00:00",
  "sources": {
   "flows_seed": {
    "path": "configs/flows_seed.json",
    "status": "ok",
-   "sha16": "afa126ec3cdd9801",
-   "mtime_utc": "2027-01-02T03:41:20+00:00"
+   "sha16": "c9e901772a820bb3",
+   "mtime_utc": "2027-01-02T05:24:07+00:00"
   },
   "recommendations": {
    "path": "data/tuning/recommendations.json",
@@ -47,22 +47,22 @@
   "research_journal": {
    "path": "data/research/research_journal.jsonl",
    "status": "ok",
-   "sha16": "1b2837f15ff37a42",
-   "mtime_utc": "2027-01-02T03:42:48+00:00",
+   "sha16": "7769c4aee878a704",
+   "mtime_utc": "2027-01-02T05:24:45+00:00",
    "bad_lines": 0
   },
   "param_changes": {
    "path": "data/tuning/param_changes.jsonl",
    "status": "ok",
-   "sha16": "1b8a00e2397c1831",
-   "mtime_utc": "2027-01-02T03:41:23+00:00",
+   "sha16": "7ba1c9e2e9029028",
+   "mtime_utc": "2027-01-02T05:24:10+00:00",
    "bad_lines": 0
   },
   "config_ledger": {
    "path": "data/tuning/config_ledger.jsonl",
    "status": "ok",
-   "sha16": "1be4c547c4f746d9",
-   "mtime_utc": "2027-01-02T03:41:23+00:00",
+   "sha16": "15076b6b9193e476",
+   "mtime_utc": "2027-01-02T05:24:10+00:00",
    "bad_lines": 0
   }
  },
@@ -100,31 +100,27 @@
   "tuning_run_id": "tune_20270101T211911Z",
   "apply_count": 0,
   "symbol_candidates": [],
-  "monthly_flags": [
-   "⚠️ **[UNDERPERFORMING_SYMBOL — BTCUSDc]**: 47 lệnh Auto trong 30d nhưng PF=0.51 (-1501 USC). Cần xét lại phân vai Timeframe hoặc siết điều kiện vào lệnh.",
-   "⚠️ **[WEAK_SESSION_ALPHA — Phiên Á (07-14h)]**: 23 lệnh có PF=0.74 (-310 USC). Kiểm tra dãn spread hoặc giật râu tin tức trong phiên này.",
-   "📐 **[REGIME_ATR_DRIFT — USTECc]**: Biến động 30d (`Med ATR15=54.68`, `P85=86.23`) làm biên SL hiện tại `[26.80–99.55]` lệch chuẩn (`-`). Gợi ý hiệu chuẩn `risk…"
-  ],
+  "monthly_flags": [],
   "upcoming_blackouts": 0,
   "boss": {
-   "reviews_30d": 174,
+   "reviews_30d": 175,
    "errors_30d": 14,
    "enter_now": 3,
-   "wait_setup": 159,
+   "wait_setup": 160,
    "no_setup": 12,
-   "watch_plans_30d": 154,
+   "watch_plans_30d": 155,
    "avg_score": 58.8,
    "max_score": 81.0,
    "subscore_avg": {
-    "structure": 18.6,
-    "location": 10.54,
+    "structure": 18.61,
+    "location": 10.52,
     "momentum": 8.44,
-    "psychology": 12.01,
-    "risk": 9.24
+    "psychology": 12.02,
+    "risk": 9.22
    },
    "missing_data_top": {
-    "positioning.liquidations": 130,
-    "positioning.cot_weekly": 128,
+    "positioning.liquidations": 131,
+    "positioning.cot_weekly": 129,
     "positioning": 44,
     "micro_1m_candles": 7,
     "dealing_range": 4
@@ -344,7 +340,7 @@
   "E2": "PAPER n=4 exp=+0.10 pf=1.2 gate=ACCUMULATING_PAPER",
   "E3": "PAPER n=3 exp=+0.45 pf=2.36 gate=ACCUMULATING_PAPER",
   "G1": "PAPER n=5 exp=-0.20 pf=0.66 gate=ACCUMULATING_PAPER",
-  "G2": "PAPER n=2 exp=+0.20 pf=1.4 gate=ACCUMULATING_PAPER",
+  "G2": "OFF n=2 exp=+0.20 pf=1.4 gate=ACCUMULATING_PAPER",
   "G4": "LIVE n=0 exp=+0.00 pf=0.0 gate=LIVE_WARMING_UP",
   "J1": "PAPER n=1 exp=-1.00 pf=0.0 gate=ACCUMULATING_PAPER",
   "O1": "PAPER n=1 exp=+1.39 pf=99.0 gate=ACCUMULATING_PAPER",

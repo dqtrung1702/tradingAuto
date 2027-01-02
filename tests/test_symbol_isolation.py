@@ -2085,8 +2085,8 @@ class SymbolIsolationTests(unittest.TestCase):
             self.assertEqual(b5.config.poi_kind, "swing_sweep_div")
             self.assertEqual(b5.config.swing_left, 2)
             self.assertEqual(b5.config.rsi_period, 14)
-            self.assertEqual(b5.config.rsi_extreme_low, 38.0)
-            self.assertEqual(b5.config.rsi_extreme_high, 62.0)
+            self.assertEqual(b5.config.rsi_extreme_low, 30.0)
+            self.assertEqual(b5.config.rsi_extreme_high, 70.0)
             self.assertEqual(b5.config.min_rsi_mid_cool, 6.0)
 
             opened_calls: list[tuple[str, str, Decimal, Decimal]] = []

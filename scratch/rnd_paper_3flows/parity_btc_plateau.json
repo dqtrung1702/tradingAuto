@@ -1,0 +1,109 @@
+{
+  "B5": [
+    {
+      "n": 61,
+      "wr": 47.5,
+      "pf": 1.14,
+      "net_r": 4.54,
+      "dd": 8.06,
+      "h1_r": -2.22,
+      "h2_r": 6.76,
+      "tk_n": 61,
+      "tk_pf": 1.14,
+      "tk_r": 4.54,
+      "tk_h1": -2.22,
+      "tk_h2": 6.76,
+      "sl_drift": 1.33,
+      "label": "rsi_ext=31/69",
+      "overrides": {
+        "rsi_extreme_low": 31.0,
+        "rsi_extreme_high": 69.0
+      },
+      "sec": 9.9
+    },
+    {
+      "n": 56,
+      "wr": 48.2,
+      "pf": 1.2,
+      "net_r": 5.96,
+      "dd": 8.38,
+      "h1_r": 0.86,
+      "h2_r": 5.1,
+      "tk_n": 56,
+      "tk_pf": 1.2,
+      "tk_r": 5.96,
+      "tk_h1": 0.86,
+      "tk_h2": 5.1,
+      "sl_drift": 1.23,
+      "label": "rsi_ext=30/70",
+      "overrides": {
+        "rsi_extreme_low": 30.0,
+        "rsi_extreme_high": 70.0
+      },
+      "sec": 5.0
+    },
+    {
+      "n": 50,
+      "wr": 48.0,
+      "pf": 1.18,
+      "net_r": 4.93,
+      "dd": 8.41,
+      "h1_r": 2.99,
+      "h2_r": 1.94,
+      "tk_n": 50,
+      "tk_pf": 1.18,
+      "tk_r": 4.93,
+      "tk_h1": 2.99,
+      "tk_h2": 1.94,
+      "sl_drift": 1.11,
+      "label": "rsi_ext=29/71",
+      "overrides": {
+        "rsi_extreme_low": 29.0,
+        "rsi_extreme_high": 71.0
+      },
+      "sec": 5.0
+    },
+    {
+      "n": 49,
+      "wr": 46.9,
+      "pf": 1.12,
+      "net_r": 3.33,
+      "dd": 8.41,
+      "h1_r": 1.39,
+      "h2_r": 1.94,
+      "tk_n": 49,
+      "tk_pf": 1.12,
+      "tk_r": 3.33,
+      "tk_h1": 1.39,
+      "tk_h2": 1.94,
+      "sl_drift": 1.11,
+      "label": "rsi_ext=28/72",
+      "overrides": {
+        "rsi_extreme_low": 28.0,
+        "rsi_extreme_high": 72.0
+      },
+      "sec": 4.7
+    },
+    {
+      "n": 40,
+      "wr": 47.5,
+      "pf": 1.17,
+      "net_r": 3.79,
+      "dd": 5.64,
+      "h1_r": 1.37,
+      "h2_r": 2.42,
+      "tk_n": 40,
+      "tk_pf": 1.17,
+      "tk_r": 3.79,
+      "tk_h1": 1.37,
+      "tk_h2": 2.42,
+      "sl_drift": 0.88,
+      "label": "rsi_ext=26/74",
+      "overrides": {
+        "rsi_extreme_low": 26.0,
+        "rsi_extreme_high": 74.0
+      },
+      "sec": 3.7
+    }
+  ]
+}
