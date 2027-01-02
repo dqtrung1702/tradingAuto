@@ -1,21 +1,21 @@
 {
   "schema_version": 1,
-  "generated_at": "2027-01-02T05:00:12.435657+00:00",
+  "generated_at": "2027-01-02T07:04:59.336294+00:00",
   "macro_summary": "Tự động quét lịch kinh tế (60h tới): Không có sự kiện High-Impact Tier-1 hay ngày nghỉ lễ ngân hàng.",
   "news_blackout_windows": [],
   "thin_liquidity_windows": [],
   "symbols": {
     "BTCUSDc": {
       "symbol": "BTCUSDc",
-      "last_price": 46936.08,
+      "last_price": 46858.38,
       "base_min_pool_score": 2.5,
       "regime_volatility": {
-        "atr_15m_med": 202.1375,
+        "atr_15m_med": 201.4925,
         "atr_15m_p85": 295.2235,
         "ref_atr_15m": 280.0,
         "ref_price": 47500.0,
-        "regime_scale": 0.7219,
-        "last_price": 46936.08,
+        "regime_scale": 0.7196,
+        "last_price": 46858.38,
         "window_bars": 2400
       },
       "dealing_range_4h": {
@@ -105,6 +105,15 @@
           "label": "🎯 Điểm Tựa Tuần 4H Bán (48620.2)"
         },
         {
+          "kind": "asia_high",
+          "side": "sell",
+          "price": 47345.27,
+          "source_tf": "1h",
+          "base_score": 2.9,
+          "formed_at": "2027-01-02T06:00:00+00:00",
+          "label": "Asian Session High (47345.3)"
+        },
+        {
           "kind": "weekly_sr_anchor",
           "side": "buy",
           "price": 47215.39,
@@ -140,10 +149,15 @@
           "side": "buy",
           "price": 46334.72,
           "source_tf": "1h",
-          "base_score": 3.75,
-          "touch_count": 2,
+          "base_score": 4.1,
+          "touch_count": 3,
           "formed_at": "2027-01-02T00:00:00+00:00",
-          "label": "💥 Râu Thanh Lý Đáy 1H (46334.7)"
+          "label": "💥 Râu Thanh Lý Đáy 1H (46334.7) [Hợp lưu: ASIA_LOW (46334.7)]",
+          "merged_count": 2,
+          "merged_kinds": [
+            "asia_low",
+            "climax_low"
+          ]
         },
         {
           "kind": "pwl",
@@ -1363,5 +1377,5 @@
       "avoid_zones": []
     }
   },
-  "updated_at": "2027-01-02T05:00:37.367026+00:00"
+  "updated_at": "2027-01-02T07:05:15.111083+00:00"
 }
