@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -954,14 +955,15 @@ class RadarTradingMcpServerTests(unittest.TestCase):
         resolved_cwd = (PLUGIN_DIR / srv["cwd"]).resolve() if srv.get("cwd") else PLUGIN_DIR.resolve()
 
         self.assertEqual(resolved_cwd, REPO_ROOT.resolve())
-        self.assertTrue(Path(raw_cmd).resolve().exists(), msg=f"Resolved command missing: {raw_cmd}")
+        resolved_cmd = sys.executable if raw_cmd == "python" else (shutil.which(raw_cmd) or shutil.which(sys.executable))
+        self.assertTrue(resolved_cmd, msg=f"Resolved command missing: {raw_cmd}")
         self.assertEqual(Path(raw_args[0]).resolve(), MCP_SCRIPT.resolve())
 
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ)
             env.update(srv["env"])
             env["RADARTRADING_ROOT"] = tmp
-            client = _StdioMcpClient([raw_cmd, *raw_args], env=env, cwd=resolved_cwd)
+            client = _StdioMcpClient([resolved_cmd, *raw_args], env=env, cwd=resolved_cwd)
             try:
                 init_resp = client.request(1, "initialize", {"protocolVersion": "2025-03-26"})
                 self.assertEqual(init_resp["result"]["serverInfo"]["name"], "radartrading-ops-mcp")

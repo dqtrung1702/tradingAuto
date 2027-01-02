@@ -1222,7 +1222,7 @@ def _load_gate_counterfactuals(
             if not bool(valid.any()):
                 ohlcv_cache[ck] = None
                 return None
-            t_ms = (dt_s[valid].astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+            t_ms = (dt_s[valid].dt.as_unit("ns").astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
             hi_arr = hi_s[valid].to_numpy(dtype=np.float64)
             lo_arr = lo_s[valid].to_numpy(dtype=np.float64)
             order = np.argsort(t_ms, kind="mergesort")

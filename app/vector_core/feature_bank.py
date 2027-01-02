@@ -255,7 +255,16 @@ def compute_session_masks(
     ts = np.asarray(timestamps_msc, dtype=np.int64)
     if ts.size == 0:
         return SessionMasks(_ro_bool(np.empty(0, dtype=bool)), _ro_i64(np.empty(0, dtype=np.int64)), _ro_i64(np.empty(0, dtype=np.int64)))
-    sec = ts // 1000
+    magnitude = float(np.median(np.abs(ts)))
+    if magnitude >= 1e18:
+        normalized_ms = ts // 1_000_000
+    elif magnitude >= 1e12:
+        normalized_ms = ts
+    elif magnitude >= 1e9:
+        normalized_ms = ts * 1000
+    else:
+        normalized_ms = ts * 1000
+    sec = normalized_ms // 1000
     day_sec = np.mod(sec, 86_400)
     hour = day_sec // 3_600
     minute = (day_sec % 3_600) // 60

@@ -120,7 +120,7 @@ def resolve_flow_storage_identity(
 def find_storage_collisions(identities: Iterable[FlowStorageIdentity]) -> dict[str, list[tuple[str, str, str]]]:
     by_path: dict[str, set[tuple[str, str, str]]] = {}
     for ident in identities:
-        norm_key = os.path.normcase(os.path.abspath(str(ident.db_path)))
+        norm_key = os.path.normcase(os.path.abspath(str(ident.db_path))).lower()
         by_path.setdefault(norm_key, set()).add(ident.key)
     return {p: sorted(keys) for p, keys in by_path.items() if len(keys) > 1}
 

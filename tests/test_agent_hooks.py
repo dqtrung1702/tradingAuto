@@ -578,7 +578,7 @@ class TestHooksConfigAndSubprocessContract(unittest.TestCase):
             self.assertGreaterEqual(len(grp["hooks"]), 1)
             for h in grp["hooks"]:
                 self.assertEqual(h.get("type", "command"), "command")
-                self.assertEqual(h.get("command"), "..\\.venv\\Scripts\\python.exe ..\\tools\\agent_hooks.py")
+                self.assertEqual(h.get("command"), "python ../tools/agent_hooks.py")
                 self.assertEqual(h.get("timeout"), 10)
 
         self.assertIsInstance(gov["Stop"], list)
@@ -587,7 +587,7 @@ class TestHooksConfigAndSubprocessContract(unittest.TestCase):
             self.assertNotIn("matcher", h)
             self.assertNotIn("hooks", h)
             self.assertEqual(h.get("type", "command"), "command")
-            self.assertEqual(h.get("command"), "..\\.venv\\Scripts\\python.exe ..\\tools\\agent_hooks.py")
+            self.assertEqual(h.get("command"), "python ../tools/agent_hooks.py")
             self.assertEqual(h.get("timeout"), 10)
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -608,7 +608,7 @@ class TestHooksConfigAndSubprocessContract(unittest.TestCase):
 
             t0 = time.perf_counter()
             proc = subprocess.run(
-                ["cmd", "/c", "..\\.venv\\Scripts\\python.exe ..\\tools\\agent_hooks.py"],
+                [sys.executable, str(WORKSPACE_ROOT / "tools" / "agent_hooks.py")],
                 cwd=str(WORKSPACE_ROOT / ".agents"),
                 input=json.dumps(deny_payload, ensure_ascii=False).encode("utf-8"),
                 capture_output=True,
@@ -764,7 +764,7 @@ class TestHooksConfigAndSubprocessContract(unittest.TestCase):
             env = dict(os.environ)
             env["RADARTRADING_ROOT"] = str(root)
             bad_proc = subprocess.run(
-                ["cmd", "/c", "..\\.venv\\Scripts\\python.exe ..\\tools\\agent_hooks.py"],
+                [sys.executable, str(WORKSPACE_ROOT / "tools" / "agent_hooks.py")],
                 cwd=str(WORKSPACE_ROOT / ".agents"),
                 input=b"{corrupt_json_payload",
                 capture_output=True,

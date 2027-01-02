@@ -134,10 +134,12 @@ def _is_test_runtime(
     if "unittest" in mods or "pytest" in mods:
         return True
     for arg in eff_argv[:2]:
-        arg_path = Path(str(arg))
+        normalized_arg = str(arg).replace("\\", "/")
+        arg_path = Path(normalized_arg)
         parts = tuple(p.lower() for p in arg_path.parts)
         name = arg_path.name.lower()
-        if "unittest" in parts or "pytest" in parts or name.startswith("test_"):
+        lowered_arg = normalized_arg.lower()
+        if "unittest" in parts or "pytest" in parts or name.startswith("test_") or "/unittest/" in lowered_arg:
             return True
     return False
 

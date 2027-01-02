@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "radartrading-ops-mcp": {
-      "command": "${PLUGIN_ROOT}\\..\\..\\..\\.venv\\Scripts\\python.exe",
+      "command": "python",
       "args": [
         "${PLUGIN_ROOT}/../../../tools/radartrading_mcp.py"
       ],
