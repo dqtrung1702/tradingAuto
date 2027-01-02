@@ -335,7 +335,7 @@ def main() -> int:
     if not parquet_root.is_absolute():
         parquet_root = ROOT / parquet_root
 
-    print(f"=== MT5 1-YEAR BACKFILL (days={args.days}, symbols={len(symbols)}, tfs={len(ALL_23_TIMEFRAMES)}) ===", flush=True)
+    print(f"=== MT5 HISTORICAL BACKFILL (days={args.days}, symbols={len(symbols)}, tfs={len(ALL_23_TIMEFRAMES)}) ===", flush=True)
     failed: list[str] = []
     try:
         for sym in symbols:
