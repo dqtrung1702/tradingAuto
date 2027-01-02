@@ -261,7 +261,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/xau_x3_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": true
+    "live_mode": false
   },
   "X4": {
     "flow_id": "X4",
@@ -349,7 +349,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/xau_x4_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": true
+    "live_mode": false
   },
   "X5": {
     "flow_id": "X5",
@@ -437,7 +437,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/xau_x5_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": true
+    "live_mode": false
   },
   "X6": {
     "flow_id": "X6",
@@ -613,7 +613,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/xau_x7_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": true
+    "live_mode": false
   },
   "X8": {
     "flow_id": "X8",
@@ -877,7 +877,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/xau_x10_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": true
+    "live_mode": false
   },
   "X11": {
     "flow_id": "X11",
@@ -1053,7 +1053,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/btc_b1_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": true
+    "live_mode": false
   },
   "B2": {
     "flow_id": "B2",
@@ -1229,7 +1229,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/btc_b3_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": false
+    "live_mode": true
   },
   "B4": {
     "flow_id": "B4",
@@ -1757,7 +1757,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/btc_b9_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": false
+    "live_mode": true
   },
   "B10": {
     "flow_id": "B10",
@@ -1933,7 +1933,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/btc_b11_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": false
+    "live_mode": true
   },
   "B12": {
     "flow_id": "B12",
@@ -2461,7 +2461,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/eur_e1_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": false
+    "live_mode": true
   },
   "E2": {
     "flow_id": "E2",
@@ -2901,7 +2901,7 @@
     "block_on_4h_ob_wall": true,
     "db_path": "data/gbp_g4_paper_trading.sqlite3",
     "initial_balance": 40.0,
-    "live_mode": false
+    "live_mode": true
   },
   "J1": {
     "flow_id": "J1",

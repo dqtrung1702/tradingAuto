@@ -1,7 +1,7 @@
 {
  "window_days": 30,
- "generated_at_utc": "2027-01-01T21:20:15.037281+00:00",
- "generated_at_vn": "2027-01-02 04:20 GMT+7",
+ "generated_at_utc": "2027-01-02T03:42:27.042214+00:00",
+ "generated_at_vn": "2027-01-02 10:42 GMT+7",
  "total_flows": 34,
  "scorecard": [
   {
@@ -155,7 +155,7 @@
    "symbol": "XAUUSDc",
    "flow_id": "X3",
    "role": "liq_flip_retest (15min/1h/4h)",
-   "configured_mode": "LIVE",
+   "configured_mode": "PAPER",
    "config_hash": "c35f8d3806e2285f",
    "epoch_since_utc": null,
    "epoch_source": null,
@@ -219,16 +219,16 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (5 lệnh/3d)",
-   "verdict": "LIVE_WARMING_UP",
-   "badge": "🟡 Live mẫu nhỏ (n=5)",
-   "note": "Đang tích lũy mẫu Live (5/8 lệnh)."
+   "verdict": "ACCUMULATING_PAPER",
+   "badge": "⏳ Tích lũy mẫu (0/15)",
+   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0)."
   },
   {
    "flow_key": "XAUUSDc:X4",
    "symbol": "XAUUSDc",
    "flow_id": "X4",
    "role": "breaker_ob (5min/1h/4h)",
-   "configured_mode": "LIVE",
+   "configured_mode": "PAPER",
    "config_hash": "848e350bf73ef615",
    "epoch_since_utc": null,
    "epoch_source": null,
@@ -292,16 +292,16 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (2 lệnh/2d)",
-   "verdict": "LIVE_WARMING_UP",
-   "badge": "🟡 Live mẫu nhỏ (n=2)",
-   "note": "Đang tích lũy mẫu Live (2/8 lệnh)."
+   "verdict": "ACCUMULATING_PAPER",
+   "badge": "⏳ Tích lũy mẫu (0/15)",
+   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0)."
   },
   {
    "flow_key": "XAUUSDc:X5",
    "symbol": "XAUUSDc",
    "flow_id": "X5",
    "role": "key_liquidity_sfp (15min/1h/4h)",
-   "configured_mode": "LIVE",
+   "configured_mode": "PAPER",
    "config_hash": "1f4c94898a074c89",
    "epoch_since_utc": "2026-12-22T21:15:48.987093+00:00",
    "epoch_source": "param_change:swing_left",
@@ -365,9 +365,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (1 lệnh/1d)",
-   "verdict": "LIVE_WARMING_UP",
-   "badge": "🟡 Live mẫu nhỏ (n=1)",
-   "note": "Đang tích lũy mẫu Live (1/8 lệnh). (Kỳ cấu hình mới từ 2026-12-22 21:15 UTC; bỏ qua 4 lệnh cấu hình cũ)."
+   "verdict": "ACCUMULATING_PAPER",
+   "badge": "⏳ Tích lũy mẫu (0/15)",
+   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0)."
   },
   {
    "flow_key": "XAUUSDc:X6",
@@ -447,7 +447,7 @@
    "symbol": "XAUUSDc",
    "flow_id": "X7",
    "role": "ema_pullback (15min/1h/4h)",
-   "configured_mode": "LIVE",
+   "configured_mode": "PAPER",
    "config_hash": "88fa8eb0ed9080a4",
    "epoch_since_utc": "2026-12-28T08:18:47.209238+00:00",
    "epoch_source": "journal:rj_20261228T081847Z_2c0210",
@@ -511,9 +511,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (1 lệnh/1d)",
-   "verdict": "LIVE_WARMING_UP",
-   "badge": "🟡 Live mẫu nhỏ (n=1)",
-   "note": "Đang tích lũy mẫu Live (1/8 lệnh). (Kỳ cấu hình mới từ 2026-12-28 08:18 UTC; bỏ qua 11 lệnh cấu hình cũ)."
+   "verdict": "ACCUMULATING_PAPER",
+   "badge": "⏳ Tích lũy mẫu (0/15)",
+   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0)."
   },
   {
    "flow_key": "XAUUSDc:X8",
@@ -666,7 +666,7 @@
    "symbol": "XAUUSDc",
    "flow_id": "X10",
    "role": "ict_2022 (3min/9min/45min)",
-   "configured_mode": "LIVE",
+   "configured_mode": "PAPER",
    "config_hash": "7202a0ea2d8c8ce2",
    "epoch_since_utc": "2026-12-28T08:18:47.209238+00:00",
    "epoch_source": "journal:rj_20261228T081847Z_2c0210",
@@ -730,9 +730,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (2 lệnh/2d)",
-   "verdict": "LIVE_WARMING_UP",
-   "badge": "🟡 Live mẫu nhỏ (n=2)",
-   "note": "Đang tích lũy mẫu Live (2/8 lệnh)."
+   "verdict": "ACCUMULATING_PAPER",
+   "badge": "⏳ Tích lũy mẫu (0/15)",
+   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0)."
   },
   {
    "flow_key": "XAUUSDc:X11",
@@ -812,11 +812,11 @@
    "symbol": "BTCUSDc",
    "flow_id": "B1",
    "role": "smc_poi_stack (5min/1h/4h)",
-   "configured_mode": "LIVE",
+   "configured_mode": "PAPER",
    "config_hash": "b762ddc1d2af7e82",
    "epoch_since_utc": "2026-12-25T07:47:06.872518+00:00",
    "epoch_source": "journal:rj_20261225T074706Z_247c92",
-   "prior_epoch_live_n": 3,
+   "prior_epoch_live_n": 2,
    "prior_epoch_paper_n": 1,
    "live_stats": {
     "n": 2,
@@ -876,9 +876,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (2 lệnh/2d)",
-   "verdict": "LIVE_WARMING_UP",
-   "badge": "🟡 Live mẫu nhỏ (n=2)",
-   "note": "Đang tích lũy mẫu Live (2/8 lệnh). (Kỳ cấu hình mới từ 2026-12-25 07:47 UTC; bỏ qua 3 lệnh cấu hình cũ)."
+   "verdict": "ACCUMULATING_PAPER",
+   "badge": "⏳ Tích lũy mẫu (0/15)",
+   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0). (Kỳ cấu hình mới từ 2026-12-25 07:47 UTC; bỏ qua 1 lệnh cấu hình cũ)."
   },
   {
    "flow_key": "BTCUSDc:B2",
@@ -958,7 +958,7 @@
    "symbol": "BTCUSDc",
    "flow_id": "B3",
    "role": "breaker_ob (5min/15min/1h)",
-   "configured_mode": "PAPER",
+   "configured_mode": "LIVE",
    "config_hash": "62d1f48c631e3255",
    "epoch_since_utc": "2026-12-25T07:47:06.872518+00:00",
    "epoch_source": "journal:rj_20261225T074706Z_247c92",
@@ -1022,9 +1022,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (1 lệnh/1d)",
-   "verdict": "ACCUMULATING_PAPER",
-   "badge": "⏳ Tích lũy mẫu (1/15)",
-   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 1)."
+   "verdict": "LIVE_WARMING_UP",
+   "badge": "🟡 Live mẫu nhỏ (n=1)",
+   "note": "Đang tích lũy mẫu Live (1/8 lệnh). (Kỳ cấu hình mới từ 2026-12-25 07:47 UTC; bỏ qua 3 lệnh cấu hình cũ)."
   },
   {
    "flow_key": "BTCUSDc:B4",
@@ -1396,7 +1396,7 @@
    "symbol": "BTCUSDc",
    "flow_id": "B9",
    "role": "range_breakout (15min/1h/4h)",
-   "configured_mode": "PAPER",
+   "configured_mode": "LIVE",
    "config_hash": "ba77160622450f1d",
    "epoch_since_utc": null,
    "epoch_source": null,
@@ -1439,30 +1439,30 @@
     "trail_saved_usd": 0
    },
    "sl_drift": {
-    "n": 1,
+    "n": 2,
     "sl_cnt": 1,
-    "overall_sl_pct": 100.0,
-    "active_days": 1,
-    "daily_sl_slope_pct_per_day": 0.0,
-    "prior_days": 0,
-    "prior_n": 0,
+    "overall_sl_pct": 50.0,
+    "active_days": 2,
+    "daily_sl_slope_pct_per_day": 100.0,
+    "prior_days": 1,
+    "prior_n": 1,
     "prior_sl_pct": 0.0,
     "tail_days": 1,
     "tail_n": 1,
     "tail_sl_pct": 100.0,
-    "tail_sl_delta_pct": 0.0,
-    "roll3_start_sl_pct": 100.0,
-    "roll3_latest_sl_pct": 100.0,
-    "roll3_worsening_streak": 0,
+    "tail_sl_delta_pct": 100.0,
+    "roll3_start_sl_pct": 50.0,
+    "roll3_latest_sl_pct": 50.0,
+    "roll3_worsening_streak": 1,
     "tail_sl_trade_streak": 1,
     "tail_sl_day_streak": 1,
     "drift_status": "INSUFFICIENT_SAMPLE",
     "alert": false
    },
-   "sl_drift_badge": "⏳ Ít mẫu (1 lệnh/1d)",
-   "verdict": "ACCUMULATING_PAPER",
-   "badge": "⏳ Tích lũy mẫu (1/15)",
-   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 1)."
+   "sl_drift_badge": "⏳ Ít mẫu (2 lệnh/2d)",
+   "verdict": "LIVE_WARMING_UP",
+   "badge": "🟡 Live mẫu nhỏ (n=2)",
+   "note": "Đang tích lũy mẫu Live (2/8 lệnh)."
   },
   {
    "flow_key": "BTCUSDc:B10",
@@ -1542,7 +1542,7 @@
    "symbol": "BTCUSDc",
    "flow_id": "B11",
    "role": "unicorn (3min/9min/1h)",
-   "configured_mode": "PAPER",
+   "configured_mode": "LIVE",
    "config_hash": "75d13e3437d5fb15",
    "epoch_since_utc": "2026-12-27T10:58:42.005367+00:00",
    "epoch_source": "journal:rj_20261227T105842Z_42ea64",
@@ -1606,9 +1606,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (5 lệnh/4d)",
-   "verdict": "ACCUMULATING_PAPER",
-   "badge": "⏳ Tích lũy mẫu (5/15)",
-   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 5). (Kỳ cấu hình mới từ 2026-12-27 10:58 UTC; bỏ qua 1 lệnh cấu hình cũ)."
+   "verdict": "LIVE_WARMING_UP",
+   "badge": "🟡 Live mẫu nhỏ (n=0)",
+   "note": "Đang tích lũy mẫu Live (0/8 lệnh). (Kỳ cấu hình mới từ 2026-12-27 10:58 UTC; bỏ qua 1 lệnh cấu hình cũ)."
   },
   {
    "flow_key": "BTCUSDc:B12",
@@ -1980,7 +1980,7 @@
    "symbol": "EURUSDc",
    "flow_id": "E1",
    "role": "key_liquidity_sfp (30min/1h/4h)",
-   "configured_mode": "PAPER",
+   "configured_mode": "LIVE",
    "config_hash": "10fe4fbc3c41f1b2",
    "epoch_since_utc": "2026-12-28T08:18:49.865213+00:00",
    "epoch_source": "journal:rj_20261228T081849Z_cdd2ec",
@@ -2044,9 +2044,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (0 lệnh/0d)",
-   "verdict": "ACCUMULATING_PAPER",
-   "badge": "⏳ Tích lũy mẫu (0/15)",
-   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0). (Kỳ cấu hình mới từ 2026-12-28 08:18 UTC; bỏ qua 2 lệnh cấu hình cũ)."
+   "verdict": "LIVE_WARMING_UP",
+   "badge": "🟡 Live mẫu nhỏ (n=0)",
+   "note": "Đang tích lũy mẫu Live (0/8 lệnh)."
   },
   {
    "flow_key": "EURUSDc:E2",
@@ -2345,7 +2345,7 @@
    "symbol": "GBPUSDc",
    "flow_id": "G4",
    "role": "breaker_ob (15min/1h/4h)",
-   "configured_mode": "PAPER",
+   "configured_mode": "LIVE",
    "config_hash": "a0b0f04df4d7e068",
    "epoch_since_utc": "2026-12-28T08:18:49.865213+00:00",
    "epoch_source": "journal:rj_20261228T081849Z_cdd2ec",
@@ -2409,9 +2409,9 @@
     "alert": false
    },
    "sl_drift_badge": "⏳ Ít mẫu (0 lệnh/0d)",
-   "verdict": "ACCUMULATING_PAPER",
-   "badge": "⏳ Tích lũy mẫu (0/15)",
-   "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0)."
+   "verdict": "LIVE_WARMING_UP",
+   "badge": "🟡 Live mẫu nhỏ (n=0)",
+   "note": "Đang tích lũy mẫu Live (0/8 lệnh)."
   },
   {
    "flow_key": "USDJPYc:J1",
@@ -2491,7 +2491,7 @@
  "demote_alerts": [],
  "creeping_sl_alerts": [],
  "summary_counts": {
-  "LIVE_WARMING_UP": 14,
-  "ACCUMULATING_PAPER": 20
+  "LIVE_WARMING_UP": 13,
+  "ACCUMULATING_PAPER": 21
  }
 }

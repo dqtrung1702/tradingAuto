@@ -612,7 +612,31 @@
    "note": null,
    "completed_by": "parity-auditor",
    "verdict": "ADOPTED"
+  },
+  {
+   "id": "T20270102034256ac71",
+   "kind": "config_change",
+   "flow": "E3",
+   "symbol": "EURUSDc",
+   "mode": null,
+   "priority": 2,
+   "severity": "warn",
+   "status": "OPEN",
+   "title": "Promote E3 PAPER -> LIVE after open paper position 2bd34651 closes",
+   "source": "user_rebalance",
+   "created_at_utc": "2027-01-02T03:42:56+00:00",
+   "expires_at_utc": "2027-01-16T03:42:56+00:00",
+   "events": [],
+   "evidence": [
+    "reports/annual_2026_34_flows_report.md"
+   ],
+   "context_cmd": ".venv\\Scripts\\python.exe tools/agent_bus.py card --flows E3",
+   "claimed_by": null,
+   "claimed_at_utc": null,
+   "done_at_utc": null,
+   "journal_id": null,
+   "note": null
   }
  ],
- "updated_at_utc": "2027-01-01T21:20:18+00:00"
+ "updated_at_utc": "2027-01-02T03:43:09+00:00"
 }

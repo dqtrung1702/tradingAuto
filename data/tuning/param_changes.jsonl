@@ -39,3 +39,14 @@
 {"logged_at": "2026-12-28T07:55:59.014498+00:00", "symbol": "BTCUSDc", "flow": "B2", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
 {"logged_at": "2026-12-28T07:56:00.894242+00:00", "symbol": "BTCUSDc", "flow": "B4", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
 {"logged_at": "2026-12-28T07:56:03.136372+00:00", "symbol": "BTCUSDc", "flow": "B6", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2027-01-02T03:40:29.079767+00:00", "symbol": "XAUUSDc", "flow": "X3", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:35.313302+00:00", "symbol": "XAUUSDc", "flow": "X10", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:41.162032+00:00", "symbol": "XAUUSDc", "flow": "X7", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:46.487565+00:00", "symbol": "XAUUSDc", "flow": "X4", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:52.137229+00:00", "symbol": "XAUUSDc", "flow": "X5", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:57.475435+00:00", "symbol": "BTCUSDc", "flow": "B1", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:02.679860+00:00", "symbol": "BTCUSDc", "flow": "B11", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:07.917073+00:00", "symbol": "BTCUSDc", "flow": "B3", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:13.119615+00:00", "symbol": "BTCUSDc", "flow": "B9", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:18.313599+00:00", "symbol": "EURUSDc", "flow": "E1", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:23.689460+00:00", "symbol": "GBPUSDc", "flow": "G4", "param": "live_mode", "old": false, "new": true, "api_synced": false}
