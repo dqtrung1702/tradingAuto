@@ -452,7 +452,7 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
     def test_merge_frame_quarantines_corrupt_parquet_and_recovers(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ParquetOHLCVStore(temp_dir)
-            path = Path(temp_dir, "1h", "XAUUSDc", "data.parquet")
+            path = Path(store._file_path("1h", "XAUUSDc"))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"not a valid parquet file")
 
@@ -492,7 +492,7 @@ class ParquetOHLCVStoreTests(unittest.TestCase):
     def test_merge_frame_quarantines_corrupt_parquet_and_drops_nat_datetimes(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ParquetOHLCVStore(temp_dir)
-            path = Path(temp_dir, "1h", "XAUUSDc", "data.parquet")
+            path = Path(store._file_path("1h", "XAUUSDc"))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"corrupt")
             fresh = pd.DataFrame({

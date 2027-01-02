@@ -350,7 +350,7 @@ class PaperTradingRuleTests(unittest.TestCase):
             ).to_parquet(sym_ticks_dir / "20261216.parquet", index=False)
 
             f15_clean = df_15m.iloc[:17].copy().reset_index(drop=True)
-            f15_msc = ((pd.to_datetime(f15_clean["datetime"], utc=True) + pd.Timedelta(minutes=15)).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+            f15_msc = ((pd.to_datetime(f15_clean["datetime"], utc=True) + pd.Timedelta(minutes=15)).dt.as_unit("ns").astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
             stream = SymbolPriceStream("EURUSDc", {"15min": f15_clean}, pd.Timestamp("2026-12-16 08:00:00+00:00"), ticks_dir)
             bt_sim = _sim_forward_live_parity(
                 "EURUSDc",

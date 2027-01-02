@@ -413,7 +413,7 @@ class SmcRiskAndStrategyWaveAlphaTests(unittest.TestCase):
 
     def test_is_in_dead_rollover_matches_vector_session_masks_across_wrap_modes(self) -> None:
         ts_grid = pd.date_range("2026-06-15 00:00:00", periods=24 * 4, freq="15min", tz="UTC")
-        ts_msc = (ts_grid.astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+        ts_msc = (ts_grid.as_unit("ns").astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
 
         for st_hr, en_hr, en_mn in ((21, 0, 30), (21, 2, 15), (1, 3, 45), (21, 21, 30)):
             vec_masks = compute_session_masks(
@@ -520,7 +520,7 @@ class ExperimentalFlowsWaveAlphaTests(unittest.TestCase):
         seed = json.loads(Path("configs/flows_seed.json").read_text(encoding="utf-8"))
         by_id = {c.flow_id: asdict(c) for c in DEFAULT_EXPERIMENTAL_FLOWS}
         self.assertEqual(set(by_id.keys()), set(seed.keys()))
-        op_keys = {"live_mode", "initial_balance"}
+        op_keys = {"enabled", "live_mode", "initial_balance"}
         for fid, cfg_dict in sorted(by_id.items()):
             seed_row = seed[fid]
             for key, val in cfg_dict.items():

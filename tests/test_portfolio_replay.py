@@ -287,7 +287,7 @@ class PortfolioReplayTests(unittest.TestCase):
             "low": np.linspace(199.0, 214.0, 16),
             "close": np.linspace(200.5, 215.5, 16),
         })
-        t5_msc = ((t5["datetime"] + pd.Timedelta(minutes=5)).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+        t5_msc = ((t5["datetime"] + pd.Timedelta(minutes=5)).dt.as_unit("ns").astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
         mom_df, mom_msc = blp._prep_f15_momentum({"15min": t15}, t5, pd.Timedelta(minutes=5), t5_msc)
         self.assertEqual(len(mom_df), len(t5))
         self.assertAlmostEqual(float(mom_df["close"].iloc[-1]), 115.5)

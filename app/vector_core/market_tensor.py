@@ -10,12 +10,19 @@ import threading
 import time
 from typing import Any, Mapping, Sequence
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 import numpy as np
 import pandas as pd
 
 from app.ohlcv_store import ParquetOHLCVStore
 
 VECTOR_MMAP_ENV_VAR = "RADAR_VECTOR_MMAP_DIR"
+_ACTIVE_MMAP_LOCK_GUARD = threading.Lock()
+_ACTIVE_MMAP_LOCK_COUNTS: dict[Path, int] = {}
 
 TIMEFRAME_MS_MAP: dict[str, int] = {
     "1min": 60_000,
@@ -422,9 +429,16 @@ def load_tick_arrays(
     *,
     lookback_days: int = 2,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    sym_dir = Path(parquet_dir) / str(symbol).strip().upper()
+    raw_sym = str(symbol).strip()
+    sym_up = raw_sym.upper()
+    base_pq = Path(parquet_dir)
+    sym_dir = base_pq / sym_up
     if not sym_dir.exists() or not sym_dir.is_dir():
-        return _empty_i64(), _empty_f64(), _empty_f64()
+        alt_dir = base_pq / raw_sym
+        if raw_sym and alt_dir.exists() and alt_dir.is_dir():
+            sym_dir = alt_dir
+        else:
+            return _empty_i64(), _empty_f64(), _empty_f64()
     min_date: str | None = None
     if start_utc is not None:
         ts_utc = pd.Timestamp(start_utc)
@@ -713,17 +727,43 @@ class MmapBundle:
         self._stream_cache: dict[str, PriceStreamTensor] = {}
         self._closed = False
         self._lock_fh: Any = None
+        self._lock_registered = False
         if self.bundle_dir.exists() and self.bundle_dir.is_dir():
+            fh: Any = None
             try:
-                self._lock_fh = open(self.bundle_dir / ".active.lock", "a+b")
+                fh = open(self.bundle_dir / ".active.lock", "a+b")
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                self._lock_fh = fh
+                with _ACTIVE_MMAP_LOCK_GUARD:
+                    _ACTIVE_MMAP_LOCK_COUNTS[self.bundle_dir] = _ACTIVE_MMAP_LOCK_COUNTS.get(self.bundle_dir, 0) + 1
+                self._lock_registered = True
             except OSError:
+                if fh is not None:
+                    try:
+                        fh.close()
+                    except Exception:
+                        pass
                 self._lock_fh = None
 
     def close(self) -> None:
         self._closed = True
+        if getattr(self, "_lock_registered", False):
+            self._lock_registered = False
+            with _ACTIVE_MMAP_LOCK_GUARD:
+                cur = _ACTIVE_MMAP_LOCK_COUNTS.get(self.bundle_dir, 0)
+                if cur <= 1:
+                    _ACTIVE_MMAP_LOCK_COUNTS.pop(self.bundle_dir, None)
+                else:
+                    _ACTIVE_MMAP_LOCK_COUNTS[self.bundle_dir] = cur - 1
         lock_fh = getattr(self, "_lock_fh", None)
         self._lock_fh = None
         if lock_fh is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
             try:
                 lock_fh.close()
             except Exception:
@@ -1016,8 +1056,18 @@ def cleanup_stale_mmap_dirs(
                     continue
                 if child.stat().st_mtime > cutoff:
                     continue
+                with _ACTIVE_MMAP_LOCK_GUARD:
+                    if _ACTIVE_MMAP_LOCK_COUNTS.get(c_res, 0) > 0:
+                        continue
                 lock_fp = child / ".active.lock"
                 if lock_fp.exists():
+                    if fcntl is not None:
+                        try:
+                            with open(lock_fp, "a+b") as probe_fh:
+                                fcntl.flock(probe_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                fcntl.flock(probe_fh.fileno(), fcntl.LOCK_UN)
+                        except OSError:
+                            continue
                     try:
                         os.remove(lock_fp)
                     except OSError:
