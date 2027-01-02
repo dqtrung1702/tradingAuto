@@ -23,7 +23,7 @@ except ImportError:
     _ArrowException = ValueError
 
 logger = logging.getLogger(__name__)
-DEFAULT_MAX_OHLCV_BARS = 550_000
+DEFAULT_MAX_OHLCV_BARS = 1_054_080
 
 
 class ParquetOHLCVStore:

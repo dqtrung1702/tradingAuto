@@ -44,7 +44,7 @@ if _HAS_PYDANTIC:
         symbol: str = Field(default_factory=resolve_default_symbol, description="Symbol chính (ưu tiên lấy theo paper_selected_symbol).")
         parquet_dir: str = Field(default="data/parquet_ticks", description="Thư mục lưu parquet ticks.")
         ohlcv_dir: str = Field(default="data/ohlcv", description="Thư mục lưu OHLCV resample.")
-        retention_days: int = Field(default=366, description="Giữ dữ liệu tick & OHLCV bao nhiêu ngày (≈1 năm).")
+        retention_days: int = Field(default=732, description="Giữ dữ liệu tick & OHLCV bao nhiêu ngày (≈2 năm).")
         snapshot_days: int = Field(default=90, description="Cửa sổ ngày tối đa dùng để dựng snapshot.")
         poll_interval_seconds: float = Field(default=1.0, description="Chu kỳ poll MT5 (giây).")
         batch_seconds: int = Field(default=5, description="Ghép tick trong X giây trước khi ghi parquet.")
@@ -102,7 +102,7 @@ else:
             symbol: Optional[str] = None,
             parquet_dir: str = "data/parquet_ticks",
             ohlcv_dir: str = "data/ohlcv",
-            retention_days: int = 366,
+            retention_days: int = 732,
             snapshot_days: int = 90,
             poll_interval_seconds: float = 1.0,
             batch_seconds: int = 5,

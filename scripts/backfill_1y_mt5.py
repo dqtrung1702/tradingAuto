@@ -305,8 +305,8 @@ def backfill_symbol_1y(
 
 def main() -> int:
     settings = get_settings()
-    default_days = int(getattr(settings, "retention_days", 366) or 366)
-    parser = argparse.ArgumentParser(description="Backfill 1-year OHLCV (all 23 TFs) and Parquet ticks from MT5.")
+    default_days = int(getattr(settings, "retention_days", 732) or 732)
+    parser = argparse.ArgumentParser(description="Backfill 732-day OHLCV (all 23 TFs) and Parquet ticks from MT5.")
     parser.add_argument("--days", type=int, default=default_days)
     parser.add_argument("--chunk-days", type=int, default=7)
     parser.add_argument("--symbols", type=str, default=",".join(LIVE_SYMBOLS))
