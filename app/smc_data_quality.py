@@ -1,8 +1,8 @@
-"""Non-mutating quality filters for closed strategy OHLC bars."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from statistics import median
 from typing import Literal
 
@@ -85,20 +85,11 @@ class StrategyBarQuality:
     reason: str | None
 
 
-def _timestamp_at(frame: pd.DataFrame, position: int) -> pd.Timestamp:
-    if "datetime" in frame.columns:
-        value = frame.iloc[position]["datetime"]
-    else:
-        value = frame.index[position]
-    return pd.Timestamp(value)
-
-
 def _is_session_break(
     prev_time: pd.Timestamp,
     curr_time: pd.Timestamp,
     timeframe: StrategyTimeframe,
 ) -> bool:
-    """Xác định xem khoảng cách giữa 2 nến có phải là giờ nghỉ phiên / rollover / cuối tuần không."""
     time_gap = curr_time - prev_time
     duration = _TIMEFRAME_DURATION.get(timeframe)
     if duration is None:
@@ -117,22 +108,17 @@ def filter_strategy_bars(
     timeframe: StrategyTimeframe,
     min_clean_bars: int | None = None,
 ) -> StrategyBarQuality:
-    """Exclude discontinuous bars and return only the latest continuous regime.
-
-    The rolling range baseline uses up to the preceding 20 clean bars while
-    history warms up; the 2% price floor remains available from the first
-    bar with a previous-close reference.
-    Session breaks (market closures > 50m / weekends) are preserved and do not
-    invalidate preceding historical bars.
-    """
     if timeframe not in VALID_STRATEGY_TIMEFRAMES:
         raise ValueError(f"Unsupported strategy timeframe: {timeframe}")
 
-    if frame.empty:
-        default_min = _TIMEFRAME_MIN_CLEAN.get(timeframe, _MINIMUM_CLEAN_BARS)
-        required_min = min_clean_bars if min_clean_bars is not None else default_min
+    default_min = _TIMEFRAME_MIN_CLEAN.get(timeframe, _MINIMUM_CLEAN_BARS)
+    required_min = min_clean_bars if min_clean_bars is not None else default_min
+    required_ohlc = {"open", "high", "low", "close"}
+
+    if frame is None or frame.empty or not required_ohlc.issubset(frame.columns):
+        empty_df = pd.DataFrame() if frame is None else frame.iloc[0:0].copy()
         return StrategyBarQuality(
-            frame=frame.copy(),
+            frame=empty_df,
             flagged_timestamps=(),
             ready=False,
             reason=f"Need {required_min} clean bars after the most recent discontinuity; found 0.",
@@ -145,20 +131,44 @@ def filter_strategy_bars(
     previous_close: float | None = None
     previous_time: pd.Timestamp | None = None
 
-    # Tối ưu hóa hiệu năng cao: trích xuất mảng numpy để lặp siêu nhanh (<5ms) thay vì dùng frame.iloc[position]
-    datetimes = pd.to_datetime(frame["datetime"] if "datetime" in frame.columns else frame.index, utc=True)
-    opens = frame["open"].to_numpy(dtype=float)
-    highs = frame["high"].to_numpy(dtype=float)
-    lows = frame["low"].to_numpy(dtype=float)
-    closes = frame["close"].to_numpy(dtype=float)
+    datetimes = pd.DatetimeIndex(
+        pd.to_datetime(frame["datetime"] if "datetime" in frame.columns else frame.index, utc=True, errors="coerce")
+    )
+    opens = pd.to_numeric(frame["open"], errors="coerce").to_numpy(dtype=float)
+    highs = pd.to_numeric(frame["high"], errors="coerce").to_numpy(dtype=float)
+    lows = pd.to_numeric(frame["low"], errors="coerce").to_numpy(dtype=float)
+    closes = pd.to_numeric(frame["close"], errors="coerce").to_numpy(dtype=float)
     n = len(frame)
 
     for position in range(n):
         current_time = pd.Timestamp(datetimes[position])
-        open_price = opens[position]
-        high = highs[position]
-        low = lows[position]
-        close = closes[position]
+        open_price = float(opens[position])
+        high = float(highs[position])
+        low = float(lows[position])
+        close = float(closes[position])
+
+        if (
+            pd.isna(current_time)
+            or not (
+                math.isfinite(open_price)
+                and math.isfinite(high)
+                and math.isfinite(low)
+                and math.isfinite(close)
+            )
+            or open_price <= 0.0
+            or high <= 0.0
+            or low <= 0.0
+            or close <= 0.0
+            or high < low
+            or high < max(open_price, close)
+            or low > min(open_price, close)
+        ):
+            flagged_timestamps.append(current_time)
+            latest_discontinuity_position = position
+            previous_close = None
+            previous_time = None
+            continue
+
         bar_range = high - low
 
         if previous_close is None or previous_time is None:
@@ -169,6 +179,12 @@ def filter_strategy_bars(
             continue
 
         session_break = _is_session_break(previous_time, current_time, timeframe)
+        if current_time <= previous_time:
+            flagged_timestamps.append(current_time)
+            latest_discontinuity_position = position
+            previous_close = None
+            previous_time = None
+            continue
 
         baseline = (
             median(clean_true_ranges[-_BASELINE_WINDOW:])
@@ -181,8 +197,7 @@ def filter_strategy_bars(
         )
         gap = abs(open_price - previous_close)
         
-        # Nếu là giờ nghỉ phiên / cuối tuần thì khoảng nhảy giá mở cửa (gap) là bình thường, không coi là lỗi
-        if (gap > threshold or bar_range > threshold) and not session_break:
+        if (gap > threshold and not session_break) or (bar_range > threshold):
             flagged_timestamps.append(current_time)
             latest_discontinuity_position = position
             previous_close = close
@@ -204,10 +219,8 @@ def filter_strategy_bars(
         for position in clean_positions
         if position > latest_discontinuity_position
     ]
-    filtered_frame = frame.iloc[strategy_positions].copy(deep=True)
+    filtered_frame = frame.iloc[strategy_positions].copy(deep=True).reset_index(drop=True)
 
-    default_min = _TIMEFRAME_MIN_CLEAN.get(timeframe, _MINIMUM_CLEAN_BARS)
-    required_min = min_clean_bars if min_clean_bars is not None else default_min
     ready = len(filtered_frame) >= required_min
     reason = (
         None

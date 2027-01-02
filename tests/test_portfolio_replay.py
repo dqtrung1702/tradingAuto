@@ -180,6 +180,144 @@ class PortfolioReplayTests(unittest.TestCase):
         self.assertEqual([w[2] for w in xau_wins], ["US CPI"])
         self.assertEqual(len(eur_wins), 2)
 
+    def test_btc_same_side_sl_cooldown_4h(self) -> None:
+        t1 = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B1", side="sell", outcome="SL",
+            entry_utc=pd.Timestamp("2026-12-09 02:30", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 07:08", tz="UTC"),
+            r_mult=-1.0, tick_exact=True,
+        )
+        t2_b3_independent = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B3", side="sell", outcome="SL",
+            entry_utc=pd.Timestamp("2026-12-09 09:30", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 10:20", tz="UTC"),
+            r_mult=-1.0, tick_exact=True,
+        )
+        t3_opposite_ok = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B4", side="buy", outcome="TP",
+            entry_utc=pd.Timestamp("2026-12-09 08:00", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 10:00", tz="UTC"),
+            r_mult=1.6, tick_exact=True,
+        )
+        t4_b1_within_cd = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B1", side="sell", outcome="TP",
+            entry_utc=pd.Timestamp("2026-12-09 09:45", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 11:00", tz="UTC"),
+            r_mult=1.5, tick_exact=True,
+        )
+        t5_after_cd_ok = SimpleNamespace(
+            symbol="BTCUSDc", flow_id="B3", side="sell", outcome="TP",
+            entry_utc=pd.Timestamp("2026-12-09 14:30", tz="UTC"),
+            exit_utc=pd.Timestamp("2026-12-09 16:00", tz="UTC"),
+            r_mult=1.5, tick_exact=True,
+        )
+        res_default = pr.replay_portfolio([t1, t2_b3_independent, t3_opposite_ok, t4_b1_within_cd, t5_after_cd_ok])
+        self.assertEqual([t.flow_id for t in res_default.accepted], ["B1", "B4", "B3", "B1", "B3"])
+        self.assertEqual(len(res_default.rejected), 0)
+
+        res_opt_cd = pr.replay_portfolio(
+            [t1, t2_b3_independent, t3_opposite_ok, t4_b1_within_cd, t5_after_cd_ok],
+            btc_sl_cooldown_hours=4.0,
+        )
+        self.assertEqual([t.flow_id for t in res_opt_cd.accepted], ["B1", "B4", "B3", "B3"])
+        self.assertEqual(len(res_opt_cd.rejected), 1)
+        self.assertEqual(res_opt_cd.rejected[0][0].flow_id, "B1")
+        self.assertEqual(res_opt_cd.rejected[0][1], "btc_same_side_sl_cooldown_4h")
+
+    def test_db_carry_seeding_and_trigger_tf_momentum_parity(self) -> None:
+        import tempfile
+        from decimal import Decimal
+        import numpy as np
+        import backtest_live_parity as blp
+        from app.paper_store import PaperStore
+        from app.paper_trading import PaperPosition, PaperTrade
+
+        start_utc = pd.Timestamp("2026-12-13 11:30:00+00:00")
+        start_ms = int(start_utc.timestamp() * 1000)
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+
+            e3_store = PaperStore(data_dir / "eur_e3_paper_trading.sqlite3")
+            e3_store.initialize()
+            e3_pos = PaperPosition(
+                "carry-open-1", "EURUSDc", "sell", Decimal("36.03"),
+                Decimal("1.07734"), Decimal("1.07956"), Decimal("1.07438"),
+                start_ms - 3_600_000, Decimal("77.63"),
+            )
+            e3_store.open_position(e3_pos, origin="auto_smc")
+            busy_e3 = blp._resolve_db_carry_busy_until("EURUSDc", "E3", start_utc, live_mode=False, data_dir=data_dir)
+            self.assertIsNotNone(busy_e3)
+            self.assertGreaterEqual(busy_e3.year, 2099)
+
+            live_store = PaperStore(data_dir / "paper_trading.sqlite3")
+            live_store.initialize()
+            x1_pos = PaperPosition(
+                "998877", "XAUUSDc", "buy", Decimal("0.10"),
+                Decimal("3720.00"), Decimal("3710.00"), Decimal("3740.00"),
+                start_ms - 1_800_000, Decimal("0"),
+            )
+            live_store.upsert_live_position(x1_pos, origin="auto_x1")
+            close_ms = start_ms + 2_400_000
+            live_store.close_position(
+                "998877",
+                PaperTrade(
+                    position=x1_pos,
+                    exit_price=Decimal("3740.00"),
+                    closed_at_msc=close_ms,
+                    reason="take_profit",
+                    realized_pnl=Decimal("2.00"),
+                ),
+            )
+            busy_x1 = blp._resolve_db_carry_busy_until("XAUUSDc", "X1", start_utc, live_mode=True, data_dir=data_dir)
+            self.assertEqual(busy_x1, pd.Timestamp(close_ms, unit="ms", tz="UTC"))
+            busy_x6 = blp._resolve_db_carry_busy_until("XAUUSDc", "X6", start_utc, live_mode=True, data_dir=data_dir)
+            self.assertIsNone(busy_x6)
+
+        t5 = pd.DataFrame({
+            "datetime": pd.date_range("2026-12-13 08:00", periods=16, freq="5min", tz="UTC"),
+            "open": np.linspace(100.0, 115.0, 16),
+            "high": np.linspace(101.0, 116.0, 16),
+            "low": np.linspace(99.0, 114.0, 16),
+            "close": np.linspace(100.5, 115.5, 16),
+        })
+        t15 = pd.DataFrame({
+            "datetime": pd.date_range("2026-12-13 04:00", periods=16, freq="15min", tz="UTC"),
+            "open": np.linspace(200.0, 215.0, 16),
+            "high": np.linspace(201.0, 216.0, 16),
+            "low": np.linspace(199.0, 214.0, 16),
+            "close": np.linspace(200.5, 215.5, 16),
+        })
+        t5_msc = ((t5["datetime"] + pd.Timedelta(minutes=5)).astype("int64") // 1_000_000).to_numpy(dtype=np.int64)
+        mom_df, mom_msc = blp._prep_f15_momentum({"15min": t15}, t5, pd.Timedelta(minutes=5), t5_msc)
+        self.assertEqual(len(mom_df), len(t5))
+        self.assertAlmostEqual(float(mom_df["close"].iloc[-1]), 115.5)
+        self.assertTrue(np.array_equal(mom_msc, t5_msc))
+
+    def test_ohlcv_dedup_keeps_authoritative_frame_over_older_partial_bar(self) -> None:
+        import backtest_live_parity as blp
+
+        ts_base = pd.date_range("2026-10-01 00:00", periods=365, freq="15min", tz="UTC")
+        df_base = pd.DataFrame({
+            "datetime": ts_base,
+            "open": 161.30,
+            "high": 161.35,
+            "low": 161.25,
+            "close": 161.32,
+        })
+        ts_1h = pd.date_range("2026-10-03 00:00", periods=40, freq="1h", tz="UTC")
+        df_1h = pd.DataFrame({
+            "datetime": ts_1h,
+            "open": 161.40,
+            "high": 161.90,
+            "low": 161.10,
+            "close": 161.75,
+        })
+        frames = {"15min": df_base, "1h": df_1h}
+        ensured = blp._ensure_tf_frame(frames, "1h")
+        hit = ensured[ensured["datetime"] == ts_1h[-1]].iloc[0]
+        self.assertAlmostEqual(float(hit["close"]), 161.75)
+        self.assertAlmostEqual(float(hit["high"]), 161.90)
+
 
 if __name__ == "__main__":
     unittest.main()

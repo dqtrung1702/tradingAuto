@@ -1,0 +1,70 @@
+{
+  "start_utc": "2026-10-28T01:26:16.471460+00:00",
+  "end_utc": "2026-12-27T01:26:16.471460+00:00",
+  "experiments": {
+    "silver_bullet": {
+      "baseline": {
+        "n": 9,
+        "net_r": 5.91,
+        "pf": 3.86,
+        "wr": 77.8,
+        "sl_pct": 22.2,
+        "dd": 2.06,
+        "h1": 7.97,
+        "h2": -2.06,
+        "tick_n": 9
+      },
+      "candidate": {
+        "n": 9,
+        "net_r": 5.91,
+        "pf": 3.86,
+        "wr": 77.8,
+        "sl_pct": 22.2,
+        "dd": 2.06,
+        "h1": 7.97,
+        "h2": -2.06,
+        "tick_n": 9
+      },
+      "diff": {
+        "removed": 0,
+        "saved_sl": 0,
+        "clipped_win": 0,
+        "rej_exp": 0.0,
+        "added": 0,
+        "add_net": 0
+      }
+    },
+    "ict_2022": {
+      "baseline": {
+        "n": 20,
+        "net_r": 7.0,
+        "pf": 1.75,
+        "wr": 50.0,
+        "sl_pct": 45.0,
+        "dd": 3.05,
+        "h1": 2.76,
+        "h2": 4.24,
+        "tick_n": 20
+      },
+      "candidate": {
+        "n": 13,
+        "net_r": 1.05,
+        "pf": 1.15,
+        "wr": 38.5,
+        "sl_pct": 53.8,
+        "dd": 3.1,
+        "h1": -0.81,
+        "h2": 1.86,
+        "tick_n": 13
+      },
+      "diff": {
+        "removed": 12,
+        "saved_sl": 4,
+        "clipped_win": 8,
+        "rej_exp": 0.65,
+        "added": 5,
+        "add_net": 1.85
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "hash_before": "aa7a2956c281e192720f59b7c3e67511f8766d844057999c4a6e4dafec24fce8",
+  "hash_after": "aa7a2956c281e192720f59b7c3e67511f8766d844057999c4a6e4dafec24fce8",
+  "results": {
+    "X5": {
+      "synced_layers": [
+        "data/paper_trading.sqlite3:paper_symbol_auto_state",
+        "data/paper_trading.sqlite3:experimental_flow_configs",
+        "configs/flows_seed.json"
+      ],
+      "hot_reload": {
+        "attempted": false,
+        "synced": false,
+        "status": "disabled",
+        "endpoints": [],
+        "message": "Hot-reload disabled by caller."
+      }
+    },
+    "X7": {
+      "synced_layers": [
+        "data/paper_trading.sqlite3:experimental_flow_configs",
+        "configs/flows_seed.json"
+      ],
+      "hot_reload": {
+        "attempted": false,
+        "synced": false,
+        "status": "disabled",
+        "endpoints": [],
+        "message": "Hot-reload disabled by caller."
+      }
+    },
+    "G2": {
+      "synced_layers": [
+        "data/paper_trading.sqlite3:experimental_flow_configs",
+        "configs/flows_seed.json"
+      ],
+      "hot_reload": {
+        "attempted": false,
+        "synced": false,
+        "status": "disabled",
+        "endpoints": [],
+        "message": "Hot-reload disabled by caller."
+      }
+    },
+    "T1": {
+      "synced_layers": [
+        "data/paper_trading.sqlite3:experimental_flow_configs",
+        "configs/flows_seed.json"
+      ],
+      "hot_reload": {
+        "attempted": false,
+        "synced": false,
+        "status": "disabled",
+        "endpoints": [],
+        "message": "Hot-reload disabled by caller."
+      }
+    },
+    "B10": {
+      "synced_layers": [
+        "data/paper_trading.sqlite3:experimental_flow_configs",
+        "configs/flows_seed.json"
+      ],
+      "hot_reload": {
+        "attempted": false,
+        "synced": false,
+        "status": "disabled",
+        "endpoints": [],
+        "message": "Hot-reload disabled by caller."
+      }
+    }
+  }
+}

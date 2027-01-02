@@ -1,5 +1,3 @@
-"""CLI: serve webapp (tự động ingest/backfill), hoặc xem phân tích snapshot offline."""
-
 from __future__ import annotations
 
 import argparse
@@ -16,11 +14,16 @@ logger = logging.getLogger(__name__)
 
 
 def validate_local_host(host: str) -> None:
-    if host.lower() == "localhost":
+    if not isinstance(host, str):
+        raise ValueError("Web server host must be localhost or a loopback IP address.")
+    clean = host.strip()
+    if not clean:
+        raise ValueError("Web server host must be localhost or a loopback IP address.")
+    if clean.lower() == "localhost":
         return
 
     try:
-        address = ipaddress.ip_address(host)
+        address = ipaddress.ip_address(clean)
     except ValueError as exc:
         raise ValueError("Web server host must be localhost or a loopback IP address.") from exc
 
@@ -44,12 +47,14 @@ def cmd_analyze(args, settings: Settings) -> None:
 
 
 def cmd_serve(args, settings: Settings) -> None:
-    host = args.host or settings.web_host
-    port = args.port or settings.web_port
+    host = (args.host if args.host is not None else settings.web_host)
+    port = args.port if args.port is not None else settings.web_port
     validate_local_host(host)
+    if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+        raise ValueError("Web server port must be an integer between 1 and 65535.")
     uvicorn.run(
         "app.main:app",
-        host=host,
+        host=host.strip(),
         port=port,
         reload=args.reload,
         log_level="info",
@@ -76,9 +81,9 @@ def main() -> None:
         cmd_analyze(args, settings)
     elif args.command == "serve":
         cmd_serve(args, settings)
-    else:  # pragma: no cover
+    else:
         parser.print_help()
 
 
-if __name__ == "__main__":  # pragma: no cover
+if __name__ == "__main__":
     main()

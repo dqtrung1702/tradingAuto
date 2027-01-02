@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from app import notifier
 from app.config import Settings
@@ -119,7 +118,8 @@ class PeriodicNotifierTests(unittest.TestCase):
         service = PaperTradingService(mock_store, mock_market_data)
 
         with patch("app.notifier.notify_position_opened") as mock_open_notify, \
-             patch("app.notifier.notify_position_closed") as mock_close_notify:
+             patch("app.notifier.notify_position_closed") as mock_close_notify, \
+             patch("app.paper_api.export_trade_history_md"):
             pos = SimpleNamespace(position_id="p1")
             trade = SimpleNamespace(position=pos)
 
@@ -129,46 +129,50 @@ class PeriodicNotifierTests(unittest.TestCase):
             service._notify_position_closed(trade)
             mock_close_notify.assert_called_once_with(mock_market_data.settings, trade)
 
-            # Isolated Paper flows (L2 Paper, L3..L10 Paper) MUST ALSO notify on entry, BE, and close
             mock_open_notify.reset_mock()
             mock_close_notify.reset_mock()
-            iso_l8 = PaperTradingService(mock_store, mock_market_data, isolated_paper_label="L8")
+            iso_x6 = PaperTradingService(mock_store, mock_market_data, isolated_paper_label="X6")
             pos_iso = SimpleNamespace(position_id="p_iso_1", symbol="XAUUSDc", side="buy", volume=Decimal("0.01"), entry_price=Decimal("3600"), stop_loss=Decimal("3590"), take_profit=Decimal("3618"), opened_at_msc=1000)
             trade_iso = SimpleNamespace(position=pos_iso, exit_price=Decimal("3618"), realized_pnl=Decimal("18.0"), reason="take_profit", closed_at_msc=2000)
-            iso_l8._notify_position_opened(pos_iso, "auto_smc")
-            mock_open_notify.assert_called_once_with(mock_market_data.settings, pos_iso, "paper_L8")
-            iso_l8._notify_position_closed(trade_iso)
-            mock_close_notify.assert_called_once_with(mock_market_data.settings, trade_iso, origin="paper_L8")
+            iso_x6._notify_position_opened(pos_iso, "auto_smc")
+            mock_open_notify.assert_called_once_with(mock_market_data.settings, pos_iso, "paper_X6")
+            iso_x6._notify_position_closed(trade_iso)
+            mock_close_notify.assert_called_once_with(mock_market_data.settings, trade_iso, origin="paper_X6")
 
             with patch("app.notifier.notify_break_even_triggered") as mock_be_notify:
-                iso_l8._notify_break_even(pos_iso, Decimal("3600.5"))
+                iso_x6._notify_break_even(pos_iso, Decimal("3600.5"))
                 mock_be_notify.assert_called_once_with(
-                    mock_market_data.settings, pos_iso, Decimal("3600.5"), origin="paper_L8"
+                    mock_market_data.settings, pos_iso, Decimal("3600.5"), origin="paper_X6"
                 )
 
-            msg_l8 = notifier.format_position_opened_message(pos_iso, origin="paper_L8")
-            self.assertIn("Paper Trade • L8", msg_l8)
-            msg_live_xau = notifier.format_position_opened_message(pos_iso, origin="auto_l8")
-            self.assertIn("LIVE MT5 • XAU L8", msg_live_xau)
-            msg_live_btc = notifier.format_position_opened_message(pos_iso, origin="auto_b3")
-            self.assertIn("LIVE MT5 • BTC B3", msg_live_btc)
-            msg_l8_close = notifier.format_position_closed_message(trade_iso, origin="paper_L8")
-            self.assertIn("Paper Trade • L8", msg_l8_close)
-            msg_l8_be = notifier.format_break_even_message(pos_iso, Decimal("3600.5"), origin="paper_L8")
-            self.assertIn("Paper Trade • L8", msg_l8_be)
-            msg_l2_paper = notifier.format_position_opened_message(pos_iso, origin="paper_L2_XAUUSDC")
-            self.assertIn("Paper Trade • L2", msg_l2_paper)
-            msg_l2_live = notifier.format_position_opened_message(pos_iso, origin="auto_l2")
-            self.assertIn("LIVE MT5 • L2", msg_l2_live)
+            msg_x6 = notifier.format_position_opened_message(pos_iso, origin="paper_X6")
+            self.assertIn("Paper Trade • XAU X6", msg_x6)
+            msg_live_xau = notifier.format_position_opened_message(pos_iso, origin="auto_x6")
+            self.assertIn("LIVE MT5 • XAU X6", msg_live_xau)
+            msg_live_btc = notifier.format_position_opened_message(pos_iso, origin="auto_b2")
+            self.assertIn("LIVE MT5 • BTC B2", msg_live_btc)
+            msg_x6_close = notifier.format_position_closed_message(trade_iso, origin="paper_X6")
+            self.assertIn("Paper Trade • XAU X6", msg_x6_close)
+            msg_x6_be = notifier.format_break_even_message(pos_iso, Decimal("3600.5"), origin="paper_X6")
+            self.assertIn("Paper Trade • XAU X6", msg_x6_be)
+            msg_x5_paper = notifier.format_position_opened_message(pos_iso, origin="paper_L2_XAUUSDC")
+            self.assertIn("Paper Trade • XAU X5", msg_x5_paper)
+            msg_x5_live = notifier.format_position_opened_message(pos_iso, origin="auto_l2")
+            self.assertIn("LIVE MT5 • XAU X5", msg_x5_live)
             pos_btc = SimpleNamespace(position_id="p_btc_1", symbol="BTCUSDc", side="buy", volume=Decimal("0.01"), entry_price=Decimal("70000"), stop_loss=Decimal("69500"), take_profit=Decimal("70800"), opened_at_msc=1000)
             self.assertIn("LIVE MT5 • BTC B1", notifier.format_position_opened_message(pos_btc, origin="auto_b1"))
             self.assertIn("LIVE MT5 • BTC B2", notifier.format_position_opened_message(pos_btc, origin="auto_b2"))
             self.assertIn("LIVE MT5 • BTC B1", notifier.format_position_opened_message(pos_btc, origin="auto_smc"))
-            self.assertIn("LIVE MT5 • BTC B2", notifier.format_position_opened_message(pos_btc, origin="auto_l2"))
             self.assertIn("Paper Trade • BTC B2", notifier.format_position_opened_message(pos_btc, origin="paper_B2_BTCUSDC"))
             self.assertIn("Paper Trade • BTC B1", notifier.format_position_opened_message(pos_btc, origin="paper_B1_BTCUSDC"))
             pos_gbp = SimpleNamespace(position_id="p_gbp_1", symbol="GBPUSDc", side="buy", volume=Decimal("0.10"), entry_price=Decimal("1.27000"), stop_loss=Decimal("1.26800"), take_profit=Decimal("1.27320"), opened_at_msc=1000)
-            self.assertIn("Paper Trade • L1", notifier.format_position_opened_message(pos_gbp, origin="paper_L1_GBPUSDC"))
+            self.assertIn("Paper Trade • GBP G1", notifier.format_position_opened_message(pos_gbp, origin="paper_L1_GBPUSDC"))
+            self.assertIn("Paper Trade • GBP G1", notifier.format_position_opened_message(pos_gbp, origin="paper_G1_GBPUSDC"))
+            pos_eur = SimpleNamespace(position_id="p_eur_1", symbol="EURUSDc", side="buy", volume=Decimal("0.10"), entry_price=Decimal("1.08000"), stop_loss=Decimal("1.07800"), take_profit=Decimal("1.08320"), opened_at_msc=1000)
+            self.assertIn("LIVE MT5 • EUR E1", notifier.format_position_opened_message(pos_eur, origin="auto_l2"))
+            self.assertIn("Paper Trade • EUR E1", notifier.format_position_opened_message(pos_eur, origin="paper_E1_EURUSDC"))
+            pos_oil = SimpleNamespace(position_id="p_oil_1", symbol="USOILc", side="buy", volume=Decimal("0.10"), entry_price=Decimal("72.00"), stop_loss=Decimal("71.20"), take_profit=Decimal("73.50"), opened_at_msc=1000)
+            self.assertIn("LIVE MT5 • USOIL O1", notifier.format_position_opened_message(pos_oil, origin="auto_o1"))
             self.assertIn("Paper Trade • XAU X1", notifier.format_position_opened_message(pos_iso, origin="paper_L1_XAUUSDC"))
             self.assertIn("Paper Trade • XAU X1", notifier.format_position_opened_message(pos_iso, origin="paper_X1_XAUUSDC"))
             self.assertIn("LIVE MT5 • XAU X1", notifier.format_position_opened_message(pos_iso, origin="auto_x1"))
@@ -178,8 +182,25 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIn("LIVE MT5 • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="auto_smc"))
             self.assertIn("Paper Trade • JPY J1", notifier.format_position_opened_message(pos_jpy, origin="paper_J1_USDJPYC"))
 
+            msg_j1 = notifier.format_position_opened_message(pos_jpy, origin="auto_j1")
+            self.assertIn("Range Mean-Reversion (Hồi Biên Độ)", msg_j1)
+            self.assertIn("30min/1h/4h", msg_j1)
+            self.assertIn("Chuẩn sát Backtest 1:1", msg_j1)
+
+            msg_x1 = notifier.format_position_opened_message(pos_iso, origin="auto_x1")
+            self.assertIn("Strong Order Block Retest", msg_x1)
+            self.assertIn("5min/1h/4h", msg_x1)
+            self.assertIn("Nhạy trượt Entry đầu nến", msg_x1)
+
+            msg_b3 = notifier.format_position_opened_message(pos_btc, origin="auto_b3")
+            self.assertIn("OB Breaker Retest", msg_b3)
+            self.assertIn("5min/15min/1h", msg_b3)
+            self.assertIn("Nhạy trượt Entry đầu nến", msg_b3)
+
+            msg_manual = notifier.format_position_opened_message(pos_iso, origin="manual")
+            self.assertNotIn("Nhóm khớp lệnh:", msg_manual)
+
     def test_legacy_price_plan_alert_removed_and_map_plan_update_notifies(self) -> None:
-        # Đảm bảo nhánh thông báo Kế hoạch giá cũ (L3 -> L4) đã bị loại bỏ hoàn toàn
         self.assertFalse(hasattr(notifier, "check_and_dispatch_l4_plan_alert"))
         self.assertFalse(hasattr(notifier, "format_smc_plan_alert_message"))
         self.assertFalse(hasattr(notifier, "_find_matching_plan_items"))
@@ -225,11 +246,15 @@ class PeriodicNotifierTests(unittest.TestCase):
         txt = notifier.format_liquidity_map_updated_message(sample_map, source="Cập nhật đầu phiên")
         self.assertIn("CẬP NHẬT BẢN ĐỒ PLAN", txt)
         self.assertNotIn("KẾ HOẠCH GIÁ", txt)
-        self.assertIn("<pre>", txt)
+        self.assertNotIn("<pre>", txt)
         self.assertIn("FOMC Rate Decision", txt)
         self.assertIn("XAUUSDc", txt)
         self.assertIn("BTCUSDc", txt)
-        self.assertIn("3H=BUY/45min=BUY", txt)
+        self.assertIn("Đồng thuận BUY", txt)
+        self.assertIn("Đồng thuận SELL", txt)
+        self.assertIn("🔼 Trên:", txt)
+        self.assertIn("🔽 Dưới:", txt)
+        self.assertIn("📌OB Tuần", txt)
         self.assertIn("3600", txt)
 
     def test_map_plan_update_dedup_and_channel_routing(self) -> None:
@@ -241,7 +266,6 @@ class PeriodicNotifierTests(unittest.TestCase):
         sample_map = copy.deepcopy(MOCK_LIQUIDITY_MAP)
         sample_map["macro_summary"] = "Bản đồ thanh khoản ca Âu"
 
-        # 1. Tất cả symbol dùng chung 1 (token, chat_id) -> chỉ gửi đúng 1 bản tổng hợp (không spam lặp 2-7 lần)
         same_settings = Settings(
             _env_file=None,
             telegram_bot_token="SAME_TOK",
@@ -260,27 +284,24 @@ class PeriodicNotifierTests(unittest.TestCase):
                 self.assertEqual(len(sent1), 1)
                 self.assertEqual(mock_dispatch.call_count, 1)
 
-                # Gọi lại với nội dung y hệt (chỉ đổi generated_at) -> chống trùng chặn hoàn toàn
                 sample_map["generated_at"] = "2026-12-09T12:00:00+00:00"
-                notifier.reset_smc_plan_alert_cache()  # Xóa RAM nhưng file digest vẫn còn
+                notifier.reset_smc_plan_alert_cache()
                 sent_dup = notifier.notify_liquidity_map_updated(
                     same_settings, sample_map, source="Automation", digest_state_path=st_file
                 )
                 self.assertEqual(len(sent_dup), 0)
                 self.assertEqual(mock_dispatch.call_count, 1)
 
-                # Khi có mốc giá mới -> gửi ngay nội dung mới
                 sample_map["symbols"]["XAUUSDc"]["key_levels"].append(
-                    {"price": 3705.0, "side": "sell", "kind": "pmh", "label": "PMH 3705"}
+                    {"price": 3590.0, "side": "sell", "kind": "pmh", "label": "PMH 3590"}
                 )
                 sent_new = notifier.notify_liquidity_map_updated(
                     same_settings, sample_map, source="Automation", digest_state_path=st_file
                 )
                 self.assertEqual(len(sent_new), 1)
-                self.assertIn("3705", sent_new[0])
+                self.assertIn("3590", sent_new[0])
                 self.assertEqual(mock_dispatch.call_count, 2)
 
-        # 2. Khi các mã cấu hình kênh Telegram riêng biệt -> kênh mặc định nhận full map, kênh riêng nhận đúng mã đó
         notifier.reset_smc_plan_alert_cache()
         split_settings = Settings(
             _env_file=None,
@@ -297,7 +318,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             routes = [(c.kwargs["token"], c.kwargs["chat_id"]) for c in mock_dispatch.call_args_list]
             self.assertEqual(routes, [("DEF_TOK", 999), ("XAU_TOK", 222), ("BTC_TOK", 111)])
 
-            # Sửa thủ công riêng 1 mã XAUUSDc trên Web UI -> chỉ bắn vào kênh XAU
             mock_dispatch.reset_mock()
             notifier.notify_liquidity_map_updated(
                 split_settings, sample_map, source="Chỉnh sửa Key Level (Web UI)", changed_symbol="XAUUSDc"
@@ -372,7 +392,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertEqual(call_kwargs.get("token"), "XAU_TOKEN_CB")
             self.assertEqual(call_kwargs.get("chat_id"), 777888)
 
-            # Duplicate on same bar_time is suppressed
             msg_dup = notifier.notify_circuit_breaker_blocked(
                 settings,
                 symbol="XAUUSDc",
@@ -388,7 +407,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             self.assertIsNone(msg_dup)
             self.assertEqual(mock_dispatch.call_count, 1)
 
-            # New bar_time dispatches normally
             msg_next = notifier.notify_circuit_breaker_blocked(
                 settings,
                 symbol="XAUUSDc",
@@ -403,7 +421,7 @@ class PeriodicNotifierTests(unittest.TestCase):
             )
             self.assertIsNotNone(msg_next)
             assert msg_next is not None
-            self.assertIn("Luồng 2 - Liquidity Sweep (EQL 3.8đ)", msg_next)
+            self.assertIn("XAU X5 - Liquidity Sweep (EQL 3.8đ)", msg_next)
             self.assertEqual(mock_dispatch.call_count, 2)
 
     def test_smc_auto_engine_notifies_only_on_circuit_breaker_gate(self) -> None:
@@ -428,7 +446,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             patch("app.smc_auto.tuning_journal.append_event"),
             patch.object(notifier, "notify_circuit_breaker_blocked") as mock_cb_notify,
         ):
-            # 1. Blocked by circuit_breaker -> sends Telegram notification
             engine._ready_to_open = ("buy", Decimal("3588.72"), Decimal("3637.12"))
             engine._ready_ctx = {
                 "symbol": "XAUUSDc",
@@ -445,7 +462,6 @@ class PeriodicNotifierTests(unittest.TestCase):
                 engine._try_entry(quote)
             mock_cb_notify.assert_called_once()
 
-            # 2. Blocked by daily_loss -> does NOT call circuit breaker notification
             mock_cb_notify.reset_mock()
             engine._ready_to_open = ("buy", Decimal("3588.72"), Decimal("3637.12"))
             engine._ready_ctx = {"symbol": "XAUUSDc", "flow": "L1", "side": "buy"}
@@ -485,7 +501,6 @@ class PeriodicNotifierTests(unittest.TestCase):
             mock_dispatch.assert_called_once()
 
     def test_position_closed_message_distinguishes_trailing_profit_and_break_even(self) -> None:
-        # 1. Trailing profit lock (stop_loss reason on MT5, but SL moved deep into profit & PnL > 0)
         pos_trail = SimpleNamespace(
             position_id="78362989",
             symbol="BTCUSDc",
@@ -506,7 +521,6 @@ class PeriodicNotifierTests(unittest.TestCase):
         self.assertNotIn("Cắt lỗ (Stop Loss)", msg_trail)
         self.assertIn("+$2.17", msg_trail)
 
-        # 2. Break-Even (+0.60 offset on XAU, tiny positive PnL)
         pos_be = SimpleNamespace(
             position_id="78900001",
             symbol="XAUUSDc",
@@ -526,7 +540,6 @@ class PeriodicNotifierTests(unittest.TestCase):
         self.assertIn("Hòa vốn (Break-Even)", msg_be)
         self.assertNotIn("Cắt lỗ (Stop Loss)", msg_be)
 
-        # 3. Genuine Stop Loss (PnL < 0)
         pos_sl = SimpleNamespace(
             position_id="78728570",
             symbol="XAUUSDc",

@@ -1,0 +1,673 @@
+{
+  "ok": true,
+  "schema_version": 1,
+  "updated_at_utc": "2027-01-01T21:19:24.818598+00:00",
+  "updated_at_vn": "2027-01-02 04:19 GMT+7",
+  "updated_by": "smc_param_tuning",
+  "flow_modes": {
+    "XAUUSDc:X1": {
+      "mode": "LIVE",
+      "role": "smc_poi_stack (5min/1h/4h)"
+    },
+    "XAUUSDc:X2": {
+      "mode": "LIVE",
+      "role": "liq_breakout (5min/15min/1h)"
+    },
+    "XAUUSDc:X3": {
+      "mode": "LIVE",
+      "role": "liq_flip_retest (15min/1h/4h)"
+    },
+    "XAUUSDc:X4": {
+      "mode": "LIVE",
+      "role": "breaker_ob (5min/1h/4h)"
+    },
+    "XAUUSDc:X5": {
+      "mode": "LIVE",
+      "role": "key_liquidity_sfp (15min/1h/4h)"
+    },
+    "XAUUSDc:X6": {
+      "mode": "LIVE",
+      "role": "sfp_sweep (3min/9min/45min)"
+    },
+    "XAUUSDc:X7": {
+      "mode": "LIVE",
+      "role": "ema_pullback (15min/1h/4h)"
+    },
+    "XAUUSDc:X8": {
+      "mode": "LIVE",
+      "role": "range_breakout (15min/1h/4h)"
+    },
+    "XAUUSDc:X9": {
+      "mode": "LIVE",
+      "role": "unicorn (5min/1h/4h)"
+    },
+    "XAUUSDc:X10": {
+      "mode": "LIVE",
+      "role": "ict_2022 (3min/9min/45min)"
+    },
+    "XAUUSDc:X11": {
+      "mode": "LIVE",
+      "role": "silver_bullet (5min/1h/4h)"
+    },
+    "BTCUSDc:B1": {
+      "mode": "LIVE",
+      "role": "smc_poi_stack (5min/1h/4h)"
+    },
+    "BTCUSDc:B2": {
+      "mode": "PAPER",
+      "role": "ema_pullback (15min/1h/4h)"
+    },
+    "BTCUSDc:B3": {
+      "mode": "PAPER",
+      "role": "breaker_ob (5min/15min/1h)"
+    },
+    "BTCUSDc:B4": {
+      "mode": "LIVE",
+      "role": "v_reversal_breakout (15min/1h/4h)"
+    },
+    "BTCUSDc:B5": {
+      "mode": "PAPER",
+      "role": "swing_sweep_div (15min/1h/4h)"
+    },
+    "BTCUSDc:B6": {
+      "mode": "PAPER",
+      "role": "liq_breakout (15min/1h/4h)"
+    },
+    "BTCUSDc:B7": {
+      "mode": "PAPER",
+      "role": "liq_flip_retest (5min/15min/1h)"
+    },
+    "BTCUSDc:B8": {
+      "mode": "LIVE",
+      "role": "sfp_sweep (3min/9min/1h)"
+    },
+    "BTCUSDc:B9": {
+      "mode": "PAPER",
+      "role": "range_breakout (15min/1h/4h)"
+    },
+    "BTCUSDc:B10": {
+      "mode": "PAPER",
+      "role": "range_mean_reversion (15min/1h/4h)"
+    },
+    "BTCUSDc:B11": {
+      "mode": "PAPER",
+      "role": "unicorn (3min/9min/1h)"
+    },
+    "BTCUSDc:B12": {
+      "mode": "PAPER",
+      "role": "ote_confluence (5min/15min/1h)"
+    },
+    "USTECc:T1": {
+      "mode": "PAPER",
+      "role": "swing_sweep_div (5min/15min/1h)"
+    },
+    "USOILc:O1": {
+      "mode": "PAPER",
+      "role": "v_reversal_breakout (5min/15min/1h)"
+    },
+    "USOILc:O2": {
+      "mode": "PAPER",
+      "role": "liq_breakout (5min/15min/1h)"
+    },
+    "USOILc:O3": {
+      "mode": "PAPER",
+      "role": "breaker_ob (5min/15min/1h)"
+    },
+    "EURUSDc:E1": {
+      "mode": "PAPER",
+      "role": "key_liquidity_sfp (30min/1h/4h)"
+    },
+    "EURUSDc:E2": {
+      "mode": "PAPER",
+      "role": "liq_breakout (15min/1h/4h)"
+    },
+    "EURUSDc:E3": {
+      "mode": "PAPER",
+      "role": "liq_flip_retest (15min/1h/4h)"
+    },
+    "GBPUSDc:G1": {
+      "mode": "PAPER",
+      "role": "smc_poi_stack (15min/1h/4h)"
+    },
+    "GBPUSDc:G2": {
+      "mode": "PAPER",
+      "role": "liq_breakout (15min/1h/2h)"
+    },
+    "GBPUSDc:G4": {
+      "mode": "PAPER",
+      "role": "breaker_ob (15min/1h/4h)"
+    },
+    "USDJPYc:J1": {
+      "mode": "PAPER",
+      "role": "range_mean_reversion (30min/1h/4h)"
+    }
+  },
+  "rolling_7d_health": {
+    "live_7d": {
+      "n": 21,
+      "wins": 6,
+      "losses": 14,
+      "wr": 30.0,
+      "pf": 0.3,
+      "net_usd": -12.57,
+      "net_usc": -1257.0
+    },
+    "paper_isolated_7d": {
+      "n": 28,
+      "wins": 5,
+      "losses": 23,
+      "wr": 17.9,
+      "pf": 0.24,
+      "net_usd": -16.8,
+      "net_usc": -1680.3
+    },
+    "legacy_unowned_7d_count": 0,
+    "losing_streak_flows": [
+      {
+        "symbol": "XAUUSDc",
+        "flow": "X6",
+        "mode": "LIVE",
+        "streak": 2,
+        "last_closed_utc": "2026-12-30T11:56:17.789000+00:00"
+      },
+      {
+        "symbol": "BTCUSDc",
+        "flow": "B2",
+        "mode": "PAPER",
+        "streak": 4,
+        "last_closed_utc": "2026-12-31T09:26:54.121000+00:00"
+      }
+    ],
+    "top_blocked_gates_24h": [
+      {
+        "symbol": "BTCUSDc",
+        "flow": "B3",
+        "gate": "chase_filter",
+        "count": 1
+      },
+      {
+        "symbol": "BTCUSDc",
+        "flow": "B5",
+        "gate": "market_context",
+        "count": 1
+      }
+    ]
+  },
+  "recent_param_changes_7d": [
+    {
+      "logged_at": "2026-12-27T10:48:24.991076+00:00",
+      "symbol": "BTCUSDc",
+      "flow": "B11",
+      "param": "displacement_mult",
+      "old": 0.55,
+      "new": 0.79
+    },
+    {
+      "logged_at": "2026-12-28T00:57:12.142071+00:00",
+      "symbol": "BTCUSDc",
+      "flow": "B7",
+      "param": "buffer_atr_mult",
+      "old": 0.8,
+      "new": 0.5
+    },
+    {
+      "logged_at": "2026-12-28T07:55:49.995121+00:00",
+      "symbol": "XAUUSDc",
+      "flow": "X2",
+      "param": "tp_mode",
+      "old": "legacy_rr",
+      "new": "tiered_clear_path_dol"
+    },
+    {
+      "logged_at": "2026-12-28T07:55:53.302062+00:00",
+      "symbol": "XAUUSDc",
+      "flow": "X7",
+      "param": "tp_mode",
+      "old": "legacy_rr",
+      "new": "tiered_clear_path_dol"
+    },
+    {
+      "logged_at": "2026-12-28T07:55:55.207398+00:00",
+      "symbol": "XAUUSDc",
+      "flow": "X10",
+      "param": "tp_mode",
+      "old": "legacy_rr",
+      "new": "tiered_clear_path_dol"
+    },
+    {
+      "logged_at": "2026-12-28T07:55:56.985299+00:00",
+      "symbol": "XAUUSDc",
+      "flow": "X11",
+      "param": "tp_mode",
+      "old": "legacy_rr",
+      "new": "tiered_clear_path_dol"
+    },
+    {
+      "logged_at": "2026-12-28T07:55:59.014498+00:00",
+      "symbol": "BTCUSDc",
+      "flow": "B2",
+      "param": "tp_mode",
+      "old": "legacy_rr",
+      "new": "tiered_clear_path_dol"
+    },
+    {
+      "logged_at": "2026-12-28T07:56:00.894242+00:00",
+      "symbol": "BTCUSDc",
+      "flow": "B4",
+      "param": "tp_mode",
+      "old": "legacy_rr",
+      "new": "tiered_clear_path_dol"
+    },
+    {
+      "logged_at": "2026-12-28T07:56:03.136372+00:00",
+      "symbol": "BTCUSDc",
+      "flow": "B6",
+      "param": "tp_mode",
+      "old": "legacy_rr",
+      "new": "tiered_clear_path_dol"
+    }
+  ],
+  "journal_health": {
+    "healthy": true,
+    "ok_count": 0,
+    "fail_count": 0,
+    "last_error": null,
+    "last_error_at": null
+  },
+  "liquidity_and_macro_memory": {
+    "last_map_at_utc": "2026-12-18T12:38:09.237106+00:00",
+    "last_map_at_vn": "2026-12-18 19:38 GMT+7",
+    "macro_summary": "Cập nhật lúc 18/12 19:38 GMT+7 (12:38 UTC) cho 48-72h tới (18/12 -> 21/12/2026): Không có sự kiện Tier-1 nào còn hiệu lực cho USD, EUR, GBP, JPY, XAU, BTC (các sự kiện JPY BoJ Policy Rate/Ueda & GBP Retail Sales sáng 18/12 UTC đã qua; cuối tuần 19-20/12 và Thứ Hai 21/12 không có tin đỏ Tier-1; đợt US PCE/GDP kế tiếp rơi vào 23/12 và đáo hạn quý Deribit BTC vào 25/12). Không có ngày nghỉ lễ ngân hàng hay đóng cửa sớm tại Mỹ/Anh/Eurozone/Nhật Bản trong cửa sổ 18-21/12 (lưu ý 18/12 có Triple Witching Mỹ nhưng giao dịch giờ bình thường).",
+    "upcoming_blackouts": [],
+    "upcoming_thin_liquidity": [],
+    "recent_completed_blackouts_24h": [],
+    "symbols_overview": {
+      "BTCUSDc": {
+        "price": 44492.66,
+        "macro_bias": "buy",
+        "setup_bias": "sell",
+        "key_levels": 22,
+        "avoid_zones": 1
+      },
+      "XAUUSDc": {
+        "price": 3654.62,
+        "macro_bias": "sell",
+        "setup_bias": "sell",
+        "key_levels": 20,
+        "avoid_zones": 0
+      },
+      "EURUSDc": {
+        "price": 1.07066,
+        "macro_bias": "sell",
+        "setup_bias": "sell",
+        "key_levels": 16,
+        "avoid_zones": 0
+      },
+      "USDJPYc": {
+        "price": 161.529,
+        "macro_bias": "sell",
+        "setup_bias": "buy",
+        "key_levels": 15,
+        "avoid_zones": 1
+      },
+      "GBPUSDc": {
+        "price": 1.2794,
+        "macro_bias": "sell",
+        "setup_bias": "sell",
+        "key_levels": 13,
+        "avoid_zones": 0
+      },
+      "USTECc": {
+        "price": 27336.7,
+        "macro_bias": "buy",
+        "setup_bias": "buy",
+        "key_levels": 19,
+        "avoid_zones": 0
+      },
+      "USOILc": {
+        "price": 80.07,
+        "macro_bias": "sell",
+        "setup_bias": null,
+        "key_levels": 17,
+        "avoid_zones": 0
+      }
+    }
+  },
+  "tuning_memory": {
+    "window_days": 14,
+    "pending_recommendations": [],
+    "symbol_baselines_14d": {
+      "BTCUSDc": {
+        "n": null,
+        "exp": null,
+        "sum_r": null
+      },
+      "XAUUSDc": {
+        "n": null,
+        "exp": null,
+        "sum_r": null
+      },
+      "EURUSDc": {
+        "n": null,
+        "exp": null,
+        "sum_r": null
+      },
+      "USDJPYc": {
+        "n": null,
+        "exp": null,
+        "sum_r": null
+      },
+      "GBPUSDc": {
+        "n": null,
+        "exp": null,
+        "sum_r": null
+      },
+      "USTECc": {
+        "n": null,
+        "exp": null,
+        "sum_r": null
+      },
+      "USOILc": {
+        "n": null,
+        "exp": null,
+        "sum_r": null
+      }
+    },
+    "specialized_flow_baselines": {
+      "B1": {
+        "symbol": "BTCUSDc",
+        "window_days": 14,
+        "n": 2,
+        "exp": 0.027999999999995917,
+        "sum_r": 0.055999999999991834,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B2": {
+        "symbol": "BTCUSDc",
+        "window_days": 28,
+        "n": 15,
+        "exp": -0.1962695052705784,
+        "sum_r": -2.944042579058676,
+        "sl_drift_status": "CREEPING_SL_ALERT"
+      },
+      "B3": {
+        "symbol": "BTCUSDc",
+        "window_days": 14,
+        "n": 3,
+        "exp": -1.0,
+        "sum_r": -3.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B4": {
+        "symbol": "BTCUSDc",
+        "window_days": 28,
+        "n": 10,
+        "exp": -0.14269392600215863,
+        "sum_r": -1.4269392600215862,
+        "sl_drift_status": "STABLE"
+      },
+      "B5": {
+        "symbol": "BTCUSDc",
+        "window_days": 28,
+        "n": 12,
+        "exp": 0.2361349866475729,
+        "sum_r": 2.8336198397708747,
+        "sl_drift_status": "STABLE"
+      },
+      "B6": {
+        "symbol": "BTCUSDc",
+        "window_days": 28,
+        "n": 4,
+        "exp": -0.4998734201630435,
+        "sum_r": -1.999493680652174,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B7": {
+        "symbol": "BTCUSDc",
+        "window_days": 14,
+        "n": 4,
+        "exp": 0.11725000000000163,
+        "sum_r": 0.4690000000000065,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B8": {
+        "symbol": "BTCUSDc",
+        "window_days": 14,
+        "n": 6,
+        "exp": 0.5241666666666686,
+        "sum_r": 3.145000000000011,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B9": {
+        "symbol": "BTCUSDc",
+        "window_days": 28,
+        "n": 5,
+        "exp": 0.30649999997757593,
+        "sum_r": 1.5324999998878797,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B10": {
+        "symbol": "BTCUSDc",
+        "window_days": 28,
+        "n": 3,
+        "exp": 0.6000000000000011,
+        "sum_r": 1.8000000000000034,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B11": {
+        "symbol": "BTCUSDc",
+        "window_days": 14,
+        "n": 7,
+        "exp": -0.18285714285714302,
+        "sum_r": -1.2800000000000011,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "B12": {
+        "symbol": "BTCUSDc",
+        "window_days": 14,
+        "n": 1,
+        "exp": -1.0,
+        "sum_r": -1.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X1": {
+        "symbol": "XAUUSDc",
+        "window_days": 14,
+        "n": 1,
+        "exp": -1.0,
+        "sum_r": -1.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X2": {
+        "symbol": "XAUUSDc",
+        "window_days": 14,
+        "n": 3,
+        "exp": 0.6412591102313506,
+        "sum_r": 1.923777330694052,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X3": {
+        "symbol": "XAUUSDc",
+        "window_days": 28,
+        "n": 6,
+        "exp": 0.5867796442451318,
+        "sum_r": 3.520677865470791,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X4": {
+        "symbol": "XAUUSDc",
+        "window_days": 14,
+        "n": 2,
+        "exp": 0.31675000000000186,
+        "sum_r": 0.6335000000000037,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X5": {
+        "symbol": "XAUUSDc",
+        "window_days": 28,
+        "n": 12,
+        "exp": 0.40244035526958166,
+        "sum_r": 4.82928426323498,
+        "sl_drift_status": "STABLE"
+      },
+      "X6": {
+        "symbol": "XAUUSDc",
+        "window_days": 14,
+        "n": 2,
+        "exp": -1.0,
+        "sum_r": -2.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X7": {
+        "symbol": "XAUUSDc",
+        "window_days": 28,
+        "n": 10,
+        "exp": 0.4392306465918331,
+        "sum_r": 4.392306465918331,
+        "sl_drift_status": "STABLE"
+      },
+      "X8": {
+        "symbol": "XAUUSDc",
+        "window_days": 28,
+        "n": 5,
+        "exp": 0.33473729701603744,
+        "sum_r": 1.6736864850801871,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X9": {
+        "symbol": "XAUUSDc",
+        "window_days": 14,
+        "n": 2,
+        "exp": 0.5664999999999965,
+        "sum_r": 1.132999999999993,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X10": {
+        "symbol": "XAUUSDc",
+        "window_days": 14,
+        "n": 3,
+        "exp": 0.656092666666685,
+        "sum_r": 1.9682780000000548,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "X11": {
+        "symbol": "XAUUSDc",
+        "window_days": 14,
+        "n": 2,
+        "exp": -1.0,
+        "sum_r": -2.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "E1": {
+        "symbol": "EURUSDc",
+        "window_days": 28,
+        "n": 0,
+        "exp": 0.0,
+        "sum_r": 0.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "E2": {
+        "symbol": "EURUSDc",
+        "window_days": 28,
+        "n": 4,
+        "exp": 0.09888360654228812,
+        "sum_r": 0.39553442616915246,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "E3": {
+        "symbol": "EURUSDc",
+        "window_days": 28,
+        "n": 3,
+        "exp": 0.452243680638121,
+        "sum_r": 1.356731041914363,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "J1": {
+        "symbol": "USDJPYc",
+        "window_days": 28,
+        "n": 1,
+        "exp": -1.0,
+        "sum_r": -1.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "G1": {
+        "symbol": "GBPUSDc",
+        "window_days": 28,
+        "n": 5,
+        "exp": -0.20130000000000417,
+        "sum_r": -1.0065000000000208,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "G2": {
+        "symbol": "GBPUSDc",
+        "window_days": 28,
+        "n": 2,
+        "exp": 0.1999999999999713,
+        "sum_r": 0.3999999999999426,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "G4": {
+        "symbol": "GBPUSDc",
+        "window_days": 28,
+        "n": 0,
+        "exp": 0.0,
+        "sum_r": 0.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "T1": {
+        "symbol": "USTECc",
+        "window_days": 14,
+        "n": 5,
+        "exp": -0.15180000000000377,
+        "sum_r": -0.7590000000000188,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "O1": {
+        "symbol": "USOILc",
+        "window_days": 14,
+        "n": 1,
+        "exp": 1.3904992219271683,
+        "sum_r": 1.3904992219271683,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "O2": {
+        "symbol": "USOILc",
+        "window_days": 14,
+        "n": 3,
+        "exp": 1.3523335882831649,
+        "sum_r": 4.057000764849494,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      },
+      "O3": {
+        "symbol": "USOILc",
+        "window_days": 14,
+        "n": 2,
+        "exp": -1.0,
+        "sum_r": -2.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE"
+      }
+    },
+    "last_tuning_at_utc": "2027-01-01T21:19:24.818598+00:00",
+    "creeping_sl_alerts": [
+      "BTCUSDc:B2"
+    ],
+    "last_param_update": {
+      "symbol": "XAUUSDc",
+      "flow": "X5",
+      "api_synced": false,
+      "logged_at_utc": "2026-12-22T21:15:49.016175+00:00"
+    }
+  },
+  "audit_memory": {
+    "window_days": 30,
+    "active_regime_flags": [
+      "⚠️ **[UNDERPERFORMING_SYMBOL — BTCUSDc]**: 47 lệnh Auto trong 30d nhưng PF=0.51 (-1501 USC). Cần xét lại phân vai Timeframe hoặc siết điều kiện vào lệnh.",
+      "⚠️ **[WEAK_SESSION_ALPHA — Phiên Á (07-14h)]**: 23 lệnh có PF=0.74 (-310 USC). Kiểm tra dãn spread hoặc giật râu tin tức trong phiên này.",
+      "📐 **[REGIME_ATR_DRIFT — USTECc]**: Biến động 30d (`Med ATR15=54.68`, `P85=86.23`) làm biên SL hiện tại `[26.80–99.55]` lệch chuẩn (`-`). Gợi ý hiệu chuẩn `risk_profiles.py`: `min_dist=46.48, max_dist=211.27, tp_floor=67.40, tp_ceiling=443.67`."
+    ],
+    "promotion_candidates": [],
+    "demotion_alerts": [],
+    "last_audit_at_utc": "2027-01-01T07:57:14.307788+00:00",
+    "creeping_sl_alerts": []
+  }
+}

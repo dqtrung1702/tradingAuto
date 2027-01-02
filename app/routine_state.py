@@ -1,41 +1,37 @@
-"""Bộ nhớ tóm tắt xuyên phiên (Cross-Session Routine Context State) & kiểm định Read-Only 19 luồng ngang hàng.
+﻿from __future__ import annotations
 
-Cung cấp các hàm 100% Read-Only đối với SQLite (`?mode=ro`) phục vụ:
-  1. `scripts/monthly_strategy_audit.py`: quét đồng thời DB Live MT5 (`data/paper_trading.sqlite3`) và toàn bộ
-     các DB Paper cô lập (`data/l1_*`, `data/l2_*`, `data/l4..l10_*`, `data/btc_b3..b7_*`) để chấm điểm cổng
-     chuyển đổi `Paper ⇄ Live` (`evaluate_promotion_gate`).
-  2. `data/routine_context_state.json`: tệp trạng thái gọn (< 5 KB) đồng bộ bởi 3 Scheduled Automations
-     (`build_daily_liquidity_map.py`, `tuning_report.py` / `update_smc_params.py`, `monthly_strategy_audit.py`)
-     giúp mọi phiên chạy định kỳ đọc ngay bối cảnh phiên trước mà không bị "mất trí nhớ".
-"""
-
-from __future__ import annotations
-
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
 import json
 import logging
 import math
 import os
 from pathlib import Path
 import sqlite3
+import threading
+import time
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
 from .configs import (
+    CENT_ACCOUNT_CURRENCIES,
     FLOW_PAPER_INITIAL_BALANCE,
-    LIVE_SYMBOLS,
+    core_slot_flow_id,
+    core_slot_matching_origins,
     get_symbol_profile,
-    is_forex_l2_only_symbol,
+    normalize_closed_trade_pnl,
 )
 from .experimental_flows import (
-    DEFAULT_EXPERIMENTAL_FLOWS,
     load_all_flow_overrides,
     resolve_effective_flow_configs,
 )
 from .smc_risk import classify_close_outcome
+from .sl_drift import compute_rolling_sl_drift, format_sl_drift_badge
 from . import tuning_journal
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -45,6 +41,153 @@ ROOT_DIR = (
     else Path(__file__).resolve().parent.parent
 )
 DEFAULT_ROUTINE_STATE_PATH = ROOT_DIR / "data" / "routine_context_state.json"
+NON_STRATEGY_HASH_KEYS: frozenset[str] = frozenset(
+    {"flow_id", "name", "db_path", "initial_balance", "enabled", "live_mode"}
+)
+NON_STRATEGY_EPOCH_PARAMS: frozenset[str] = frozenset(
+    {
+        "flow_id",
+        "name",
+        "db_path",
+        "initial_balance",
+        "enabled",
+        "l2_enabled",
+        "live_mode",
+        "l1_live_mode",
+        "l2_live_mode",
+        "execution_mode",
+        "requested_mode",
+        "timeframe_preset",
+        "l2_timeframe_preset",
+    }
+)
+
+
+def _flow_strategy_hash(config_dict: dict[str, Any]) -> str:
+    norm = json.loads(json.dumps(config_dict, ensure_ascii=False, sort_keys=True, default=str))
+    view = {k: norm[k] for k in sorted(norm) if k not in NON_STRATEGY_HASH_KEYS}
+    payload = json.dumps(view, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _resolve_param_change_target_flows(row: dict[str, Any]) -> list[str]:
+    raw_flow = str(row.get("flow") or "").strip().upper()
+    sym = str(row.get("symbol") or "").strip().upper()
+    param = str(row.get("param") or "").strip()
+    if raw_flow:
+        if raw_flow == "L1" and sym:
+            return [core_slot_flow_id(sym, 1)]
+        if raw_flow == "L2" and sym:
+            return [core_slot_flow_id(sym, 2)]
+        return [raw_flow]
+    if not sym:
+        return []
+    try:
+        sprof = get_symbol_profile(sym)
+    except Exception:
+        return []
+    if sprof is None:
+        return []
+    if param.startswith("l2_"):
+        return [core_slot_flow_id(sym, 2)] if sprof.enable_luong_2 else []
+    if param in ("max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr"):
+        out: list[str] = []
+        if sprof.enable_luong_1:
+            out.append(core_slot_flow_id(sym, 1))
+        if sprof.enable_luong_2:
+            out.append(core_slot_flow_id(sym, 2))
+        return out
+    if sprof.enable_luong_1:
+        return [core_slot_flow_id(sym, 1)]
+    if sprof.enable_luong_2:
+        return [core_slot_flow_id(sym, 2)]
+    return []
+
+
+def resolve_flow_strategy_epochs_readonly(
+    root_dir: Path | None = None,
+    *,
+    cutoff_utc: datetime | None = None,
+) -> dict[str, dict[str, Any]]:
+    root = Path(root_dir).resolve() if root_dir is not None else ROOT_DIR
+    eff_cutoff = _coerce_utc_dt(cutoff_utc) if cutoff_utc is not None else None
+    epochs: dict[str, dict[str, Any]] = {}
+
+    def _record(fid: str, ts: datetime | None, source: str) -> None:
+        if not fid or fid == "ALL" or ts is None:
+            return
+        if eff_cutoff is not None and ts < eff_cutoff:
+            return
+        cur = epochs.get(fid)
+        if cur is None or ts > cur["epoch_utc"]:
+            epochs[fid] = {"epoch_utc": ts, "source": source}
+
+    for row in _read_jsonl(root / "data" / "tuning" / "param_changes.jsonl"):
+        param = str(row.get("param") or "").strip()
+        if not param or param in NON_STRATEGY_EPOCH_PARAMS:
+            continue
+        if "old" in row and "new" in row and row.get("old") == row.get("new"):
+            continue
+        ts = _parse_iso_utc(row.get("logged_at"))
+        for fid in _resolve_param_change_target_flows(row):
+            _record(fid, ts, f"param_change:{param}")
+
+    for entry in _read_jsonl(root / "data" / "research" / "research_journal.jsonl"):
+        if str(entry.get("verdict") or "").upper() != "ADOPTED" or not bool(entry.get("applied")):
+            continue
+        if str(entry.get("kind") or "").lower() == "parity_investigation":
+            continue
+        raw_flows = [str(f).strip().upper() for f in (entry.get("flows") or []) if str(f).strip()]
+        if not raw_flows or "ALL" in raw_flows:
+            continue
+        ts = _parse_iso_utc(entry.get("logged_at_utc"))
+        has_ck_field = "config_changed_keys" in entry and isinstance(entry.get("config_changed_keys"), dict)
+        ck_map = entry.get("config_changed_keys") if has_ck_field else {}
+        hashes_map = entry.get("config_hash") if isinstance(entry.get("config_hash"), dict) else {}
+        before_map = entry.get("config_before") if isinstance(entry.get("config_before"), dict) else {}
+        for fid in raw_flows:
+            if has_ck_field:
+                changed_keys = [
+                    k for k in (ck_map.get(fid) or []) if str(k) not in NON_STRATEGY_EPOCH_PARAMS
+                ]
+                if not changed_keys:
+                    b_cfg = before_map.get(fid)
+                    e_hash = hashes_map.get(fid)
+                    if not (isinstance(b_cfg, dict) and e_hash and _flow_strategy_hash(b_cfg) != str(e_hash)):
+                        continue
+            _record(fid, ts, f"journal:{entry.get('id') or 'adopted'}")
+
+    for row in _read_jsonl(root / "data" / "tuning" / "config_ledger.jsonl"):
+        fid = str(row.get("flow_id") or row.get("flow") or "").strip().upper()
+        if not fid or not bool(row.get("strategy_changed")):
+            continue
+        old_h = str(row.get("old_hash") or "").strip()
+        new_h = str(row.get("new_hash") or "").strip()
+        if old_h and new_h and old_h == new_h:
+            continue
+        raw_ck = row.get("changed_keys")
+        if isinstance(raw_ck, dict):
+            ck_names = [str(k) for k in raw_ck.keys()]
+        elif isinstance(raw_ck, list):
+            ck_names = [str(k) for k in raw_ck]
+        else:
+            ck_names = []
+        epoch_keys = [k for k in ck_names if k and k not in NON_STRATEGY_EPOCH_PARAMS]
+        if ck_names and not epoch_keys:
+            continue
+        ts = _parse_iso_utc(row.get("logged_at_utc") or row.get("logged_at"))
+        raw_ms = row.get("time_msc")
+        if ts is None and raw_ms is not None and not isinstance(raw_ms, bool):
+            try:
+                t_ms = int(float(raw_ms))
+                if t_ms > 0:
+                    ts = datetime.fromtimestamp(t_ms / 1000.0, tz=timezone.utc)
+            except (TypeError, ValueError, OverflowError, OSError):
+                ts = None
+        label = epoch_keys[0] if epoch_keys else str(row.get("actor") or "update")
+        _record(fid, ts, f"config_ledger:{label}")
+
+    return epochs
 
 
 def session_vn(dt_utc: datetime) -> str:
@@ -54,6 +197,38 @@ def session_vn(dt_utc: datetime) -> str:
     if 14 <= vn_hour < 19:
         return "Phiên Âu (14-19h)"
     return "Phiên Mỹ (19-07h)"
+
+
+def _coerce_utc_dt(dt: datetime | None) -> datetime:
+    if dt is None:
+        return datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _atomic_write_text(target: Path, content: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.{time.time_ns()}.tmp"
+    try:
+        tmp_path.write_text(content, encoding="utf-8")
+        last_err: OSError | None = None
+        for attempt in range(6):
+            try:
+                os.replace(tmp_path, target)
+                last_err = None
+                break
+            except PermissionError as exc:
+                last_err = exc
+                time.sleep(0.015 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def _parse_iso_utc(raw: Any) -> datetime | None:
@@ -72,7 +247,7 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
 def _connect_readonly(db_path: Path) -> sqlite3.Connection | None:
     if not db_path.exists():
         return None
-    uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    uri = f"file:{quote(db_path.resolve().as_posix(), safe='/:')}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=5)
     conn.row_factory = sqlite3.Row
     return conn
@@ -100,7 +275,6 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 
 def load_live_params_readonly(db_path: Path, symbol: str) -> dict[str, Any]:
-    """Đọc tham số SMC của 1 symbol từ SQLite ở chế độ 100% Read-Only (fallback SymbolStrategyProfile)."""
     sprof = get_symbol_profile(symbol)
     out: dict[str, Any] = {
         "enabled": bool(sprof.enable_luong_1),
@@ -138,6 +312,7 @@ def load_live_params_readonly(db_path: Path, symbol: str) -> dict[str, Any]:
             ).fetchone()
         if row is None:
             return out
+        out["_has_db_row"] = True
         keys = set(row.keys())
         for fld in (
             "trigger_tf",
@@ -190,7 +365,6 @@ def load_closed_trades_readonly(
     origins_filter: set[str] | None = None,
     default_origin: str = "legacy",
 ) -> list[dict[str, Any]]:
-    """Đọc các lệnh đã đóng từ `closed_trades` ở chế độ Read-Only (`?mode=ro`)."""
     conn = _connect_readonly(db_path)
     if conn is None:
         return []
@@ -201,20 +375,54 @@ def load_closed_trades_readonly(
         }
         if "closed_trades" not in tables:
             return []
+        is_isolated_paper = db_path.name.strip().lower() != "paper_trading.sqlite3"
+        acct_ccy_hint: str | None = None
+        if "paper_account" in tables:
+            pa_cols = {
+                str(c[1])
+                for c in conn.execute("PRAGMA table_info(paper_account)").fetchall()
+            }
+            sel_pa = "SELECT balance" + (", currency" if "currency" in pa_cols else "") + " FROM paper_account WHERE id = 1"
+            pa_row = conn.execute(sel_pa).fetchone()
+            if pa_row is not None:
+                if "currency" in pa_cols and pa_row["currency"]:
+                    acct_ccy_hint = str(pa_row["currency"]).strip().upper()
+                elif is_isolated_paper and pa_row["balance"] is not None:
+                    try:
+                        if Decimal(str(pa_row["balance"])) >= Decimal("500"):
+                            acct_ccy_hint = "USC"
+                    except Exception:
+                        pass
+        partial_done_map: dict[str, bool] = {}
+        if "paper_position_lifecycle" in tables:
+            lc_cols = {
+                str(c[1])
+                for c in conn.execute("PRAGMA table_info(paper_position_lifecycle)").fetchall()
+            }
+            if "partial_tp_done" in lc_cols:
+                for r in conn.execute("SELECT position_id, partial_tp_done FROM paper_position_lifecycle").fetchall():
+                    if r["partial_tp_done"]:
+                        partial_done_map[str(r["position_id"])] = True
+        close_notes_map: dict[str, str] = {}
+        if "paper_trade_close_notes" in tables:
+            for r in conn.execute("SELECT position_id, close_note FROM paper_trade_close_notes").fetchall():
+                if r["close_note"]:
+                    close_notes_map[str(r["position_id"])] = str(r["close_note"])
         origins: dict[str, str] = {}
         for owner_tbl in ("paper_position_owners", "position_origins"):
             if owner_tbl in tables:
                 for r in conn.execute(f"SELECT position_id, origin FROM {owner_tbl}").fetchall():
                     origins[str(r["position_id"])] = str(r["origin"])
                 break
+        ct_cols = {
+            str(c[1])
+            for c in conn.execute("PRAGMA table_info(closed_trades)").fetchall()
+        }
+        pnl_ccy_col = ", pnl_currency" if "pnl_currency" in ct_cols else ""
         rows = conn.execute(
-            """
-            SELECT position_id, symbol, side, volume, entry_price, stop_loss, take_profit,
-                   opened_at_msc, exit_price, closed_at_msc, reason, realized_pnl
-            FROM closed_trades
-            WHERE closed_at_msc >= ?
-            ORDER BY closed_at_msc ASC
-            """,
+            f"SELECT position_id, symbol, side, volume, entry_price, stop_loss, take_profit, "
+            f"opened_at_msc, exit_price, closed_at_msc, reason, realized_pnl{pnl_ccy_col} "
+            f"FROM closed_trades WHERE closed_at_msc >= ? ORDER BY closed_at_msc ASC",
             (cutoff_msc,),
         ).fetchall()
         out: list[dict[str, Any]] = []
@@ -223,40 +431,66 @@ def load_closed_trades_readonly(
             origin_val = origins.get(pid, default_origin)
             if origins_filter is not None and origin_val not in origins_filter:
                 continue
-            pnl_dec = Decimal(str(r["realized_pnl"]))
-            entry_dec = Decimal(str(r["entry_price"]))
-            sl_dec = Decimal(str(r["stop_loss"]))
-            side = str(r["side"])
-            reason = str(r["reason"])
-            outcome = classify_close_outcome(
-                reason,
-                pnl_dec,
-                side=side,
-                entry_price=entry_dec,
-                stop_loss=sl_dec,
-            )
-            opened_msc = int(r["opened_at_msc"])
-            closed_msc = int(r["closed_at_msc"])
-            open_dt = datetime.fromtimestamp(opened_msc / 1000.0, tz=timezone.utc)
-            close_dt = datetime.fromtimestamp(closed_msc / 1000.0, tz=timezone.utc)
+            rk = set(r.keys())
+            try:
+                entry_dec = Decimal(str(r["entry_price"]))
+                sl_dec = Decimal(str(r["stop_loss"]))
+                tp_dec = Decimal(str(r["take_profit"]))
+                exit_dec = Decimal(str(r["exit_price"]))
+                vol_dec = Decimal(str(r["volume"]))
+                if not all(d.is_finite() for d in (entry_dec, sl_dec, tp_dec, exit_dec, vol_dec)):
+                    raise ValueError("non-finite decimal field")
+                sym_str = str(r["symbol"]).strip()
+                raw_pnl_ccy = r["pnl_currency"] if "pnl_currency" in rk else None
+                pnl_usd_dec, pnl_usc_dec, eff_ccy = normalize_closed_trade_pnl(
+                    r["realized_pnl"],
+                    pnl_currency=raw_pnl_ccy,
+                    symbol=sym_str,
+                    entry_price=entry_dec,
+                    exit_price=exit_dec,
+                    volume=vol_dec,
+                    is_isolated_paper=is_isolated_paper,
+                    account_currency_hint=acct_ccy_hint if acct_ccy_hint in CENT_ACCOUNT_CURRENCIES else None,
+                )
+                side = str(r["side"])
+                reason = str(r["reason"])
+                outcome = classify_close_outcome(
+                    reason,
+                    pnl_usd_dec,
+                    side=side,
+                    entry_price=entry_dec,
+                    stop_loss=sl_dec,
+                    symbol=sym_str,
+                    exit_price=exit_dec,
+                    partial_tp_done=partial_done_map.get(pid, False),
+                    close_note=close_notes_map.get(pid),
+                )
+                opened_msc = int(r["opened_at_msc"])
+                closed_msc = int(r["closed_at_msc"])
+                open_dt = datetime.fromtimestamp(opened_msc / 1000.0, tz=timezone.utc)
+                close_dt = datetime.fromtimestamp(closed_msc / 1000.0, tz=timezone.utc)
+            except (ValueError, ArithmeticError, TypeError, OverflowError, OSError) as exc:
+                logger.warning("Bỏ qua closed_trade lỗi dữ liệu (%s) trong %s: %s", pid, db_path, exc)
+                continue
             out.append(
                 {
                     "position_id": pid,
-                    "symbol": str(r["symbol"]).strip(),
+                    "symbol": sym_str,
                     "side": side,
-                    "volume": float(r["volume"]),
+                    "volume": float(vol_dec),
                     "entry_price": float(entry_dec),
                     "stop_loss": float(sl_dec),
-                    "take_profit": float(r["take_profit"]),
-                    "exit_price": float(r["exit_price"]),
+                    "take_profit": float(tp_dec),
+                    "exit_price": float(exit_dec),
                     "opened_at": open_dt,
                     "closed_at": close_dt,
                     "hold_min": max(0.0, (closed_msc - opened_msc) / 60000.0),
                     "reason": reason,
                     "outcome": outcome,
                     "origin": origin_val,
-                    "pnl_usd": float(pnl_dec),
-                    "pnl_usc": float(pnl_dec) * 100.0,
+                    "pnl_usd": float(pnl_usd_dec),
+                    "pnl_usc": float(pnl_usc_dec),
+                    "pnl_currency": eff_ccy,
                     "session": session_vn(open_dt),
                     "weekday": open_dt.astimezone(HCM).strftime("%a"),
                 }
@@ -267,7 +501,6 @@ def load_closed_trades_readonly(
 
 
 def compute_group_stats(trades: list[dict[str, Any]]) -> dict[str, Any]:
-    """Tính tập chỉ số hiệu suất chuẩn cho 1 danh sách lệnh đóng."""
     n = len(trades)
     if n == 0:
         return {
@@ -337,7 +570,6 @@ def _load_flow_overrides_from_root(
     root: Path,
     live_db_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Đọc override cấu hình luồng chuyên biệt (100% Read-Only) dùng chung resolver với runtime."""
     main_db = Path(live_db_path) if live_db_path is not None else (root / "data" / "paper_trading.sqlite3")
     return load_all_flow_overrides(db_path=main_db, root_dir=root)
 
@@ -345,76 +577,104 @@ def _load_flow_overrides_from_root(
 def discover_peer_flows_readonly(
     root_dir: Path | None = None,
     live_db_path: Path | None = None,
+    *,
+    include_boss: bool = False,
 ) -> list[dict[str, Any]]:
-    """Liệt kê toàn bộ 25 cá thể luồng ngang hàng (`B1..B4, B6..B9`, `XAU X1..X3, L2, L8..L10`, `GBP L1/L2/G2`, `EUR L2/E2/E3`, `JPY J1`, `USTEC T1`, `USOIL U1/U2`) ở chế độ Read-Only."""
     root = Path(root_dir).resolve() if root_dir is not None else ROOT_DIR
     main_db = Path(live_db_path) if live_db_path is not None else (root / "data" / "paper_trading.sqlite3")
+    from .flow_storage_identity import resolve_flow_storage_identity
+
+    from .experimental_flows import read_db_flow_overrides_readonly
+    effective_configs = resolve_effective_flow_configs(db_path=main_db, root_dir=root)
+    db_overrides = read_db_flow_overrides_readonly(main_db) if main_db.exists() else {}
     flows: list[dict[str, Any]] = []
+    seen_fids: set[str] = set()
 
-    for sym in LIVE_SYMBOLS:
-        sprof = get_symbol_profile(sym)
-        st = load_live_params_readonly(main_db, sym)
-        is_btc = "BTC" in sym.upper()
-        is_jpy = "USDJPY" in sym.upper()
-        is_xau = "XAU" in sym.upper() or "GOLD" in sym.upper()
-        if (sprof is None or bool(sprof.enable_luong_1)) and not is_forex_l2_only_symbol(sym):
-            fid = "B1" if is_btc else ("J1" if is_jpy else ("X1" if is_xau else "L1"))
-            mode = "OFF" if not st["enabled"] else ("LIVE" if st["l1_live_mode"] else "PAPER")
-            live_origs = (
-                {"auto_b1", "auto_l1", "auto_smc"}
-                if is_btc
-                else (
-                    {"auto_j1", "auto_l1", "auto_smc"}
-                    if is_jpy
-                    else ({"auto_x1", "auto_l1", "auto_smc"} if is_xau else {"auto_l1", "auto_smc"})
-                )
-            )
-            role_lbl = (
-                f"Composite POI ({st['trigger_tf']}/{st['setup_tf']}/{st['macro_tf']})"
-                if is_xau
-                else f"POI Stack ({st['trigger_tf']}/{st['setup_tf']}/{st['macro_tf']})"
-            )
-            flows.append(
-                {
-                    "flow_key": f"{sym}:{fid}",
-                    "flow_id": fid,
-                    "symbol": sym,
-                    "role": role_lbl,
-                    "configured_mode": mode,
-                    "paper_db_path": root / f"data/l1_{sym.lower()}_paper_trading.sqlite3",
-                    "initial_balance_usc": float(FLOW_PAPER_INITIAL_BALANCE),
-                    "live_origins": live_origs,
-                }
-            )
-        if sprof is None or bool(sprof.enable_luong_2):
-            fid2 = "B2" if is_btc else "L2"
-            mode2 = "OFF" if not st["l2_enabled"] else ("LIVE" if st["l2_live_mode"] else "PAPER")
-            flows.append(
-                {
-                    "flow_key": f"{sym}:{fid2}",
-                    "flow_id": fid2,
-                    "symbol": sym,
-                    "role": f"SFP Sweep ({st['l2_trigger_tf']}/{st['l2_setup_tf']}/{st['l2_macro_tf']})",
-                    "configured_mode": mode2,
-                    "paper_db_path": root / f"data/l2_{sym.lower()}_paper_trading.sqlite3",
-                    "initial_balance_usc": float(FLOW_PAPER_INITIAL_BALANCE),
-                    "live_origins": {"auto_b2", "auto_l2"} if is_btc else {"auto_l2"},
-                }
-            )
-
-    for cfg in resolve_effective_flow_configs(db_path=main_db, root_dir=root):
-        db_raw = Path(str(cfg.db_path))
-        paper_db = db_raw if db_raw.is_absolute() else (root / db_raw)
+    for cfg in effective_configs:
+        fid_up = cfg.flow_id.strip().upper()
+        if fid_up in seen_fids:
+            continue
+        seen_fids.add(fid_up)
+        identity = resolve_flow_storage_identity(
+            cfg.symbol,
+            cfg.flow_id,
+            root / "data",
+            effective_configs=effective_configs,
+        )
+        if identity is None:
+            continue
+        live_origins = {f"auto_{cfg.flow_id.lower()}"}
+        if cfg.poi_kind == "smc_poi_stack":
+            live_origins.update(core_slot_matching_origins(cfg.symbol, 1))
+        elif cfg.poi_kind == "key_liquidity_sfp":
+            live_origins.update(core_slot_matching_origins(cfg.symbol, 2))
+        role_str = f"{cfg.poi_kind} ({cfg.trigger_tf}/{cfg.setup_tf}/{cfg.macro_tf})"
+        configured_mode = "OFF" if not cfg.enabled else ("LIVE" if cfg.live_mode else "PAPER")
+        if fid_up not in db_overrides and cfg.poi_kind in ("smc_poi_stack", "key_liquidity_sfp") and main_db.exists():
+            st = load_live_params_readonly(main_db, cfg.symbol)
+            if st.get("_has_db_row"):
+                if cfg.poi_kind == "smc_poi_stack":
+                    configured_mode = "OFF" if not st["enabled"] else ("LIVE" if st["l1_live_mode"] else "PAPER")
+                    t_tf = st.get("trigger_tf") or cfg.trigger_tf
+                    s_tf = st.get("setup_tf") or cfg.setup_tf
+                    m_tf = st.get("macro_tf") or cfg.macro_tf
+                    role_str = f"{cfg.poi_kind} ({t_tf}/{s_tf}/{m_tf})"
+                else:
+                    configured_mode = "OFF" if not st["l2_enabled"] else ("LIVE" if st["l2_live_mode"] else "PAPER")
+                    t_tf = st.get("l2_trigger_tf") or cfg.trigger_tf
+                    s_tf = st.get("l2_setup_tf") or cfg.setup_tf
+                    m_tf = st.get("l2_macro_tf") or cfg.macro_tf
+                    role_str = f"{cfg.poi_kind} ({t_tf}/{s_tf}/{m_tf})"
+        raw_ib = float(cfg.initial_balance)
+        ib_usd = (raw_ib / 100.0) if (math.isfinite(raw_ib) and raw_ib >= 500.0) else raw_ib
         flows.append(
             {
                 "flow_key": f"{cfg.symbol}:{cfg.flow_id}",
                 "flow_id": cfg.flow_id,
                 "symbol": cfg.symbol,
-                "role": f"{cfg.poi_kind} ({cfg.trigger_tf}/{cfg.setup_tf}/{cfg.macro_tf})",
-                "configured_mode": "OFF" if not cfg.enabled else ("LIVE" if cfg.live_mode else "PAPER"),
-                "paper_db_path": paper_db,
-                "initial_balance_usc": float(cfg.initial_balance),
-                "live_origins": {f"auto_{cfg.flow_id.lower()}"},
+                "role": role_str,
+                "configured_mode": configured_mode,
+                "config_hash": _flow_strategy_hash(asdict(cfg)),
+                "paper_db_path": identity.db_path,
+                "initial_balance_usc": ib_usd * 100.0,
+                "live_origins": live_origins,
+            }
+        )
+
+    boss_settings_path = root / "data" / "boss_settings.json"
+    boss_db_path = root / "data" / "boss_paper.db"
+    if include_boss and (
+        root.resolve() == ROOT_DIR.resolve()
+        or boss_settings_path.exists()
+        or boss_db_path.exists()
+    ):
+        boss_enabled = True
+        boss_live = False
+        boss_model = "gemini-4-neon"
+        if boss_settings_path.exists():
+            try:
+                b_raw = json.loads(boss_settings_path.read_text(encoding="utf-8"))
+                if isinstance(b_raw, dict):
+                    if "enabled" in b_raw:
+                        boss_enabled = bool(b_raw["enabled"])
+                    if "live_mode" in b_raw:
+                        boss_live = bool(b_raw["live_mode"])
+                    if b_raw.get("model"):
+                        boss_model = str(b_raw["model"]).strip()
+            except Exception:
+                pass
+        boss_mode = "OFF" if not boss_enabled else ("LIVE" if boss_live else "PAPER")
+        flows.append(
+            {
+                "flow_key": "BOSS",
+                "flow_id": "BOSS",
+                "symbol": "MULTI",
+                "role": f"boss_ai_review ({boss_model})",
+                "configured_mode": boss_mode,
+                "config_hash": _flow_strategy_hash({"flow_id": "BOSS", "model": boss_model}),
+                "paper_db_path": boss_db_path,
+                "initial_balance_usc": float(FLOW_PAPER_INITIAL_BALANCE) * 100.0,
+                "live_origins": {"flow_BOSS", "flow_boss"},
             }
         )
     return flows
@@ -426,7 +686,6 @@ def evaluate_promotion_gate(
     paper_stats: dict[str, Any],
     initial_balance_usc: float = 4000.0,
 ) -> dict[str, str]:
-    """Cổng đánh giá chuyển đổi `Paper ⇄ Live` chống overfit cho từng cá thể luồng."""
     mode = str(configured_mode).strip().upper()
     if mode == "OFF":
         return {"verdict": "OFF", "badge": "⏸️ Đang tắt", "note": "Luồng đang tắt chủ đích."}
@@ -462,7 +721,6 @@ def evaluate_promotion_gate(
             ),
         }
 
-    # mode == "LIVE"
     l_n = int(live_stats.get("n") or 0)
     l_pf = live_stats.get("pf")
     l_net = float(live_stats.get("net_usc") or 0.0)
@@ -488,6 +746,181 @@ def evaluate_promotion_gate(
         "verdict": "KEEP_LIVE",
         "badge": "✅ Giữ LIVE ổn định",
         "note": f"Live ổn định (n={l_n}, PF={l_pf if l_pf is not None else '-'}, Net={l_net:+.0f} USC).",
+    }
+
+
+_LEGACY_ORIGIN_FLOW_ALIASES: dict[str, str] = {
+    "auto_l8": "X6",
+    "auto_l9": "X7",
+    "auto_l10": "X8",
+    "auto_u1": "O1",
+    "auto_u2": "O2",
+    "auto_b2_legacy": "B2_LEGACY",
+    "flow_boss": "BOSS",
+}
+
+
+def resolve_trade_flow_id(
+    origin: str,
+    symbol: str,
+    position_id: str,
+    fill_flow_map: dict[str, str],
+) -> str:
+    orig_raw = str(origin or "").strip().lower()
+    sym_up = str(symbol or "").strip().upper()
+    if orig_raw in _LEGACY_ORIGIN_FLOW_ALIASES:
+        return _LEGACY_ORIGIN_FLOW_ALIASES[orig_raw]
+    if orig_raw in ("auto_smc", "auto_l1"):
+        return core_slot_flow_id(sym_up, 1)
+    if orig_raw == "auto_l2":
+        return core_slot_flow_id(sym_up, 2)
+    if (
+        orig_raw.startswith("auto_")
+        and len(orig_raw) >= 7
+        and orig_raw[5] in ("x", "b", "j", "g", "e", "t", "o")
+        and orig_raw[6:].isdigit()
+    ):
+        return orig_raw[5:].upper()
+    if orig_raw.startswith("auto_l") and orig_raw[6:].isdigit():
+        return f"L{orig_raw[6:]}"
+    raw_fl = fill_flow_map.get(
+        str(position_id),
+        "L1" if orig_raw == "auto_smc" else "UNKNOWN",
+    ).upper()
+    if raw_fl == "L1":
+        return core_slot_flow_id(sym_up, 1)
+    if raw_fl == "L2":
+        return core_slot_flow_id(sym_up, 2)
+    return raw_fl
+
+
+def evaluate_all_flows_promotion(
+    days: int = 30,
+    *,
+    root_dir: Path | None = None,
+    live_db_path: Path | None = None,
+    journal_path: Path | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    root = Path(root_dir).resolve() if root_dir is not None else ROOT_DIR
+    main_db = Path(live_db_path) if live_db_path is not None else (root / "data" / "paper_trading.sqlite3")
+    j_path = Path(journal_path) if journal_path is not None else (root / "data" / "tuning" / "live_journal.jsonl")
+    now_dt = _coerce_utc_dt(now_utc)
+    now_vn = now_dt.astimezone(HCM)
+    cutoff_dt = now_dt - timedelta(days=max(int(days), 1))
+    cutoff_msc = int(cutoff_dt.timestamp() * 1000)
+
+    all_trades = load_closed_trades_readonly(main_db, cutoff_msc, default_origin="legacy")
+    fill_flow_map: dict[str, str] = {}
+    for ev in _read_jsonl(j_path):
+        if ev.get("event") == "filled" and ev.get("position_id") is not None:
+            dt_ev = _parse_iso_utc(ev.get("logged_at"))
+            if dt_ev is None or dt_ev >= cutoff_dt:
+                fill_flow_map[str(ev["position_id"])] = str(ev.get("flow") or "UNKNOWN")
+
+    auto_trades: list[dict[str, Any]] = []
+    for t in all_trades:
+        if t["origin"] == "manual":
+            continue
+        if t["origin"] in ("legacy", "unknown") and t["position_id"] not in fill_flow_map:
+            continue
+        item = dict(t)
+        item["flow"] = resolve_trade_flow_id(t["origin"], t["symbol"], t["position_id"], fill_flow_map)
+        auto_trades.append(item)
+
+    peer_flows = discover_peer_flows_readonly(root_dir=root, live_db_path=main_db)
+    epochs = resolve_flow_strategy_epochs_readonly(root, cutoff_utc=cutoff_dt)
+    scorecard: list[dict[str, Any]] = []
+    promote_candidates: list[dict[str, Any]] = []
+    demote_alerts: list[dict[str, Any]] = []
+    creeping_sl_alerts: list[dict[str, Any]] = []
+    summary_counts: dict[str, int] = {}
+
+    for pf in peer_flows:
+        sym = pf["symbol"]
+        sym_up = sym.strip().upper()
+        fid = pf["flow_id"]
+        fid_up = fid.strip().upper()
+        raw_live = [
+            t for t in auto_trades
+            if (sym_up == "MULTI" or t["symbol"].upper() == sym_up) and t.get("flow") == fid
+        ]
+        raw_paper = [
+            t for t in load_closed_trades_readonly(pf["paper_db_path"], cutoff_msc)
+            if t["origin"] != "manual" and (sym_up == "MULTI" or t["symbol"].upper() == sym_up)
+        ]
+        ep = epochs.get(fid_up)
+        ep_dt = ep["epoch_utc"] if ep is not None else None
+        if ep_dt is not None:
+            sub_live = [t for t in raw_live if t["opened_at"] >= ep_dt]
+            sub_paper = [t for t in raw_paper if t["opened_at"] >= ep_dt]
+        else:
+            sub_live = raw_live
+            sub_paper = raw_paper
+        prior_live_n = len(raw_live) - len(sub_live)
+        prior_paper_n = len(raw_paper) - len(sub_paper)
+        st_live = compute_group_stats(sub_live)
+        st_paper = compute_group_stats(sub_paper)
+        gate_res = evaluate_promotion_gate(
+            pf["configured_mode"],
+            st_live,
+            st_paper,
+            initial_balance_usc=float(pf["initial_balance_usc"]),
+        )
+        mode_up = str(pf["configured_mode"]).strip().upper()
+        active_stream = sub_live if (mode_up == "LIVE" and len(sub_live) > 0) else (sub_paper if len(sub_paper) > 0 else sub_live)
+        sl_drift = compute_rolling_sl_drift(
+            active_stream,
+            time_key="closed_at",
+            outcome_key="outcome",
+            include_daily_series=False,
+        )
+        verdict = gate_res["verdict"]
+        note_txt = gate_res["note"]
+        prior_mode_n = prior_live_n if mode_up == "LIVE" else prior_paper_n
+        if ep_dt is not None and prior_mode_n > 0:
+            note_txt = (
+                f"{note_txt} (Kỳ cấu hình mới từ {ep_dt.strftime('%Y-%m-%d %H:%M')} UTC; "
+                f"bỏ qua {prior_mode_n} lệnh cấu hình cũ)."
+            )
+        summary_counts[verdict] = summary_counts.get(verdict, 0) + 1
+        card = {
+            "flow_key": pf["flow_key"],
+            "symbol": sym,
+            "flow_id": fid,
+            "role": pf["role"],
+            "configured_mode": pf["configured_mode"],
+            "config_hash": pf.get("config_hash"),
+            "epoch_since_utc": ep_dt.isoformat() if ep_dt is not None else None,
+            "epoch_source": ep["source"] if ep is not None else None,
+            "prior_epoch_live_n": prior_live_n,
+            "prior_epoch_paper_n": prior_paper_n,
+            "live_stats": st_live,
+            "paper_stats": st_paper,
+            "sl_drift": sl_drift,
+            "sl_drift_badge": format_sl_drift_badge(sl_drift),
+            "verdict": verdict,
+            "badge": gate_res["badge"],
+            "note": note_txt,
+        }
+        scorecard.append(card)
+        if verdict == "PROMOTE_TO_LIVE":
+            promote_candidates.append(card)
+        elif verdict == "DEMOTE_TO_PAPER":
+            demote_alerts.append(card)
+        if mode_up != "OFF" and sl_drift.get("alert"):
+            creeping_sl_alerts.append(card)
+
+    return {
+        "window_days": max(int(days), 1),
+        "generated_at_utc": now_dt.isoformat(),
+        "generated_at_vn": now_vn.strftime("%Y-%m-%d %H:%M GMT+7"),
+        "total_flows": len(scorecard),
+        "scorecard": scorecard,
+        "promote_candidates": promote_candidates,
+        "demote_alerts": demote_alerts,
+        "creeping_sl_alerts": creeping_sl_alerts,
+        "summary_counts": summary_counts,
     }
 
 
@@ -554,11 +987,10 @@ def update_routine_context_state(
     extra_audit: dict[str, Any] | None = None,
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
-    """Tổng hợp và ghi nguyên tử `data/routine_context_state.json` (100% an toàn, không làm hỏng luồng chính)."""
     try:
         root = Path(root_dir).resolve() if root_dir is not None else ROOT_DIR
         target = Path(state_path) if state_path is not None else (root / "data" / "routine_context_state.json")
-        now_dt = now_utc.astimezone(timezone.utc) if now_utc is not None else datetime.now(timezone.utc)
+        now_dt = _coerce_utc_dt(now_utc)
         now_vn = now_dt.astimezone(HCM)
         cutoff_7d = now_dt - timedelta(days=7)
         cutoff_24h = now_dt - timedelta(hours=24)
@@ -587,10 +1019,10 @@ def update_routine_context_state(
             if ev.get("event") == "filled" and ev.get("position_id") is not None:
                 raw_fl = str(ev.get("flow") or "").upper()
                 sym_ev = str(ev.get("symbol") or "").upper()
-                if "BTC" in sym_ev and raw_fl in ("L1", "L2"):
-                    raw_fl = f"B{raw_fl[1]}"
-                elif "USDJPY" in sym_ev and raw_fl == "L1":
-                    raw_fl = "J1"
+                if raw_fl == "L1":
+                    raw_fl = core_slot_flow_id(sym_ev, 1)
+                elif raw_fl == "L2":
+                    raw_fl = core_slot_flow_id(sym_ev, 2)
                 fill_flow_map[str(ev["position_id"])] = raw_fl
 
         live_raw_7d = load_closed_trades_readonly(main_db, cutoff_7d_msc, default_origin="legacy")
@@ -607,25 +1039,29 @@ def update_routine_context_state(
 
         paper_all_7d: list[dict[str, Any]] = []
         losing_streak_flows: list[dict[str, Any]] = []
+        epochs_7d = resolve_flow_strategy_epochs_readonly(root, cutoff_utc=cutoff_7d)
 
         for pf in peer_flows:
             sym = pf["symbol"]
             fid = pf["flow_id"]
             sym_up = sym.upper()
-            origins = set(pf["live_origins"]) - {"auto_smc"}
-            default_smc_fid = "B1" if "BTC" in sym_up else ("J1" if "USDJPY" in sym_up else "L1")
+            ep_7d = epochs_7d.get(fid.strip().upper())
+            ep_7d_dt = ep_7d["epoch_utc"] if ep_7d is not None else None
+            origins_low = {str(o).lower() for o in (set(pf["live_origins"]) - {"auto_smc"})}
+            default_smc_fid = core_slot_flow_id(sym_up, 1) if sym_up != "MULTI" else ""
             fl_live_7d = [
                 t for t in live_all_7d
-                if t["symbol"].upper() == sym_up
+                if (sym_up == "MULTI" or t["symbol"].upper() == sym_up)
                 and (
-                    t["origin"] in origins
+                    str(t["origin"]).lower() in origins_low
                     or (
                         t["origin"] in ("auto_smc", "legacy", "unknown")
                         and fill_flow_map.get(t["position_id"], default_smc_fid if t["origin"] == "auto_smc" else "") == fid
                     )
                 )
             ]
-            st_l, last_l = _trailing_losing_streak(fl_live_7d)
+            fl_live_epoch = [t for t in fl_live_7d if t["opened_at"] >= ep_7d_dt] if ep_7d_dt is not None else fl_live_7d
+            st_l, last_l = _trailing_losing_streak(fl_live_epoch)
             if st_l >= 2:
                 losing_streak_flows.append(
                     {
@@ -644,10 +1080,11 @@ def update_routine_context_state(
                     cutoff_7d_msc,
                     default_origin=next(iter(sorted(pf["live_origins"])), "auto_smc"),
                 )
-                if t["origin"] != "manual" and t["symbol"].upper() == sym_up
+                if t["origin"] != "manual" and (sym_up == "MULTI" or t["symbol"].upper() == sym_up)
             ]
             paper_all_7d.extend(p_trades_7d)
-            st_p, last_p = _trailing_losing_streak(p_trades_7d)
+            p_trades_epoch = [t for t in p_trades_7d if t["opened_at"] >= ep_7d_dt] if ep_7d_dt is not None else p_trades_7d
+            st_p, last_p = _trailing_losing_streak(p_trades_epoch)
             if st_p >= 2:
                 losing_streak_flows.append(
                     {
@@ -691,7 +1128,6 @@ def update_routine_context_state(
                 )
         recent_changes = recent_changes[-10:]
 
-        # Preserve & update the 3 memory branches
         liq_mem = dict(prev.get("liquidity_and_macro_memory") or {})
         if extra_liquidity is not None:
             completed_24h = _merge_completed_blackouts(
@@ -746,10 +1182,7 @@ def update_routine_context_state(
             "audit_memory": audit_mem,
         }
 
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = target.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp_path.replace(target)
+        _atomic_write_text(target, json.dumps(state, indent=2, ensure_ascii=False))
         return state
     except Exception as exc:
         logger.warning(

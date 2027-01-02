@@ -1,0 +1,52 @@
+{"logged_at": "2026-11-28T06:05:09.086167+00:00", "symbol": "USDJPYc", "param": "trigger_tf", "old": "15min", "new": "5min", "api_synced": true}
+{"logged_at": "2026-11-28T06:05:09.086167+00:00", "symbol": "USDJPYc", "param": "setup_tf", "old": "1h", "new": "15min", "api_synced": true}
+{"logged_at": "2026-11-28T06:05:09.086167+00:00", "symbol": "USDJPYc", "param": "macro_tf", "old": "4h", "new": "1h", "api_synced": true}
+{"logged_at": "2026-11-30T23:37:12.257860+00:00", "symbol": "GBPUSDc", "param": "displacement_mult", "old": 1.0, "new": 0.8, "api_synced": false}
+{"logged_at": "2026-12-01T15:32:48.731574+00:00", "symbol": "XAUUSDc", "param": "displacement_mult", "old": 1.0, "new": 0.7, "api_synced": false}
+{"logged_at": "2026-12-01T15:32:59.313335+00:00", "symbol": "GBPUSDc", "param": "displacement_mult", "old": 0.8, "new": 0.65, "api_synced": false}
+{"logged_at": "2026-12-15T01:31:51.602755+00:00", "symbol": "BTCUSDc", "flow": "B2", "param": "max_mss_body_atr", "old": 1.8, "new": 1.6, "api_synced": false}
+{"logged_at": "2026-12-15T01:31:51.602755+00:00", "symbol": "BTCUSDc", "flow": "B4", "param": "max_macro_e21_overshoot_atr", "old": null, "new": 0.55, "api_synced": false}
+{"logged_at": "2026-12-20T10:19:23.804457+00:00", "symbol": "XAUUSDc", "flow": "X7", "param": "displacement_mult", "old": 0.4, "new": 0.6, "api_synced": false}
+{"logged_at": "2026-12-22T21:15:48.987093+00:00", "symbol": "XAUUSDc", "flow": "X5", "param": "swing_left", "old": 3, "new": 4, "api_synced": false}
+{"logged_at": "2026-12-25T02:44:34.690334+00:00", "symbol": "XAUUSDc", "flow": "X1", "param": "trigger_tf", "old": "20min", "new": "5min", "api_synced": false}
+{"logged_at": "2026-12-25T02:44:34.690334+00:00", "symbol": "XAUUSDc", "flow": "X1", "param": "macro_tf", "old": "3h", "new": "4h", "api_synced": false}
+{"logged_at": "2026-12-25T02:44:40.612806+00:00", "symbol": "XAUUSDc", "flow": "X6", "param": "setup_tf", "old": "12min", "new": "9min", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:25.637838+00:00", "symbol": "BTCUSDc", "flow": "B1", "param": "trigger_tf", "old": "1h", "new": "5min", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:25.637838+00:00", "symbol": "BTCUSDc", "flow": "B1", "param": "setup_tf", "old": "4h", "new": "1h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:25.637838+00:00", "symbol": "BTCUSDc", "flow": "B1", "param": "macro_tf", "old": "12h", "new": "4h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:29.193055+00:00", "symbol": "BTCUSDc", "flow": "B2", "param": "trigger_tf", "old": "45min", "new": "15min", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:29.193055+00:00", "symbol": "BTCUSDc", "flow": "B2", "param": "setup_tf", "old": "3h", "new": "1h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:29.193055+00:00", "symbol": "BTCUSDc", "flow": "B2", "param": "macro_tf", "old": "12h", "new": "4h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:32.675357+00:00", "symbol": "BTCUSDc", "flow": "B3", "param": "trigger_tf", "old": "9min", "new": "5min", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:32.675357+00:00", "symbol": "BTCUSDc", "flow": "B3", "param": "setup_tf", "old": "45min", "new": "15min", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:32.675357+00:00", "symbol": "BTCUSDc", "flow": "B3", "param": "macro_tf", "old": "3h", "new": "1h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:39.433193+00:00", "symbol": "BTCUSDc", "flow": "B5", "param": "trigger_tf", "old": "20min", "new": "15min", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:42.889047+00:00", "symbol": "BTCUSDc", "flow": "B6", "param": "trigger_tf", "old": "45min", "new": "15min", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:42.889047+00:00", "symbol": "BTCUSDc", "flow": "B6", "param": "setup_tf", "old": "3h", "new": "1h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:42.889047+00:00", "symbol": "BTCUSDc", "flow": "B6", "param": "macro_tf", "old": "12h", "new": "4h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:49.782258+00:00", "symbol": "BTCUSDc", "flow": "B8", "param": "macro_tf", "old": "45min", "new": "1h", "api_synced": false}
+{"logged_at": "2026-12-25T07:32:53.178067+00:00", "symbol": "BTCUSDc", "flow": "B10", "param": "min_opposing_htf_ob_room_r", "old": null, "new": 1.0, "api_synced": false}
+{"logged_at": "2026-12-25T08:03:45.577648+00:00", "symbol": "BTCUSDc", "flow": "B6", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2026-12-25T08:03:49.042733+00:00", "symbol": "BTCUSDc", "flow": "B10", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2026-12-25T08:03:52.441994+00:00", "symbol": "BTCUSDc", "flow": "B11", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2026-12-25T16:31:29.521885+00:00", "symbol": "BTCUSDc", "flow": "B2", "param": "min_opposing_htf_ob_room_r", "old": null, "new": 0.87, "api_synced": false}
+{"logged_at": "2026-12-27T10:48:24.991076+00:00", "symbol": "BTCUSDc", "flow": "B11", "param": "displacement_mult", "old": 0.55, "new": 0.79, "api_synced": false}
+{"logged_at": "2026-12-28T00:57:12.142071+00:00", "symbol": "BTCUSDc", "flow": "B7", "param": "buffer_atr_mult", "old": 0.8, "new": 0.5, "api_synced": false}
+{"logged_at": "2026-12-28T07:55:49.995121+00:00", "symbol": "XAUUSDc", "flow": "X2", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2026-12-28T07:55:53.302062+00:00", "symbol": "XAUUSDc", "flow": "X7", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2026-12-28T07:55:55.207398+00:00", "symbol": "XAUUSDc", "flow": "X10", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2026-12-28T07:55:56.985299+00:00", "symbol": "XAUUSDc", "flow": "X11", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2026-12-28T07:55:59.014498+00:00", "symbol": "BTCUSDc", "flow": "B2", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2026-12-28T07:56:00.894242+00:00", "symbol": "BTCUSDc", "flow": "B4", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2026-12-28T07:56:03.136372+00:00", "symbol": "BTCUSDc", "flow": "B6", "param": "tp_mode", "old": "legacy_rr", "new": "tiered_clear_path_dol", "api_synced": false}
+{"logged_at": "2027-01-02T03:40:29.079767+00:00", "symbol": "XAUUSDc", "flow": "X3", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:35.313302+00:00", "symbol": "XAUUSDc", "flow": "X10", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:41.162032+00:00", "symbol": "XAUUSDc", "flow": "X7", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:46.487565+00:00", "symbol": "XAUUSDc", "flow": "X4", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:52.137229+00:00", "symbol": "XAUUSDc", "flow": "X5", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:40:57.475435+00:00", "symbol": "BTCUSDc", "flow": "B1", "param": "live_mode", "old": true, "new": false, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:02.679860+00:00", "symbol": "BTCUSDc", "flow": "B11", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:07.917073+00:00", "symbol": "BTCUSDc", "flow": "B3", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:13.119615+00:00", "symbol": "BTCUSDc", "flow": "B9", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:18.313599+00:00", "symbol": "EURUSDc", "flow": "E1", "param": "live_mode", "old": false, "new": true, "api_synced": false}
+{"logged_at": "2027-01-02T03:41:23.689460+00:00", "symbol": "GBPUSDc", "flow": "G4", "param": "live_mode", "old": false, "new": true, "api_synced": false}

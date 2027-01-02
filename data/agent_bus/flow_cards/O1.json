@@ -1,0 +1,172 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "O1",
+ "symbol": "USOILc",
+ "mode": "PAPER",
+ "role": "v_reversal_breakout (5min/15min/1h)",
+ "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "config_hash": "e1ce2d01594e0c7e",
+ "perf": {
+  "window_days": 14,
+  "status": "ok",
+  "coverage_ok": false,
+  "n": 1,
+  "exp": 1.39,
+  "pf": 99.0,
+  "wr": 100.0,
+  "sum_r": 1.39,
+  "max_dd": 0.0,
+  "oos_n": 1,
+  "funnel": {
+   "bars": 2443,
+   "candidates": 3
+  },
+  "by_session": {
+   "us": {
+    "n": 1,
+    "exp": 1.39,
+    "sum_r": 1.39
+   }
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20270101T212010Z_caa794db",
+  "window": [
+   "2026-12-31T21:00:00+00:00",
+   "2027-01-01T21:20:10.179000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "ACCUMULATING_PAPER",
+  "live": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "paper": {
+   "n": 1,
+   "wr": 0.0,
+   "pf": 0.0,
+   "net_usc": -20.0,
+   "max_dd_usd": 0.2
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 1). (Kỳ cấu hình mới từ 2026-12-28 08:18 UTC; bỏ qua 1 lệnh cấu hình cũ).",
+  "epoch_since_utc": "2026-12-28T08:18"
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20270102T032920Z_9becc6",
+    "at": "2027-01-02T03:29",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Tổng kết thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "kind": "rnd",
+    "verdict": "REJECTED",
+    "title": "Review & Backtest Dual SuperTrend (10,4)+(10,1.5) tren XAUUSD 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T024233Z_536cd1",
+    "at": "2027-01-02T02:42",
+    "kind": "deep_audit",
+    "verdict": "IN_PROGRESS",
+    "title": "Khởi chạy thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270101T233521Z_c1965b",
+    "at": "2027-01-01T23:35",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review",
+    "proven": "0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak…"
+   },
+   {
+    "id": "rj_20270101T130810Z_94752f",
+    "at": "2027-01-01T13:08",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Wave 6 Cross-QA hoàn tất & xóa tham số thừa failed_pool_cooldown_hours",
+    "proven": "0 thay đổi tham số chiến lược/rủi ro; 141/141 test Wave 6 + parity + experimental_flows pass, full …"
+   }
+  ],
+  "rejected": [
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "tested": "ST_slow=(10,4), ST_fast=(10,1.5) hl2 & close(UTBot), spread=0.00 vs 0.22, TF=M1/M5/M15",
+    "config_hash": null
+   }
+  ],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "gate_stats_14d": [
+   {
+    "gate": "market_context",
+    "n": 4
+   },
+   {
+    "gate": "sl_chase_filter",
+    "n": 1,
+    "eval_n": 1,
+    "saved_sl": 1,
+    "clipped_win": 0,
+    "net_saved_r": 1.0
+   }
+  ]
+ },
+ "lock": null,
+ "open_tasks": [
+  {
+   "id": "T20261229004435c42b",
+   "kind": "parity_investigation",
+   "prio": 2,
+   "status": "OPEN"
+  }
+ ],
+ "sources": {
+  "flows_seed": "afa126ec3cdd9801",
+  "recommendations": "b85817907dc4642a",
+  "parity": "6946eb9d465d9019",
+  "promotion": "8e098cdbc65f4c56",
+  "routine_state": "053c7ca015978156",
+  "monthly": "697d72bd35f52675",
+  "research_journal": "1b2837f15ff37a42",
+  "param_changes": "1b8a00e2397c1831",
+  "config_ledger": "1be4c547c4f746d9"
+ },
+ "boss": {
+  "reviews": 1,
+  "enter": 0,
+  "veto_matched": 1,
+  "saved_sl": 1,
+  "missed_win": 0,
+  "net_saved_r": 0.19
+ },
+ "flags": [
+  "DATA_DEGRADED"
+ ],
+ "severity": "warn"
+}

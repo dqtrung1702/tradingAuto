@@ -1,0 +1,207 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "B1",
+ "symbol": "BTCUSDc",
+ "mode": "PAPER",
+ "role": "smc_poi_stack (5min/1h/4h)",
+ "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "config_hash": "b762ddc1d2af7e82",
+ "perf": {
+  "window_days": 14,
+  "status": "ok",
+  "coverage_ok": true,
+  "n": 2,
+  "exp": 0.028,
+  "pf": 1.06,
+  "wr": 50.0,
+  "sum_r": 0.06,
+  "max_dd": 1.0,
+  "oos_n": 0,
+  "funnel": {
+   "bars": 4033,
+   "candidates": 12
+  },
+  "by_session": {
+   "us": {
+    "n": 2,
+    "exp": 0.03,
+    "sum_r": 0.06
+   }
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20270101T212010Z_caa794db",
+  "window": [
+   "2026-12-31T21:00:00+00:00",
+   "2027-01-01T21:20:10.179000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "ACCUMULATING_PAPER",
+  "live": {
+   "n": 2,
+   "wr": 50.0,
+   "pf": 0.92,
+   "net_usc": -9.0,
+   "max_dd_usd": 1.12
+  },
+  "paper": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 0). (Kỳ cấu hình mới từ 2026-12-25 07:47 UTC; bỏ qua 1 lệnh cấu hình cũ).",
+  "epoch_since_utc": "2026-12-25T07:47"
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20270102T034248Z_26a868",
+    "at": "2027-01-02T03:42",
+    "kind": "config_change",
+    "verdict": "ADOPTED",
+    "title": "Tái cân bằng danh mục LIVE ⇄ PAPER Đợt 1 (2026 Full-Year True Live-Parity)",
+    "proven": "live_mode=False cho X3,X10,X7,X4,X5,B1; live_mode=True cho B11,B3,B9,E1,G4; E3 giữ PAPER do Open-Po…"
+   },
+   {
+    "id": "rj_20270102T032920Z_9becc6",
+    "at": "2027-01-02T03:29",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Tổng kết thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "kind": "rnd",
+    "verdict": "REJECTED",
+    "title": "Review & Backtest Dual SuperTrend (10,4)+(10,1.5) tren XAUUSD 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T024233Z_536cd1",
+    "at": "2027-01-02T02:42",
+    "kind": "deep_audit",
+    "verdict": "IN_PROGRESS",
+    "title": "Khởi chạy thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270101T233521Z_c1965b",
+    "at": "2027-01-01T23:35",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review",
+    "proven": "0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak…"
+   }
+  ],
+  "rejected": [
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "tested": "ST_slow=(10,4), ST_fast=(10,1.5) hl2 & close(UTBot), spread=0.00 vs 0.22, TF=M1/M5/M15",
+    "config_hash": null
+   },
+   {
+    "id": "rj_20261228T102510Z_b9ed8e",
+    "at": "2026-12-28T10:25",
+    "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+    "config_hash": "b762ddc1d2af7e82"
+   },
+   {
+    "id": "rj_20261228T081844Z_6f2422",
+    "at": "2026-12-28T08:18",
+    "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+    "config_hash": "b762ddc1d2af7e82"
+   },
+   {
+    "id": "rj_20261228T010105Z_5ea2fb",
+    "at": "2026-12-28T01:01",
+    "tested": "B1 max_sl_atr=5.0,max_sl_chase_atr=6.5; B2 max_sl_atr=2.1,buffer_atr_mult=0.46; B3 max_sl_atr=2.6,primary_rr=1.36; B4 buffer_atr_mult=0.51; B11 max_sl_atr=3.4",
+    "config_hash": "03ddb756c9b7da99"
+   }
+  ],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "param_changes_30d": [
+   {
+    "at": "2026-12-25T07:32",
+    "param": "trigger_tf",
+    "old": "1h",
+    "new": "5min"
+   },
+   {
+    "at": "2026-12-25T07:32",
+    "param": "setup_tf",
+    "old": "4h",
+    "new": "1h"
+   },
+   {
+    "at": "2026-12-25T07:32",
+    "param": "macro_tf",
+    "old": "12h",
+    "new": "4h"
+   },
+   {
+    "at": "2027-01-02T03:40",
+    "param": "live_mode",
+    "old": true,
+    "new": false
+   }
+  ],
+  "ledger_30d": [
+   {
+    "at": "2027-01-02T03:40",
+    "actor": "mcp_verified_update",
+    "keys": [
+     "live_mode"
+    ],
+    "api_synced": false
+   }
+  ],
+  "pending_runtime_sync": true,
+  "pending_runtime_sync_reason": "mcp_verified_update(live_mode)@2027-01-02T03:40 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+ },
+ "lock": null,
+ "open_tasks": [],
+ "sources": {
+  "flows_seed": "afa126ec3cdd9801",
+  "recommendations": "b85817907dc4642a",
+  "parity": "6946eb9d465d9019",
+  "promotion": "8e098cdbc65f4c56",
+  "routine_state": "053c7ca015978156",
+  "monthly": "697d72bd35f52675",
+  "research_journal": "1b2837f15ff37a42",
+  "param_changes": "1b8a00e2397c1831",
+  "config_ledger": "1be4c547c4f746d9"
+ },
+ "boss": {
+  "reviews": 22,
+  "enter": 0,
+  "veto_matched": 1,
+  "saved_sl": 1,
+  "missed_win": 0,
+  "net_saved_r": 1.04
+ },
+ "flags": [
+  "PENDING_RUNTIME_SYNC"
+ ],
+ "severity": "info"
+}

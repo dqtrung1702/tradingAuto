@@ -1,0 +1,412 @@
+{
+ "schema": "agent_bus.digest/v1",
+ "generated_at_utc": "2026-12-30T22:53:16+00:00",
+ "sources": {
+  "flows_seed": {
+   "path": "configs/flows_seed.json",
+   "status": "ok",
+   "sha16": "b2ec2d26fb68e76d",
+   "mtime_utc": "2026-12-29T13:18:53+00:00"
+  },
+  "recommendations": {
+   "path": "data/tuning/recommendations.json",
+   "status": "ok",
+   "sha16": "246bc9b88e5fad7c",
+   "mtime_utc": "2026-12-29T21:17:45+00:00",
+   "generated_at_utc": "2026-12-29T21:17:36.077848+00:00",
+   "run_id": "tune_20261229T211736Z"
+  },
+  "parity": {
+   "path": "scratch/parity_audits/latest_drift.json",
+   "status": "ok",
+   "sha16": "cc8316c18fe615ee",
+   "mtime_utc": "2026-12-30T22:52:06+00:00",
+   "generated_at_utc": "2026-12-30T22:52:06+00:00",
+   "run_id": "run_20261230T225204Z_caa794db"
+  },
+  "promotion": {
+   "path": "data/agent_bus/inputs/promotion_latest.json",
+   "status": "ok",
+   "sha16": "23c2ba9b6ee421ea",
+   "mtime_utc": "2026-12-29T21:18:59+00:00",
+   "generated_at_utc": "2026-12-29T21:18:59.175253+00:00"
+  },
+  "routine_state": {
+   "path": "data/routine_context_state.json",
+   "status": "ok",
+   "sha16": "f6856bbae0b4634e",
+   "mtime_utc": "2026-12-29T21:17:46+00:00"
+  },
+  "monthly": {
+   "path": "data/tuning/monthly_audit_summary.json",
+   "status": "ok",
+   "sha16": "45cf6f4f0b35107a",
+   "mtime_utc": "2026-12-29T13:02:08+00:00",
+   "generated_at_utc": "2026-12-29T13:02:06.834725+00:00"
+  },
+  "research_journal": {
+   "path": "data/research/research_journal.jsonl",
+   "status": "ok",
+   "sha16": "5eea3e2c6b3af60a",
+   "mtime_utc": "2026-12-30T22:53:01+00:00",
+   "bad_lines": 0
+  },
+  "param_changes": {
+   "path": "data/tuning/param_changes.jsonl",
+   "status": "ok",
+   "sha16": "88c7a9214f4084b9",
+   "mtime_utc": "2026-12-28T07:56:03+00:00",
+   "bad_lines": 0
+  },
+  "config_ledger": {
+   "path": "data/tuning/config_ledger.jsonl",
+   "status": "ok",
+   "sha16": "9c126644ecc95ecb",
+   "mtime_utc": "2026-12-29T00:32:39+00:00",
+   "bad_lines": 0
+  }
+ },
+ "degraded": [],
+ "drift_source": "effective_runtime",
+ "global": {
+  "live_7d": {
+   "n": 26,
+   "wr": 37.5,
+   "pf": 0.42,
+   "net_usc": -1218.0
+  },
+  "paper_7d": {
+   "n": 20,
+   "wr": 10.0,
+   "pf": 0.12,
+   "net_usc": -1659.0
+  },
+  "parity": {
+   "status": "ALERT",
+   "run_id": "run_20261230T225204Z_caa794db",
+   "window": [
+    "2026-12-23T22:50:03.292091+00:00",
+    "2026-12-30T22:52:04.254000+00:00"
+   ],
+   "counts": {
+    "MATCHED_CLEAN": 41,
+    "EXECUTION_COST_DRIFT": 6,
+    "LIFECYCLE_DRIFT": 5,
+    "BT_ONLY_DATA_OR_GATE": 7,
+    "LOGIC_PARITY_ALERT": 2
+   },
+   "trusted": true
+  },
+  "tuning_run_id": "tune_20261229T211736Z",
+  "apply_count": 0,
+  "symbol_candidates": [],
+  "monthly_flags": [
+   "⚠️ **[UNDERPERFORMING_SYMBOL — BTCUSDc]**: 46 lệnh Auto trong 30d nhưng PF=0.49 (-1566 USC). Cần xét lại phân vai Timeframe hoặc siết điều kiện vào lệnh.",
+   "⚠️ **[WEAK_SESSION_ALPHA — Phiên Á (07-14h)]**: 24 lệnh có PF=0.70 (-387 USC). Kiểm tra dãn spread hoặc giật râu tin tức trong phiên này.",
+   "📐 **[REGIME_ATR_DRIFT — USTECc]**: Biến động 30d (`Med ATR15=56.33107`, `P85=88.94846`) làm biên SL hiện tại `[27.49600–102.12800]` lệch chuẩn (`-`). Gợi ý hiệ…"
+  ],
+  "upcoming_blackouts": 0,
+  "boss": {
+   "reviews_30d": 166,
+   "errors_30d": 14,
+   "enter_now": 3,
+   "wait_setup": 152,
+   "no_setup": 11,
+   "watch_plans_30d": 147,
+   "avg_score": 59.0,
+   "max_score": 81.0,
+   "subscore_avg": {
+    "structure": 18.55,
+    "location": 10.65,
+    "momentum": 8.45,
+    "psychology": 12.03,
+    "risk": 9.31
+   },
+   "missing_data_top": {
+    "positioning.liquidations": 124,
+    "positioning.cot_weekly": 122,
+    "positioning": 42,
+    "micro_1m_candles": 7,
+    "dealing_range": 4
+   },
+   "veto_matched_n": 41,
+   "veto_saved_sl": 29,
+   "veto_missed_win": 10,
+   "veto_net_saved_r": 19.1
+  }
+ },
+ "counts": {
+  "flows": 34,
+  "attention": 14,
+  "locks": 0,
+  "open_tasks": 6
+ },
+ "attention": [
+  {
+   "flow": "B4",
+   "sym": "BTCUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "LIFECYCLE_DRIFT",
+    "PENDING_RUNTIME_SYNC"
+   ]
+  },
+  {
+   "flow": "X1",
+   "sym": "XAUUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "PENDING_RUNTIME_SYNC",
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "X10",
+   "sym": "XAUUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "LIFECYCLE_DRIFT",
+    "PENDING_RUNTIME_SYNC",
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "X11",
+   "sym": "XAUUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "PENDING_RUNTIME_SYNC",
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "X2",
+   "sym": "XAUUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "PENDING_RUNTIME_SYNC",
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "X4",
+   "sym": "XAUUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "X6",
+   "sym": "XAUUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "LIFECYCLE_DRIFT",
+    "PENDING_RUNTIME_SYNC",
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "X9",
+   "sym": "XAUUSDc",
+   "mode": "LIVE",
+   "sev": "warn",
+   "flags": [
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "B11",
+   "sym": "BTCUSDc",
+   "mode": "PAPER",
+   "sev": "warn",
+   "flags": [
+    "LOSING_STREAK"
+   ]
+  },
+  {
+   "flow": "B2",
+   "sym": "BTCUSDc",
+   "mode": "PAPER",
+   "sev": "warn",
+   "flags": [
+    "LIFECYCLE_DRIFT",
+    "PENDING_RUNTIME_SYNC"
+   ]
+  },
+  {
+   "flow": "O1",
+   "sym": "USOILc",
+   "mode": "PAPER",
+   "sev": "warn",
+   "flags": [
+    "LIFECYCLE_DRIFT",
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "O2",
+   "sym": "USOILc",
+   "mode": "PAPER",
+   "sev": "warn",
+   "flags": [
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "O3",
+   "sym": "USOILc",
+   "mode": "PAPER",
+   "sev": "warn",
+   "flags": [
+    "DATA_DEGRADED"
+   ]
+  },
+  {
+   "flow": "T1",
+   "sym": "USTECc",
+   "mode": "PAPER",
+   "sev": "warn",
+   "flags": [
+    "DATA_DEGRADED"
+   ]
+  }
+ ],
+ "healthy": [
+  "B1",
+  "B10",
+  "B12",
+  "B3",
+  "B5",
+  "B6",
+  "B7",
+  "B8",
+  "B9",
+  "E1",
+  "E2",
+  "E3",
+  "G1",
+  "G2",
+  "G4",
+  "J1",
+  "X3",
+  "X5",
+  "X7",
+  "X8"
+ ],
+ "locks": [],
+ "open_tasks": [
+  {
+   "id": "T20261229004435f4b7",
+   "kind": "parity_investigation",
+   "flow": "B4",
+   "prio": 3,
+   "status": "OPEN"
+  },
+  {
+   "id": "T2026122900443566f5",
+   "kind": "parity_investigation",
+   "flow": "X10",
+   "prio": 3,
+   "status": "OPEN"
+  },
+  {
+   "id": "T20261229004435d4e7",
+   "kind": "parity_investigation",
+   "flow": "X6",
+   "prio": 3,
+   "status": "OPEN"
+  },
+  {
+   "id": "T20261229004435c42b",
+   "kind": "parity_investigation",
+   "flow": "O1",
+   "prio": 2,
+   "status": "OPEN"
+  },
+  {
+   "id": "T20261229010712b4cd",
+   "kind": "parity_investigation",
+   "flow": "B2",
+   "prio": 2,
+   "status": "OPEN"
+  },
+  {
+   "id": "T20261229010712eb82",
+   "kind": "parity_investigation",
+   "flow": "T1",
+   "prio": 2,
+   "status": "OPEN"
+  }
+ ],
+ "rows": {
+  "B1": "LIVE n=3 exp=+0.37 pf=2.11 par=EXECU2 gate=LIVE_WARMING_UP",
+  "B10": "PAPER n=3 exp=+0.60 pf=2.8 gate=ACCUMULATING_PAPER",
+  "B11": "PAPER n=6 exp=+0.03 pf=1.06 par=MATCH6 gate=ACCUMULATING_PAPER",
+  "B12": "PAPER n=1 exp=-1.00 pf=0.0 par=MATCH1 gate=ACCUMULATING_PAPER",
+  "B2": "PAPER n=17 exp=+0.14 pf=1.29 par=MATCH4,EXECU2,LIFEC1,BT_ON1 gate=ACCUMULATING_PAPER",
+  "B3": "PAPER n=3 exp=-0.10 pf=0.84 par=MATCH2,LOGIC1 gate=ACCUMULATING_PAPER",
+  "B4": "LIVE n=10 exp=-0.14 pf=0.76 par=EXECU1,LIFEC1 gate=LIVE_WARMING_UP",
+  "B5": "PAPER n=12 exp=+0.45 pf=2.36 par=MATCH2,BT_ON1 gate=ACCUMULATING_PAPER",
+  "B6": "PAPER n=3 exp=-0.33 pf=0.5 par=MATCH3 gate=ACCUMULATING_PAPER",
+  "B7": "PAPER n=6 exp=+0.07 pf=1.14 par=EXECU1,BT_ON3 gate=ACCUMULATING_PAPER",
+  "B8": "LIVE n=5 exp=+0.83 pf=5.15 par=MATCH4 gate=LIVE_WARMING_UP",
+  "B9": "PAPER n=6 exp=+0.96 pf=6.74 par=MATCH3 gate=ACCUMULATING_PAPER",
+  "E1": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "E2": "PAPER n=5 exp=-0.23 pf=0.62 par=MATCH2 gate=ACCUMULATING_PAPER",
+  "E3": "PAPER n=3 exp=+0.45 pf=2.36 par=MATCH1 gate=ACCUMULATING_PAPER",
+  "G1": "PAPER n=5 exp=-0.20 pf=0.66 par=MATCH1 gate=ACCUMULATING_PAPER",
+  "G2": "PAPER n=0 exp=+0.00 pf=0.0 par=MATCH1,LOGIC1 gate=ACCUMULATING_PAPER",
+  "G4": "PAPER n=0 exp=+0.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "J1": "PAPER n=1 exp=-1.00 pf=0.0 gate=ACCUMULATING_PAPER",
+  "O1": "PAPER n=1 exp=+1.39 pf=99.0 par=LIFEC1 gate=ACCUMULATING_PAPER",
+  "O2": "PAPER n=3 exp=+1.35 pf=99.0 par=MATCH2 gate=ACCUMULATING_PAPER",
+  "O3": "PAPER n=1 exp=-1.00 pf=0.0 par=MATCH2 gate=ACCUMULATING_PAPER",
+  "T1": "PAPER n=5 exp=-0.15 pf=0.75 par=MATCH1 gate=ACCUMULATING_PAPER",
+  "X1": "LIVE n=1 exp=-1.00 pf=0.0 gate=LIVE_WARMING_UP",
+  "X10": "LIVE n=4 exp=+0.24 pf=1.48 par=MATCH1,LIFEC1 gate=LIVE_WARMING_UP",
+  "X11": "LIVE n=1 exp=-1.00 pf=0.0 par=BT_ON1 gate=LIVE_WARMING_UP",
+  "X2": "LIVE n=3 exp=+1.41 pf=99.0 par=MATCH1 gate=LIVE_WARMING_UP",
+  "X3": "LIVE n=6 exp=+0.59 pf=2.76 par=BT_ON1 gate=LIVE_WARMING_UP",
+  "X4": "LIVE n=2 exp=+0.32 pf=1.63 gate=LIVE_WARMING_UP",
+  "X5": "LIVE n=12 exp=+0.40 pf=2.21 gate=LIVE_WARMING_UP",
+  "X6": "LIVE n=1 exp=-1.00 pf=0.0 par=MATCH1,LIFEC1 gate=LIVE_WARMING_UP",
+  "X7": "LIVE n=11 exp=+0.55 pf=3.01 par=MATCH2 gate=LIVE_WARMING_UP",
+  "X8": "LIVE n=5 exp=+0.71 pf=4.54 par=MATCH1 gate=LIVE_WARMING_UP",
+  "X9": "LIVE n=2 exp=+0.57 pf=2.13 gate=LIVE_WARMING_UP"
+ },
+ "build": {
+  "new_events": [
+   "ev_20261230T225316_581991",
+   "ev_20261230T225316_d72f65",
+   "ev_20261230T225316_7d365f",
+   "ev_20261230T225316_125e9a",
+   "ev_20261230T225316_fe078d",
+   "ev_20261230T225316_546a6a",
+   "ev_20261230T225316_fddbf0"
+  ],
+  "tasks": {
+   "created": [],
+   "merged": [
+    "T20261229010712b4cd",
+    "T20261229004435f4b7",
+    "T20261229004435c42b",
+    "T2026122900443566f5",
+    "T20261229004435d4e7"
+   ],
+   "expired": []
+  },
+  "locks_created": [],
+  "locks_released": [
+   "B3",
+   "G2"
+  ]
+ }
+}

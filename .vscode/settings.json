@@ -20,6 +20,18 @@
         "**/logs/**",
         "**/__pycache__/**"
     ],
+    "python.analysis.typeCheckingMode": "basic",
+    "ruff.enable": true,
+    "ruff.lint.enable": true,
+    "editor.codeActionsOnSave": {
+        "source.fixAll.ruff": "explicit"
+    },
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff"
+    },
     "gitlens.fileAnnotations.command": "heatmap",
-    "antigravity.enableInlineDiff": false
+    "antigravity.enableInlineDiff": false,
+    "python-envs.defaultEnvManager": "ms-python.python:venv",
+    "chatgpt.openOnStartup": true,
+    "chatgpt.runCodexInWindowsSubsystemForLinux": false
 }

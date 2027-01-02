@@ -1,0 +1,38 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    "data",
+    "data_backup_*",
+    "logs",
+    "modernize",
+    "reports",
+    "scratch",
+]
+
+[tool.ruff.lint]
+select = [
+    "E7",
+    "E9",
+    "F6",
+    "F7",
+    "F82",
+    "B006",
+    "B018",
+    "B024",
+    "B025",
+]
+ignore = [
+    "E731",
+    "E741",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "scripts", "tools"]
+combine-as-imports = true
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

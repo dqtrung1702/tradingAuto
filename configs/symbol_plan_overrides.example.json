@@ -16,23 +16,37 @@
     "daily_anchor_zone_tf": "45min"
   },
   "GBPUSDc": {
-    "base_min_pool_score": 3.0,
-    "avoid_zone_min_score": 3.25,
+    "base_min_pool_score": 2.5,
+    "avoid_zone_min_score": 3.05,
     "enable_daily_anchor": false,
     "london_session_score": 3.1
   },
   "EURUSDc": {
-    "base_min_pool_score": 3.0,
-    "avoid_zone_min_score": 3.25,
+    "base_min_pool_score": 2.5,
+    "avoid_zone_min_score": 3.05,
     "enable_daily_anchor": false,
     "london_session_score": 3.1
   },
   "USDJPYc": {
-    "base_min_pool_score": 3.0,
-    "avoid_zone_min_score": 3.25,
+    "base_min_pool_score": 2.5,
+    "avoid_zone_min_score": 3.05,
     "mid_swing_tf": "1h",
     "dealing_range_macro_tf": "1h",
     "dealing_range_setup_tf": "15min",
     "asia_session_score": 3.15
+  },
+  "USTECc": {
+    "base_min_pool_score": 2.5,
+    "mid_swing_tf": "1h",
+    "dealing_range_macro_tf": "1h",
+    "dealing_range_setup_tf": "15min",
+    "enable_daily_anchor": false
+  },
+  "USOILc": {
+    "base_min_pool_score": 2.5,
+    "mid_swing_tf": "1h",
+    "dealing_range_macro_tf": "1h",
+    "dealing_range_setup_tf": "15min",
+    "enable_daily_anchor": false
   }
 }

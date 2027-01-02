@@ -285,7 +285,7 @@ class PaperStoreTests(unittest.TestCase):
         def open_position(position_id: str) -> None:
             barrier.wait()
             try:
-                self.store.open_position(make_position(position_id))
+                self.store.open_position(make_position(position_id), origin="auto_smc")
             except paper_store.PaperTradingError:
                 outcomes.append("rejected")
             else:
@@ -332,14 +332,15 @@ class PaperStoreTests(unittest.TestCase):
         manual_position = make_position("manual-1")
         self.store.open_position(manual_position, origin="manual")
         self.assertEqual(self.store.get_position_origin(manual_position.position_id), "manual")
+        self.store.open_position(make_position("manual-2"), origin="manual")
+        self.store.open_position(make_position("smc-1"), origin="auto_smc")
+        self.store.open_position(make_position("l8-1"), origin="auto_l8")
         with self.assertRaises(paper_store.PaperTradingError):
-            self.store.open_position(make_position("manual-2"), origin="manual")
-        with self.assertRaises(paper_store.PaperTradingError):
-            self.store.open_position(make_position("smc-1"), origin="auto_smc")
+            self.store.open_position(make_position("smc-dup"), origin="auto_smc")
         with self.assertRaises(paper_store.PaperTradingError):
             self.store.open_position(make_position("scalp-generic"), origin="auto_scalp")
 
-    def test_legacy_positions_are_unknown_and_block_manual_start(self) -> None:
+    def test_legacy_positions_are_unknown_and_do_not_block_manual_or_named_flows(self) -> None:
         legacy = make_position("legacy-position")
         with closing(sqlite3.connect(self.db_path)) as connection:
             connection.execute(
@@ -348,8 +349,8 @@ class PaperStoreTests(unittest.TestCase):
             )
             connection.commit()
         self.assertEqual(self.store.get_position_origin(legacy.position_id), "legacy")
-        with self.assertRaises(paper_store.PaperTradingError):
-            self.store.open_position(make_position("manual-1"), origin="manual")
+        self.store.open_position(make_position("manual-1"), origin="manual")
+        self.store.open_position(make_position("l8-1"), origin="auto_l8")
 
     def test_l2_live_mode_persists_per_symbol(self) -> None:
         self.assertIsNone(self.store.get_auto_state("XAUUSDc").l1_live_mode)

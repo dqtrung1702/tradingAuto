@@ -1,0 +1,160 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "G4",
+ "symbol": "GBPUSDc",
+ "mode": "LIVE",
+ "role": "breaker_ob (15min/1h/4h)",
+ "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "config_hash": "a0b0f04df4d7e068",
+ "perf": {
+  "window_days": 28,
+  "status": "ok",
+  "coverage_ok": true,
+  "n": 0,
+  "exp": 0.0,
+  "pf": 0.0,
+  "wr": 0.0,
+  "sum_r": 0.0,
+  "max_dd": 0.0,
+  "oos_n": 0,
+  "funnel": {
+   "bars": 1822,
+   "candidates": 2
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20270101T212010Z_caa794db",
+  "window": [
+   "2026-12-31T21:00:00+00:00",
+   "2027-01-01T21:20:10.179000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "LIVE_WARMING_UP",
+  "live": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "paper": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Đang tích lũy mẫu Live (0/8 lệnh).",
+  "epoch_since_utc": "2026-12-28T08:18"
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20270102T034248Z_26a868",
+    "at": "2027-01-02T03:42",
+    "kind": "config_change",
+    "verdict": "ADOPTED",
+    "title": "Tái cân bằng danh mục LIVE ⇄ PAPER Đợt 1 (2026 Full-Year True Live-Parity)",
+    "proven": "live_mode=False cho X3,X10,X7,X4,X5,B1; live_mode=True cho B11,B3,B9,E1,G4; E3 giữ PAPER do Open-Po…"
+   },
+   {
+    "id": "rj_20270102T032920Z_9becc6",
+    "at": "2027-01-02T03:29",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Tổng kết thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "kind": "rnd",
+    "verdict": "REJECTED",
+    "title": "Review & Backtest Dual SuperTrend (10,4)+(10,1.5) tren XAUUSD 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T024233Z_536cd1",
+    "at": "2027-01-02T02:42",
+    "kind": "deep_audit",
+    "verdict": "IN_PROGRESS",
+    "title": "Khởi chạy thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270101T233521Z_c1965b",
+    "at": "2027-01-01T23:35",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review",
+    "proven": "0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak…"
+   }
+  ],
+  "rejected": [
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "tested": "ST_slow=(10,4), ST_fast=(10,1.5) hl2 & close(UTBot), spread=0.00 vs 0.22, TF=M1/M5/M15",
+    "config_hash": null
+   },
+   {
+    "id": "rj_20261227T105848Z_56f9bf",
+    "at": "2026-12-27T10:58",
+    "tested": "B5 counter_htf_min_macro_stretch_atr=[1.75,2.0,2.25]; T1 counter_htf_min_macro_stretch_atr=[0.75,1.0,1.25,1.5]; J1 max_macro_adx=[19,21,23,27,29,31]; G4 max_ch…",
+    "config_hash": "4210c5bde43c61a8"
+   }
+  ],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "param_changes_30d": [
+   {
+    "at": "2027-01-02T03:41",
+    "param": "live_mode",
+    "old": false,
+    "new": true
+   }
+  ],
+  "ledger_30d": [
+   {
+    "at": "2027-01-02T03:41",
+    "actor": "mcp_verified_update",
+    "keys": [
+     "live_mode"
+    ],
+    "api_synced": false
+   }
+  ],
+  "pending_runtime_sync": true,
+  "pending_runtime_sync_reason": "mcp_verified_update(live_mode)@2027-01-02T03:41 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+ },
+ "lock": null,
+ "open_tasks": [],
+ "sources": {
+  "flows_seed": "afa126ec3cdd9801",
+  "recommendations": "b85817907dc4642a",
+  "parity": "6946eb9d465d9019",
+  "promotion": "8e098cdbc65f4c56",
+  "routine_state": "053c7ca015978156",
+  "monthly": "697d72bd35f52675",
+  "research_journal": "1b2837f15ff37a42",
+  "param_changes": "1b8a00e2397c1831",
+  "config_ledger": "1be4c547c4f746d9"
+ },
+ "flags": [
+  "PENDING_RUNTIME_SYNC"
+ ],
+ "severity": "info"
+}

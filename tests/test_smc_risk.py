@@ -90,7 +90,7 @@ class DailyLossTests(unittest.TestCase):
 class SmartStopPriceTests(unittest.TestCase):
     def setUp(self) -> None:
         import pandas as pd
-        from app.smc_auto import SMCAutoEngine, SMCZone
+        from app.smc_auto import SMCAutoEngine
         from unittest.mock import MagicMock
 
         mock_store = MagicMock()
@@ -171,7 +171,6 @@ class SmartStopPriceTests(unittest.TestCase):
 
     def test_select_target_with_trigger_frame_picks_closer_valid_target(self) -> None:
         import pandas as pd
-        from app.smc_auto import LiquidityPool
 
         # Setup frame with high targets
         times = [pd.Timestamp("2026-11-20 10:00:00") + pd.Timedelta(minutes=9*i) for i in range(16)]
@@ -403,7 +402,7 @@ class BreakEvenAndCircuitBreakerTests(unittest.TestCase):
 
 class SessionCheckpointTests(unittest.TestCase):
     def test_session_checkpoints_00_07_14_19(self) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime
         from zoneinfo import ZoneInfo
 
         hcm = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -854,6 +853,173 @@ class QuoteFreshnessRetryTests(unittest.TestCase):
                 exp_snap = exp_runner.snapshot()
                 self.assertAlmostEqual(float(exp_snap["constants"]["break_even_trigger_r"]), 1.45)
                 self.assertAlmostEqual(float(exp_snap["constants"]["trade_risk_pct"]), 1.5)
+
+    def test_classify_close_outcome_is_scale_invariant_for_break_even_vs_trailing_across_symbols(self) -> None:
+        from app.smc_risk import classify_close_outcome
+
+        for pnl_usd in (0.04, 7.20, 180.0):
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="sell",
+                    entry_price=1.07402,
+                    stop_loss=1.07382,
+                    symbol="EURUSDc",
+                ),
+                "break_even",
+            )
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="buy",
+                    entry_price=1.07402,
+                    stop_loss=1.07422,
+                    symbol="EURUSDc",
+                ),
+                "break_even",
+            )
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="sell",
+                    entry_price=3662.568,
+                    stop_loss=3661.968,
+                    symbol="XAUUSDc",
+                ),
+                "break_even",
+            )
+            self.assertEqual(
+                classify_close_outcome(
+                    "stop_loss",
+                    pnl_usd,
+                    side="buy",
+                    entry_price=95000.0,
+                    stop_loss=95025.0,
+                    symbol="BTCUSDc",
+                ),
+                "break_even",
+            )
+
+        self.assertEqual(
+            classify_close_outcome(
+                "stop_loss",
+                21.60,
+                side="sell",
+                entry_price=1.07157,
+                stop_loss=1.07084,
+                symbol="EURUSDc",
+            ),
+            "trailing_profit",
+        )
+        self.assertEqual(
+            classify_close_outcome(
+                "stop_loss",
+                0.08,
+                side="buy",
+                entry_price=3600.0,
+                stop_loss=3606.84,
+                symbol="XAUUSDc",
+            ),
+            "trailing_profit",
+        )
+        self.assertEqual(
+            classify_close_outcome("stop_loss", -12.5, side="buy", entry_price=3600.0, stop_loss=3590.0, symbol="XAUUSDc"),
+            "stop_loss",
+        )
+        self.assertEqual(
+            classify_close_outcome("take_profit", 60.0, side="buy", entry_price=3600.0, stop_loss=3590.0, symbol="XAUUSDc"),
+            "take_profit",
+        )
+
+    def test_check_momentum_tp_extension_nan_ema_fails_closed(self) -> None:
+        from unittest.mock import patch
+        import pandas as pd
+        from app.smc_risk import check_momentum_tp_extension
+
+        n = 20
+        dates = pd.date_range("2026-01-01", periods=n, freq="15min", tz="UTC")
+        closes_bull = [3600.0 + i * 1.5 for i in range(n)]
+        frame_bull = pd.DataFrame({
+            "datetime": dates,
+            "open": [3599.0 + i * 1.5 for i in range(n)],
+            "high": [3602.0 + i * 1.5 for i in range(n)],
+            "low": [3598.0 + i * 1.5 for i in range(n)],
+            "close": closes_bull,
+        })
+        closes_bear = [3630.0 - i * 1.5 for i in range(n)]
+        frame_bear = pd.DataFrame({
+            "datetime": dates,
+            "open": [3631.0 - i * 1.5 for i in range(n)],
+            "high": [3632.0 - i * 1.5 for i in range(n)],
+            "low": [3628.0 - i * 1.5 for i in range(n)],
+            "close": closes_bear,
+        })
+        nan_series = pd.Series([float("nan")] * n)
+        with patch("app.smc_risk.ema", return_value=nan_series):
+            ok_buy, _, _, _ = check_momentum_tp_extension(
+                "buy",
+                Decimal("3600"),
+                Decimal("3590"),
+                Decimal("3635"),
+                Decimal("3631"),
+                frame_bull,
+            )
+            self.assertFalse(ok_buy)
+            ok_sell, _, _, _ = check_momentum_tp_extension(
+                "sell",
+                Decimal("3630"),
+                Decimal("3640"),
+                Decimal("3595"),
+                Decimal("3599"),
+                frame_bear,
+            )
+            self.assertFalse(ok_sell)
+
+    def test_compute_open_portfolio_risk_ignores_non_finite_values(self) -> None:
+        from app.smc_risk import compute_open_portfolio_risk
+
+        positions = [
+            {"symbol": "XAUUSDc", "side": "buy", "volume": "0.10", "entry_price": "3600.0", "stop_loss": "3590.0"},
+            {"symbol": "XAUUSDc", "side": "buy", "volume": "NaN", "entry_price": "3600.0", "stop_loss": "3590.0"},
+            {"symbol": "XAUUSDc", "side": "buy", "volume": "0.10", "entry_price": "Infinity", "stop_loss": "3590.0"},
+            {"symbol": "XAUUSDc", "side": "buy", "volume": "0.10", "entry_price": "3600.0", "stop_loss": "NaN"},
+            {"symbol": "XAUUSDc", "side": "sell", "volume": "0.10", "entry_price": "3600.0", "stop_loss": "Infinity"},
+        ]
+        res = compute_open_portfolio_risk(positions, equity_usd=Decimal("1000"))
+        self.assertEqual(res["at_risk_positions_count"], 1)
+        self.assertEqual(res["unprotected_no_sl_count"], 0)
+        self.assertEqual(res["at_risk_usd"], 1.0)
+        self.assertEqual(res["at_risk_pct_equity"], 0.1)
+
+    def test_check_defensive_profit_lock_infinite_atr_ignored(self) -> None:
+        from unittest.mock import patch
+        import pandas as pd
+        from app.smc_risk import check_defensive_profit_lock
+
+        n = 16
+        dates = pd.date_range("2026-01-01", periods=n, freq="15min", tz="UTC")
+        frame = pd.DataFrame({
+            "datetime": dates,
+            "open": [3600.0] * n,
+            "high": [3605.0] * n,
+            "low": [3595.0] * n,
+            "close": [3602.0] * n,
+        })
+        inf_series = pd.Series([float("inf")] * n)
+        with patch("app.smc_risk.atr", return_value=inf_series):
+            ok, new_sl, _ = check_defensive_profit_lock(
+                "buy",
+                Decimal("3600"),
+                Decimal("3590"),
+                Decimal("3620"),
+                Decimal("3618"),
+                frame,
+            )
+            self.assertTrue(ok)
+            self.assertEqual(new_sl, Decimal("3607.60"))
 
 
 if __name__ == "__main__":

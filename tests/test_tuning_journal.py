@@ -5,8 +5,6 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import sys
-import tempfile
-import unittest
 
 from app import routine_state, tuning_journal
 from app.paper_store import PaperStore
@@ -137,11 +135,11 @@ class TuningJournalTests(unittest.TestCase):
                     ),
                 )
 
-            l4_db = root / "data" / "l4_paper_trading.sqlite3"
-            l4_store = PaperStore(l4_db)
-            l4_store.initialize(initial_balance=Decimal("4000"), leverage=500)
-            p_l4 = PaperPosition(
-                position_id="p-l4-1",
+            x6_db = root / "data" / "xau_x6_paper_trading.sqlite3"
+            x6_store = PaperStore(x6_db)
+            x6_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            p_x6 = PaperPosition(
+                position_id="p-x6-1",
                 symbol="XAUUSDc",
                 side="sell",
                 volume=Decimal("0.01"),
@@ -151,11 +149,11 @@ class TuningJournalTests(unittest.TestCase):
                 opened_at_msc=now_msc - 7200_000,
                 margin_used=Decimal("5"),
             )
-            l4_store.open_position(p_l4, origin="auto_smc")
-            l4_store.close_position(
-                "p-l4-1",
+            x6_store.open_position(p_x6, origin="auto_smc")
+            x6_store.close_position(
+                "p-x6-1",
                 PaperTrade(
-                    position=p_l4,
+                    position=p_x6,
                     exit_price=Decimal("2644"),
                     closed_at_msc=now_msc - 1800_000,
                     reason="take_profit",
@@ -171,7 +169,7 @@ class TuningJournalTests(unittest.TestCase):
                         "logged_at": (now - timedelta(hours=1)).isoformat(),
                         "event": "blocked",
                         "symbol": "XAUUSDc",
-                        "flow": "L4",
+                        "flow": "X6",
                         "gate": "dead_rollover",
                     }
                 )
@@ -227,16 +225,16 @@ class TuningJournalTests(unittest.TestCase):
             )
 
             self.assertEqual(state["updated_by"], "smc_param_tuning")
-            self.assertEqual(len(state["flow_modes"]), 19)
+            self.assertEqual(len(state["flow_modes"]), 34)
             self.assertEqual(state["rolling_7d_health"]["live_7d"]["n"], 2)
             self.assertEqual(state["rolling_7d_health"]["paper_isolated_7d"]["n"], 1)
             self.assertEqual(
                 state["rolling_7d_health"]["losing_streak_flows"][0]["flow"],
-                "L1",
+                "X1",
             )
             self.assertEqual(
                 state["rolling_7d_health"]["top_blocked_gates_24h"][0]["flow"],
-                "L4",
+                "X6",
             )
             self.assertEqual(len(state["recent_param_changes_7d"]), 1)
             self.assertEqual(
@@ -248,14 +246,13 @@ class TuningJournalTests(unittest.TestCase):
                 "US CPI",
             )
 
-            # Audit Read-Only: DB không tồn tại -> không tự tạo DB mới và vẫn xuất đủ bảng 2B 19 luồng
             missing_db = root / "missing_ro.sqlite3"
             md_text, summary = msa.generate_audit_report(
                 days=30, root_dir=root, live_db_path=missing_db
             )
             self.assertFalse(missing_db.exists())
             self.assertIn("## 2B. Kiểm Định Tách Biệt Paper Cô Lập", md_text)
-            self.assertEqual(len(summary["flow_promotion_scorecard"]), 19)
+            self.assertEqual(len(summary["flow_promotion_scorecard"]), 34)
 
     def test_journal_failure_telemetry_and_rate_limited_warning(self) -> None:
         from app import tuning_journal
@@ -347,6 +344,187 @@ class TuningJournalTests(unittest.TestCase):
             self.assertFalse(bad_res["ok"])
             self.assertIn("error", bad_res)
             self.assertIn("[ROUTINE STATE ERROR]", cm_rs.output[0])
+
+    def test_evaluate_all_flows_promotion_and_daily_report(self) -> None:
+        from app.paper_store import PaperPosition, PaperStore
+        from app.paper_trading import PaperTrade
+        from scripts import daily_flow_promotion_audit as dfp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = datetime(2026, 12, 22, 3, 0, tzinfo=timezone.utc)
+            now_msc = int(now.timestamp() * 1000)
+
+            live_db = root / "data" / "paper_trading.sqlite3"
+            live_store = PaperStore(live_db)
+            live_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            from dataclasses import asdict
+            from app.experimental_flows import DEFAULT_EXPERIMENTAL_FLOWS
+            x1_base = next(c for c in DEFAULT_EXPERIMENTAL_FLOWS if c.flow_id == "X1")
+            x1_live = asdict(x1_base)
+            x1_live["live_mode"] = True
+            live_store.save_all_experimental_flow_configs({"X1": x1_live})
+
+            peer_flows = routine_state.discover_peer_flows_readonly(root_dir=root, live_db_path=live_db)
+            paper_flow = next(pf for pf in peer_flows if pf["configured_mode"] == "PAPER")
+            live_flow = next(pf for pf in peer_flows if pf["flow_key"] == "XAUUSDc:X1")
+
+            for idx in range(10):
+                pos = PaperPosition(
+                    position_id=f"live-x1-loss-{idx}",
+                    symbol=live_flow["symbol"],
+                    side="buy",
+                    volume=Decimal("0.01"),
+                    entry_price=Decimal("2650"),
+                    stop_loss=Decimal("2640"),
+                    take_profit=Decimal("2666"),
+                    opened_at_msc=now_msc - (idx + 2) * 3600_000,
+                    margin_used=Decimal("5"),
+                )
+                live_store.open_position(pos, origin="auto_l1")
+                live_store.close_position(
+                    pos.position_id,
+                    PaperTrade(
+                        position=pos,
+                        exit_price=Decimal("2640"),
+                        closed_at_msc=now_msc - (idx + 1) * 3600_000,
+                        reason="stop_loss",
+                        realized_pnl=Decimal("-1.5"),
+                    ),
+                )
+
+            paper_store = PaperStore(paper_flow["paper_db_path"])
+            paper_store.initialize(initial_balance=Decimal("4000"), leverage=500)
+            paper_origin = next(iter(sorted(paper_flow["live_origins"])), "auto_smc")
+            for idx in range(15):
+                is_win = idx % 3 != 0
+                pos = PaperPosition(
+                    position_id=f"paper-promote-trade-{idx}",
+                    symbol=paper_flow["symbol"],
+                    side="sell",
+                    volume=Decimal("0.01"),
+                    entry_price=Decimal("2660"),
+                    stop_loss=Decimal("2670"),
+                    take_profit=Decimal("2644"),
+                    opened_at_msc=now_msc - (idx + 2) * 3600_000,
+                    margin_used=Decimal("5"),
+                )
+                paper_store.open_position(pos, origin=paper_origin)
+                paper_store.close_position(
+                    pos.position_id,
+                    PaperTrade(
+                        position=pos,
+                        exit_price=Decimal("2644") if is_win else Decimal("2670"),
+                        closed_at_msc=now_msc - (idx + 1) * 3600_000,
+                        reason="take_profit" if is_win else "stop_loss",
+                        realized_pnl=Decimal("2.4") if is_win else Decimal("-1.5"),
+                    ),
+                )
+
+            report = routine_state.evaluate_all_flows_promotion(
+                days=30,
+                root_dir=root,
+                live_db_path=live_db,
+                now_utc=now,
+            )
+            self.assertEqual(report["window_days"], 30)
+            promote_keys = {c["flow_key"] for c in report["promote_candidates"]}
+            demote_keys = {c["flow_key"] for c in report["demote_alerts"]}
+            self.assertIn(paper_flow["flow_key"], promote_keys)
+            self.assertIn("XAUUSDc:X1", demote_keys)
+
+            md_text = dfp.render_markdown(report)
+            self.assertIn("DAILY FLOW PROMOTION & DEMOTION AUDIT (30D)", md_text)
+            self.assertIn(f"{paper_flow['symbol']} {paper_flow['flow_id']}", md_text)
+            self.assertIn("XAUUSDc X1", md_text)
+            self.assertIn("PROMOTE_TO_LIVE", md_text)
+            self.assertIn("DEMOTE_TO_PAPER", md_text)
+
+            pc_file = root / "data" / "tuning" / "param_changes.jsonl"
+            pc_file.parent.mkdir(parents=True, exist_ok=True)
+            epoch_dt = now - timedelta(minutes=20)
+            pc_file.write_text(
+                json.dumps(
+                    {
+                        "logged_at": epoch_dt.isoformat(),
+                        "symbol": "XAUUSDc",
+                        "flow": "X1",
+                        "param": "live_mode",
+                        "old": False,
+                        "new": True,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rep_toggle = routine_state.evaluate_all_flows_promotion(
+                days=30,
+                root_dir=root,
+                live_db_path=live_db,
+                now_utc=now,
+            )
+            self.assertIn("XAUUSDc:X1", {c["flow_key"] for c in rep_toggle["demote_alerts"]})
+
+            pc_file.write_text(
+                json.dumps(
+                    {
+                        "logged_at": epoch_dt.isoformat(),
+                        "symbol": "XAUUSDc",
+                        "flow": "X1",
+                        "param": "trigger_tf",
+                        "old": "20min",
+                        "new": "5min",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            rep_fixed = routine_state.evaluate_all_flows_promotion(
+                days=30,
+                root_dir=root,
+                live_db_path=live_db,
+                now_utc=now,
+            )
+            self.assertNotIn("XAUUSDc:X1", {c["flow_key"] for c in rep_fixed["demote_alerts"]})
+            x1_card = next(c for c in rep_fixed["scorecard"] if c["flow_id"] == "X1")
+            self.assertEqual(x1_card["verdict"], "LIVE_WARMING_UP")
+            self.assertEqual(x1_card["live_stats"]["n"], 0)
+            self.assertEqual(x1_card["prior_epoch_live_n"], 10)
+            self.assertIn("bỏ qua 10 lệnh cấu hình cũ", x1_card["note"])
+
+            later = now + timedelta(hours=12)
+            later_msc = int(later.timestamp() * 1000)
+            for idx in range(10):
+                pos2 = PaperPosition(
+                    position_id=f"live-x1-post-fix-loss-{idx}",
+                    symbol="XAUUSDc",
+                    side="buy",
+                    volume=Decimal("0.01"),
+                    entry_price=Decimal("2650"),
+                    stop_loss=Decimal("2640"),
+                    take_profit=Decimal("2666"),
+                    opened_at_msc=int(epoch_dt.timestamp() * 1000) + (idx + 1) * 600_000,
+                    margin_used=Decimal("5"),
+                )
+                live_store.open_position(pos2, origin="auto_x1")
+                live_store.close_position(
+                    pos2.position_id,
+                    PaperTrade(
+                        position=pos2,
+                        exit_price=Decimal("2640"),
+                        closed_at_msc=int(epoch_dt.timestamp() * 1000) + (idx + 1) * 600_000 + 120_000,
+                        reason="stop_loss",
+                        realized_pnl=Decimal("-1.5"),
+                    ),
+                )
+            rep_post_losses = routine_state.evaluate_all_flows_promotion(
+                days=30,
+                root_dir=root,
+                live_db_path=live_db,
+                now_utc=later,
+            )
+            self.assertLessEqual(int(epoch_dt.timestamp() * 1000), later_msc)
+            self.assertIn("XAUUSDc:X1", {c["flow_key"] for c in rep_post_losses["demote_alerts"]})
 
 
 if __name__ == "__main__":

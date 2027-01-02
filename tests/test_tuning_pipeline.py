@@ -158,7 +158,7 @@ class TuningPipelineUnitTests(unittest.TestCase):
             ("BTCUSDc", "XAUUSDc", "EURUSDc", "USDJPYc", "GBPUSDc", "USTECc", "USOILc"),
         )
         self.assertTrue(tc.is_forex_l2_only_symbol("EURUSDc"))
-        self.assertFalse(tc.is_forex_l2_only_symbol("USDJPYc"))
+        self.assertTrue(tc.is_forex_l2_only_symbol("USDJPYc"))
         self.assertTrue(tc.is_forex_l2_only_symbol("EURJPYc"))
         self.assertFalse(tc.is_forex_l2_only_symbol("BTCUSDc"))
         self.assertFalse(tc.is_forex_l2_only_symbol("XAUUSDc"))
@@ -216,7 +216,7 @@ class TuningPipelineUnitTests(unittest.TestCase):
         ev_xau = tr.l1_events(df_l1, 2, 0.60, symbol="XAUUSDc")
         ev_gbp = tr.l1_events(df_l1, 2, 0.60, symbol="GBPUSDc")
         ev_btc = tr.l1_events(df_l1, 2, 0.60, symbol="BTCUSDc")
-        self.assertEqual(list(ev_xau["zone_id"]), ["z4", "z5"])
+        self.assertEqual(list(ev_xau["zone_id"]), ["z4"])  # X1 chỉ còn Strong OB (Breaker tách sang X4)
         self.assertEqual(list(ev_gbp["zone_id"]), ["z4"])
         self.assertEqual(list(ev_btc["zone_id"]), ["z3", "z4", "z5"])
 
@@ -253,7 +253,8 @@ class TuningPipelineUnitTests(unittest.TestCase):
             opposing_walls=[], news_windows_msc=[(t0, t0 + 60_000, "USD Unemployment Claims")],
         )
         self.assertEqual(sim_news["outcome"], "BE")
-        self.assertAlmostEqual(sim_news["exit_px"], 3600.60, places=2)
+        self.assertAlmostEqual(sim_news["final_sl"], 3600.60, places=2)
+        self.assertAlmostEqual(sim_news["exit_px"], 3600.50, places=2)
 
     def test_decide_chronological_holdout_oos_gate_and_zero_leakage(self) -> None:
         base_days = {f"2026-12-0{d}": 0.1 for d in range(1, 6)}
@@ -363,43 +364,39 @@ class TuningPipelineUnitTests(unittest.TestCase):
         cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
         self.assertEqual(
             set(cfgs),
-            {"L8", "L9", "L10", "X2", "X3", "B3", "B4", "B6", "B7", "B8", "B9", "T1", "U1"},
+            {"X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8", "X9", "X10", "X11", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12", "T1", "O1", "O2", "O3", "E1", "E2", "E3", "G1", "G2", "G4", "J1"},
         )
-        # 3m/5m/9m flows -> 14d (min 9.0d), 15m flows -> 28d (min 17.1d)
-        for fid_fast in ("L8", "X2", "B4", "B9", "T1", "U1"):
+        for fid_fast in ("X2", "X4", "X6", "X9", "X10", "X11", "B3", "B7", "B8", "B11", "B12", "T1", "O1", "O2", "O3"):
             w_d = tc.specialized_flow_window_days(cfgs[fid_fast].trigger_tf, 14)
             self.assertEqual(w_d, 14)
             self.assertEqual(tc.min_trading_days_for_window(w_d), 9.0)
-        for fid_15m in ("L9", "L10", "X3", "B3", "B6", "B7", "B8"):
+        for fid_15m in ("X3", "X7", "X8", "B2", "B4", "B5", "B6", "B9", "B10", "E2", "E3", "G2", "G4", "J1"):
             w_d = tc.specialized_flow_window_days(cfgs[fid_15m].trigger_tf, 14)
             self.assertEqual(w_d, 28)
             self.assertEqual(tc.min_trading_days_for_window(w_d), 17.1)
 
-        # XAU L8 (3min): giữ nguyên sàn/trần SL rộng [12..25] và TP gọn [15..32.5] ở biến động chuẩn, tự giãn +50% khi ATR_15m tăng 1.5x
-        l8 = cfgs["L8"]
-        spec_l8 = tc.flow_sl_tp_spec(
-            l8, "buy", 3600.0, 3598.0, 3600.0, 3597.5, 3601.0, atr_value=3.0, hour_utc=8, is_sfp=True
+        x6 = cfgs["X6"]
+        spec_x6 = tc.flow_sl_tp_spec(
+            x6, "buy", 3600.0, 3598.0, 3600.0, 3597.5, 3601.0, atr_value=3.0, hour_utc=8, is_sfp=True
         )
-        self.assertIsNotNone(spec_l8)
-        sl_d, bnd, tp_fl, tp_ce = spec_l8  # type: ignore[misc]
+        self.assertIsNotNone(spec_x6)
+        sl_d, bnd, tp_fl, tp_ce = spec_x6
         self.assertEqual((sl_d, bnd, tp_fl, tp_ce), (12.0, "floor", 15.0, 32.5))
-        spec_l8_high_vol = tc.flow_sl_tp_spec(
-            l8, "buy", 5400.0, 5397.0, 5400.0, 5396.5, 5401.0,
+        spec_x6_high_vol = tc.flow_sl_tp_spec(
+            x6, "buy", 5400.0, 5397.0, 5400.0, 5396.5, 5401.0,
             atr_value=4.5, hour_utc=8, is_sfp=True, regime_atr_15m=8.90 * 1.5,
         )
-        self.assertIsNotNone(spec_l8_high_vol)
-        self.assertEqual(spec_l8_high_vol, (18.0, "floor", 22.5, 48.75))
-        # Nếu SL cấu trúc > max_sl_chase_atr (5.5 * 3.0 = 16.5) -> từ chối
+        self.assertIsNotNone(spec_x6_high_vol)
+        self.assertEqual(spec_x6_high_vol, (18.0, "floor", 22.5, 48.75))
         spec_chase = tc.flow_sl_tp_spec(
-            l8, "buy", 3600.0, 3580.0, 3600.0, 3580.0, 3601.0, atr_value=3.0, hour_utc=8, is_sfp=True
+            x6, "buy", 3600.0, 3580.0, 3600.0, 3580.0, 3601.0, atr_value=3.0, hour_utc=8, is_sfp=True
         )
         self.assertIsNone(spec_chase)
 
-        # Kiểm định decide_specialized_flow (7 cổng + Holdout OOS 30%) & hạn ngạch 1 tham số/luồng
         base_days = {f"2026-12-0{d}": 0.1 for d in range(1, 6)}
         better_days = {f"2026-12-0{d}": 0.5 for d in range(1, 6)}
-        k_base = {(f"2026-12-0{i} 01:00", "L8", "buy") for i in range(1, 6)}
-        k_cand = k_base | {(f"2026-12-0{i} 03:00", "L8", "sell") for i in range(1, 5)}
+        k_base = {(f"2026-12-0{i} 01:00", "X6", "buy") for i in range(1, 6)}
+        k_cand = k_base | {(f"2026-12-0{i} 03:00", "X6", "sell") for i in range(1, 5)}
         cur_m = {
             "n": 10, "exp": 0.10, "sum_r": 1.00, "h1": 0.10, "h2": 0.10,
             "trade_keys": k_base, "daily_r": base_days,
@@ -411,40 +408,39 @@ class TuningPipelineUnitTests(unittest.TestCase):
             "train_n": 7, "train_exp": 0.35, "oos_n": 3, "oos_exp": 0.25,
         }
         tbl = {0.75: cand_m, 0.85: cur_m, 0.95: {**cand_m, "train_exp": 0.28, "exp": 0.28, "sum_r": 2.80}}
-        d_l8 = tr.decide_specialized_flow(
-            l8, "max_penetration_atr", 0.85, tbl, coverage_ok=True, min_cov_days=9.0, cooldown_since=None
+        d_x6 = tr.decide_specialized_flow(
+            x6, "max_penetration_atr", 0.85, tbl, coverage_ok=True, min_cov_days=9.0, cooldown_since=None
         )
-        self.assertEqual(d_l8["decision"], "change")
-        self.assertEqual(d_l8["to"], 0.75)
-        self.assertEqual(d_l8["cli"], "--flow L8 --max-penetration 0.75")
+        self.assertEqual(d_x6["decision"], "change")
+        self.assertEqual(d_x6["to"], 0.75)
+        self.assertEqual(d_x6["cli"], "--flow X6 --max-penetration 0.75")
 
         decs_multi = {
-            "max_penetration_atr": dict(d_l8),
+            "max_penetration_atr": dict(d_x6),
             "min_wick_body_ratio": {
-                **d_l8, "param": "min_wick_body_ratio", "delta_exp_r": 0.16, "cli": "--flow L8 --min-wick-ratio 1.4",
+                **d_x6, "param": "min_wick_body_ratio", "delta_exp_r": 0.16, "cli": "--flow X6 --min-wick-ratio 1.4",
             },
         }
-        tr.select_single_flow_change(decs_multi, "L8")
+        tr.select_single_flow_change(decs_multi, "X6")
         self.assertEqual(decs_multi["max_penetration_atr"]["decision"], "change")
         self.assertEqual(decs_multi["min_wick_body_ratio"]["decision"], "deferred")
 
-        # Kiểm định update_specialized_flow_params + phân lập Cooldown SYMBOL:FLOW vs SYMBOL lõi
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             cfg_json = tmp_dir / "exp_flows.json"
             chg_jsonl = tmp_dir / "param_changes.jsonl"
             res_upd = usp.update_specialized_flow_params(
-                flow_id="L8",
+                flow_id="X6",
                 symbol="XAUUSDc",
                 max_penetration_atr=0.75,
                 config_path=cfg_json,
                 changes_path=chg_jsonl,
-                api_url="http://127.0.0.1:9",  # offline port -> fallback atomic JSON
+                api_url="http://127.0.0.1:9",
             )
-            self.assertEqual(res_upd["flow"], "L8")
+            self.assertEqual(res_upd["flow"], "X6")
             self.assertEqual(res_upd["new"]["max_penetration_atr"], 0.75)
             saved_json = json.loads(cfg_json.read_text(encoding="utf-8"))
-            self.assertEqual(saved_json["L8"]["max_penetration_atr"], 0.75)
+            self.assertEqual(saved_json["X6"]["max_penetration_atr"], 0.75)
 
             orig_changes_path = tr.PARAM_CHANGES_PATH
             try:
@@ -452,25 +448,25 @@ class TuningPipelineUnitTests(unittest.TestCase):
                 cds = tr.active_cooldowns(datetime.now(timezone.utc))
             finally:
                 tr.PARAM_CHANGES_PATH = orig_changes_path
-            self.assertIn(("XAUUSDC:L8", "max_penetration_atr"), cds)
+            self.assertIn(("XAUUSDC:X6", "max_penetration_atr"), cds)
             self.assertNotIn(("XAUUSDC", "max_penetration_atr"), cds)
 
-            # Kiểm định update_specialized_flow_params ghi thẳng vào SQLite SSOT khi config_path=None
             from app.experimental_flows import load_all_flow_overrides
 
             ssot_db = tmp_dir / "ssot_tuning.sqlite3"
             res_db = usp.update_specialized_flow_params(
-                flow_id="B7",
+                flow_id="B5",
                 symbol="BTCUSDc",
                 displacement_mult=0.65,
                 db_path=ssot_db,
                 changes_path=tmp_dir / "pc_db.jsonl",
                 api_url="http://127.0.0.1:9",
             )
-            self.assertEqual(res_db["flow"], "B7")
-            self.assertEqual(load_all_flow_overrides(ssot_db)["B7"]["displacement_mult"], 0.65)
+            self.assertEqual(res_db["flow"], "B5")
+            self.assertEqual(load_all_flow_overrides(ssot_db)["B5"]["displacement_mult"], 0.65)
+            self.assertFalse(res_db["seed_synced"])
+            self.assertIsNone(res_db["seed_path"])
 
-        # Kiểm định replay_specialized_flow import & chạy sạch trên chuỗi OHLCV tổng hợp cho cả 5 họ poi_kind
         import tuning_build_dataset as tbd
 
         idx_t = pd.date_range("2026-11-20", periods=130, freq="15min", tz="UTC")
@@ -490,11 +486,609 @@ class TuningPipelineUnitTests(unittest.TestCase):
             {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
         ).dropna().reset_index()
         emit_cut = idx_t[70]
-        for sample_fid in ("B4", "L8", "L9", "L10", "X2", "X3", "B6", "B7", "B8", "B9"):
+        for sample_fid in ("B3", "X6", "X7", "X8", "X2", "X3", "B4", "B5", "B6", "B7"):
             rows_rep = tbd.replay_specialized_flow(
                 cfgs[sample_fid], (df_t, df_s, df_m), cfgs[sample_fid].swing_left, [0.12], emit_cut
             )
             self.assertIsInstance(rows_rep, list)
+
+    def test_update_smc_params_syncs_flows_seed_atomically(self) -> None:
+        import json
+        import tempfile
+        import update_smc_params as usp
+        from app.experimental_flows import load_all_flow_overrides
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            seed = tmp_dir / "flows_seed.json"
+            seed.write_text(json.dumps({"B5": {"flow_id": "B5", "displacement_mult": 0.5}, "X9": {"keep": 1}}), encoding="utf-8")
+            db = tmp_dir / "ssot.sqlite3"
+            res = usp.update_specialized_flow_params(
+                flow_id="B5", symbol="BTCUSDc", displacement_mult=0.65, db_path=db, seed_path=seed,
+                changes_path=tmp_dir / "pc.jsonl", api_url="http://127.0.0.1:9",
+            )
+            self.assertTrue(res["seed_synced"])
+            self.assertEqual(res["seed_flows"], ["B5"])
+            saved = json.loads(seed.read_text(encoding="utf-8"))
+            self.assertEqual(saved["B5"]["displacement_mult"], 0.65)
+            self.assertEqual(saved["B5"], res["new"])
+            self.assertEqual(saved["X9"], {"keep": 1})
+            self.assertEqual(load_all_flow_overrides(db)["B5"]["displacement_mult"], 0.65)
+            self.assertFalse((tmp_dir / "flows_seed.json.tmp").exists())
+
+            before = seed.read_text(encoding="utf-8")
+            res_noop = usp.update_specialized_flow_params(
+                flow_id="B5", symbol="BTCUSDc", db_path=db, seed_path=seed,
+                changes_path=tmp_dir / "pc.jsonl", api_url="http://127.0.0.1:9",
+            )
+            self.assertFalse(res_noop["seed_synced"])
+            self.assertEqual(seed.read_text(encoding="utf-8"), before)
+
+            seed.write_text("[]", encoding="utf-8")
+            res_bad = usp.update_specialized_flow_params(
+                flow_id="B5", symbol="BTCUSDc", displacement_mult=0.7, db_path=db, seed_path=seed,
+                changes_path=tmp_dir / "pc.jsonl", api_url="http://127.0.0.1:9",
+            )
+            self.assertFalse(res_bad["seed_synced"])
+            self.assertIn("ValueError", res_bad["seed_error"])
+            self.assertEqual(load_all_flow_overrides(db)["B5"]["displacement_mult"], 0.7)
+            self.assertEqual(seed.read_text(encoding="utf-8"), "[]")
+            self.assertIn("LỖI", usp._seed_status_line(res_bad))
+
+            fresh = tmp_dir / "sub" / "new_seed.json"
+            info = usp.sync_seed_flow_configs(fresh, {"x1": {"a": 1}})
+            self.assertTrue(info["seed_synced"])
+            self.assertEqual(json.loads(fresh.read_text(encoding="utf-8")), {"X1": {"a": 1}})
+            self.assertFalse(usp.sync_seed_flow_configs(None, {"X1": {}})["seed_synced"])
+            self.assertFalse(usp.sync_seed_flow_configs(fresh, {})["seed_synced"])
+            self.assertEqual(usp._resolve_seed_target(None, None), usp.DEFAULT_SEED_PATH)
+            self.assertIsNone(usp._resolve_seed_target(None, db))
+            self.assertEqual(usp._resolve_seed_target(fresh, db), fresh)
+
+            core_seed = tmp_dir / "core_seed.json"
+            core_seed.write_text("{}", encoding="utf-8")
+            res_core = usp.update_params(
+                symbol="XAUUSDc", displacement_mult=0.6, db_path=tmp_dir / "core.sqlite3",
+                seed_path=core_seed, api_url="http://127.0.0.1:9", log_cooldown=False,
+            )
+            core_saved = json.loads(core_seed.read_text(encoding="utf-8"))
+            self.assertTrue(res_core["seed_synced"])
+            self.assertEqual(core_saved["X1"]["displacement_mult"], 0.6)
+            res_core_noop = usp.update_params(
+                symbol="XAUUSDc", db_path=tmp_dir / "core.sqlite3",
+                seed_path=core_seed, api_url="http://127.0.0.1:9", log_cooldown=False,
+            )
+            self.assertFalse(res_core_noop["seed_synced"])
+
+    def test_l1_only_missing_tol_and_breaker_ob_tz_aware_and_m1_resample_fallback(self) -> None:
+        import pandas as pd
+        import tuning_backfill as tb
+        import tuning_build_dataset as tbd
+
+        t0 = pd.Timestamp("2026-12-10 10:00:00+00:00")
+        df_l1_only = pd.DataFrame([
+            {
+                "flow": "L1",
+                "swing_left": 3,
+                "entry_time": t0,
+                f"exit_{tr.TAG}": t0 + pd.Timedelta(hours=1),
+                f"out_{tr.TAG}": "WIN",
+                f"r_{tr.TAG}": 1.6,
+                "r_15": 1.5,
+                "r_16": 1.6,
+                "r_20": 2.0,
+                "mfe_r": 1.8,
+                "mae_r": 0.3,
+                "session": "europe",
+                "sl_bound": "structure",
+                "zone_id": "ob_btc_1",
+                "zone_kind": "order_block",
+                "mss_ratio": 0.95,
+                "sfp_flag": False,
+                "latency_bars": 4,
+                "side": "buy",
+            }
+        ])
+        self.assertTrue(tr.l2_events(df_l1_only, 3, 0.12, 1.0, 1.2, symbol="BTCUSDc").empty)
+        live_btc = {
+            "_sl": 3,
+            "_l2_sl": 3,
+            "_tol": 0.12,
+            "displacement_mult": 0.80,
+            "max_penetration_atr": 1.00,
+            "min_wick_body_ratio": 1.20,
+            "buffer_atr_mult": 0.95,
+        }
+        diag_txt = tr.diagnostics_md(df_l1_only, {}, live_btc, df_l1_only, symbol="BTCUSDc")
+        self.assertIn("Cấu trúc SL", diag_txt)
+
+        m1_idx = pd.date_range("2026-12-01 00:00:00", periods=60, freq="1min", tz="UTC")
+        m1_df = pd.DataFrame({
+            "datetime": m1_idx,
+            "open": np.linspace(100.0, 105.0, 60),
+            "high": np.linspace(101.0, 106.0, 60),
+            "low": np.linspace(99.0, 104.0, 60),
+            "close": np.linspace(100.5, 105.5, 60),
+            "volume": 10.0,
+        })
+        res_20m = tb._resample_fallback_frame(m1_df, "20min")
+        self.assertIsNotNone(res_20m)
+        self.assertEqual(len(res_20m), 3)
+
+        cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
+        idx_9m = pd.date_range("2026-12-01", periods=1000, freq="9min", tz="UTC")
+        t_arr = np.arange(len(idx_9m), dtype=float)
+        zig = 45000.0 + 400.0 * np.sin(t_arr / 6.0) + 180.0 * np.sin(t_arr / 2.2) + 2.5 * t_arr
+        dir_step = np.where((np.arange(len(idx_9m)) % 2) == 0, 35.0, -25.0)
+        df_9m = pd.DataFrame({
+            "datetime": idx_9m,
+            "open": zig - dir_step,
+            "high": zig + 95.0,
+            "low": zig - 95.0,
+            "close": zig + dir_step,
+            "volume": 50.0,
+        })
+        df_20m = tb._resample_fallback_frame(df_9m, "20min")
+        df_4h = tb._resample_fallback_frame(df_9m, "4h")
+        assert df_20m is not None and df_4h is not None
+        rows_b3 = tbd.replay_specialized_flow(cfgs["B3"], (df_9m, df_20m, df_4h), 2, [0.12], idx_9m[700])
+        self.assertIsInstance(rows_b3, list)
+
+    def test_backtest_liq_breakout_htf_bias_gate_causal_symmetric_fail_closed(self) -> None:
+        import pandas as pd
+        from unittest.mock import MagicMock, patch
+        import backtest_live_parity as blp
+
+        def _ohlc(start: str, freq: str, n: int) -> pd.DataFrame:
+            idx = pd.date_range(start, periods=n, freq=freq, tz="UTC")
+            base = np.linspace(3600.0, 3650.0, n)
+            return pd.DataFrame({"datetime": idx, "open": base, "high": base + 3.0, "low": base - 3.0, "close": base + 1.0, "volume": 10.0})
+
+        t_df = _ohlc("2026-12-01 05:00:00", "5min", 120)
+        s_df = _ohlc("2026-11-30 00:00:00", "15min", 200)
+        m_df = _ohlc("2026-11-28 00:00:00", "1h", 140)
+        h4_full = _ohlc("2026-11-28 00:00:00", "4h", 40)
+        t_cls = pd.to_datetime(t_df["datetime"], utc=True) + pd.Timedelta(minutes=5)
+        bc_list = [pd.Timestamp("2026-12-01 09:00:00+00:00"), pd.Timestamp("2026-12-01 12:05:00+00:00"), pd.Timestamp("2026-12-01 12:10:00+00:00")]
+        sides = ["buy", "buy", "sell"]
+        i_list = [int(t_cls.searchsorted(bc)) for bc in bc_list]
+        for i, bc in zip(i_list, bc_list):
+            self.assertEqual(t_cls.iloc[i], bc)
+
+        def _bar_info(*_a, **_k):
+            out = {}
+            for i, bc, sd in zip(i_list, bc_list, sides):
+                c = 3640.0 if sd == "buy" else 3600.0
+                px = c - 0.5 if sd == "buy" else c + 0.5
+                out[i] = {
+                    "bc": bc, "idx_s": 100, "idx_m": 60, "mb": sd, "sb": sd, "atr": 2.0,
+                    "o": c - 3.0 if sd == "buy" else c + 3.0, "h": c + 0.2, "l": c - 3.2, "c": c, "prev_c": c - 3.0,
+                    "body": 3.0, "rng": 3.4, "broken": [(px, sd, 3.5, "pdh", "Pool")],
+                }
+            return out
+
+        bias_by_last_open = {
+            pd.Timestamp("2026-12-01 04:00:00+00:00"): "buy",
+            pd.Timestamp("2026-12-01 08:00:00+00:00"): "sell",
+        }
+        seen_last: list[tuple[pd.Timestamp, int]] = []
+
+        def _fake_bias(frame, left=2, right=None):
+            last_open = pd.Timestamp(frame["datetime"].iloc[-1])
+            seen_last.append((last_open, len(frame)))
+            return bias_by_last_open.get(last_open)
+
+        calls: list[tuple[str, str]] = []
+
+        def _fake_sl_tp(symbol, flow_id, side, *a, **k):
+            calls.append((side, str(a[3]["datetime"].iloc[-1])))
+            return None
+
+        stream = MagicMock()
+        stream.resolve_entry.side_effect = lambda side, bc, c: (c, int(bc.timestamp() * 1000), True)
+
+        def _run(htf_tf, frames_extra):
+            calls.clear()
+            seen_last.clear()
+            frames = {"5min": t_df, "15min": s_df, "1h": m_df, **frames_extra}
+            with patch.object(blp, "_scan_broken_liq_pools_fast", side_effect=_bar_info), patch.object(
+                blp, "determine_structure_bias", side_effect=_fake_bias
+            ), patch.object(blp, "_compute_live_sl_tp", side_effect=_fake_sl_tp):
+                res = blp.backtest_liq_breakout_flow(
+                    "XAUUSDc", "X2", "5min", "15min", "1h", frames, stream, [], pd.Timestamp("2026-12-01 05:00:00+00:00"),
+                    swing_left=2, disp_mult=0.5, min_body_ratio=0.5, min_pen=0.1, max_chase=0.8, eqh_tol=0.12,
+                    min_pool_score=2.5, exclude_htf_swing=True, buf_mult=0.9, primary_rr=1.35, align_setup=True,
+                    london_ny_only=False, htf_bias_tf=htf_tf, live_cent_mode=False,
+                )
+            return res, list(calls), list(seen_last)
+
+        res_none, calls_none, seen_none = _run(None, {"4h": h4_full})
+        self.assertEqual(res_none, [])
+        self.assertEqual([c[0] for c in calls_none], ["buy", "buy", "sell"])
+        self.assertEqual(seen_none, [])
+
+        res_g, calls_g, seen_g = _run("4h", {"4h": h4_full})
+        self.assertEqual([c[0] for c in calls_g], ["buy", "sell"])
+        self.assertEqual([s[0] for s in seen_g], [pd.Timestamp("2026-12-01 04:00:00+00:00"), pd.Timestamp("2026-12-01 08:00:00+00:00")])
+        for (last_open, n_bars), bc in zip(seen_g, [bc_list[0], bc_list[1]]):
+            self.assertLessEqual(last_open + pd.Timedelta(hours=4), bc)
+            self.assertLessEqual(n_bars, 80)
+
+        res_m, calls_m, seen_m = _run("4h", {})
+        self.assertEqual(res_m, [])
+        self.assertEqual(calls_m, [])
+
+        h4_short = h4_full[h4_full["datetime"] >= pd.Timestamp("2026-11-30 12:00:00+00:00")].reset_index(drop=True)
+        _, calls_s, seen_s = _run("4h", {"4h": h4_short})
+        self.assertEqual(calls_s, [])
+        self.assertEqual(seen_s, [])
+
+        bias_by_last_open[pd.Timestamp("2026-12-01 04:00:00+00:00")] = "sell"
+        bias_by_last_open[pd.Timestamp("2026-12-01 08:00:00+00:00")] = "buy"
+        _, calls_flip, _ = _run("4h", {"4h": h4_full})
+        self.assertEqual([c[0] for c in calls_flip], ["buy"])
+
+    def test_tuning_replay_liq_breakout_htf_bias_gate_matches_independent_bias(self) -> None:
+        import bisect
+        from dataclasses import replace
+        import tempfile
+        import pandas as pd
+        from unittest.mock import patch
+        import tuning_build_dataset as tbd
+        from app.smc_strategy import determine_structure_bias
+
+        dataset_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(dataset_tmp.cleanup)
+        original_dataset_dir = tbd.DATASET_DIR
+        original_common_dataset_dir = tc.DATASET_DIR
+        original_ohlcv_dir = tbd.OHLCV_DIR
+        original_common_ohlcv_dir = tc.OHLCV_DIR
+        tbd.DATASET_DIR = Path(dataset_tmp.name)
+        tc.DATASET_DIR = Path(dataset_tmp.name)
+        tbd.OHLCV_DIR = Path(dataset_tmp.name) / "ohlcv"
+        tc.OHLCV_DIR = tbd.OHLCV_DIR
+        self.addCleanup(setattr, tbd, "DATASET_DIR", original_dataset_dir)
+        self.addCleanup(setattr, tc, "DATASET_DIR", original_common_dataset_dir)
+        self.addCleanup(setattr, tbd, "OHLCV_DIR", original_ohlcv_dir)
+        self.addCleanup(setattr, tc, "OHLCV_DIR", original_common_ohlcv_dir)
+
+        cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
+        self.assertEqual(cfgs["X2"].htf_bias_tf, "2h")
+        self.assertEqual(cfgs["O2"].htf_bias_tf, "4h")
+        self.assertEqual(cfgs["G2"].htf_bias_tf, "4h")
+        rng = np.random.default_rng(7)
+        idx_t = pd.date_range("2026-11-01", periods=1600, freq="15min", tz="UTC")
+        steps = rng.normal(0, 3.0, len(idx_t)) + 0.8 * np.sin(np.arange(len(idx_t)) / 150.0)
+        close = 3500.0 + np.cumsum(steps)
+        open_ = np.r_[close[0], close[:-1]]
+        high = np.maximum(open_, close) + rng.uniform(0.5, 3.0, len(idx_t))
+        low = np.minimum(open_, close) - rng.uniform(0.5, 3.0, len(idx_t))
+        df_t = pd.DataFrame({"datetime": idx_t, "open": open_, "high": high, "low": low, "close": close, "volume": 100.0})
+        agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+        df_s = df_t.set_index("datetime").resample("1h").agg(agg).dropna().reset_index()
+        df_m = df_t.set_index("datetime").resample("4h").agg(agg).dropna().reset_index()
+        df_h = df_t.set_index("datetime").resample("12h").agg(agg).dropna().reset_index()
+        base_cfg = replace(cfgs["X2"], trigger_tf="15min", setup_tf="1h", macro_tf="4h", london_ny_only=False)
+        rows_none = tbd.replay_specialized_flow(replace(base_cfg, htf_bias_tf=None), (df_t, df_s, df_m), 2, [0.12], idx_t[300])
+        self.assertGreater(len(rows_none), 0)
+        self.assertEqual(
+            tbd.replay_specialized_flow(replace(base_cfg, htf_bias_tf="12h"), (df_t, df_s, df_m), 2, [0.12], idx_t[300]),
+            [],
+        )
+        rows_g = tbd.replay_specialized_flow(
+            replace(base_cfg, htf_bias_tf="12h"), (df_t, df_s, df_m), 2, [0.12], idx_t[300], extra_htf={"12h": df_h}
+        )
+        h_cls = list(pd.to_datetime(df_h["datetime"], utc=True) + pd.Timedelta(hours=12))
+
+        def _key(r):
+            return (pd.Timestamp(r["entry_time"]), r["side"])
+
+        expected = set()
+        for r in rows_none:
+            confirm_close = pd.Timestamp(r["entry_time"]) + pd.Timedelta(minutes=15)
+            k = bisect.bisect_right(h_cls, confirm_close)
+            if k < 12:
+                continue
+            b = determine_structure_bias(df_h.iloc[max(0, k - 80) : k].reset_index(drop=True), left=2)
+            if b == r["side"]:
+                expected.add(_key(r))
+        got = {_key(r) for r in rows_g}
+        self.assertTrue(got.issubset({_key(r) for r in rows_none}))
+        self.assertLess(len(got), len({_key(r) for r in rows_none}))
+        self.assertEqual(got, expected)
+
+        import tuning_backfill as tb
+        from app.config import Settings
+        from app.ohlcv_store import ParquetOHLCVStore
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            t_st = ParquetOHLCVStore(str(td_p / "tune"))
+            l_st = ParquetOHLCVStore(str(td_p / "live"))
+            df_5m = pd.DataFrame({
+                "datetime": pd.date_range("2026-11-28", periods=400, freq="5min", tz="UTC"),
+                "open": 70.0, "high": 70.4, "low": 69.6, "close": 70.1, "volume": 10.0,
+            })
+            df_15m = df_5m.set_index("datetime").resample("15min").agg(agg).dropna().reset_index()
+            df_1h = df_5m.set_index("datetime").resample("1h").agg(agg).dropna().reset_index()
+            for tf_k, df_k in (("5min", df_5m), ("15min", df_15m), ("1h", df_1h)):
+                t_st.save_frame(tf_k, "XAUUSDC", df_k)
+            orig_d = tbd.DATASET_DIR
+            try:
+                tbd.DATASET_DIR = td_p / "ds"
+                tbd.DATASET_DIR.mkdir(parents=True, exist_ok=True)
+                tbd.build_specialized_flow(cfgs["X2"], [2], [0.12], 5, True, t_st, l_st)
+                meta_x2 = tc.read_json(tbd.flow_meta_path("X2"))
+                self.assertIn("2h", meta_x2["signature"]["filters"])
+            finally:
+                tbd.DATASET_DIR = orig_d
+            with patch(
+                "app.config.get_settings",
+                return_value=Settings(
+                    _env_file=None,
+                    paper_db_path=str(td_p / "paper.sqlite3"),
+                ),
+            ):
+                bf_res = tb.backfill_symbol(None, t_st, "USOILc", 3, live_store=l_st)
+            self.assertIn("4h", bf_res)
+
+    def test_backfill_drops_unclosed_forming_bar_and_keeps_latest_duplicate(self) -> None:
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import pandas as pd
+        import tuning_backfill as tb
+        from app.ohlcv_store import ParquetOHLCVStore
+
+        now_utc = pd.Timestamp.now(tz="UTC").floor("1h")
+        closed_idx = pd.date_range(now_utc - pd.Timedelta(hours=10), periods=10, freq="1h", tz="UTC")
+        forming_ts = now_utc
+        df_old = pd.DataFrame({
+            "datetime": closed_idx,
+            "open": 161.0,
+            "high": 161.1,
+            "low": 160.9,
+            "close": 161.0,
+            "tick_count": 1,
+        })
+        df_live = pd.DataFrame({
+            "datetime": list(closed_idx[-3:]) + [forming_ts],
+            "open": 161.2,
+            "high": 161.5,
+            "low": 161.1,
+            "close": 161.4,
+            "tick_count": [1500, 1600, 1700, 3],
+        })
+        with tempfile.TemporaryDirectory() as td:
+            t_store = ParquetOHLCVStore(f"{td}/tune")
+            l_store = ParquetOHLCVStore(f"{td}/live")
+            t_store.save_frame("1h", "USDJPYC", df_old)
+            l_store.save_frame("1h", "USDJPYC", df_live)
+            with (
+                patch.object(tb, "load_live_params", return_value={"trigger_tf": "1h", "setup_tf": "1h", "macro_tf": "1h"}),
+                patch.object(
+                    tb,
+                    "load_specialized_flow_configs",
+                    return_value=[SimpleNamespace(enabled=True, trigger_tf="1h", setup_tf="1h", macro_tf="1h", poi_kind="ema_pullback")],
+                ),
+            ):
+                tb.backfill_symbol(None, t_store, "USDJPYc", 5, live_store=l_store)
+            saved = t_store.load_frame("1h", "USDJPYC")
+            self.assertFalse(saved.empty)
+            self.assertLess(pd.Timestamp(saved["datetime"].max()), forming_ts)
+            self.assertAlmostEqual(float(saved.iloc[-1]["close"]), 161.4)
+            self.assertEqual(int(saved.iloc[-1]["tick_count"]), 1700)
+
+    def test_specialized_flow_signature_invalidates_on_max_mss_body_and_overshoot_change(self) -> None:
+        from dataclasses import replace as _dc_replace
+        import json
+        import tempfile
+        import pandas as pd
+        import tuning_build_dataset as tbd
+        import tuning_common as tc
+        from app.ohlcv_store import ParquetOHLCVStore
+
+        cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
+        idx_15 = pd.date_range("2026-11-15", periods=320, freq="15min", tz="UTC")
+        wave = 50000.0 + 300.0 * np.sin(np.linspace(0, 12 * np.pi, len(idx_15)))
+        df_15 = pd.DataFrame({
+            "datetime": idx_15,
+            "open": wave - 30.0,
+            "high": wave + 90.0,
+            "low": wave - 90.0,
+            "close": wave + 30.0,
+            "volume": 50.0,
+        })
+        df_1h = df_15.set_index("datetime").resample("1h").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+        ).dropna().reset_index()
+        df_4h = df_15.set_index("datetime").resample("4h").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+        ).dropna().reset_index()
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            t_store = ParquetOHLCVStore(str(td_path / "tune"))
+            l_store = ParquetOHLCVStore(str(td_path / "live"))
+            for tf, frame in (("15min", df_15), ("1h", df_1h), ("4h", df_4h)):
+                t_store.save_frame(tf, "BTCUSDC", frame)
+
+            orig_ds = tbd.DATASET_DIR
+            orig_fm = tbd.flow_meta_path
+            orig_fd = tbd.flow_dataset_path
+            orig_ohlcv = tbd.OHLCV_DIR
+            try:
+                tbd.DATASET_DIR = td_path / "ds"
+                tbd.OHLCV_DIR = td_path / "ohlcv"
+                tbd.DATASET_DIR.mkdir(parents=True, exist_ok=True)
+                tbd.flow_meta_path = lambda fid: tbd.DATASET_DIR / f"FLOW_{fid}_meta.json"
+                tbd.flow_dataset_path = lambda fid: tbd.DATASET_DIR / f"FLOW_{fid}_signals.parquet"
+
+                b2_old = _dc_replace(cfgs["B2"], trigger_tf="15min", setup_tf="1h", macro_tf="4h", max_mss_body_atr=1.80)
+                tbd.build_specialized_flow(b2_old, [3], [0.12], 14, False, t_store, l_store)
+                sig_old = json.loads(tbd.flow_meta_path("B2").read_text(encoding="utf-8"))["signature"]
+
+                b2_new = _dc_replace(b2_old, max_mss_body_atr=1.60)
+                tbd.build_specialized_flow(b2_new, [3], [0.12], 14, False, t_store, l_store)
+                meta_new = json.loads(tbd.flow_meta_path("B2").read_text(encoding="utf-8"))
+                self.assertNotEqual(sig_old, meta_new["signature"])
+                self.assertEqual(meta_new["mode"], "full")
+            finally:
+                tbd.DATASET_DIR = orig_ds
+                tbd.flow_meta_path = orig_fm
+                tbd.flow_dataset_path = orig_fd
+                tbd.OHLCV_DIR = orig_ohlcv
+
+    def test_tuning_report_metrics_and_param_tables_include_rolling_sl_drift(self) -> None:
+        import pandas as pd
+
+        rows = []
+        plan = [
+            ("2026-12-01", "WIN", 1.6),
+            ("2026-12-01", "WIN", 1.6),
+            ("2026-12-02", "WIN", 1.6),
+            ("2026-12-02", "LOSS", -1.0),
+            ("2026-12-03", "WIN", 1.6),
+            ("2026-12-04", "LOSS", -1.0),
+            ("2026-12-05", "LOSS", -1.0),
+            ("2026-12-05", "LOSS", -1.0),
+            ("2026-12-06", "LOSS", -1.0),
+            ("2026-12-06", "LOSS", -1.0),
+        ]
+        for idx, (d_str, oc, r_val) in enumerate(plan):
+            ts = pd.Timestamp(f"{d_str}T{8 + (idx % 3):02d}:00:00Z")
+            rows.append(
+                {
+                    "entry_time": ts,
+                    "flow": "L1",
+                    "side": "buy",
+                    f"out_{tr.TAG}": oc,
+                    f"r_{tr.TAG}": r_val,
+                }
+            )
+        chosen = pd.DataFrame(rows)
+        mid = pd.Timestamp("2026-12-04T00:00:00Z")
+        holdout = pd.Timestamp("2026-12-05T00:00:00Z")
+        m = tr.metrics(chosen, mid=mid, holdout_start=holdout)
+        self.assertIn("sl_drift", m)
+        self.assertEqual(m["sl_drift"]["drift_status"], "CREEPING_SL_ALERT")
+        self.assertTrue(m["sl_drift"]["alert"])
+
+        md_core = tr.param_table_md("displacement_mult", 0.90, {0.90: m})
+        self.assertIn("SL Drift", md_core)
+        self.assertIn("SL tăng dần", md_core)
+
+        md_spec = tr.specialized_param_table_md("displacement_mult", 0.90, {0.90: m})
+        self.assertIn("SL Drift", md_spec)
+        self.assertIn("SL tăng dần", md_spec)
+
+    def test_adaptive_sl_drift_blocks_creeping_candidate_and_triggers_early_decay_recovery(self) -> None:
+        cfgs = {c.flow_id: c for c in tc.load_specialized_flow_configs()}
+        b5_cfg = cfgs["B5"]
+
+        stable_drift = {
+            "alert": False,
+            "drift_status": "STABLE",
+            "prior_sl_pct": 35.0,
+            "tail_sl_pct": 35.0,
+            "daily_sl_slope_pct_per_day": 0.0,
+        }
+        creeping_drift = {
+            "alert": True,
+            "drift_status": "CREEPING_SL_ALERT",
+            "prior_sl_pct": 30.0,
+            "tail_sl_pct": 80.0,
+            "daily_sl_slope_pct_per_day": 7.5,
+        }
+        cured_drift = {
+            "alert": False,
+            "drift_status": "STABLE",
+            "prior_sl_pct": 30.0,
+            "tail_sl_pct": 40.0,
+            "daily_sl_slope_pct_per_day": 1.0,
+        }
+
+        k_base = {(f"2026-12-{d:02d} 08:00", "L1", "buy") for d in range(1, 16)}
+        k_cand_3 = {(f"2026-12-{d:02d} 08:00", "L1", "buy") for d in range(1, 13)}
+        k_cand_2 = {(f"2026-12-{d:02d} 08:00", "L1", "buy") for d in range(1, 14)}
+        d_base = {"2026-12-01": 1.6, "2026-12-05": -1.0, "2026-12-08": -1.0}
+        d_better = {"2026-12-01": 1.6, "2026-12-05": 0.0, "2026-12-08": 0.0}
+
+        cur_stable = {
+            "n": 15, "exp": 0.10, "sum_r": 1.50, "h1": 0.10, "h2": 0.10,
+            "n_l1": 15, "exp_l1": 0.10, "n_l2": 0, "exp_l2": 0.0,
+            "trade_keys": k_base, "daily_r": d_base,
+            "train_n": 10, "train_exp": 0.10, "train_exp_l1": 0.10,
+            "oos_n": 5, "oos_exp": 0.10, "oos_sum_r": 0.50,
+            "sl_drift": stable_drift,
+        }
+        cand_creeping = {
+            "n": 12, "exp": 0.28, "sum_r": 3.36, "h1": 0.45, "h2": 0.08,
+            "n_l1": 12, "exp_l1": 0.28, "n_l2": 0, "exp_l2": 0.0,
+            "trade_keys": k_cand_3, "daily_r": d_better,
+            "train_n": 9, "train_exp": 0.35, "train_exp_l1": 0.35,
+            "oos_n": 3, "oos_exp": 0.07, "oos_sum_r": 0.21,
+            "sl_drift": creeping_drift,
+        }
+        tbl_block_core = {
+            0.80: {**cand_creeping, "exp": 0.24, "exp_l1": 0.24},
+            0.90: cur_stable,
+            1.00: cand_creeping,
+        }
+        d_blk_core = tr.decide("BTCUSDc", "displacement_mult", 0.90, tbl_block_core, coverage_ok=True, cooldown_since=None)
+        self.assertEqual(d_blk_core["decision"], "keep")
+        self.assertTrue(any("không trượt SL cuối kỳ" in f for f in d_blk_core["failed"]))
+
+        d_blk_spec = tr.decide_specialized_flow(
+            b5_cfg, "max_penetration_atr", 0.90, tbl_block_core, coverage_ok=True, min_cov_days=17.1, cooldown_since=None
+        )
+        self.assertEqual(d_blk_spec["decision"], "keep")
+        self.assertTrue(any("không trượt SL cuối kỳ" in f for f in d_blk_spec["failed"]))
+
+        cur_obsolete = {
+            "n": 15, "exp": 0.12, "sum_r": 1.80, "h1": 0.45, "h2": -0.25,
+            "n_l1": 15, "exp_l1": 0.12, "n_l2": 0, "exp_l2": 0.0,
+            "trade_keys": k_base, "daily_r": d_base,
+            "train_n": 10, "train_exp": 0.32, "train_exp_l1": 0.32,
+            "oos_n": 5, "oos_exp": -0.28, "oos_sum_r": -1.40,
+            "sl_drift": creeping_drift,
+        }
+        cand_recovery = {
+            "n": 13, "exp": 0.215, "sum_r": 2.80, "h1": 0.36, "h2": 0.05,
+            "n_l1": 13, "exp_l1": 0.215, "n_l2": 0, "exp_l2": 0.0,
+            "trade_keys": k_cand_2, "daily_r": d_better,
+            "train_n": 10, "train_exp": 0.28, "train_exp_l1": 0.28,
+            "oos_n": 3, "oos_exp": 0.00, "oos_sum_r": 0.00,
+            "sl_drift": cured_drift,
+        }
+        tbl_rec = {
+            0.70: cand_recovery,
+            0.80: {**cand_recovery, "exp": 0.19, "exp_l1": 0.19, "sum_r": 2.47},
+            0.90: cur_obsolete,
+        }
+        d_rec_spec = tr.decide_specialized_flow(
+            b5_cfg, "max_penetration_atr", 0.90, tbl_rec, coverage_ok=True, min_cov_days=17.1, cooldown_since=None
+        )
+        self.assertEqual(d_rec_spec["decision"], "change")
+        self.assertEqual(d_rec_spec["to"], 0.70)
+        self.assertEqual(d_rec_spec["trigger_mode"], "decay_recovery")
+        self.assertIn("KHẮC PHỤC SL TĂNG DẦN", d_rec_spec["reason"])
+
+        d_rec_core = tr.decide("BTCUSDc", "displacement_mult", 0.90, tbl_rec, coverage_ok=True, cooldown_since=None)
+        self.assertEqual(d_rec_core["decision"], "change")
+        self.assertEqual(d_rec_core["to"], 0.70)
+        self.assertEqual(d_rec_core["trigger_mode"], "decay_recovery")
+        self.assertIn("KHẮC PHỤC SL TĂNG DẦN", d_rec_core["reason"])
+
+        tbl_no_live_creep = {
+            0.70: cand_recovery,
+            0.80: {**cand_recovery, "exp": 0.19, "exp_l1": 0.19, "sum_r": 2.47},
+            0.90: {**cur_obsolete, "sl_drift": stable_drift},
+        }
+        d_must_keep = tr.decide_specialized_flow(
+            b5_cfg, "max_penetration_atr", 0.90, tbl_no_live_creep, coverage_ok=True, min_cov_days=17.1, cooldown_since=None
+        )
+        self.assertEqual(d_must_keep["decision"], "keep")
 
 
 if __name__ == "__main__":

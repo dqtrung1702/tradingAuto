@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RadarTrading • Support — Bản Đồ Kế Hoạch &amp; Biểu Đồ Phân Tích</title>
+  <title>RadarTrading • Support — Bản Đồ Kế Hoạch, Biểu Đồ &amp; Báo Cáo Giao Dịch</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -14,14 +14,15 @@
   <header>
     <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
       <span class="oriental-seal" title="Sơn Son Thiếp Vàng • Phúc Lộc Khai Xuân">福</span>
-      <div class="title">RadarTrading · Support — Kế Hoạch &amp; Biểu Đồ Phân Tích</div>
+      <div class="title">RadarTrading · Support — Kế Hoạch, Biểu Đồ &amp; Báo Cáo Giao Dịch</div>
       <div class="tu-quy-strip" title="Tứ Quý Cổ Truyền: Tùng · Cúc · Trúc · Mai">
         <span>🌲 Tùng</span>·<span>🌼 Cúc</span>·<span>🎋 Trúc</span>·<span>🌸 Mai</span>
       </div>
     </div>
     <div class="badge-row">
-      <a href="/" class="pill" style="text-decoration:none; color:#fef08a; border-color:rgba(245,197,66,0.68); background:rgba(185,28,28,0.45);">← Bảng điều khiển chính</a>
-      <span class="pill" id="activeSymbolBadge" style="font-weight:700; background:rgba(185,28,28,0.48); border-color:rgba(245,197,66,0.68); color:#fef08a;">🪙 Symbol: XAUUSDc</span>
+      <a href="/" class="pill" style="text-decoration:none; color:#ede9fe; border-color:rgba(167,139,250,0.68); background:rgba(79,70,229,0.45);">← Bảng điều khiển chính</a>
+      <a href="/monthly" class="pill" style="text-decoration:none; color:#ddd6fe; border-color:rgba(129,140,248,0.55); background:rgba(67,56,202,0.32);">📅 Báo cáo Tháng</a>
+      <span class="pill" id="activeSymbolBadge" style="font-weight:700; background:rgba(91,33,182,0.48); border-color:rgba(167,139,250,0.68); color:#ede9fe;">🪙 Symbol: XAUUSDc</span>
       <span class="pill" id="regimeBadge" style="font-weight:600;">Trạng thái: -</span>
       <span class="pill" id="rsiBadge" style="font-weight:600;">RSI(14): -</span>
       <span class="pill" id="biasBadge">Xu hướng ưu tiên: -</span>
@@ -69,12 +70,196 @@
     <button type="button" class="screen-tab" id="tab-analysis" data-screen="analysis">
       <span>📈 2. Biểu đồ Phân tích (SMC / Fibo / Trendline)</span>
     </button>
+    <button type="button" class="screen-tab" id="tab-report" data-screen="report">
+      <span>📊 3. Báo cáo Giao dịch theo Mã</span>
+      <span class="screen-tab-badge">Live &amp; Paper</span>
+    </button>
   </nav>
 
   <!-- {{PLAN_PANEL}} -->
 
   <!-- {{ANALYSIS_PANEL}} -->
 
+  <!-- {{REPORT_PANEL}} -->
+
+  <svg class="tet-peach-tree-bg" viewBox="0 0 380 480" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="barkGradS" x1="0" y1="480" x2="260" y2="100" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#171b36"/>
+        <stop offset="55%" stop-color="#282d59"/>
+        <stop offset="100%" stop-color="#3c3f7a"/>
+      </linearGradient>
+      <radialGradient id="petalGradS" cx="50%" cy="65%" r="65%">
+        <stop offset="0%" stop-color="#8b5cf6"/>
+        <stop offset="48%" stop-color="#c4b5fd"/>
+        <stop offset="100%" stop-color="#f5f3ff"/>
+      </radialGradient>
+      <radialGradient id="petalDeepS" cx="50%" cy="65%" r="65%">
+        <stop offset="0%" stop-color="#6d28d9"/>
+        <stop offset="55%" stop-color="#a78bfa"/>
+        <stop offset="100%" stop-color="#ede9fe"/>
+      </radialGradient>
+      <radialGradient id="glowAuraS" cx="30%" cy="75%" r="65%">
+        <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.20"/>
+        <stop offset="60%" stop-color="#6366f1" stop-opacity="0.08"/>
+        <stop offset="100%" stop-color="#0b1026" stop-opacity="0"/>
+      </radialGradient>
+      <g id="peachBlossomS">
+        <ellipse cx="0" cy="-10.5" rx="6.2" ry="8.5" fill="url(#petalGradS)"/>
+        <ellipse cx="10" cy="-3.2" rx="6.2" ry="8.5" transform="rotate(72 10 -3.2)" fill="url(#petalGradS)"/>
+        <ellipse cx="6.2" cy="8.6" rx="6.2" ry="8.5" transform="rotate(144 6.2 8.6)" fill="url(#petalGradS)"/>
+        <ellipse cx="-6.2" cy="8.6" rx="6.2" ry="8.5" transform="rotate(216 -6.2 8.6)" fill="url(#petalGradS)"/>
+        <ellipse cx="-10" cy="-3.2" rx="6.2" ry="8.5" transform="rotate(288 -10 -3.2)" fill="url(#petalGradS)"/>
+        <circle cx="0" cy="0" r="3.4" fill="#be185d"/>
+        <g stroke="#fde047" stroke-width="0.85" stroke-linecap="round">
+          <line x1="0" y1="0" x2="0" y2="-5.8"/><line x1="0" y1="0" x2="5.2" y2="-2"/>
+          <line x1="0" y1="0" x2="3.4" y2="4.8"/><line x1="0" y1="0" x2="-3.4" y2="4.8"/>
+          <line x1="0" y1="0" x2="-5.2" y2="-2"/>
+        </g>
+        <circle cx="0" cy="-6.1" r="1.05" fill="#fef08a"/>
+        <circle cx="5.4" cy="-2.1" r="1.05" fill="#fef08a"/>
+        <circle cx="3.6" cy="5.0" r="1.05" fill="#fef08a"/>
+        <circle cx="-3.6" cy="5.0" r="1.05" fill="#fef08a"/>
+        <circle cx="-5.4" cy="-2.1" r="1.05" fill="#fef08a"/>
+      </g>
+      <g id="peachBlossomDeepS">
+        <ellipse cx="0" cy="-10" rx="5.8" ry="8" fill="url(#petalDeepS)"/>
+        <ellipse cx="9.5" cy="-3.1" rx="5.8" ry="8" transform="rotate(72 9.5 -3.1)" fill="url(#petalDeepS)"/>
+        <ellipse cx="5.9" cy="8.1" rx="5.8" ry="8" transform="rotate(144 5.9 8.1)" fill="url(#petalDeepS)"/>
+        <ellipse cx="-5.9" cy="8.1" rx="5.8" ry="8" transform="rotate(216 -5.9 8.1)" fill="url(#petalDeepS)"/>
+        <ellipse cx="-9.5" cy="-3.1" rx="5.8" ry="8" transform="rotate(288 -9.5 -3.1)" fill="url(#petalDeepS)"/>
+        <circle cx="0" cy="0" r="3.1" fill="#831843"/>
+        <circle cx="0" cy="-4.8" r="1" fill="#fde047"/>
+        <circle cx="4.5" cy="-1.5" r="1" fill="#fde047"/>
+        <circle cx="2.8" cy="4.0" r="1" fill="#fde047"/>
+        <circle cx="-2.8" cy="4.0" r="1" fill="#fde047"/>
+        <circle cx="-4.5" cy="-1.5" r="1" fill="#fde047"/>
+      </g>
+      <g id="peachBudS">
+        <path d="M0 -7 C4 -6 5 -1 0 4 C-5 -1 -4 -6 0 -7Z" fill="#f472b6"/>
+        <path d="M-3 1 Q0 6 3 1" stroke="#3b191a" stroke-width="1.4" fill="none"/>
+      </g>
+      <g id="springLeafS">
+        <path d="M0 0 C5 -8 13 -9 16 -2 C11 3 5 3 0 0Z" fill="#34d399" fill-opacity="0.86"/>
+        <path d="M1 0 Q8 -3 14 -2" stroke="#a7f3d0" stroke-width="0.7" fill="none"/>
+      </g>
+    </defs>
+
+    <circle cx="120" cy="340" r="210" fill="url(#glowAuraS)"/>
+
+    <path d="M-12 486 C22 448 34 402 48 358 C60 318 92 286 122 252 C148 223 188 212 246 220 C268 223 288 216 306 204"
+          stroke="url(#barkGradS)" stroke-width="20" stroke-linecap="round"/>
+    <path d="M-4 486 C26 448 39 402 53 358 C65 318 97 286 126 254"
+          stroke="#f5c542" stroke-opacity="0.28" stroke-width="1.6" stroke-linecap="round"/>
+
+    <path d="M62 336 C56 282 74 232 98 182 C116 144 142 108 176 78"
+          stroke="url(#barkGradS)" stroke-width="11" stroke-linecap="round"/>
+    <path d="M65 332 C59 282 77 233 101 184 C118 148 143 113 175 82"
+          stroke="#f5c542" stroke-opacity="0.24" stroke-width="1.1" stroke-linecap="round"/>
+
+    <path d="M92 222 C74 186 48 158 24 134" stroke="url(#barkGradS)" stroke-width="6.5" stroke-linecap="round"/>
+    <path d="M116 154 C126 116 126 82 118 48" stroke="url(#barkGradS)" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M126 250 C158 210 184 172 224 146 C248 130 272 124 298 122" stroke="url(#barkGradS)" stroke-width="7.5" stroke-linecap="round"/>
+    <path d="M182 184 C192 150 208 118 234 94" stroke="url(#barkGradS)" stroke-width="4.8" stroke-linecap="round"/>
+    <path d="M174 220 C208 246 238 262 278 268" stroke="url(#barkGradS)" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M44 378 C84 360 124 356 164 366" stroke="url(#barkGradS)" stroke-width="6" stroke-linecap="round"/>
+
+    <g class="tet-lantern-hang">
+      <line x1="226" y1="220" x2="226" y2="252" stroke="#f5c542" stroke-width="1.3"/>
+      <rect x="217" y="250" width="18" height="4" rx="1.5" fill="#f5c542"/>
+      <ellipse cx="226" cy="267" rx="14" ry="15" fill="#b91c1c" stroke="#f5c542" stroke-width="1.4"/>
+      <path d="M220 253 C216 262 216 272 220 281 M232 253 C236 262 236 272 232 281" stroke="#fde68a" stroke-opacity="0.45" stroke-width="0.9"/>
+      <circle cx="226" cy="267" r="4.5" fill="#f5c542" fill-opacity="0.25"/>
+      <rect x="218" y="281" width="16" height="3.8" rx="1.5" fill="#f5c542"/>
+      <line x1="223" y1="285" x2="221" y2="303" stroke="#f5c542" stroke-width="1.1"/>
+      <line x1="226" y1="285" x2="226" y2="306" stroke="#ef4444" stroke-width="1.2"/>
+      <line x1="229" y1="285" x2="231" y2="303" stroke="#f5c542" stroke-width="1.1"/>
+    </g>
+
+    <use href="#springLeafS" transform="translate(68 292) rotate(-35) scale(1.05)"/>
+    <use href="#springLeafS" transform="translate(106 196) rotate(18) scale(0.95)"/>
+    <use href="#springLeafS" transform="translate(152 108) rotate(-20) scale(0.9)"/>
+    <use href="#springLeafS" transform="translate(196 168) rotate(25) scale(1.0)"/>
+    <use href="#springLeafS" transform="translate(254 132) rotate(-12) scale(0.95)"/>
+    <use href="#springLeafS" transform="translate(262 216) rotate(15) scale(0.9)"/>
+    <use href="#springLeafS" transform="translate(128 358) rotate(-18) scale(0.95)"/>
+    <use href="#springLeafS" transform="translate(38 152) rotate(-55) scale(0.85)"/>
+
+    <use href="#peachBlossomS" transform="translate(174 80) scale(1.12)"/>
+    <use href="#peachBlossomDeepS" transform="translate(148 106) rotate(22) scale(0.88)"/>
+    <use href="#peachBlossomS" transform="translate(118 52) rotate(-15) scale(0.96)"/>
+    <use href="#peachBlossomDeepS" transform="translate(124 92) rotate(35) scale(0.76)"/>
+    <use href="#peachBlossomS" transform="translate(94 184) rotate(12) scale(1.08)"/>
+    <use href="#peachBlossomDeepS" transform="translate(66 248) rotate(-18) scale(0.92)"/>
+    <use href="#peachBlossomS" transform="translate(26 136) rotate(-25) scale(0.95)"/>
+    <use href="#peachBlossomDeepS" transform="translate(56 164) rotate(18) scale(0.78)"/>
+
+    <use href="#peachBlossomS" transform="translate(234 94) rotate(15) scale(1.02)"/>
+    <use href="#peachBlossomDeepS" transform="translate(206 134) rotate(-20) scale(0.84)"/>
+    <use href="#peachBlossomS" transform="translate(226 150) rotate(28) scale(1.14)"/>
+    <use href="#peachBlossomS" transform="translate(270 126) rotate(-12) scale(0.96)"/>
+    <use href="#peachBlossomDeepS" transform="translate(298 122) rotate(20) scale(0.82)"/>
+
+    <use href="#peachBlossomS" transform="translate(162 214) rotate(-14) scale(1.05)"/>
+    <use href="#peachBlossomDeepS" transform="translate(202 214) rotate(24) scale(0.85)"/>
+    <use href="#peachBlossomS" transform="translate(274 214) rotate(-18) scale(1.04)"/>
+    <use href="#peachBlossomDeepS" transform="translate(304 204) rotate(15) scale(0.78)"/>
+    <use href="#peachBlossomS" transform="translate(252 264) rotate(10) scale(0.92)"/>
+    <use href="#peachBlossomDeepS" transform="translate(280 268) rotate(-22) scale(0.74)"/>
+
+    <use href="#peachBlossomS" transform="translate(108 358) rotate(16) scale(0.98)"/>
+    <use href="#peachBlossomDeepS" transform="translate(158 366) rotate(-14) scale(0.84)"/>
+    <use href="#peachBlossomS" transform="translate(52 356) rotate(-24) scale(0.86)"/>
+
+    <use href="#peachBudS" transform="translate(190 66) rotate(32)"/>
+    <use href="#peachBudS" transform="translate(114 36) rotate(-10)"/>
+    <use href="#peachBudS" transform="translate(16 122) rotate(-42)"/>
+    <use href="#peachBudS" transform="translate(248 84) rotate(28)"/>
+    <use href="#peachBudS" transform="translate(312 118) rotate(55)"/>
+    <use href="#peachBudS" transform="translate(318 198) rotate(48)"/>
+    <use href="#peachBudS" transform="translate(174 368) rotate(62)"/>
+
+    <ellipse cx="264" cy="172" rx="4.2" ry="2.4" transform="rotate(-28 264 172)" fill="#fbcfe8" fill-opacity="0.82"/>
+    <ellipse cx="318" cy="158" rx="3.8" ry="2.1" transform="rotate(22 318 158)" fill="#f9a8d4" fill-opacity="0.72"/>
+    <ellipse cx="294" cy="242" rx="4.0" ry="2.2" transform="rotate(35 294 242)" fill="#fbcfe8" fill-opacity="0.76"/>
+    <ellipse cx="196" cy="328" rx="3.6" ry="2.0" transform="rotate(-18 196 328)" fill="#f472b6" fill-opacity="0.68"/>
+  </svg>
+
+  <svg class="tet-swallows-bg" viewBox="0 0 260 220" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="swallowRedS" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#ff4d4f"/>
+        <stop offset="55%" stop-color="#ef233c"/>
+        <stop offset="100%" stop-color="#b91c1c"/>
+      </linearGradient>
+      <g id="swallowPoseAS">
+        <path d="M12 24 C17 21 23 20 28 22 C33 12 40 5 48 3 C42 11 38 17 35 23 L55 27 L44 27 L52 35 L33 27 C31 35 29 41 26 45 C25 38 25 32 24 27 C19 27 15 26 12 24 Z" fill="url(#swallowRedS)"/>
+        <path d="M17 23.5 C21 22.5 25 23 29 24.5" stroke="#fecaca" stroke-opacity="0.55" stroke-width="0.9" stroke-linecap="round"/>
+      </g>
+      <g id="swallowPoseBS">
+        <path d="M14 26 C19 23 24 22 29 23 C33 14 40 7 48 5 C42 13 38 19 35 24 L54 24 L44 27 L52 33 L35 28 C36 35 39 42 44 47 C35 41 30 34 27 28 C22 28 17 27 14 26 Z" fill="url(#swallowRedS)"/>
+        <path d="M19 25.5 C23 24.8 27 25.2 31 26.2" stroke="#fecaca" stroke-opacity="0.5" stroke-width="0.85" stroke-linecap="round"/>
+      </g>
+    </defs>
+    <g class="swallow-item">
+      <use href="#swallowPoseAS" transform="translate(132 26) rotate(-10) scale(0.95)"/>
+    </g>
+    <g class="swallow-item-2">
+      <use href="#swallowPoseBS" transform="translate(186 74) rotate(6) scale(0.76)"/>
+    </g>
+    <g class="swallow-item-3">
+      <use href="#swallowPoseAS" transform="translate(88 94) rotate(-18) scale(0.68)"/>
+    </g>
+    <g class="swallow-item-2">
+      <use href="#swallowPoseBS" transform="translate(154 142) rotate(-6) scale(0.58)"/>
+    </g>
+  </svg>
+
+  <canvas id="bgFireworks" aria-hidden="true"></canvas>
+  <div class='tet-lion-bg' aria-hidden='true'><div class='lion-flip'><img class='lion-head-bob' src='/static/img/lion.png?v=2' alt='' style='width:100%; height:auto; display:block;' /></div></div>
+
+  <script src="/static/js/fireworks_bg.js"></script>
+  <script src="/static/js/lion_follow.js"></script>
   <!-- {{SCRIPTS}} -->
 </body>
 </html>

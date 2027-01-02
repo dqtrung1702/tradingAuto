@@ -9,6 +9,99 @@
     '1d', '1w', '1M',
   ];
   const palette = { buy: '#34d399', sell: '#e04f65', neutral: '#c93352' };
+  const VN_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
+  function parseUtcDate(val) {
+    if (val == null || val === '') return null;
+    if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val;
+    if (typeof val === 'number') {
+      if (!Number.isFinite(val) || val <= 0) return null;
+      const ms = val < 1e11 ? val * 1000 : val;
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    const raw = String(val).trim();
+    if (!raw) return null;
+    if (/^\d+(\.\d+)?$/.test(raw)) {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      const ms = n < 1e11 ? n * 1000 : n;
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    let normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(normalized) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) {
+      normalized += 'Z';
+    }
+    const d = new Date(normalized);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function getVnDateParts(val) {
+    const d = parseUtcDate(val);
+    if (!d) return null;
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: VN_TIME_ZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(d).reduce((acc, p) => {
+      acc[p.type] = p.value;
+      return acc;
+    }, {});
+    if (parts.hour === '24') parts.hour = '00';
+    return parts;
+  }
+
+  function fmtDateTimeVn(val, includeSeconds = true) {
+    const p = getVnDateParts(val);
+    if (!p) return '-';
+    return includeSeconds
+      ? `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}:${p.second}`
+      : `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
+  }
+
+  function toUtcEpochSec(val) {
+    const d = parseUtcDate(val);
+    if (!d) return NaN;
+    return Math.floor(d.getTime() / 1000);
+  }
+
+  function formatChartCrosshairTimeVn(time) {
+    if (typeof time === 'number') {
+      return fmtDateTimeVn(time, false);
+    }
+    if (time && typeof time === 'object' && 'year' in time && 'month' in time && 'day' in time) {
+      const dd = String(time.day).padStart(2, '0');
+      const mm = String(time.month).padStart(2, '0');
+      return `${dd}/${mm}/${time.year}`;
+    }
+    return String(time ?? '');
+  }
+
+  function formatChartTickMarkVn(time, tickMarkType) {
+    if (typeof time === 'number') {
+      const p = getVnDateParts(time);
+      if (!p) return '';
+      if (tickMarkType === 0) return p.year;
+      if (tickMarkType === 1) return `${p.month}/${p.year}`;
+      if (tickMarkType === 2) return `${p.day}/${p.month}`;
+      if (tickMarkType === 4) return `${p.hour}:${p.minute}:${p.second}`;
+      return `${p.hour}:${p.minute}`;
+    }
+    if (time && typeof time === 'object' && 'year' in time && 'month' in time && 'day' in time) {
+      const dd = String(time.day).padStart(2, '0');
+      const mm = String(time.month).padStart(2, '0');
+      if (tickMarkType === 0) return String(time.year);
+      if (tickMarkType === 1) return `${mm}/${time.year}`;
+      return `${dd}/${mm}`;
+    }
+    return String(time ?? '');
+  }
 
   function resolveInitialSymbol() {
     try {
@@ -26,9 +119,9 @@
   function resolveInitialScreen() {
     try {
       const qs = new URLSearchParams(window.location.search).get('tab');
-      if (qs === 'plan' || qs === 'analysis') return qs;
+      if (qs === 'plan' || qs === 'analysis' || qs === 'report') return qs;
       const saved = localStorage.getItem('support_active_screen');
-      if (saved === 'plan' || saved === 'analysis') return saved;
+      if (saved === 'plan' || saved === 'analysis' || saved === 'report') return saved;
     } catch (_) {}
     return 'plan';
   }
@@ -61,6 +154,7 @@
   let showFib = true;
   let showZones = true;
   let showTrendline = true;
+  let showChartText = true;
   try {
     const storedFib = localStorage.getItem('showFibLines');
     if (storedFib !== null) showFib = storedFib === '1';
@@ -68,6 +162,8 @@
     if (storedZones !== null) showZones = storedZones === '1';
     const storedTl = localStorage.getItem('showTrendlines');
     if (storedTl !== null) showTrendline = storedTl === '1';
+    const storedTxt = localStorage.getItem('showChartText');
+    if (storedTxt !== null) showChartText = storedTxt === '1';
   } catch (_) {}
 
   function activeSymCode() {
@@ -96,7 +192,6 @@
     if (s.includes('btc')) return '🟡';
     if (s.includes('gbp')) return '💷';
     if (s.includes('eurusd')) return '💶';
-    if (s.includes('eurjpy')) return '💴';
     if (s.includes('usdjpy')) return '💵';
     if (s.includes('ustec') || s.includes('nas100')) return '📈';
     if (s.includes('usoil') || s.includes('wti')) return '🛢️';
@@ -124,24 +219,42 @@
     return cell;
   }
 
-  async function apiRequest(url, options = {}) {
-    const response = await fetch(url, options);
-    if (!response.ok) {
-      let detail = '';
-      const body = await response.text();
-      try {
-        detail = JSON.parse(body).detail || '';
-      } catch (_) {
-        detail = body;
-      }
-      throw new Error(detail || `Yêu cầu thất bại (${response.status})`);
-    }
-    return response.json();
+  function escHtml(v) {
+    return String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
-  // =========================================================================
-  // HEADER & CHỌN MÃ GIAO DỊCH ĐỘC LẬP PHÍA CLIENT
-  // =========================================================================
+  async function apiRequest(url, options = {}) {
+    const { timeoutMs = 12000, ...fetchOptions } = options;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...fetchOptions, signal: ctrl.signal });
+      if (!response.ok) {
+        let detail = '';
+        const body = await response.text();
+        try {
+          detail = JSON.parse(body).detail || '';
+        } catch (_) {
+          detail = body;
+        }
+        throw new Error(detail || `Yêu cầu thất bại (${response.status})`);
+      }
+      return response.json();
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error(`Yêu cầu quá thời gian chờ (${Math.round(timeoutMs / 1000)}s)`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function updateSymbolTabsUI(targetSymbol) {
     document.querySelectorAll('#symbolSubNav .paper-subtab').forEach(btn => {
       const sym = btn.getAttribute('data-symbol');
@@ -255,21 +368,21 @@
       tasks.push(loadPlanManager());
     } else if (activeScreen === 'analysis') {
       tasks.push(loadSnapshot());
+    } else if (activeScreen === 'report') {
+      tasks.push(loadTradingReport());
     }
     await Promise.all(tasks);
   }
 
-  // =========================================================================
-  // BIỂU ĐỒ PHÂN TÍCH (SMC / FIBONACCI / TRENDLINE)
-  // =========================================================================
   function initChart() {
     const chartEl = document.getElementById('chart');
     if (!chartEl || chart) return;
     chart = LightweightCharts.createChart(chartEl, {
       layout: { background: { color: 'transparent' }, textColor: '#dbe4f8', fontFamily: 'Be Vietnam Pro' },
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
-      rightPriceScale: { borderColor: 'rgba(116,138,199,0.24)', scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { borderColor: 'rgba(116,138,199,0.24)', timeVisible: true, secondsVisible: false, barSpacing: 14, rightOffset: 8 },
+      rightPriceScale: { borderColor: 'rgba(52,211,153,0.36)', scaleMargins: { top: 0.08, bottom: 0.08 } },
+      localization: { locale: 'vi-VN', timeFormatter: formatChartCrosshairTimeVn },
+      timeScale: { borderColor: 'rgba(52,211,153,0.36)', timeVisible: true, secondsVisible: false, barSpacing: 14, rightOffset: 8, tickMarkFormatter: formatChartTickMarkVn },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       handleScroll: { mouseWheel: false, pressedMouseMove: true },
       handleScale: { mouseWheel: false, pinch: false, axisPressedMouseMove: { price: true, time: true } },
@@ -342,7 +455,7 @@
     const selector = typeof valueSelector === 'function' ? valueSelector : (c => Number(c.close));
     const byTime = new Map();
     candles.forEach(c => {
-      const t = Math.floor(new Date(c.datetime).getTime() / 1000);
+      const t = toUtcEpochSec(c.datetime);
       const y = selector(c);
       if (Number.isFinite(t) && t > 0 && Number.isFinite(y)) {
         byTime.set(t, y);
@@ -549,7 +662,7 @@
     const sliced = candles.slice(-effLimit);
     const dataMap = new Map();
     sliced.forEach(c => {
-      const t = Math.floor(new Date(c.datetime).getTime() / 1000);
+      const t = toUtcEpochSec(c.datetime);
       if (!Number.isFinite(t) || t <= 0) return;
       dataMap.set(t, {
         time: t,
@@ -590,11 +703,11 @@
     if (Array.isArray(reversals)) {
       mapped = mapped.concat(
         reversals.slice(0, 2).map(r => ({
-          time: Math.floor(new Date(r.time).getTime() / 1000),
+          time: toUtcEpochSec(r.time),
           position: r.direction === 'buy' ? 'belowBar' : 'aboveBar',
           color: r.direction === 'buy' ? palette.buy : palette.sell,
           shape: r.direction === 'buy' ? 'arrowUp' : 'arrowDown',
-          text: `Đảo chiều ${r.direction === 'buy' ? 'tăng' : 'giảm'}: ${r.pattern}`,
+          text: showChartText ? `Đảo chiều ${r.direction === 'buy' ? 'tăng' : 'giảm'}: ${r.pattern}` : '',
           offsetY: 0,
         }))
       );
@@ -604,7 +717,7 @@
       const cutoff = lastCandleTime ? lastCandleTime - tfSec : null;
       mapped = mapped.concat(
         breakouts
-          .map(b => ({ ...b, _ts: Math.floor(new Date(b.time).getTime() / 1000) }))
+          .map(b => ({ ...b, _ts: toUtcEpochSec(b.time) }))
           .filter(b => cutoff === null || b._ts >= cutoff)
           .slice(0, 2)
           .map(b => ({
@@ -612,7 +725,7 @@
             position: b.direction === 'up' ? 'belowBar' : 'aboveBar',
             color: '#ffd166',
             shape: 'circle',
-            text: `Break ${b.direction === 'up' ? 'lên' : 'xuống'} (OB ${b.zone_bias === 'sell' ? 'bán' : b.zone_bias === 'buy' ? 'mua' : ''}${b.zone_label ? ': ' + b.zone_label : ''})`,
+            text: showChartText ? `Break ${b.direction === 'up' ? 'lên' : 'xuống'} (OB ${b.zone_bias === 'sell' ? 'bán' : b.zone_bias === 'buy' ? 'mua' : ''}${b.zone_label ? ': ' + b.zone_label : ''})` : '',
             offsetY: 0,
           }))
       );
@@ -629,11 +742,11 @@
           else if (d.type === 'regular_bullish') label = `🟢 Phân kỳ đáy [${indText}]: ĐẢO CHIỀU TĂNG ➔ Canh MUA`;
           else if (d.type === 'hidden_bullish') label = `🟢 Phân kỳ ẩn tăng [${indText}]: TIẾP DIỄN TĂNG ➔ MUA theo trend`;
           return {
-            time: Math.floor(new Date(d.time).getTime() / 1000),
+            time: toUtcEpochSec(d.time),
             position: isBuy ? 'belowBar' : 'aboveBar',
             color: isBuy ? '#22c55e' : '#ff2d55',
             shape: isBuy ? 'arrowUp' : 'arrowDown',
-            text: label,
+            text: showChartText ? label : '',
             offsetY: 0,
           };
         })
@@ -666,10 +779,10 @@
       const color = kindColor[z.kind] || palette[z.bias] || palette.neutral;
       if (showZones) {
         priceLines.push(candleSeries.createPriceLine({
-          price: z.lower, color, lineStyle: LightweightCharts.LineStyle.Dotted, lineWidth: 1, title: `${z.label || z.kind} - đáy`,
+          price: z.lower, color, lineStyle: LightweightCharts.LineStyle.Dotted, lineWidth: 1, title: showChartText ? `${z.label || z.kind} - đáy` : '',
         }));
         priceLines.push(candleSeries.createPriceLine({
-          price: z.upper, color, lineStyle: LightweightCharts.LineStyle.Solid, lineWidth: 2, title: `${z.label || z.kind} - đỉnh`,
+          price: z.upper, color, lineStyle: LightweightCharts.LineStyle.Solid, lineWidth: 2, title: showChartText ? `${z.label || z.kind} - đỉnh` : '',
         }));
       }
       if (listEl) {
@@ -682,24 +795,50 @@
     });
   }
 
-  function renderFibs(fibs, weeklyFibs) {
+  function renderFibs(fibs, weeklyFibs, currentPrice = null) {
     clearFibLines();
     const ul = document.getElementById('fibList');
     const ulWeek = document.getElementById('weeklyFibList');
     if (ul) ul.innerHTML = '';
     if (ulWeek) ulWeek.innerHTML = '';
     if (!fibs && !weeklyFibs) return;
+    let curPx = Number(currentPrice);
+    if (!Number.isFinite(curPx) || curPx <= 0) {
+      const tfCandles = snapshot?.timeframes?.[activeTf] || Object.values(snapshot?.timeframes || {})[0];
+      if (Array.isArray(tfCandles) && tfCandles.length) {
+        curPx = Number(tfCandles[tfCandles.length - 1]?.close);
+      }
+    }
     const describe = (kind, price) => {
       if (kind === 'Hồi quy') return `Nếu đang MUA: chờ hồi về ${price} để gom; nếu đang BÁN: chờ hồi lên ${price} để bán.`;
       return `Mục tiêu chốt lời/mở rộng sóng quanh ${price}.`;
     };
+    const makeCurrentPriceLi = () => {
+      const li = document.createElement('li');
+      li.style.fontWeight = '700';
+      li.style.color = '#f5c542';
+      li.style.padding = '5px 8px';
+      li.style.margin = '4px 0';
+      li.style.borderRadius = '6px';
+      li.style.border = '1px solid rgba(245, 197, 66, 0.55)';
+      li.style.background = 'rgba(245, 197, 66, 0.14)';
+      li.textContent = `📍 Giá hiện tại: ${fmtPrice(curPx)}`;
+      return li;
+    };
     const addLines = (list, color, targetUl, width = 1, withLine = true) => {
       if (!list || !targetUl) return;
-      list.forEach(f => {
+      const items = [...list].sort((a, b) => Number(a.price) - Number(b.price));
+      const hasCur = Number.isFinite(curPx) && curPx > 0;
+      let curInserted = false;
+      items.forEach(f => {
         if (withLine && showFib && candleSeries) {
           fibLines.push(candleSeries.createPriceLine({
             price: f.price, color, lineStyle: LightweightCharts.LineStyle.Dashed, lineWidth: width,
           }));
+        }
+        if (hasCur && !curInserted && curPx <= Number(f.price)) {
+          targetUl.appendChild(makeCurrentPriceLi());
+          curInserted = true;
         }
         const li = document.createElement('li');
         const ptxt = fmtPrice(f.price);
@@ -707,6 +846,9 @@
         li.textContent = `${f.label}: ${ptxt} (${f.kind}) – ${reason}`;
         targetUl.appendChild(li);
       });
+      if (hasCur && !curInserted && items.length > 0) {
+        targetUl.appendChild(makeCurrentPriceLi());
+      }
     };
     addLines(fibs || [], 'rgba(77,163,255,0.7)', ul);
     addLines(weeklyFibs || [], 'rgba(255,184,108,0.9)', ulWeek, 1, false);
@@ -726,7 +868,7 @@
           color,
           lineWidth: 3,
           lineStyle: LightweightCharts.LineStyle.Dashed,
-          title: `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${fmtPrice(s.price)}`,
+          title: showChartText ? `${isSupport ? 'Hỗ trợ' : 'Kháng cự'}: ${fmtPrice(s.price)}` : '',
         }));
       }
       if (listEl) {
@@ -896,7 +1038,8 @@
     }
     const sliced = setCandles(snapshot.timeframes[tf]);
     renderZones(snapshot?.zones_by_tf?.[tf] || snapshot?.zones);
-    renderFibs(snapshot?.fib_levels_by_tf?.[tf] || snapshot?.fib_levels, snapshot?.weekly_fib_levels);
+    const curClose = Array.isArray(sliced) && sliced.length ? Number(sliced[sliced.length - 1]?.close) : null;
+    renderFibs(snapshot?.fib_levels_by_tf?.[tf] || snapshot?.fib_levels, snapshot?.weekly_fib_levels, curClose);
     renderStrongLevels(snapshot?.strong_levels_by_tf?.[tf] || snapshot?.strong_levels);
     renderAnalysisTrendlines(tf, sliced);
     renderAnnotations(snapshot?.annotations_by_tf?.[tf] || snapshot?.annotations);
@@ -1090,6 +1233,42 @@
     });
   }
 
+  function setupToggleTextButton() {
+    const btn = document.getElementById('toggleTextBtn');
+    if (!btn) return;
+    const updateBtn = () => {
+      if (showChartText) {
+        btn.textContent = '🏷️ Ẩn chữ';
+        btn.style.background = 'rgba(251, 191, 36, 0.18)';
+        btn.style.borderColor = 'rgba(251, 191, 36, 0.45)';
+        btn.style.color = '#fbbf24';
+        btn.title = 'Bấm để ẩn toàn bộ chữ và nhãn trên biểu đồ';
+      } else {
+        btn.textContent = '🏷️ Hiện chữ';
+        btn.style.background = 'rgba(255, 255, 255, 0.05)';
+        btn.style.borderColor = 'var(--border)';
+        btn.style.color = 'var(--muted)';
+        btn.title = 'Bấm để hiển thị lại chữ và nhãn trên biểu đồ';
+      }
+    };
+    updateBtn();
+    btn.addEventListener('click', () => {
+      showChartText = !showChartText;
+      try { localStorage.setItem('showChartText', showChartText ? '1' : '0'); } catch (_) {}
+      updateBtn();
+      if (!snapshot) return;
+      const currentTf = activeTf || '9min';
+      renderZones(snapshot?.zones_by_tf?.[currentTf] || snapshot?.zones);
+      renderStrongLevels(snapshot?.strong_levels_by_tf?.[currentTf] || snapshot?.strong_levels);
+      renderMarkers(
+        snapshot?.last_reversals_by_tf?.[currentTf] || snapshot?.last_reversals || [],
+        snapshot?.breakouts_by_tf?.[currentTf] || snapshot?.breakouts || [],
+        currentTf,
+        snapshot?.divergences_by_tf?.[currentTf] || snapshot?.divergences || []
+      );
+    });
+  }
+
   function clearAnalysisView() {
     snapshot = null;
     snapshotLoadedRevision = -1;
@@ -1144,9 +1323,6 @@
     }
   }
 
-  // =========================================================================
-  // BẢNG QUẢN LÝ & CHỈNH SỬA PLAN THANH KHOẢN + KHIÊN TIN ĐỎ (TAB PLAN)
-  // =========================================================================
   function currentPlanSymbol() {
     return activeSymCode();
   }
@@ -1171,8 +1347,8 @@
 
     const metaEl = document.getElementById('planMetaSummary');
     if (metaEl) {
-      const genTxt = data.generated_at ? new Date(data.generated_at).toLocaleString('vi-VN') : 'Chưa tạo';
-      metaEl.textContent = `Cập nhật gần nhất: ${genTxt} • ${data.macro_summary || ''}`;
+      const genTxt = data.generated_at ? fmtDateTimeVn(data.generated_at) : 'Chưa tạo';
+      metaEl.textContent = `Cập nhật gần nhất (UTC+7): ${genTxt} • ${data.macro_summary || ''}`;
     }
 
     const restoreBtn = document.getElementById('planRestoreHiddenBtn');
@@ -1192,8 +1368,8 @@
     const sLbl = (dr.setup_tf || '1h').toUpperCase();
     if (drBar) {
       drBar.innerHTML = dr.high
-        ? `📐 <b>Dealing Range ${mLbl} (${sym}):</b> Đáy <code>${dr.low}</code> — Cân bằng (EQ) <code>${dr.equilibrium}</code> — Đỉnh <code>${dr.high}</code> &nbsp;|&nbsp; Bias ${mLbl}: <b>${dr.bias_4h || 'neutral'}</b> / ${sLbl}: <b>${dr.bias_1h || 'neutral'}</b> &nbsp;|&nbsp; 🎯 Ngưỡng L2 cơ sở: <b>&ge; ${minPoolSc}đ</b>`
-        : `📐 <b>${sym}:</b> Bấm <i>"🔄 Tự tính lại Plan 7 mã"</i> để nạp Dealing Range &amp; các mốc D1/W1/M1 chuyên biệt mới nhất.`;
+        ? `📐 <b>Dealing Range ${escHtml(mLbl)} (${escHtml(sym)}):</b> Đáy <code>${escHtml(dr.low)}</code> — Cân bằng (EQ) <code>${escHtml(dr.equilibrium)}</code> — Đỉnh <code>${escHtml(dr.high)}</code> &nbsp;|&nbsp; Bias ${escHtml(mLbl)}: <b>${escHtml(dr.bias_4h || 'neutral')}</b> / ${escHtml(sLbl)}: <b>${escHtml(dr.bias_1h || 'neutral')}</b> &nbsp;|&nbsp; 🎯 Ngưỡng SFP cơ sở: <b>&ge; ${escHtml(minPoolSc)}đ</b>`
+        : `📐 <b>${escHtml(sym)}:</b> Bấm <i>"🔄 Tự tính lại Plan 7 mã"</i> để nạp Dealing Range &amp; các mốc D1/W1/M1 chuyên biệt mới nhất.`;
     }
 
     const lvBody = document.getElementById('planLevelsBody');
@@ -1572,7 +1748,7 @@
         planRebuildAutoBtn.textContent = '⏳ Đang tính lại 7 mã & quét lịch tin...';
         try {
           const sym = currentPlanSymbol();
-          const updated = await apiRequest(`/api/plan/rebuild?symbol=${encodeURIComponent(sym)}`, { method: 'POST' });
+          const updated = await apiRequest(`/api/plan/rebuild?symbol=${encodeURIComponent(sym)}`, { method: 'POST', timeoutMs: 30000 });
           renderPlanData(updated);
           flashPlanMsg('✓ Đã làm mới toàn bộ mốc Auto 7 mã (giữ nguyên 100% mốc Ghim 📌 của bạn)!');
         } catch (e) {
@@ -1599,11 +1775,719 @@
     }
   }
 
-  // =========================================================================
-  // CHUYỂN TAB & VÒNG ĐỜI KHỞI TẠO TRANG SUPPORT
-  // =========================================================================
+  let rptPeriod = '30d';
+  let rptMode = 'all';
+  let rptOrigin = 'all';
+  let lastReportData = null;
+
+  function fmtSignedPnl(val) {
+    const n = Number(val) || 0;
+    const cls = n > 0.005 ? 'rpt-pos' : (n < -0.005 ? 'rpt-neg' : '');
+    const sign = n > 0 ? '+' : '';
+    return `<span class="${cls}">${sign}${n.toFixed(2)}</span>`;
+  }
+
+  function fmtDurationMin(mins) {
+    const m = Number(mins) || 0;
+    if (m < 1) return '<1p';
+    if (m < 60) return `${Math.round(m)}p`;
+    const h = Math.floor(m / 60);
+    const rem = Math.round(m % 60);
+    return rem > 0 ? `${h}g ${rem}p` : `${h}g`;
+  }
+
+  function outcomeBadgeHtml(oc) {
+    const u = String(oc || '').toUpperCase();
+    if (u === 'TP') return '<span class="rpt-badge buy">🎯 TP</span>';
+    if (u === 'TRAIL') return '<span class="rpt-badge buy">🛡️ TRAIL+</span>';
+    if (u === 'SL') return '<span class="rpt-badge sell">🛑 SL</span>';
+    if (u === 'BE') return '<span class="rpt-badge">⚖️ BE</span>';
+    return `<span class="rpt-badge">✋ ${escHtml(u || 'MANUAL')}</span>`;
+  }
+
+  async function loadTradingReport() {
+    const sym = activeSymCode();
+    const rev = selectionRevision;
+    document.querySelectorAll('.rpt-sym-inline').forEach(el => { el.textContent = sym; });
+    const titleEl = document.getElementById('rptSymbolTitle');
+    if (titleEl) titleEl.textContent = `${symbolEmoji(sym)} ${sym}`;
+    try {
+      const url = `/api/support/trading-report?symbol=${encodeURIComponent(sym)}&period=${encodeURIComponent(rptPeriod)}&mode=${encodeURIComponent(rptMode)}&origin=${encodeURIComponent(rptOrigin)}`;
+      const data = await apiRequest(url, { cache: 'no-store' });
+      if (rev !== selectionRevision) return;
+      renderTradingReport(data);
+    } catch (_) {}
+  }
+
+  function renderTradingReport(data) {
+    if (!data) return;
+    const sym = data.symbol || activeSymCode();
+    const updEl = document.getElementById('rptUpdatedAt');
+    if (updEl) updEl.textContent = data.generated_at_vn || '-';
+
+    const lv = data.live_summary || {};
+    const pp = data.paper_summary || {};
+    const fl = data.filtered_summary || {};
+
+    const kpiEl = document.getElementById('rptKpiGrid');
+    if (kpiEl) {
+      if (rptMode === 'all') {
+        kpiEl.innerHTML = `
+          <div class="rpt-kpi live-box">
+            <div class="rpt-kpi-lbl">🔴 Live MT5 · Số lệnh</div>
+            <div class="rpt-kpi-val">${Number(lv.count || 0)} <span style="font-size:13px; color:var(--muted);">(${Number(lv.wins || 0)}W / ${Number(lv.losses || 0)}L)</span></div>
+            <div class="rpt-kpi-sub">Win Rate: <strong>${Number(lv.win_rate || 0).toFixed(1)}%</strong> · PF: <strong>${Number(lv.profit_factor || 0).toFixed(2)}</strong></div>
+          </div>
+          <div class="rpt-kpi live-box">
+            <div class="rpt-kpi-lbl">🔴 Live MT5 · Net PnL (USD)</div>
+            <div class="rpt-kpi-val">${fmtSignedPnl(lv.net_pnl)}</div>
+            <div class="rpt-kpi-sub">MaxDD: ${Number(lv.max_dd_pnl || 0).toFixed(2)} · AvgW/L: +${Number(lv.avg_win || 0).toFixed(2)} / ${Number(lv.avg_loss || 0).toFixed(2)}</div>
+          </div>
+          <div class="rpt-kpi paper-box">
+            <div class="rpt-kpi-lbl">🧪 Paper Đối chứng · Số lệnh</div>
+            <div class="rpt-kpi-val">${Number(pp.count || 0)} <span style="font-size:13px; color:var(--muted);">(${Number(pp.wins || 0)}W / ${Number(pp.losses || 0)}L)</span></div>
+            <div class="rpt-kpi-sub">Win Rate: <strong>${Number(pp.win_rate || 0).toFixed(1)}%</strong> · PF: <strong>${Number(pp.profit_factor || 0).toFixed(2)}</strong></div>
+          </div>
+          <div class="rpt-kpi paper-box">
+            <div class="rpt-kpi-lbl">🧪 Paper Đối chứng · Net PnL (USD)</div>
+            <div class="rpt-kpi-val">${fmtSignedPnl(pp.net_pnl)}</div>
+            <div class="rpt-kpi-sub">MaxDD: ${Number(pp.max_dd_pnl || 0).toFixed(2)} · AvgW/L: +${Number(pp.avg_win || 0).toFixed(2)} / ${Number(pp.avg_loss || 0).toFixed(2)}</div>
+          </div>
+        `;
+      } else {
+        const tag = rptMode === 'live' ? '🔴 Live MT5' : '🧪 Paper';
+        const boxCls = rptMode === 'live' ? 'live-box' : 'paper-box';
+        kpiEl.innerHTML = `
+          <div class="rpt-kpi ${boxCls}">
+            <div class="rpt-kpi-lbl">${tag} · Tổng lệnh đã đóng</div>
+            <div class="rpt-kpi-val">${Number(fl.count || 0)}</div>
+            <div class="rpt-kpi-sub">${Number(fl.wins || 0)} Thắng · ${Number(fl.losses || 0)} Thua · ${Number(fl.be || 0)} Hòa</div>
+          </div>
+          <div class="rpt-kpi ${boxCls}">
+            <div class="rpt-kpi-lbl">${tag} · Win Rate &amp; PF</div>
+            <div class="rpt-kpi-val">${Number(fl.win_rate || 0).toFixed(1)}% <span style="font-size:14px; color:var(--gold-soft);">PF ${Number(fl.profit_factor || 0).toFixed(2)}</span></div>
+            <div class="rpt-kpi-sub">Gross: +${Number(fl.gross_profit || 0).toFixed(2)} / -${Number(fl.gross_loss || 0).toFixed(2)}</div>
+          </div>
+          <div class="rpt-kpi ${boxCls}">
+            <div class="rpt-kpi-lbl">${tag} · Net Realized PnL (USD)</div>
+            <div class="rpt-kpi-val">${fmtSignedPnl(fl.net_pnl)}</div>
+            <div class="rpt-kpi-sub">Max Drawdown: ${Number(fl.max_dd_pnl || 0).toFixed(2)} USD</div>
+          </div>
+          <div class="rpt-kpi ${boxCls}">
+            <div class="rpt-kpi-lbl">${tag} · Trung bình Thắng / Thua (USD)</div>
+            <div class="rpt-kpi-val">+${Number(fl.avg_win || 0).toFixed(2)} <span style="font-size:13px; color:var(--muted);">/ ${Number(fl.avg_loss || 0).toFixed(2)}</span></div>
+            <div class="rpt-kpi-sub">Đang mở: ${(data.open_positions || []).length} vị thế</div>
+          </div>
+        `;
+      }
+    }
+
+    const bdEl = document.getElementById('rptBreakdownBox');
+    if (bdEl) {
+      const oc = fl.outcomes || {};
+      const buyCnt = Number(fl.buy_count || 0);
+      const buyWins = Number(fl.buy_wins || 0);
+      const sellCnt = Number(fl.sell_count || 0);
+      const sellWins = Number(fl.sell_wins || 0);
+      const buyWr = buyCnt ? ((100 * buyWins) / buyCnt).toFixed(1) : '0.0';
+      const sellWr = sellCnt ? ((100 * sellWins) / sellCnt).toFixed(1) : '0.0';
+      bdEl.innerHTML = `
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+          <div style="padding:10px 12px; border-radius:6px; background:rgba(16,185,129,0.08); border:1px solid rgba(52,211,153,0.28);">
+            <div style="font-size:12px; color:#a7f3d0; font-weight:700;">📈 Chiều BUY (${buyCnt} lệnh)</div>
+            <div style="margin-top:4px; font-size:13px;">Win: <strong>${buyWins}/${buyCnt}</strong> (${buyWr}%) · PnL: ${fmtSignedPnl(fl.buy_pnl)}</div>
+          </div>
+          <div style="padding:10px 12px; border-radius:6px; background:rgba(244,63,94,0.08); border:1px solid rgba(251,113,133,0.28);">
+            <div style="font-size:12px; color:#fecdd3; font-weight:700;">📉 Chiều SELL (${sellCnt} lệnh)</div>
+            <div style="margin-top:4px; font-size:13px;">Win: <strong>${sellWins}/${sellCnt}</strong> (${sellWr}%) · PnL: ${fmtSignedPnl(fl.sell_pnl)}</div>
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; font-size:12.5px;">
+          <span class="pill">🎯 Chạm TP: <strong>${Number(oc.TP || 0)}</strong></span>
+          <span class="pill">🛡️ Trailing / Lock lời: <strong>${Number(oc.TRAIL || 0)}</strong></span>
+          <span class="pill">⚖️ Hòa vốn (BE): <strong>${Number(oc.BE || 0)}</strong></span>
+          <span class="pill">🛑 Chạm SL: <strong>${Number(oc.SL || 0)}</strong></span>
+          <span class="pill">✋ Đóng tay: <strong>${Number(oc.MANUAL || 0)}</strong></span>
+        </div>
+      `;
+    }
+
+    const dayEl = document.getElementById('rptDailyBox');
+    if (dayEl) {
+      const days = data.by_day || [];
+      if (!days.length) {
+        dayEl.innerHTML = '<div class="muted" style="font-size:12.5px;">Chưa có lệnh đã đóng trong kỳ này.</div>';
+      } else {
+        const maxMag = Math.max(1, ...days.map(d => Math.abs((rptMode === 'paper' ? Number(d.paper_pnl || 0) : Number(d.live_pnl || 0)) || (Number(d.live_pnl || 0) + Number(d.paper_pnl || 0)))));
+        dayEl.innerHTML = days.map(d => {
+          const dLive = Number(d.live_pnl || 0);
+          const dPaper = Number(d.paper_pnl || 0);
+          const primaryPnl = rptMode === 'paper' ? dPaper : (rptMode === 'live' ? dLive : (dLive !== 0 ? dLive : dPaper));
+          const pct = Math.min(100, Math.max(6, Math.round((Math.abs(primaryPnl) / maxMag) * 100)));
+          const barColor = primaryPnl >= 0 ? '#34d399' : '#fb7185';
+          const pnlLabel = rptMode === 'all'
+            ? `L:${dLive >= 0 ? '+' : ''}${dLive.toFixed(1)} · P:${dPaper >= 0 ? '+' : ''}${dPaper.toFixed(0)}`
+            : `${primaryPnl >= 0 ? '+' : ''}${primaryPnl.toFixed(2)}`;
+          return `
+            <div class="rpt-day-row">
+              <span style="font-family:var(--font-mono); color:var(--gold-soft);">${escHtml(d.day)}</span>
+              <span class="muted">${Number(d.count || 0)}L (${Number(d.wins || 0)}W/${Number(d.losses || 0)}L)</span>
+              <div class="rpt-bar-track"><div class="rpt-bar-fill" style="width:${pct}%; background:${barColor};"></div></div>
+              <span style="text-align:right; font-family:var(--font-mono); font-size:11.5px;">${escHtml(pnlLabel)}</span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    const flowBody = document.getElementById('rptFlowBody');
+    if (flowBody) {
+      const flows = data.by_flow || [];
+      if (!flows.length) {
+        flowBody.innerHTML = '<tr><td colspan="11" class="muted" style="text-align:center;">Không có luồng nào khớp bộ lọc.</td></tr>';
+      } else {
+        flowBody.innerHTML = flows.map(f => {
+          const oc = f.outcomes || {};
+          const fCnt = Number(f.count || 0);
+          const fOpen = Number(f.open_count || 0);
+          const modeBadge = f.mode === 'live'
+            ? '<span class="rpt-badge live">LIVE MT5</span>'
+            : '<span class="rpt-badge paper">PAPER</span>';
+          const legacyTag = f.flow_id === 'BOSS'
+            ? ' <span class="muted" style="font-size:10.5px;">(AI)</span>'
+            : (f.active_roster ? '' : ' <span class="muted" style="font-size:10.5px;">(cũ/tay)</span>');
+          return `
+            <tr>
+              <td><strong>${escHtml(f.flow_id)}</strong>${legacyTag}</td>
+              <td>${modeBadge}</td>
+              <td style="font-size:12px;">${escHtml(f.strategy)} <span class="muted">(${escHtml(f.tf)})</span></td>
+              <td>${fOpen > 0 ? `<span class="rpt-pos">${fOpen} mở</span>` : '<span class="muted">0</span>'}</td>
+              <td><strong>${fCnt}</strong></td>
+              <td>${Number(f.wins || 0)}W / ${Number(f.losses || 0)}L</td>
+              <td>${fCnt ? `${Number(f.win_rate || 0).toFixed(1)}%` : '-'}</td>
+              <td>${fCnt ? Number(f.profit_factor || 0).toFixed(2) : '-'}</td>
+              <td style="font-family:var(--font-mono); font-size:11.5px;">${Number(oc.TP || 0)} / ${Number(oc.TRAIL || 0)} / ${Number(oc.BE || 0)} / ${Number(oc.SL || 0)}</td>
+              <td>${fCnt ? Number(f.max_dd_pnl || 0).toFixed(2) : '-'}</td>
+              <td style="font-family:var(--font-mono);">${fCnt ? fmtSignedPnl(f.net_pnl) : '<span class="muted">0.00</span>'}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    const openCard = document.getElementById('rptOpenCard');
+    const openBody = document.getElementById('rptOpenBody');
+    const openCnt = document.getElementById('rptOpenCount');
+    const evalAllOpenBtn = document.getElementById('rptEvalAllOpenBtn');
+    const evalFb = document.getElementById('rptCloseEvalFeedback');
+    const opens = data.open_positions || [];
+    if (openCnt) openCnt.textContent = String(opens.length);
+    if (evalAllOpenBtn) {
+      evalAllOpenBtn.onclick = async () => {
+        evalAllOpenBtn.disabled = true;
+        try {
+          const body = await apiRequest('/api/positions/evaluate-close-all', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ symbol: sym }),
+          });
+          if (evalFb) evalFb.innerHTML = `<span style="color:#4ade80;">🤖 Đã gửi ${Number(body.total_open_matched || 0)} vị thế ${escHtml(sym)} sang agy CLI để đánh giá đóng lệnh.</span>`;
+        } catch (err) {
+          if (evalFb) evalFb.innerHTML = `<span style="color:#f87171;">⚠️ ${escHtml(err.message || err)}</span>`;
+        } finally {
+          evalAllOpenBtn.disabled = false;
+        }
+      };
+    }
+    if (openCard && openBody) {
+      if (!opens.length) {
+        openCard.style.display = 'none';
+        openBody.innerHTML = '';
+      } else {
+        openCard.style.display = 'block';
+        openBody.innerHTML = opens.map(o => `
+          <tr>
+            <td style="font-family:var(--font-mono);">${escHtml(o.opened_vn)}</td>
+            <td><strong>${escHtml(o.flow_id)}</strong></td>
+            <td>${o.mode === 'live' ? '<span class="rpt-badge live">LIVE</span>' : '<span class="rpt-badge paper">PAPER</span>'}</td>
+            <td><span class="rpt-badge ${o.side === 'buy' ? 'buy' : 'sell'}">${escHtml(String(o.side).toUpperCase())}</span></td>
+            <td>${Number(o.volume || 0).toFixed(2)}</td>
+            <td style="font-family:var(--font-mono);">${fmtPrice(o.entry_price, sym)}</td>
+            <td style="font-family:var(--font-mono);">${o.stop_loss ? fmtPrice(o.stop_loss, sym) : '-'}</td>
+            <td style="font-family:var(--font-mono);">${o.take_profit ? fmtPrice(o.take_profit, sym) : '-'}</td>
+            <td><button type="button" class="paper-button rpt-ai-eval-btn" style="padding:3px 8px;font-size:11.5px;" data-pid="${escHtml(o.position_id)}" data-fid="${escHtml(o.flow_id)}" data-mode="${escHtml(o.mode)}">🤖 AI Đánh giá đóng</button></td>
+          </tr>
+        `).join('');
+        openBody.querySelectorAll('.rpt-ai-eval-btn').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              await apiRequest('/api/positions/evaluate-close', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  position_id: btn.dataset.pid,
+                  flow_id: btn.dataset.fid,
+                  mode: btn.dataset.mode,
+                }),
+              });
+              if (evalFb) evalFb.innerHTML = `<span style="color:#4ade80;">🤖 Đã gửi ${escHtml(btn.dataset.fid)} #${escHtml(btn.dataset.pid)} sang agy CLI để đánh giá đóng lệnh.</span>`;
+            } catch (err) {
+              if (evalFb) evalFb.innerHTML = `<span style="color:#f87171;">⚠️ ${escHtml(err.message || err)}</span>`;
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        });
+      }
+    }
+
+    const trBody = document.getElementById('rptTradesBody');
+    const trCnt = document.getElementById('rptTradeCount');
+    const trades = data.recent_trades || [];
+    if (trCnt) trCnt.textContent = String(trades.length);
+    if (trBody) {
+      if (!trades.length) {
+        trBody.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center;">Chưa có giao dịch đã đóng cho mã này trong kỳ đã chọn.</td></tr>';
+      } else {
+        trBody.innerHTML = trades.map(t => {
+          const rTxt = t.r_est !== null && t.r_est !== undefined
+            ? ` <span class="muted" style="font-size:11px;">(${t.r_est >= 0 ? '+' : ''}${Number(t.r_est).toFixed(2)}R)</span>`
+            : '';
+          const closeNoteHtml = t.close_note
+            ? `<div style="font-size:11.5px;margin-top:3px;color:${t.close_source === 'agy_ai' ? '#ddd6fe' : 'var(--muted)'};max-width:300px;line-height:1.35;">${t.close_source === 'agy_ai' ? `<strong>🤖 AGY${t.ai_close_score != null ? ` (${Number(t.ai_close_score).toFixed(0)}đ)` : ''}:</strong> ` : ''}${escHtml(t.close_note)}</div>`
+            : '';
+          return `
+            <tr>
+              <td style="font-family:var(--font-mono); font-size:11.5px;">${escHtml(t.opened_vn)} → ${escHtml(t.closed_vn)}</td>
+              <td><strong>${escHtml(t.flow_id)}</strong></td>
+              <td>${t.mode === 'live' ? '<span class="rpt-badge live">LIVE</span>' : '<span class="rpt-badge paper">PAPER</span>'}</td>
+              <td><span class="rpt-badge ${t.side === 'buy' ? 'buy' : 'sell'}">${escHtml(String(t.side).toUpperCase())}</span></td>
+              <td>${Number(t.volume || 0).toFixed(2)}</td>
+              <td style="font-family:var(--font-mono); font-size:12px;">${fmtPrice(t.entry_price, sym)} → ${fmtPrice(t.exit_price, sym)}</td>
+              <td>${outcomeBadgeHtml(t.outcome)}${closeNoteHtml}</td>
+              <td class="muted">${fmtDurationMin(t.duration_min)}</td>
+              <td style="font-family:var(--font-mono);">${fmtSignedPnl(t.realized_pnl)}${rTxt}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    lastReportData = data;
+    requestAnimationFrame(() => renderReportCharts(data));
+  }
+
+  function setupReportCanvas(id) {
+    const canvas = document.getElementById(id);
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(260, Math.floor(rect.width || canvas.parentElement?.clientWidth || 380));
+    const h = Math.max(180, Math.floor(rect.height || canvas.parentElement?.clientHeight || 240));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+
+  function drawEmptyChart(ctx, w, h, msg) {
+    ctx.fillStyle = '#a8b2d8';
+    ctx.font = '500 12.5px "Be Vietnam Pro", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(msg, w / 2, h / 2);
+  }
+
+  function drawEquityChart(data) {
+    const sc = setupReportCanvas('rptChartEquity');
+    if (!sc) return;
+    const { ctx, w, h } = sc;
+    const metaEl = document.getElementById('rptEquityMeta');
+
+    let pts = Array.isArray(data.equity_curve) ? data.equity_curve : null;
+    if (!pts) {
+      const rev = [...(data.recent_trades || [])].reverse();
+      let acc = 0;
+      let peak = 0;
+      pts = rev.map(t => {
+        acc += Number(t.realized_pnl || 0);
+        if (acc > peak) peak = acc;
+        return { eq: acc, dd: acc - peak, time_vn: t.closed_vn || '' };
+      });
+    }
+
+    if (pts.length === 0) {
+      if (metaEl) metaEl.textContent = '0 lệnh';
+      drawEmptyChart(ctx, w, h, 'Chưa có dữ liệu đường cong vốn.');
+      return;
+    }
+
+    const eqVals = [0, ...pts.map(p => Number(p.eq || 0))];
+    const minY = Math.min(...eqVals);
+    const maxY = Math.max(...eqVals);
+    const spanY = Math.max(1e-6, maxY - minY);
+    const padL = 52;
+    const padR = 14;
+    const padT = 18;
+    const padB = 26;
+    const cw = w - padL - padR;
+    const ch = h - padT - padB;
+    const toX = (i) => padL + (pts.length === 1 ? cw / 2 : (i / (pts.length - 1)) * cw);
+    const toY = (v) => padT + ((maxY - v) / spanY) * ch;
+
+    ctx.strokeStyle = 'rgba(129, 140, 248, 0.16)';
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= 4; g++) {
+      const gy = padT + (g / 4) * ch;
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(w - padR, gy);
+      ctx.stroke();
+      const val = maxY - (g / 4) * spanY;
+      ctx.fillStyle = '#a8b2d8';
+      ctx.font = '500 10.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(val.toFixed(1), padL - 6, gy);
+    }
+
+    const zeroY = toY(0);
+    ctx.strokeStyle = 'rgba(221, 214, 254, 0.40)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(padL, zeroY);
+    ctx.lineTo(w - padR, zeroY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const lastEq = Number(pts[pts.length - 1].eq || 0);
+    const lineColor = lastEq >= 0 ? '#34d399' : '#fb7185';
+    const grad = ctx.createLinearGradient(0, padT, 0, h - padB);
+    grad.addColorStop(0, lastEq >= 0 ? 'rgba(52, 211, 153, 0.32)' : 'rgba(251, 113, 133, 0.28)');
+    grad.addColorStop(1, 'rgba(11, 16, 38, 0.02)');
+
+    ctx.beginPath();
+    ctx.moveTo(toX(0), zeroY);
+    pts.forEach((p, i) => ctx.lineTo(toX(i), toY(Number(p.eq || 0))));
+    ctx.lineTo(toX(pts.length - 1), zeroY);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const px = toX(i);
+      const py = toY(Number(p.eq || 0));
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    const lastX = toX(pts.length - 1);
+    const lastY = toY(lastEq);
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#a8b2d8';
+    ctx.font = '500 10.5px "Be Vietnam Pro", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(pts[0].time_vn || '#1', padL, h - padB + 8);
+    ctx.textAlign = 'right';
+    ctx.fillText(pts[pts.length - 1].time_vn || `#${pts.length}`, w - padR, h - padB + 8);
+
+    const minDd = Math.min(0, ...pts.map(p => Number(p.dd || 0)));
+    if (metaEl) {
+      metaEl.textContent = `Net: ${lastEq >= 0 ? '+' : ''}${lastEq.toFixed(2)} USD · MaxDD: ${Math.abs(minDd).toFixed(2)} USD`;
+    }
+  }
+
+  function drawDailyPnlChart(data) {
+    const sc = setupReportCanvas('rptChartDaily');
+    if (!sc) return;
+    const { ctx, w, h } = sc;
+    const metaEl = document.getElementById('rptDailyMeta');
+    const days = [...(data.by_day || [])].reverse();
+
+    if (days.length === 0) {
+      if (metaEl) metaEl.textContent = '0 ngày';
+      drawEmptyChart(ctx, w, h, 'Chưa có dữ liệu PnL theo ngày.');
+      return;
+    }
+
+    const vals = days.map(d => (rptMode === 'paper' ? Number(d.paper_pnl || 0) : (rptMode === 'live' ? Number(d.live_pnl || 0) : Number(d.live_pnl || 0) + Number(d.paper_pnl || 0))));
+    const minY = Math.min(0, ...vals);
+    const maxY = Math.max(0, ...vals);
+    const spanY = Math.max(1e-6, maxY - minY);
+    const padL = 46;
+    const padR = 12;
+    const padT = 20;
+    const padB = 26;
+    const cw = w - padL - padR;
+    const ch = h - padT - padB;
+    const zeroY = padT + (maxY / spanY) * ch;
+
+    ctx.strokeStyle = 'rgba(129, 140, 248, 0.16)';
+    ctx.lineWidth = 1;
+    for (let g = 0; g <= 3; g++) {
+      const gy = padT + (g / 3) * ch;
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(w - padR, gy);
+      ctx.stroke();
+      const val = maxY - (g / 3) * spanY;
+      ctx.fillStyle = '#a8b2d8';
+      ctx.font = '500 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(val.toFixed(1), padL - 5, gy);
+    }
+
+    ctx.strokeStyle = 'rgba(221, 214, 254, 0.45)';
+    ctx.beginPath();
+    ctx.moveTo(padL, zeroY);
+    ctx.lineTo(w - padR, zeroY);
+    ctx.stroke();
+
+    const slotW = cw / days.length;
+    const barW = Math.max(8, Math.min(28, slotW * 0.62));
+    days.forEach((d, i) => {
+      const v = vals[i];
+      const bx = padL + i * slotW + (slotW - barW) / 2;
+      const vy = padT + ((maxY - v) / spanY) * ch;
+      const bh = Math.max(2, Math.abs(vy - zeroY));
+      const by = v >= 0 ? vy : zeroY;
+
+      ctx.fillStyle = v >= 0 ? '#34d399' : '#fb7185';
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(bx, by, barW, bh, 3) : ctx.rect(bx, by, barW, bh);
+      ctx.fill();
+
+      if (days.length <= 10 || Math.abs(v) > 0.01) {
+        ctx.fillStyle = v >= 0 ? '#a7f3d0' : '#fecdd3';
+        ctx.font = '600 9.5px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = v >= 0 ? 'bottom' : 'top';
+        ctx.fillText((v >= 0 ? '+' : '') + v.toFixed(1), bx + barW / 2, v >= 0 ? by - 2 : by + bh + 2);
+      }
+
+      ctx.fillStyle = '#a8b2d8';
+      ctx.font = '500 9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(String(d.day || '').slice(5), bx + barW / 2, h - padB + 8);
+    });
+
+    const total = vals.reduce((a, b) => a + b, 0);
+    if (metaEl) {
+      metaEl.textContent = `${days.length} ngày · Tổng: ${total >= 0 ? '+' : ''}${total.toFixed(2)}`;
+    }
+  }
+
+  function drawOutcomeDonutChart(data) {
+    const sc = setupReportCanvas('rptChartOutcome');
+    if (!sc) return;
+    const { ctx, w, h } = sc;
+    const metaEl = document.getElementById('rptOutcomeMeta');
+    const fl = data.filtered_summary || {};
+    const oc = fl.outcomes || {};
+    const items = [
+      { key: 'TP', label: 'TP (Chốt lời)', val: Number(oc.TP || 0), color: '#34d399' },
+      { key: 'TRAIL', label: 'Trailing Win', val: Number(oc.TRAIL || 0), color: '#60a5fa' },
+      { key: 'BE', label: 'Hòa vốn (BE)', val: Number(oc.BE || 0), color: '#fbbf24' },
+      { key: 'SL', label: 'Cắt lỗ (SL)', val: Number(oc.SL || 0), color: '#fb7185' },
+      { key: 'MANUAL', label: 'Đóng tay / Khác', val: Number(oc.MANUAL || 0), color: '#c084fc' },
+    ].filter(x => x.val > 0);
+
+    const total = items.reduce((s, x) => s + x.val, 0);
+    if (total === 0) {
+      if (metaEl) metaEl.textContent = '0 lệnh';
+      drawEmptyChart(ctx, w, h, 'Chưa có lệnh đóng để phân bổ.');
+      return;
+    }
+
+    const cx = Math.min(w * 0.30, 115);
+    const cy = h / 2;
+    const rOut = Math.min(cx - 14, h / 2 - 14, 82);
+    const rIn = rOut * 0.58;
+    let angle = -Math.PI / 2;
+
+    items.forEach(item => {
+      const slice = (item.val / total) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, rOut, angle, angle + slice);
+      ctx.closePath();
+      ctx.fillStyle = item.color;
+      ctx.fill();
+      angle += slice;
+    });
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, rIn, 0, Math.PI * 2);
+    ctx.fillStyle = '#0d122b';
+    ctx.fill();
+
+    ctx.fillStyle = '#f1f5ff';
+    ctx.font = '700 18px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(total), cx, cy - 8);
+    ctx.fillStyle = '#a8b2d8';
+    ctx.font = '600 10.5px "Be Vietnam Pro", sans-serif';
+    ctx.fillText(`Win ${(fl.win_rate || 0).toFixed(1)}%`, cx, cy + 12);
+
+    const legX = cx + rOut + 24;
+    const rowH = Math.min(34, (h - 24) / Math.max(1, items.length));
+    const startY = cy - ((items.length - 1) * rowH) / 2;
+    items.forEach((item, idx) => {
+      const ry = startY + idx * rowH;
+      const pct = ((item.val / total) * 100).toFixed(1);
+      ctx.fillStyle = item.color;
+      ctx.fillRect(legX, ry - 5, 10, 10);
+      ctx.fillStyle = '#f1f5ff';
+      ctx.font = '600 11.5px "Be Vietnam Pro", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.label, legX + 16, ry);
+      ctx.fillStyle = '#a8b2d8';
+      ctx.font = '600 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${item.val} (${pct}%)`, w - 12, ry);
+    });
+
+    if (metaEl) metaEl.textContent = `${total} lệnh · PF ${(fl.profit_factor || 0).toFixed(2)}`;
+  }
+
+  function drawFlowBarChart(data) {
+    const sc = setupReportCanvas('rptChartFlow');
+    if (!sc) return;
+    const { ctx, w, h } = sc;
+    const metaEl = document.getElementById('rptFlowMeta');
+    const mergedMap = new Map();
+    (data.by_flow || []).forEach(f => {
+      const cnt = Number(f.count || 0);
+      if (cnt <= 0) return;
+      const fid = String(f.flow_id || '-');
+      const cur = mergedMap.get(fid) || { flow_id: fid, count: 0, wins: 0, net_pnl: 0 };
+      cur.count += cnt;
+      cur.wins += Number(f.wins || 0);
+      cur.net_pnl += Number(f.net_pnl || 0);
+      mergedMap.set(fid, cur);
+    });
+    const traded = Array.from(mergedMap.values())
+      .map(f => ({ ...f, win_rate: f.count > 0 ? (f.wins / f.count) * 100 : 0 }))
+      .sort((a, b) => b.net_pnl - a.net_pnl)
+      .slice(0, 10);
+
+    if (traded.length === 0) {
+      if (metaEl) metaEl.textContent = '0 luồng có lệnh';
+      drawEmptyChart(ctx, w, h, 'Chưa có luồng nào phát sinh lệnh đóng.');
+      return;
+    }
+
+    const maxAbs = Math.max(1, ...traded.map(f => Math.abs(Number(f.net_pnl || 0))));
+    const padL = 74;
+    const padR = 86;
+    const padT = 12;
+    const padB = 12;
+    const cw = w - padL - padR;
+    const zeroX = padL + cw / 2;
+    const rowH = Math.min(30, (h - padT - padB) / traded.length);
+    const barH = Math.max(10, rowH * 0.56);
+
+    ctx.strokeStyle = 'rgba(221, 214, 254, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(zeroX, padT);
+    ctx.lineTo(zeroX, h - padB);
+    ctx.stroke();
+
+    traded.forEach((f, i) => {
+      const cy = padT + i * rowH + rowH / 2;
+      const pnl = Number(f.net_pnl || 0);
+      const bw = Math.max(3, (Math.abs(pnl) / maxAbs) * (cw / 2 - 6));
+      const bx = pnl >= 0 ? zeroX : zeroX - bw;
+
+      ctx.fillStyle = '#e0e7ff';
+      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(f.flow_id, padL - 8, cy);
+
+      ctx.fillStyle = pnl >= 0 ? '#34d399' : '#fb7185';
+      ctx.beginPath();
+      ctx.roundRect ? ctx.roundRect(bx, cy - barH / 2, bw, barH, 3) : ctx.rect(bx, cy - barH / 2, bw, barH);
+      ctx.fill();
+
+      ctx.fillStyle = pnl >= 0 ? '#a7f3d0' : '#fecdd3';
+      ctx.font = '600 10.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${pnl >= 0 ? '+' : ''}${pnl.toFixed(1)} (${(f.win_rate || 0).toFixed(0)}%)`, w - padR + 8, cy);
+    });
+
+    if (metaEl) metaEl.textContent = `${traded.length} luồng có lệnh`;
+  }
+
+  function renderReportCharts(data) {
+    if (!data) return;
+    drawEquityChart(data);
+    drawDailyPnlChart(data);
+    drawOutcomeDonutChart(data);
+    drawFlowBarChart(data);
+  }
+
+  function bindReportEvents() {
+    document.querySelectorAll('#rptPeriodBar .rpt-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = btn.getAttribute('data-period');
+        if (!p) return;
+        rptPeriod = p;
+        document.querySelectorAll('#rptPeriodBar .rpt-chip').forEach(b => b.classList.toggle('active', b === btn));
+        loadTradingReport();
+      });
+    });
+    document.querySelectorAll('#rptModeBar .rpt-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const m = btn.getAttribute('data-mode');
+        if (!m) return;
+        rptMode = m;
+        document.querySelectorAll('#rptModeBar .rpt-chip').forEach(b => b.classList.toggle('active', b === btn));
+        loadTradingReport();
+      });
+    });
+    document.querySelectorAll('#rptOriginBar .rpt-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const o = btn.getAttribute('data-origin');
+        if (!o) return;
+        rptOrigin = o;
+        document.querySelectorAll('#rptOriginBar .rpt-chip').forEach(b => b.classList.toggle('active', b === btn));
+        loadTradingReport();
+      });
+    });
+    const refreshBtn = document.getElementById('refreshReportBtn');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', () => loadTradingReport());
+    }
+    window.addEventListener('resize', () => {
+      if (activeScreen === 'report' && lastReportData) {
+        renderReportCharts(lastReportData);
+      }
+    }, { passive: true });
+  }
+
   async function switchScreen(screen) {
-    activeScreen = screen === 'analysis' ? 'analysis' : 'plan';
+    activeScreen = (screen === 'analysis' || screen === 'report') ? screen : 'plan';
     try { localStorage.setItem('support_active_screen', activeScreen); } catch (_) {}
     document.querySelectorAll('#screenNav .screen-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.screen === activeScreen);
@@ -1622,6 +2506,8 @@
       } else {
         buildTfSwitch(snapshot.timeframes);
       }
+    } else if (activeScreen === 'report') {
+      await loadTradingReport();
     } else {
       await loadPlanManager();
     }
@@ -1653,7 +2539,9 @@
     setupToggleFibButton();
     setupToggleZonesButton();
     setupToggleTrendlineButton();
+    setupToggleTextButton();
     bindPlanEvents();
+    bindReportEvents();
   }
 
   async function initializeSupportPage() {
@@ -1662,19 +2550,27 @@
     await Promise.all([loadHeaderStatus(), switchScreen(activeScreen)]);
   }
 
+  let isPolling = false;
+
+  async function pollSupportPage() {
+    if (document.hidden || isPolling) return;
+    isPolling = true;
+    try {
+      const tasks = [loadHeaderStatus()];
+      if (activeScreen === 'plan') tasks.push(loadPlanManager());
+      else if (activeScreen === 'analysis') tasks.push(loadSnapshot());
+      else if (activeScreen === 'report') tasks.push(loadTradingReport());
+      await Promise.allSettled(tasks);
+    } finally {
+      isPolling = false;
+    }
+  }
+
   initializeSupportPage();
 
-  setInterval(() => {
-    if (document.hidden) return;
-    loadHeaderStatus();
-    if (activeScreen === 'plan') loadPlanManager();
-    else if (activeScreen === 'analysis') loadSnapshot();
-  }, 15000);
+  setInterval(pollSupportPage, 15000);
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
-    loadHeaderStatus();
-    if (activeScreen === 'plan') loadPlanManager();
-    else if (activeScreen === 'analysis') loadSnapshot();
+    if (!document.hidden) pollSupportPage();
   });
 })();

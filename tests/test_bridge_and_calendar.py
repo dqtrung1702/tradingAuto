@@ -14,6 +14,7 @@ from app.bridge_api import router as bridge_router
 from app.paper_store import PaperStore
 from app.plan_api import router as plan_router
 from app.econ_calendar import transform_raw_calendar_events
+from tests.flow_test_support import create_isolated_experimental_flow_manager
 
 
 class BridgeAndCalendarTests(unittest.TestCase):
@@ -179,6 +180,7 @@ class BridgeAndCalendarTests(unittest.TestCase):
         from app.main import app as main_app
 
         remote = TestClient(main_app, client=("203.0.113.9", 50000), raise_server_exceptions=False)
+        tailnet = TestClient(main_app, client=("100.101.60.111", 50000), raise_server_exceptions=False)
         local = TestClient(main_app, raise_server_exceptions=False)
         url = "/api/paper/auto/control"
         body = {"symbol": "XAUUSDc", "action": "pause"}
@@ -189,8 +191,14 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(remote.post(url, json=body, headers={"X-Radar-Key": "sai"}).status_code, 403)
             # IP ngoài, đúng key -> qua middleware (kết quả handler khác 403)
             self.assertNotEqual(remote.post(url, json=body, headers={"X-Radar-Key": "k-secret"}).status_code, 403)
-            # Loopback không cần key
+            # Loopback & thiết bị nội bộ Tailnet (100.64.0.0/10) được phép điều khiển từ UI điện thoại
             self.assertNotEqual(local.post(url, json=body).status_code, 403)
+            self.assertNotEqual(tailnet.post(url, json=body).status_code, 403)
+            # Nhưng nếu đi qua Tailscale Funnel công cộng -> luôn bị chặn cứng 403
+            self.assertEqual(
+                tailnet.post(url, json=body, headers={"Tailscale-Funnel-Request": "?1"}).status_code,
+                403,
+            )
             # Bridge có cơ chế riêng (không bị middleware chặn trước)
             self.assertNotEqual(remote.post("/api/bridge/smc-params", json={"symbol": "XAUUSDc"}).status_code, 0)
 
@@ -283,11 +291,13 @@ class BridgeAndCalendarTests(unittest.TestCase):
                 paper_db_path=str(main_db_path),
                 trading_mode="paper",
             )
-            mgr = ExperimentalFlowManager(
+            mgr = create_isolated_experimental_flow_manager(
+                root_path,
+                ExperimentalFlowManager,
                 md,
                 settings,
-                config_path=cfg_dir / "experimental_flows_config.json",
-                btc_config_path=cfg_dir / "btc_flows_config.json",
+                config_path=cfg_dir / "flows_seed.json",
+                btc_config_path=cfg_dir / "flows_seed.json",
                 extra_config_path=cfg_dir / "extra_flows_config.json",
                 config_store=store,
                 live_executor=MagicMock(),
@@ -331,14 +341,13 @@ class BridgeAndCalendarTests(unittest.TestCase):
             full_payload = {}
             for b in DEFAULT_EXPERIMENTAL_FLOWS:
                 ov = {"db_path": str(root_a / "data" / f"exp_{b.flow_id.lower()}.sqlite3")}
-                if b.flow_id == "L8":
+                if b.flow_id == "X6":
                     ov.update({"live_mode": False, "trigger_tf": "5min"})
                 full_payload[b.flow_id] = asdict(_merge_flow_config(b, ov))
             store_a.save_all_experimental_flow_configs(full_payload)
 
-            # JSON xung đột với DB cho L8 -> cả Read-Only Audit/Bridge lẫn Runtime đều phải ưu tiên DB
-            (root_a / "configs" / "experimental_flows_config.json").write_text(
-                json.dumps({"L8": {"live_mode": True, "trigger_tf": "15min"}}),
+            (root_a / "configs" / "flows_seed.json").write_text(
+                json.dumps({"X6": {"live_mode": True, "trigger_tf": "15min"}}),
                 encoding="utf-8",
             )
 
@@ -365,10 +374,9 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(ro_flows_a, rt_specs_a)
             for fk, m in rt_modes_a.items():
                 self.assertEqual(bridge_modes_a[fk], m)
-            self.assertEqual(ro_flows_a["L8"]["configured_mode"], "PAPER")
-            self.assertIn("5min/", ro_flows_a["L8"]["role"])
+            self.assertEqual(ro_flows_a["X6"]["configured_mode"], "PAPER")
+            self.assertIn("5min/", ro_flows_a["X6"]["role"])
 
-        # 2) Case B: Partial DB (chỉ lưu B3) + Legacy JSON override cho flow thiếu (L8, B7, T1)
         with tempfile.TemporaryDirectory() as tmp_partial_json:
             root_b = Path(tmp_partial_json)
             (root_b / "configs").mkdir(parents=True, exist_ok=True)
@@ -377,47 +385,59 @@ class BridgeAndCalendarTests(unittest.TestCase):
             store_b = PaperStore(db_b)
             store_b.initialize()
 
-            b3_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B3")
+            b2_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B2")
             store_b.save_experimental_flow_config(
-                "B3",
+                "B2",
                 asdict(
                     _merge_flow_config(
-                        b3_base,
+                        b2_base,
                         {
                             "live_mode": False,
                             "trigger_tf": "5min",
-                            "db_path": str(root_b / "data" / "custom_b3.sqlite3"),
+                            "db_path": str(root_b / "data" / "custom_b2.sqlite3"),
                         },
                     )
                 ),
             )
             self.assertEqual(_count_db_flow_rows(db_b), 1)
 
-            (root_b / "configs" / "experimental_flows_config.json").write_text(
+            (root_b / "configs" / "flows_seed.json").write_text(
                 json.dumps(
                     {
-                        "L8": {
+                        "X6": {
                             "live_mode": False,
                             "trigger_tf": "5min",
                             "setup_tf": "30min",
                             "macro_tf": "4h",
-                            "db_path": "data/json_l8.sqlite3",
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
-            (root_b / "configs" / "btc_flows_config.json").write_text(
-                json.dumps(
-                    {
-                        "B3": {"live_mode": True, "trigger_tf": "15min"},  # Phải bị B3 trong DB ghi đè
-                        "B7": {"enabled": False, "db_path": "data/json_b7.sqlite3"},
+                            "db_path": str(root_b / "data" / "json_x6.sqlite3"),
+                        },
+                        **{
+                            b.flow_id: {"db_path": str(root_b / "data" / f"seed_{b.flow_id.lower()}.sqlite3")}
+                            for b in DEFAULT_EXPERIMENTAL_FLOWS
+                            if b.symbol == "XAUUSDc" and b.flow_id != "X6"
+                        },
+                        "B2": {"live_mode": True, "trigger_tf": "15min"},
+                        "B5": {"enabled": False, "db_path": str(root_b / "data" / "json_b5.sqlite3")},
+                        **{
+                            b.flow_id: {"db_path": str(root_b / "data" / f"seed_{b.flow_id.lower()}.sqlite3")}
+                            for b in DEFAULT_EXPERIMENTAL_FLOWS
+                            if b.symbol == "BTCUSDc" and b.flow_id not in ("B2", "B5")
+                        },
                     }
                 ),
                 encoding="utf-8",
             )
             (root_b / "configs" / "extra_flows_config.json").write_text(
-                json.dumps({"T1": {"live_mode": True, "trigger_tf": "5min", "db_path": "data/json_t1.sqlite3"}}),
+                json.dumps(
+                    {
+                        "T1": {"live_mode": True, "trigger_tf": "5min", "db_path": str(root_b / "data" / "json_t1.sqlite3")},
+                        **{
+                            b.flow_id: {"db_path": str(root_b / "data" / f"seed_{b.flow_id.lower()}.sqlite3")}
+                            for b in DEFAULT_EXPERIMENTAL_FLOWS
+                            if b.symbol not in ("XAUUSDc", "BTCUSDc") and b.flow_id != "T1"
+                        },
+                    }
+                ),
                 encoding="utf-8",
             )
 
@@ -431,7 +451,6 @@ class BridgeAndCalendarTests(unittest.TestCase):
                 for pf in discover_peer_flows_readonly(root_dir=root_b, live_db_path=db_b)
                 if pf["flow_id"] in expected_exp_ids
             }
-            # Read-Only Audit tuyệt đối KHÔNG được seed hay ghi thêm dòng nào vào DB!
             self.assertEqual(_count_db_flow_rows(db_b), 1)
 
             app_b = FastAPI()
@@ -446,12 +465,11 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(ro_flows_b, rt_specs_b)
             for fk, m in rt_modes_b.items():
                 self.assertEqual(bridge_modes_b[fk], m)
-            self.assertEqual(ro_flows_b["B3"]["configured_mode"], "PAPER")
-            self.assertEqual(ro_flows_b["L8"]["role"], "sfp_sweep (5min/30min/4h)")
-            self.assertEqual(ro_flows_b["B7"]["configured_mode"], "OFF")
+            self.assertEqual(ro_flows_b["B2"]["configured_mode"], "PAPER")
+            self.assertEqual(ro_flows_b["X6"]["role"], "sfp_sweep (5min/30min/4h)")
+            self.assertEqual(ro_flows_b["B5"]["configured_mode"], "OFF")
             self.assertEqual(ro_flows_b["T1"]["configured_mode"], "LIVE")
 
-        # 3) Case C: Partial DB (chỉ lưu B3) + Không có file JSON legacy -> bù từ DEFAULT_EXPERIMENTAL_FLOWS
         with tempfile.TemporaryDirectory() as tmp_partial_no_json:
             root_c = Path(tmp_partial_no_json)
             (root_c / "data").mkdir(parents=True, exist_ok=True)
@@ -459,10 +477,10 @@ class BridgeAndCalendarTests(unittest.TestCase):
             store_c = PaperStore(db_c)
             store_c.initialize()
 
-            b3_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B3")
+            b2_base = next(b for b in DEFAULT_EXPERIMENTAL_FLOWS if b.flow_id == "B2")
             store_c.save_experimental_flow_config(
-                "B3",
-                asdict(_merge_flow_config(b3_base, {"enabled": False})),
+                "B2",
+                asdict(_merge_flow_config(b2_base, {"enabled": False, "db_path": str(root_c / "data" / "c_b2.sqlite3")})),
             )
 
             ro_flows_c = {
@@ -489,7 +507,361 @@ class BridgeAndCalendarTests(unittest.TestCase):
             self.assertEqual(ro_flows_c, rt_specs_c)
             for fk, m in rt_modes_c.items():
                 self.assertEqual(bridge_modes_c[fk], m)
-            self.assertEqual(ro_flows_c["B3"]["configured_mode"], "OFF")
+            self.assertEqual(ro_flows_c["B2"]["configured_mode"], "OFF")
+
+    def test_is_test_runtime_detection_and_env_overrides(self) -> None:
+        import app.main as main_mod
+
+        prod_argv = [r"C:\proj\.venv\Scripts\uvicorn\__main__.py", "app.main:app"]
+        prod_mods = {"numpy._pytesttester": object(), "fastapi": object()}
+        self.assertFalse(main_mod._is_test_runtime(argv=prod_argv, modules=prod_mods, environ={}))
+        self.assertTrue(main_mod._is_test_runtime(argv=prod_argv, modules={"unittest": object()}, environ={}))
+        self.assertTrue(main_mod._is_test_runtime(argv=prod_argv, modules={"pytest": object()}, environ={}))
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=prod_argv,
+                modules=prod_mods,
+                environ={"PYTEST_CURRENT_TEST": "tests/test_x.py::test_a"},
+            )
+        )
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=["python", "tests/test_bridge_and_calendar.py"],
+                modules=prod_mods,
+                environ={},
+            )
+        )
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=[r"C:\Python311\Lib\unittest\__main__.py", "discover"],
+                modules=prod_mods,
+                environ={},
+            )
+        )
+        self.assertTrue(
+            main_mod._is_test_runtime(
+                argv=prod_argv,
+                modules=prod_mods,
+                environ={"RADAR_DISABLE_FILE_LOG": "1"},
+            )
+        )
+        self.assertFalse(
+            main_mod._is_test_runtime(
+                argv=prod_argv,
+                modules={"unittest": object()},
+                environ={"RADAR_DISABLE_FILE_LOG": "0"},
+            )
+        )
+
+    def test_setup_logging_isolates_unittest_from_prod_app_log_and_deduplicates_handlers(self) -> None:
+        import logging
+        import os
+        import app.main as main_mod
+
+        prod_abs = os.path.abspath("logs/app.log")
+        root_prod_handlers = [
+            h
+            for h in logging.getLogger().handlers
+            if isinstance(h, logging.FileHandler)
+            and os.path.abspath(getattr(h, "baseFilename", "")) == prod_abs
+        ]
+        self.assertEqual(root_prod_handlers, [])
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            custom_log = tmp_path / "nested" / "custom_app.log"
+            isolated_logger = logging.Logger("radar_test_logging_isolated")
+            try:
+                main_mod._setup_logging(root_logger=isolated_logger, is_test=True)
+                file_handlers_test = [h for h in isolated_logger.handlers if isinstance(h, logging.FileHandler)]
+                stream_handlers_test = [
+                    h
+                    for h in isolated_logger.handlers
+                    if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+                ]
+                self.assertEqual(file_handlers_test, [])
+                self.assertEqual(len(stream_handlers_test), 1)
+
+                isolated_prod_logger = logging.Logger("radar_prod_logging_isolated")
+                try:
+                    main_mod._setup_logging(
+                        log_file=str(custom_log),
+                        root_logger=isolated_prod_logger,
+                        is_test=False,
+                    )
+                    main_mod._setup_logging(
+                        log_file=str(custom_log),
+                        root_logger=isolated_prod_logger,
+                        is_test=False,
+                    )
+                    f_handlers = [h for h in isolated_prod_logger.handlers if isinstance(h, logging.FileHandler)]
+                    s_handlers = [
+                        h
+                        for h in isolated_prod_logger.handlers
+                        if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+                    ]
+                    self.assertEqual(len(f_handlers), 1)
+                    self.assertEqual(len(s_handlers), 1)
+                    isolated_prod_logger.info("Kiểm tra ghi UTF-8 thành công")
+                    for h in f_handlers:
+                        h.flush()
+                    self.assertIn("Kiểm tra ghi UTF-8 thành công", custom_log.read_text(encoding="utf-8"))
+                finally:
+                    for h in list(isolated_prod_logger.handlers):
+                        isolated_prod_logger.removeHandler(h)
+                        h.close()
+            finally:
+                for h in list(isolated_logger.handlers):
+                    isolated_logger.removeHandler(h)
+                    h.close()
+
+    def test_htf_ohlcv_sync_cycle_imports_and_hourly_heartbeat_throttling(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        import pandas as pd
+        import app.main as main_mod
+
+        self.assertTrue(hasattr(main_mod, "datetime"))
+        self.assertTrue(hasattr(main_mod, "timezone"))
+        self.assertTrue(hasattr(main_mod, "pd"))
+
+        fake_df = pd.DataFrame(
+            [{"datetime": pd.Timestamp("2026-12-17T11:00:00Z"), "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}]
+        )
+        store_mock = MagicMock()
+        store_mock.latest_datetime.return_value = pd.Timestamp("2026-12-17T10:00:00Z")
+
+        def fake_fetch(sym: str, tf: str, count: int = 10) -> pd.DataFrame:
+            if sym == "BADSYMc":
+                raise RuntimeError("feed transient error")
+            return fake_df
+
+        profile_fn = lambda _sym: SimpleNamespace(required_tf_counts=lambda: {"1h": 50})
+        tf_secs = {"1h": 3600}
+        rebuild_calls: list[dict[str, object]] = []
+        map_state_holder = {"updated_at": "2026-12-17T11:00:05+00:00"}
+
+        def fake_load_map() -> dict[str, object]:
+            return dict(map_state_holder)
+
+        def fake_rebuild(market_data_obj: object, **kwargs: object) -> dict[str, object]:
+            rebuild_calls.append(dict(kwargs))
+            if len(rebuild_calls) == 1:
+                map_state_holder["updated_at"] = "2026-12-17T12:00:06+00:00"
+            return dict(map_state_holder)
+
+        t_1200 = datetime(2026, 12, 17, 12, 0, 5, tzinfo=timezone.utc)
+        t_1215 = datetime(2026, 12, 17, 12, 15, 5, tzinfo=timezone.utc)
+        t_1305 = datetime(2026, 12, 17, 13, 0, 5, tzinfo=timezone.utc)
+        prev_epoch = int(datetime(2026, 12, 17, 11, 0, 5, tzinfo=timezone.utc).timestamp()) // 3600
+
+        with self.assertLogs("app.main", level="INFO") as cm1:
+            reb1, hb1 = main_mod._run_htf_ohlcv_sync_cycle(
+                now_dt=t_1200,
+                syms_to_sync=("XAUUSDc", "BADSYMc", "BTCUSDc"),
+                tf_secs=tf_secs,
+                ohlcv_store=store_mock,
+                fetch_fn=fake_fetch,
+                market_data=object(),
+                is_live_mt5=True,
+                is_prod_map_target=True,
+                last_rebuilt_hour_epoch=prev_epoch,
+                last_heartbeat_hour_epoch=None,
+                get_plan_profile_fn=profile_fn,
+                rebuild_plan_fn=fake_rebuild,
+                load_map_fn=fake_load_map,
+            )
+        self.assertEqual(len(rebuild_calls), 1)
+        self.assertEqual(rebuild_calls[0]["notify_source"], "Tự động chốt Phiên (Runtime 1H)")
+        self.assertEqual(len(cm1.output), 1)
+        self.assertIn("[HEARTBEAT 1H]", cm1.output[0])
+        self.assertIn("2/3 mã", cm1.output[0])
+        self.assertIn("2026-12-17 12:00 UTC", cm1.output[0])
+        self.assertIn("map_plan=updated", cm1.output[0])
+
+        with patch.object(main_mod.logger, "info") as info_spy:
+            reb2, hb2 = main_mod._run_htf_ohlcv_sync_cycle(
+                now_dt=t_1215,
+                syms_to_sync=("XAUUSDc", "BTCUSDc"),
+                tf_secs=tf_secs,
+                ohlcv_store=store_mock,
+                fetch_fn=fake_fetch,
+                market_data=object(),
+                is_live_mt5=True,
+                is_prod_map_target=True,
+                last_rebuilt_hour_epoch=reb1,
+                last_heartbeat_hour_epoch=hb1,
+                get_plan_profile_fn=profile_fn,
+                rebuild_plan_fn=fake_rebuild,
+                load_map_fn=fake_load_map,
+            )
+            info_spy.assert_not_called()
+        self.assertEqual(len(rebuild_calls), 1)
+        self.assertEqual((reb2, hb2), (reb1, hb1))
+
+        with self.assertLogs("app.main", level="INFO") as cm3:
+            reb3, hb3 = main_mod._run_htf_ohlcv_sync_cycle(
+                now_dt=t_1305,
+                syms_to_sync=("XAUUSDc", "BTCUSDc"),
+                tf_secs=tf_secs,
+                ohlcv_store=store_mock,
+                fetch_fn=fake_fetch,
+                market_data=object(),
+                is_live_mt5=True,
+                is_prod_map_target=True,
+                last_rebuilt_hour_epoch=reb2,
+                last_heartbeat_hour_epoch=hb2,
+                get_plan_profile_fn=profile_fn,
+                rebuild_plan_fn=fake_rebuild,
+                load_map_fn=fake_load_map,
+            )
+        self.assertEqual(len(rebuild_calls), 2)
+        self.assertIsNone(rebuild_calls[1]["notify_source"])
+        self.assertEqual(len(cm3.output), 1)
+        self.assertIn("2/2 mã", cm3.output[0])
+        self.assertIn("2026-12-17 13:00 UTC", cm3.output[0])
+        self.assertIn("map_plan=unchanged", cm3.output[0])
+        self.assertNotEqual(hb3, hb2)
+        self.assertEqual(reb3, hb3)
+
+    def test_add_news_blackout_preserves_explicit_timezone_offset(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app import liquidity_context, map_plan_archive, plan_api
+
+        with tempfile.TemporaryDirectory() as tmp:
+            map_path = Path(tmp) / "daily_liquidity_map.json"
+            map_path.write_text('{"schema_version": 1, "symbols": {}, "news_blackout_windows": []}', encoding="utf-8")
+            with (
+                patch.object(liquidity_context, "DEFAULT_MAP_PATH", map_path),
+                patch.object(plan_api, "_REAL_MAP_PATH", map_path.resolve()),
+                patch.object(map_plan_archive, "DEFAULT_ARCHIVE_DIR", Path(tmp) / "map_plan_history"),
+                patch.object(plan_api, "notify_liquidity_map_updated"),
+            ):
+                req = plan_api.AddNewsBlackoutRequest(
+                    title="FOMC",
+                    currencies=["USD"],
+                    start_vn="2026-12-21T19:00:00+00:00",
+                    end_vn="2026-12-21T20:00:00+00:00",
+                )
+                plan_api.add_news_blackout(req, symbol="XAUUSDc")
+                saved = liquidity_context.load_liquidity_map(force=True)
+            wins = saved["news_blackout_windows"]
+            self.assertEqual(len(wins), 1)
+            self.assertEqual(wins[0]["start_utc"], "2026-12-21T19:00:00+00:00")
+            self.assertEqual(wins[0]["end_utc"], "2026-12-21T20:00:00+00:00")
+
+    def test_bridge_rejects_proxied_request_when_bridge_api_key_unset(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.sqlite3"
+            store = PaperStore(db_path)
+            store.initialize()
+            test_app = FastAPI()
+            test_app.state.paper_store = store
+            test_app.include_router(bridge_router)
+            client = TestClient(test_app)
+
+            with (
+                patch("app.bridge_api.get_settings", return_value=SimpleNamespace(bridge_api_key="")),
+                patch.dict("os.environ", {"BRIDGE_API_KEY": ""}, clear=False),
+            ):
+                r_local = client.get("/api/bridge/status")
+                self.assertEqual(r_local.status_code, 200)
+
+                r_proxied_ff = client.get("/api/bridge/status", headers={"X-Forwarded-For": "100.88.1.2"})
+                self.assertEqual(r_proxied_ff.status_code, 403)
+
+                r_proxied_fh = client.post(
+                    "/api/bridge/smc-params",
+                    headers={"X-Forwarded-Host": "radar.tailnet.ts.net"},
+                    json={"symbol": "XAUUSDc", "displacement_mult": 0.9, "log_cooldown": False},
+                )
+                self.assertEqual(r_proxied_fh.status_code, 403)
+
+            with (
+                patch("app.bridge_api.get_settings", return_value=SimpleNamespace(bridge_api_key="sec-123")),
+                patch.dict("os.environ", {"BRIDGE_API_KEY": "sec-123"}, clear=False),
+            ):
+                r_auth = client.get(
+                    "/api/bridge/status",
+                    headers={"X-Forwarded-For": "100.88.1.2", "X-Bridge-Key": "sec-123"},
+                )
+                self.assertEqual(r_auth.status_code, 200)
+
+    def test_ui_datetime_synced_to_utc_plus_7(self) -> None:
+        import os
+        import shutil
+        import subprocess
+        from app.main import load_index_html, load_monthly_audit_html, load_xau_dashboard_html
+
+        index_html = load_index_html()
+        dash_html = load_xau_dashboard_html()
+        audit_html = load_monthly_audit_html()
+
+        self.assertIn("Asia/Ho_Chi_Minh", index_html)
+        self.assertIn("formatChartCrosshairTimeVn", index_html)
+        self.assertIn("formatChartTickMarkVn", index_html)
+        self.assertNotIn("toLocaleString('vi-VN')", index_html)
+
+        self.assertIn("Asia/Ho_Chi_Minh", dash_html)
+        self.assertIn("fmtDateTimeVn(r.reviewed_at)", dash_html)
+        self.assertIn("<th>Thời gian (VN)</th>", dash_html)
+        self.assertIn("fmtUtcHourRangeToVn", dash_html)
+        self.assertIn("fmtSessionWindowLabelVn", dash_html)
+        self.assertNotIn("String(r.reviewed_at || '').replace('T', ' ').slice(0, 19)", dash_html)
+
+        self.assertIn("Asia/Ho_Chi_Minh", audit_html)
+        self.assertIn("fmtDateTimeVn(s.generated_at)", audit_html)
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            return
+        js_check = """
+const fs = require('fs');
+const assert = require('assert');
+function extractFns(path, names) {
+  const src = fs.readFileSync(path, 'utf8');
+  const matches = src.match(/function (parseUtcDate|getVnDateParts|fmtTimeVn|fmtDateTimeVn|toUtcEpochSec|formatChartCrosshairTimeVn|formatChartTickMarkVn|utcHourToVn|vnHourToUtc|fmtUtcHourRangeToVn|fmtSessionWindowLabelVn)\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}/g) || [];
+  const wrapped = 'const VN_TIME_ZONE = "Asia/Ho_Chi_Minh";\\n' + matches.join('\\n') + '\\nreturn {' + names.join(',') + '};';
+  return new Function(wrapped)();
+}
+const appFns = extractFns('app/static/js/app.js', ['parseUtcDate','fmtDateTimeVn','toUtcEpochSec','formatChartCrosshairTimeVn','formatChartTickMarkVn']);
+assert.strictEqual(appFns.fmtDateTimeVn('2026-12-27T17:00:00Z'), '28/12/2026 00:00:00');
+assert.strictEqual(appFns.fmtDateTimeVn('2026-12-27 17:00:00'), '28/12/2026 00:00:00');
+assert.strictEqual(appFns.fmtDateTimeVn('2026-12-27T13:58:14+00:00'), '27/12/2026 20:58:14');
+assert.strictEqual(appFns.fmtDateTimeVn(''), '-');
+const ts = appFns.toUtcEpochSec('2026-12-27T17:30:00Z');
+assert.strictEqual(appFns.formatChartCrosshairTimeVn(ts), '28/12/2026 00:30');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 3), '00:30');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 2), '28/12');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 1), '12/2026');
+assert.strictEqual(appFns.formatChartTickMarkVn(ts, 0), '2026');
+
+const xauFns = extractFns('app/static/js/xau_app.js', ['fmtTimeVn','fmtDateTimeVn','utcHourToVn','vnHourToUtc','fmtUtcHourRangeToVn','fmtSessionWindowLabelVn']);
+assert.strictEqual(xauFns.fmtDateTimeVn('2026-12-27T13:58:14.123456+00:00'), '27/12/2026 20:58:14');
+assert.strictEqual(xauFns.fmtTimeVn(Date.parse('2026-12-27T17:05:00Z')), '28/12 00:05');
+assert.strictEqual(xauFns.utcHourToVn(6), 13);
+assert.strictEqual(xauFns.utcHourToVn(20), 3);
+assert.strictEqual(xauFns.vnHourToUtc(13), 6);
+assert.strictEqual(xauFns.vnHourToUtc(3), 20);
+assert.strictEqual(xauFns.fmtUtcHourRangeToVn('21:00-00:29 UTC'), '04:00–07:29 VN (UTC+7)');
+assert.strictEqual(xauFns.fmtUtcHourRangeToVn('14:00-21:00 UTC'), '21:00–04:00 VN (UTC+7)');
+assert.strictEqual(xauFns.fmtSessionWindowLabelVn('Phiên Á (22:00–07:00 UTC) & Cuối tuần'), 'Phiên Á (05:00–14:00 VN, UTC+7) & Cuối tuần');
+assert.strictEqual(xauFns.fmtSessionWindowLabelVn('Âu–Mỹ (06:00–20:00 UTC) (13:00–03:00 VN)'), 'Âu–Mỹ (13:00–03:00 VN, UTC+7)');
+assert.strictEqual(xauFns.fmtSessionWindowLabelVn('06:00–20:00 UTC (13:00–03:00 VN)'), '13:00–03:00 VN (UTC+7)');
+
+const maFns = extractFns('app/static/js/monthly_audit.js', ['fmtDateTimeVn']);
+assert.strictEqual(maFns.fmtDateTimeVn('2026-12-27T17:00:00Z'), '28/12/2026 00:00:00');
+assert.strictEqual(maFns.fmtDateTimeVn('2026-12-27 17:00:00'), '28/12/2026 00:00:00');
+"""
+        env = dict(os.environ)
+        env["TZ"] = "UTC"
+        res = subprocess.run([node_bin, "-e", js_check], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
 
 if __name__ == "__main__":

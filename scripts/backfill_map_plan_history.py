@@ -1,11 +1,3 @@
-"""Backfill lịch sử Bản đồ Plan Thanh khoản (`data/map_plan_history/*.parquet`) nhân quả từ kho OHLCV cục bộ.
-
-Với mỗi ca đầu phiên (`06:30`, `13:30`, `18:30` giờ `Asia/Ho_Chi_Minh`) trong N ngày gần nhất:
-  - Cắt toàn bộ nến OHLCV của 7 mã (`LIVE_SYMBOLS`) theo điều kiện nhân quả `datetime <= T` (tuyệt đối không nhìn tương lai).
-  - Gọi `extract_symbol_map(sym, sliced_frames)` để dựng lại đúng `key_levels`, `avoid_zones`, `dealing_range_4h`, `regime_volatility`.
-  - Ghi nối (chống trùng theo `snapshot_id`) vào `data/map_plan_history/*.parquet`.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -17,15 +9,22 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.config import get_settings  # noqa: E402
-from app.configs import LIVE_SYMBOLS  # noqa: E402
-from app.map_plan_archive import DEFAULT_ARCHIVE_DIR, append_map_plan_snapshot  # noqa: E402
-from app.ohlcv_store import ParquetOHLCVStore  # noqa: E402
-from scripts.build_daily_liquidity_map import (  # noqa: E402
+from app.config import get_settings
+from app.configs import LIVE_SYMBOLS
+from app.map_plan_archive import DEFAULT_ARCHIVE_DIR, append_map_plan_snapshot
+from app.ohlcv_store import ParquetOHLCVStore
+from scripts.build_daily_liquidity_map import (
     _to_utc,
     extract_symbol_map,
     required_tf_counts_for_symbol,
@@ -51,21 +50,39 @@ def _build_shift_timestamps_utc(days: int, now_utc: datetime) -> list[pd.Timesta
     return out
 
 
-def main() -> int:
+def _slice_frame_up_to(df: pd.DataFrame, ts_utc: pd.Timestamp) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+    end_idx = int(df["datetime"].searchsorted(ts_utc, side="right"))
+    if end_idx <= 0:
+        return df.iloc[0:0].copy()
+    return df.iloc[:end_idx].reset_index(drop=True)
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Backfill lịch sử Map Plan nhân quả vào Parquet.")
     parser.add_argument("--days", type=int, default=30, help="Số ngày lịch sử cần dựng lại (mặc định: 30).")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
     parser.add_argument("--archive-dir", default=str(DEFAULT_ARCHIVE_DIR))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
+
+    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if not symbols:
+        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
+        return 1
 
     t0 = time.time()
     settings = get_settings()
-    live_store = ParquetOHLCVStore(settings.ohlcv_dir)
+    live_ohlcv_p = Path(settings.ohlcv_dir)
+    if not live_ohlcv_p.is_absolute():
+        live_ohlcv_p = ROOT / live_ohlcv_p
+    live_store = ParquetOHLCVStore(str(live_ohlcv_p))
     tuning_store = ParquetOHLCVStore(str(ROOT / "data" / "tuning" / "ohlcv"))
-    symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
     archive_dir = Path(args.archive_dir)
 
-    # 1. Nạp sẵn toàn bộ OHLCV 1 lần cho mỗi mã
     all_frames: dict[str, dict[str, pd.DataFrame]] = {}
     for sym in symbols:
         key = sym.upper()
@@ -81,7 +98,7 @@ def main() -> int:
             sym_frames[tf] = _to_utc(pd.concat(parts, ignore_index=True)) if parts else pd.DataFrame()
         all_frames[sym] = sym_frames
 
-    shifts = _build_shift_timestamps_utc(max(1, int(args.days)), datetime.now(timezone.utc))
+    shifts = _build_shift_timestamps_utc(int(args.days), datetime.now(timezone.utc))
     print(f"Bắt đầu dựng lại {len(shifts)} ca Map Plan ({args.days} ngày) cho {len(symbols)} mã...", flush=True)
 
     appended_snaps = 0
@@ -92,11 +109,8 @@ def main() -> int:
         for sym in symbols:
             sliced: dict[str, pd.DataFrame] = {}
             for tf, df in all_frames[sym].items():
-                if df is None or df.empty:
-                    sliced[tf] = pd.DataFrame()
-                else:
-                    sliced[tf] = df[df["datetime"] <= ts_utc].reset_index(drop=True)
-            symbols_data[sym] = extract_symbol_map(sym, sliced)
+                sliced[tf] = _slice_frame_up_to(df, ts_utc)
+            symbols_data[sym] = extract_symbol_map(sym, sliced, as_of_utc=ts_utc)
 
         payload = {
             "schema_version": 1,

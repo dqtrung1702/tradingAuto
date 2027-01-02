@@ -1,0 +1,169 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "G1",
+ "symbol": "GBPUSDc",
+ "mode": "PAPER",
+ "role": "smc_poi_stack (15min/1h/4h)",
+ "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "config_hash": "577d34bd4088ff9e",
+ "perf": {
+  "window_days": 28,
+  "status": "ok",
+  "coverage_ok": true,
+  "n": 5,
+  "exp": -0.201,
+  "pf": 0.66,
+  "wr": 40.0,
+  "sum_r": -1.01,
+  "max_dd": 3.0,
+  "oos_n": 1,
+  "funnel": {
+   "bars": 1822,
+   "candidates": 11
+  },
+  "by_session": {
+   "asia": {
+    "n": 1,
+    "exp": 1.06,
+    "sum_r": 1.06
+   },
+   "europe": {
+    "n": 3,
+    "exp": -1.0,
+    "sum_r": -3.0
+   },
+   "us": {
+    "n": 1,
+    "exp": 0.94,
+    "sum_r": 0.94
+   }
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20270101T212010Z_caa794db",
+  "window": [
+   "2026-12-31T21:00:00+00:00",
+   "2027-01-01T21:20:10.179000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "ACCUMULATING_PAPER",
+  "live": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "paper": {
+   "n": 1,
+   "wr": 0.0,
+   "pf": 0.0,
+   "net_usc": -115.0,
+   "max_dd_usd": 1.15
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Cần tối thiểu 15 lệnh Paper đóng để xét bật Live (hiện có 1). (Kỳ cấu hình mới từ 2026-12-28 08:18 UTC; bỏ qua 3 lệnh cấu hình cũ).",
+  "epoch_since_utc": "2026-12-28T08:18"
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20270102T032920Z_9becc6",
+    "at": "2027-01-02T03:29",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Tổng kết thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "kind": "rnd",
+    "verdict": "REJECTED",
+    "title": "Review & Backtest Dual SuperTrend (10,4)+(10,1.5) tren XAUUSD 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T024233Z_536cd1",
+    "at": "2027-01-02T02:42",
+    "kind": "deep_audit",
+    "verdict": "IN_PROGRESS",
+    "title": "Khởi chạy thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270101T233521Z_c1965b",
+    "at": "2027-01-01T23:35",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review",
+    "proven": "0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak…"
+   },
+   {
+    "id": "rj_20270101T130810Z_94752f",
+    "at": "2027-01-01T13:08",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Wave 6 Cross-QA hoàn tất & xóa tham số thừa failed_pool_cooldown_hours",
+    "proven": "0 thay đổi tham số chiến lược/rủi ro; 141/141 test Wave 6 + parity + experimental_flows pass, full …"
+   }
+  ],
+  "rejected": [
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "tested": "ST_slow=(10,4), ST_fast=(10,1.5) hl2 & close(UTBot), spread=0.00 vs 0.22, TF=M1/M5/M15",
+    "config_hash": null
+   }
+  ],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "gate_stats_14d": [
+   {
+    "gate": "risk_budget",
+    "n": 2
+   }
+  ],
+  "pending_runtime_sync": true,
+  "pending_runtime_sync_reason": "param_changes(displacement_mult)@2026-12-01T15:32 had api_synced=false; FastAPI runtime auto-reloads SQLite within 5s when running"
+ },
+ "lock": null,
+ "open_tasks": [],
+ "sources": {
+  "flows_seed": "afa126ec3cdd9801",
+  "recommendations": "b85817907dc4642a",
+  "parity": "6946eb9d465d9019",
+  "promotion": "8e098cdbc65f4c56",
+  "routine_state": "053c7ca015978156",
+  "monthly": "697d72bd35f52675",
+  "research_journal": "1b2837f15ff37a42",
+  "param_changes": "1b8a00e2397c1831",
+  "config_ledger": "1be4c547c4f746d9"
+ },
+ "boss": {
+  "reviews": 1,
+  "enter": 0,
+  "veto_matched": 1,
+  "saved_sl": 1,
+  "missed_win": 0,
+  "net_saved_r": 1.0
+ },
+ "flags": [
+  "PENDING_RUNTIME_SYNC"
+ ],
+ "severity": "info"
+}

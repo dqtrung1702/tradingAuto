@@ -776,6 +776,343 @@ class SignalZoneTests(unittest.TestCase):
         self.assertIsInstance(find_displacement_order_blocks(frame, "buy", left=2), list)
         self.assertIsInstance(detect_poi_zones_by_kind(frame, "buy", "breaker_ob"), list)
 
+    def test_price_inversion_buy_sell_symmetry_across_core_smc_primitives(self) -> None:
+        import pandas as pd
+        from app.smc_strategy import (
+            detect_poi_zones_by_kind,
+            determine_structure_bias,
+            find_fvgs,
+            find_order_blocks,
+            has_mss_displacement,
+        )
+
+        mirror_pivot = 5000.0
+        rows = []
+        pts = [
+            (2400, 2415, 2390, 2410),
+            (2410, 2430, 2405, 2425),
+            (2425, 2450, 2420, 2445),
+            (2445, 2435, 2400, 2405),
+            (2405, 2415, 2395, 2402),
+            (2402, 2435, 2400, 2430),
+            (2430, 2480, 2428, 2475),
+            (2475, 2490, 2460, 2485),
+            (2485, 2470, 2430, 2435),
+            (2435, 2440, 2415, 2420),
+            (2420, 2460, 2418, 2455),
+            (2455, 2520, 2452, 2515),
+            (2515, 2530, 2500, 2522),
+            (2522, 2505, 2470, 2475),
+            (2475, 2485, 2460, 2468),
+            (2468, 2510, 2465, 2505),
+            (2505, 2565, 2502, 2560),
+        ]
+        t0 = pd.Timestamp("2026-12-15 00:00:00+00:00")
+        for idx, (o_v, h_v, l_v, c_v) in enumerate(pts):
+            rows.append(
+                {
+                    "datetime": t0 + pd.Timedelta(minutes=15 * idx),
+                    "open": float(o_v),
+                    "high": float(h_v),
+                    "low": float(l_v),
+                    "close": float(c_v),
+                }
+            )
+        bull_df = pd.DataFrame(rows)
+        bear_df = pd.DataFrame(
+            [
+                {
+                    "datetime": r["datetime"],
+                    "open": mirror_pivot - r["open"],
+                    "high": mirror_pivot - r["low"],
+                    "low": mirror_pivot - r["high"],
+                    "close": mirror_pivot - r["close"],
+                }
+                for r in rows
+            ]
+        )
+
+        self.assertEqual(determine_structure_bias(bull_df, left=2), "buy")
+        self.assertEqual(determine_structure_bias(bear_df, left=2), "sell")
+        self.assertEqual(
+            has_mss_displacement(bull_df, "buy", displacement_atr=0.5, swing_window=2),
+            has_mss_displacement(bear_df, "sell", displacement_atr=0.5, swing_window=2),
+        )
+
+        bull_obs = find_order_blocks(bull_df, "buy", left=2)
+        bear_obs = find_order_blocks(bear_df, "sell", left=2)
+        self.assertEqual(len(bull_obs), len(bear_obs))
+        for zb, zs in zip(bull_obs, bear_obs):
+            self.assertAlmostEqual(zb.lower, mirror_pivot - zs.upper, places=6)
+            self.assertAlmostEqual(zb.upper, mirror_pivot - zs.lower, places=6)
+
+        bull_fvgs = find_fvgs(bull_df, "buy")
+        bear_fvgs = find_fvgs(bear_df, "sell")
+        self.assertEqual(len(bull_fvgs), len(bear_fvgs))
+        for zb, zs in zip(bull_fvgs, bear_fvgs):
+            self.assertAlmostEqual(zb.lower, mirror_pivot - zs.upper, places=6)
+            self.assertAlmostEqual(zb.upper, mirror_pivot - zs.lower, places=6)
+
+        for poi_kind in ("breaker_ob", "ifvg", "bpr_fvg", "displacement_fvg"):
+            z_buy = detect_poi_zones_by_kind(bull_df, "buy", poi_kind, left=2)
+            z_sell = detect_poi_zones_by_kind(bear_df, "sell", poi_kind, left=2)
+            self.assertEqual(len(z_buy), len(z_sell), poi_kind)
+            for zb, zs in zip(z_buy, z_sell):
+                self.assertAlmostEqual(zb.lower, mirror_pivot - zs.upper, places=6)
+                self.assertAlmostEqual(zb.upper, mirror_pivot - zs.lower, places=6)
+
+    def test_determine_structure_bias_non_range_index_and_datetime_index(self) -> None:
+        from app.smc_strategy import determine_structure_bias
+
+        base_dt = pd.date_range("2026-01-01", periods=20, freq="1h", tz="UTC")
+        closes = [
+            100.0, 101.0, 105.0, 102.0, 100.5,
+            102.0, 107.0, 103.0, 101.5, 104.0,
+            109.0, 105.0, 103.0, 106.0, 111.0,
+            108.0, 106.0, 105.0, 102.0, 101.0,
+        ]
+        highs = [c + 1.0 for c in closes]
+        lows = [c - 1.0 for c in closes]
+        df = pd.DataFrame({
+            "datetime": base_dt,
+            "open": closes,
+            "high": highs,
+            "low": lows,
+            "close": closes,
+        })
+        expected = determine_structure_bias(df.reset_index(drop=True), left=2)
+        df_dt_idx = df.set_index("datetime", drop=False)
+        self.assertEqual(determine_structure_bias(df_dt_idx, left=2), expected)
+        df_sliced = df.iloc[2:]
+        self.assertEqual(determine_structure_bias(df_sliced, left=2), expected)
+
+    def test_has_mss_displacement_zero_atr_fails_closed(self) -> None:
+        base_dt = pd.date_range("2026-01-01", periods=20, freq="15min", tz="UTC")
+        df = pd.DataFrame({
+            "datetime": base_dt,
+            "open": [100.0] * 20,
+            "high": [100.0] * 20,
+            "low": [100.0] * 20,
+            "close": [100.0] * 20,
+        })
+        self.assertFalse(has_mss_displacement(df, "buy", displacement_atr=0.0, swing_window=1))
+        self.assertFalse(has_mss_displacement(df, "sell", displacement_atr=0.0, swing_window=1))
+
+    def test_find_unbroken_order_blocks_filters_invalidated_symmetrically(self) -> None:
+        from app.smc_strategy import find_order_blocks, find_unbroken_order_blocks
+
+        dates = pd.date_range("2026-01-01", periods=14, freq="1h", tz="UTC")
+        closes_buy = [105.0, 104.0, 106.0, 104.5, 103.0, 102.0, 107.5, 108.0, 107.0, 106.0, 100.0, 101.0, 102.0, 103.0]
+        opens_buy = [c + 0.5 if i in (4, 5) else c - 0.3 for i, c in enumerate(closes_buy)]
+        df_buy = pd.DataFrame({
+            "datetime": dates,
+            "open": opens_buy,
+            "high": [max(o, c) + 0.5 for o, c in zip(opens_buy, closes_buy)],
+            "low": [min(o, c) - 0.5 for o, c in zip(opens_buy, closes_buy)],
+            "close": closes_buy,
+        })
+        raw_buy = find_order_blocks(df_buy, "buy", left=2)
+        unbroken_buy = find_unbroken_order_blocks(df_buy, "buy", left=2)
+        self.assertGreaterEqual(len(raw_buy), 1)
+        self.assertEqual(len(unbroken_buy), 0)
+
+        pivot = 210.0
+        df_sell = pd.DataFrame({
+            "datetime": dates,
+            "open": [pivot - o for o in df_buy["open"]],
+            "high": [pivot - l for l in df_buy["low"]],
+            "low": [pivot - h for h in df_buy["high"]],
+            "close": [pivot - c for c in df_buy["close"]],
+        })
+        raw_sell = find_order_blocks(df_sell, "sell", left=2)
+        unbroken_sell = find_unbroken_order_blocks(df_sell, "sell", left=2)
+        self.assertEqual(len(raw_sell), len(raw_buy))
+        self.assertEqual(len(unbroken_sell), 0)
+
+
+class UnicornAndIct2022Tests(unittest.TestCase):
+    def _unicorn_buy_frame(self) -> pd.DataFrame:
+        dates = pd.date_range("2026-01-01", periods=16, freq="1h", tz="UTC")
+        rows = [
+            (103.0, 104.0, 102.0, 103.0),
+            (102.0, 103.0, 101.0, 101.5),
+            (101.5, 102.0, 99.0, 100.0),
+            (100.0, 102.5, 99.5, 102.0),
+            (102.0, 105.5, 101.5, 105.0),
+            (105.0, 105.2, 100.0, 100.5),
+            (100.5, 101.0, 96.5, 97.0),
+            (97.0, 98.5, 96.0, 98.0),
+            (98.0, 100.5, 97.5, 100.0),
+            (100.0, 106.5, 99.8, 106.0),
+            (106.0, 110.0, 103.0, 109.5),
+            (109.5, 111.0, 108.5, 109.0),
+            (109.0, 110.0, 108.0, 108.5),
+            (108.5, 109.5, 107.5, 109.0),
+            (109.0, 110.5, 108.5, 110.0),
+            (110.0, 111.5, 109.0, 111.0),
+        ]
+        return pd.DataFrame(
+            {
+                "datetime": dates,
+                "open": [r[0] for r in rows],
+                "high": [r[1] for r in rows],
+                "low": [r[2] for r in rows],
+                "close": [r[3] for r in rows],
+            }
+        )
+
+    def _mirror_frame(self, df: pd.DataFrame, pivot: float = 220.0) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "datetime": df["datetime"],
+                "open": [pivot - o for o in df["open"]],
+                "high": [pivot - l for l in df["low"]],
+                "low": [pivot - h for h in df["high"]],
+                "close": [pivot - c for c in df["close"]],
+            }
+        )
+
+    def test_find_unicorn_zones_buy_sell_symmetry_and_formed_at(self) -> None:
+        from app.smc_strategy import SMCZone, find_unicorn_zones
+
+        df_buy = self._unicorn_buy_frame()
+        df_sell = self._mirror_frame(df_buy)
+
+        z_buy = find_unicorn_zones(df_buy, "buy", left=2, min_overlap_atr=0.15)
+        z_sell = find_unicorn_zones(df_sell, "sell", left=2, min_overlap_atr=0.15)
+        self.assertGreaterEqual(len(z_buy), 1)
+        self.assertEqual(len(z_buy), len(z_sell))
+        for zb, zs in zip(z_buy, z_sell):
+            self.assertEqual(zb.kind, "unicorn")
+            self.assertEqual(zs.kind, "unicorn")
+            self.assertEqual(zb.formed_at, zs.formed_at)
+            self.assertAlmostEqual(zb.lower, 220.0 - zs.upper, places=6)
+            self.assertAlmostEqual(zb.upper, 220.0 - zs.lower, places=6)
+
+        t0 = pd.Timestamp("2026-01-01 05:00:00+00:00")
+        t1 = pd.Timestamp("2026-01-01 09:00:00+00:00")
+        br = SMCZone(lower=100.0, upper=104.0, side="buy", kind="breaker_ob", formed_at=t0)
+        fg = SMCZone(lower=101.0, upper=103.0, side="buy", kind="fvg", formed_at=t1)
+        with (
+            patch("app.smc_strategy.find_breaker_blocks", return_value=[br]),
+            patch("app.smc_strategy.find_fvgs", return_value=[fg]),
+        ):
+            res = find_unicorn_zones(df_buy, "buy", left=2, min_overlap_atr=0.1)
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0].formed_at, t1)
+
+    def test_find_unicorn_zones_non_overlap_min_overlap_atr_and_empty(self) -> None:
+        from app.smc_strategy import SMCZone, find_unicorn_zones
+
+        df_buy = self._unicorn_buy_frame()
+        empty_df = df_buy.iloc[0:0]
+        short_df = df_buy.iloc[:2]
+        self.assertEqual(find_unicorn_zones(empty_df, "buy"), [])
+        self.assertEqual(find_unicorn_zones(short_df, "sell"), [])
+
+        t0 = pd.Timestamp("2026-01-01 08:00:00+00:00")
+        br = SMCZone(lower=100.0, upper=104.0, side="buy", kind="breaker_ob", formed_at=t0)
+        fg_disjoint = SMCZone(lower=106.0, upper=109.0, side="buy", kind="fvg", formed_at=t0)
+        with (
+            patch("app.smc_strategy.find_breaker_blocks", return_value=[br]),
+            patch("app.smc_strategy.find_fvgs", return_value=[fg_disjoint]),
+        ):
+            self.assertEqual(find_unicorn_zones(df_buy, "buy"), [])
+
+        fg_small_overlap = SMCZone(lower=103.5, upper=106.0, side="buy", kind="fvg", formed_at=t0)
+        with (
+            patch("app.smc_strategy.find_breaker_blocks", return_value=[br]),
+            patch("app.smc_strategy.find_fvgs", return_value=[fg_small_overlap]),
+        ):
+            tight = find_unicorn_zones(df_buy, "buy", min_overlap_atr=0.05)
+            wide_threshold = find_unicorn_zones(df_buy, "buy", min_overlap_atr=5.0)
+        self.assertEqual(len(tight), 1)
+        self.assertAlmostEqual(tight[0].lower, 103.5, places=6)
+        self.assertAlmostEqual(tight[0].upper, 104.0, places=6)
+        self.assertEqual(len(wide_threshold), 1)
+        self.assertAlmostEqual(wide_threshold[0].lower, 100.0, places=6)
+        self.assertAlmostEqual(wide_threshold[0].upper, 104.0, places=6)
+
+    def _ict_2022_frames(self, *, sweep: bool = True, reclaim: bool = True, old_fvg_only: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+        setup_dates = pd.date_range("2026-01-01", periods=12, freq="1h", tz="UTC")
+        setup_lows = [105.0, 104.0, 103.0, 100.0, 102.0, 103.5, 104.0, 105.0, 106.0, 107.0, 106.5, 106.0]
+        setup_highs = [l + 2.0 for l in setup_lows]
+        setup_df = pd.DataFrame(
+            {
+                "datetime": setup_dates,
+                "open": [l + 0.5 for l in setup_lows],
+                "high": setup_highs,
+                "low": setup_lows,
+                "close": [l + 1.0 for l in setup_lows],
+            }
+        )
+
+        trig_dates = pd.date_range("2026-01-01 10:00", periods=18, freq="5min", tz="UTC")
+        trig_rows = [(104.0, 105.0, 103.5, 104.5) for _ in range(18)]
+        if old_fvg_only:
+            trig_rows[2] = (103.0, 103.5, 102.5, 103.2)
+            trig_rows[3] = (103.2, 105.5, 103.1, 105.2)
+            trig_rows[4] = (105.2, 106.0, 104.8, 105.5)
+        if sweep:
+            trig_rows[13] = (101.0, 101.5, 98.8, 99.5)
+        if not old_fvg_only:
+            lo14 = 99.2 if sweep else 100.2
+            trig_rows[14] = (100.5, 101.2, lo14, 101.0)
+            trig_rows[15] = (101.0, 103.5, 100.9, 103.0)
+            trig_rows[16] = (103.0, 104.5, 101.5, 104.0)
+        else:
+            trig_rows[14] = (99.5, 104.2, 99.2, 103.8)
+            trig_rows[15] = (100.0, 104.5, 100.2, 104.0)
+        if reclaim:
+            trig_rows[17] = (104.0, 105.0, 103.0, 104.5)
+        else:
+            trig_rows[17] = (99.5, 99.8, 98.5, 99.2)
+
+        trig_df = pd.DataFrame(
+            {
+                "datetime": trig_dates,
+                "open": [r[0] for r in trig_rows],
+                "high": [r[1] for r in trig_rows],
+                "low": [r[2] for r in trig_rows],
+                "close": [r[3] for r in trig_rows],
+            }
+        )
+        return trig_df, setup_df
+
+    def test_find_ict_2022_zones_buy_sell_symmetry(self) -> None:
+        from app.smc_strategy import find_ict_2022_zones
+
+        trig_buy, setup_buy = self._ict_2022_frames(sweep=True, reclaim=True, old_fvg_only=False)
+        trig_sell = self._mirror_frame(trig_buy)
+        setup_sell = self._mirror_frame(setup_buy)
+
+        z_buy = find_ict_2022_zones(trig_buy, setup_buy, "buy", swing_left=3, lookback_bars=10, max_fvg_age_bars=6)
+        z_sell = find_ict_2022_zones(trig_sell, setup_sell, "sell", swing_left=3, lookback_bars=10, max_fvg_age_bars=6)
+        self.assertGreaterEqual(len(z_buy), 1)
+        self.assertEqual(len(z_buy), len(z_sell))
+        for zb, zs in zip(z_buy, z_sell):
+            self.assertEqual(zb.kind, "ict_2022")
+            self.assertEqual(zs.kind, "ict_2022")
+            self.assertEqual(zb.formed_at, zs.formed_at)
+            self.assertAlmostEqual(zb.lower, 220.0 - zs.upper, places=6)
+            self.assertAlmostEqual(zb.upper, 220.0 - zs.lower, places=6)
+
+    def test_find_ict_2022_zones_blocks_no_sweep_no_reclaim_old_fvg_and_short(self) -> None:
+        from app.smc_strategy import find_ict_2022_zones
+
+        trig_no_sweep, setup_df = self._ict_2022_frames(sweep=False, reclaim=True, old_fvg_only=False)
+        self.assertEqual(find_ict_2022_zones(trig_no_sweep, setup_df, "buy"), [])
+
+        trig_no_reclaim, _ = self._ict_2022_frames(sweep=True, reclaim=False, old_fvg_only=False)
+        self.assertEqual(find_ict_2022_zones(trig_no_reclaim, setup_df, "buy"), [])
+
+        trig_old_fvg, _ = self._ict_2022_frames(sweep=True, reclaim=True, old_fvg_only=True)
+        self.assertEqual(find_ict_2022_zones(trig_old_fvg, setup_df, "buy", max_fvg_age_bars=6), [])
+
+        self.assertEqual(find_ict_2022_zones(trig_no_sweep.iloc[:5], setup_df, "buy"), [])
+        self.assertEqual(find_ict_2022_zones(trig_no_sweep, setup_df.iloc[:4], "buy"), [])
+        self.assertEqual(find_ict_2022_zones(trig_no_sweep.iloc[0:0], setup_df.iloc[0:0], "sell"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,131 @@
+{
+  "generated_at_utc": "2027-01-01T21:20:11+00:00",
+  "run_id": "run_20270101T212010Z_caa794db",
+  "manifest_config_sha256": "caa794db72a734748f7e25d187aac406ea31a726fd92ea4af10f0869f3593b33",
+  "start_utc": "2026-12-31T21:00:00+00:00",
+  "end_utc": "2027-01-01T21:20:10.179000+00:00",
+  "status": "PASS",
+  "has_logic_parity_alert": false,
+  "summary": {
+    "total_bt_trades": 1,
+    "total_db_window_trades": 1,
+    "matched_pairs": 1,
+    "total_classified_events": 1,
+    "counts": {
+      "MATCHED_CLEAN": 1,
+      "EXECUTION_COST_DRIFT": 0,
+      "LIFECYCLE_DRIFT": 0,
+      "BT_ONLY_DATA_OR_GATE": 0,
+      "LOGIC_PARITY_ALERT": 0
+    },
+    "logic_alert_breakdown": {
+      "BT_ONLY_UNEXPLAINED": 0,
+      "DB_ONLY_UNEXPLAINED": 0
+    }
+  },
+  "audited_flows": [
+    "B1",
+    "B10",
+    "B11",
+    "B12",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "B6",
+    "B7",
+    "B8",
+    "B9",
+    "E1",
+    "E2",
+    "E3",
+    "G1",
+    "G2",
+    "G4",
+    "J1",
+    "O1",
+    "O2",
+    "O3",
+    "T1",
+    "X1",
+    "X10",
+    "X11",
+    "X2",
+    "X3",
+    "X4",
+    "X5",
+    "X6",
+    "X7",
+    "X8",
+    "X9"
+  ],
+  "per_flow": {
+    "B11": {
+      "flow_id": "B11",
+      "symbol": "BTCUSDc",
+      "total_events": 1,
+      "MATCHED_CLEAN": 1,
+      "EXECUTION_COST_DRIFT": 0,
+      "LIFECYCLE_DRIFT": 0,
+      "BT_ONLY_DATA_OR_GATE": 0,
+      "LOGIC_PARITY_ALERT": 0
+    }
+  },
+  "logic_parity_alerts": [],
+  "items": [
+    {
+      "category": "MATCHED_CLEAN",
+      "sub_category": "EXACT_OR_WITHIN_TOLERANCE",
+      "flow_id": "B11",
+      "symbol": "BTCUSDc",
+      "side": "sell",
+      "entry_time_diff_sec": 0.4,
+      "entry_price_diff": 0.0,
+      "entry_drift_r": 0.0,
+      "r_db": -1.0047,
+      "r_bt": -1.04,
+      "r_diff": 0.0353,
+      "outcome_db": "SL",
+      "outcome_bt": "SL",
+      "detail": "outcome=SL, dR=+0.04R, dt=+0.4s",
+      "db_trade": {
+        "position_id": "bddcb120-01d6-437f-abbd-30d08473f28d",
+        "entry_utc": "2027-01-01T01:18:00.416000+00:00",
+        "exit_utc": "2027-01-01T09:05:52.318000+00:00",
+        "entry": 49095.98,
+        "sl": 49421.56,
+        "tp": 48575.05,
+        "exit_px": 49423.08,
+        "outcome": "SL",
+        "r_mult": -1.0047,
+        "db_file": "data/btc_b11_paper_trading.sqlite3",
+        "from_secondary_store": false
+      },
+      "bt_trade": {
+        "entry_utc": "2027-01-01T01:18:00+00:00",
+        "exit_utc": "2027-01-01T09:05:52+00:00",
+        "entry": 49095.98,
+        "sl": 49421.56,
+        "tp": 48575.05,
+        "exit_px": 49434.46,
+        "outcome": "SL",
+        "r_mult": -1.04,
+        "tick_exact": true,
+        "note": "unicorn",
+        "lifecycle_note": "direct_sl"
+      }
+    }
+  ],
+  "manifest_path": "C:\\tradingAuto\\scratch\\parity_audits\\run_20270101T212010Z_caa794db.json",
+  "data_dir": "C:\\tradingAuto\\data",
+  "config_and_storage_audit": {
+    "runtime_config_hash": "439d2064232475ce6bb781ef2d09e58e293c619096aa3a8652307caaaf7b841a",
+    "manifest_config_hash": "439d2064232475ce6bb781ef2d09e58e293c619096aa3a8652307caaaf7b841a",
+    "config_hash_match": true,
+    "degraded": false,
+    "degraded_reasons": [],
+    "ignored_override_keys": {},
+    "storage_collisions": {},
+    "has_storage_collisions": false
+  }
+}

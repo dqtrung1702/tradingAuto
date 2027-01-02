@@ -1,0 +1,140 @@
+{
+  "generated_at_utc": "2027-01-01T18:58:25+00:00",
+  "run_id": "run_20261230T225204Z_caa794db",
+  "manifest_config_sha256": "caa794db72a734748f7e25d187aac406ea31a726fd92ea4af10f0869f3593b33",
+  "start_utc": "2026-12-23T22:50:03.292091+00:00",
+  "end_utc": "2026-12-30T22:52:04.254000+00:00",
+  "status": "PASS",
+  "has_logic_parity_alert": false,
+  "summary": {
+    "total_bt_trades": 2,
+    "total_db_window_trades": 2,
+    "matched_pairs": 2,
+    "total_classified_events": 2,
+    "counts": {
+      "MATCHED_CLEAN": 0,
+      "EXECUTION_COST_DRIFT": 1,
+      "LIFECYCLE_DRIFT": 1,
+      "BT_ONLY_DATA_OR_GATE": 0,
+      "LOGIC_PARITY_ALERT": 0
+    },
+    "logic_alert_breakdown": {
+      "BT_ONLY_UNEXPLAINED": 0,
+      "DB_ONLY_UNEXPLAINED": 0
+    }
+  },
+  "audited_flows": [
+    "B4"
+  ],
+  "per_flow": {
+    "B4": {
+      "flow_id": "B4",
+      "symbol": "BTCUSDc",
+      "total_events": 2,
+      "MATCHED_CLEAN": 0,
+      "EXECUTION_COST_DRIFT": 1,
+      "LIFECYCLE_DRIFT": 1,
+      "BT_ONLY_DATA_OR_GATE": 0,
+      "LOGIC_PARITY_ALERT": 0
+    }
+  },
+  "logic_parity_alerts": [],
+  "items": [
+    {
+      "category": "EXECUTION_COST_DRIFT",
+      "sub_category": "SPREAD_OR_SLIPPAGE",
+      "flow_id": "B4",
+      "symbol": "BTCUSDc",
+      "side": "sell",
+      "entry_time_diff_sec": 1.0,
+      "entry_price_diff": 5.13,
+      "entry_drift_r": 0.0142,
+      "r_db": -1.0546,
+      "r_bt": -1.212,
+      "r_diff": 0.1574,
+      "outcome_db": "SL",
+      "outcome_bt": "SL",
+      "detail": "|r_db-r_bt|=0.16R > 0.15R",
+      "db_trade": {
+        "position_id": "186063458",
+        "entry_utc": "2026-12-26T10:00:01.047000+00:00",
+        "exit_utc": "2026-12-26T10:53:01.810000+00:00",
+        "entry": 48805.7,
+        "sl": 49167.53,
+        "tp": 48202.65,
+        "exit_px": 49187.270000000004,
+        "outcome": "SL",
+        "r_mult": -1.0546,
+        "db_file": "data/paper_trading.sqlite3",
+        "from_secondary_store": false
+      },
+      "bt_trade": {
+        "entry_utc": "2026-12-26T10:00:00+00:00",
+        "exit_utc": "2026-12-26T10:53:01.001000+00:00",
+        "entry": 48800.57,
+        "sl": 49162.06,
+        "tp": 48191.34,
+        "exit_px": 49238.84,
+        "outcome": "SL",
+        "r_mult": -1.212,
+        "tick_exact": true,
+        "note": "v_bo_18",
+        "lifecycle_note": "direct_sl"
+      }
+    },
+    {
+      "category": "LIFECYCLE_DRIFT",
+      "sub_category": "BE_VS_TRAIL",
+      "flow_id": "B4",
+      "symbol": "BTCUSDc",
+      "side": "sell",
+      "entry_time_diff_sec": 2.5,
+      "entry_price_diff": -1.2,
+      "entry_drift_r": 0.0016,
+      "r_db": 0.0335,
+      "r_bt": 1.017,
+      "r_diff": -0.9835,
+      "outcome_db": "BE",
+      "outcome_bt": "TRAIL",
+      "detail": "exit_outcome_mismatch: db=BE (+0.03R) vs bt=TRAIL (+1.02R)",
+      "db_trade": {
+        "position_id": "189465545",
+        "entry_utc": "2026-12-28T02:00:02.533000+00:00",
+        "exit_utc": "2026-12-28T13:35:56.160000+00:00",
+        "entry": 48774.42,
+        "sl": 48749.42,
+        "tp": 47427.25,
+        "exit_px": 48749.42,
+        "outcome": "BE",
+        "r_mult": 0.0335,
+        "db_file": "data/paper_trading.sqlite3",
+        "from_secondary_store": false
+      },
+      "bt_trade": {
+        "entry_utc": "2026-12-28T02:00:00+00:00",
+        "exit_utc": "2026-12-28T08:45:12.001000+00:00",
+        "entry": 48775.62,
+        "sl": 49522.15,
+        "tp": 47581.17,
+        "exit_px": 48278.52,
+        "outcome": "TRAIL",
+        "r_mult": 1.017,
+        "tick_exact": true,
+        "note": "v_bo_18",
+        "lifecycle_note": "BE1.2R(sl=48750.6) -> Part50%@47754.5 -> Ext1(sl=48238.1,tp=46909.3)"
+      }
+    }
+  ],
+  "manifest_path": "C:\\tradingAuto\\scratch\\parity_audits\\run_20261230T225204Z_caa794db.json",
+  "data_dir": "C:\\tradingAuto\\data",
+  "config_and_storage_audit": {
+    "runtime_config_hash": "439d2064232475ce6bb781ef2d09e58e293c619096aa3a8652307caaaf7b841a",
+    "manifest_config_hash": "439d2064232475ce6bb781ef2d09e58e293c619096aa3a8652307caaaf7b841a",
+    "config_hash_match": true,
+    "degraded": false,
+    "degraded_reasons": [],
+    "ignored_override_keys": {},
+    "storage_collisions": {},
+    "has_storage_collisions": false
+  }
+}

@@ -1,0 +1,6298 @@
+{
+  "cli_manifest": "C:\\Users\\trung\\Desktop\\tradingAuto\\scratch\\btc_research\\baseline_aug15\\run_20261225T043242Z_c2430c35.json",
+  "all_parity_ok": true,
+  "parity_checks": {
+    "B1": {
+      "cli_n": 4,
+      "mmap_n": 4,
+      "exact_1to1_match": true
+    },
+    "B2": {
+      "cli_n": 43,
+      "mmap_n": 43,
+      "exact_1to1_match": true
+    },
+    "B3": {
+      "cli_n": 14,
+      "mmap_n": 14,
+      "exact_1to1_match": true
+    },
+    "B4": {
+      "cli_n": 25,
+      "mmap_n": 25,
+      "exact_1to1_match": true
+    },
+    "B5": {
+      "cli_n": 40,
+      "mmap_n": 40,
+      "exact_1to1_match": true
+    },
+    "B6": {
+      "cli_n": 2,
+      "mmap_n": 2,
+      "exact_1to1_match": true
+    },
+    "B7": {
+      "cli_n": 52,
+      "mmap_n": 52,
+      "exact_1to1_match": true
+    },
+    "B8": {
+      "cli_n": 52,
+      "mmap_n": 52,
+      "exact_1to1_match": true
+    },
+    "B9": {
+      "cli_n": 26,
+      "mmap_n": 26,
+      "exact_1to1_match": true
+    },
+    "B10": {
+      "cli_n": 14,
+      "mmap_n": 14,
+      "exact_1to1_match": true
+    },
+    "B11": {
+      "cli_n": 89,
+      "mmap_n": 89,
+      "exact_1to1_match": true
+    }
+  },
+  "results": {
+    "B10_code_ob10": {
+      "label": "B10_code_ob10",
+      "flow_id": "B10",
+      "poi_kind": "range_mean_reversion",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 9,
+        "net_r": 2.23,
+        "pf": 1.56,
+        "wr_pct": 55.6,
+        "tp_pct": 33.3,
+        "sl_pct": 44.4,
+        "mdd_r": 2.0,
+        "tick_n": 9,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": 4.83,
+        "sell_n": 5,
+        "sell_r": -2.6,
+        "h1_n": 4,
+        "h1_r": 0.8,
+        "h2_n": 5,
+        "h2_r": 1.43,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 33.3,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 1.67,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 2,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "recent_45d": {
+        "n": 3,
+        "net_r": -0.6,
+        "pf": 0.7,
+        "wr_pct": 33.3,
+        "tp_pct": 33.3,
+        "sl_pct": 66.7,
+        "mdd_r": 2.0,
+        "tick_n": 3,
+        "tick_cov_pct": 100.0,
+        "buy_n": 0,
+        "buy_r": 0,
+        "sell_n": 3,
+        "sell_r": -0.6,
+        "h1_n": 1,
+        "h1_r": -1.0,
+        "h2_n": 2,
+        "h2_r": 0.4,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 100.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -50.0,
+        "sl_pathologies": {
+          "DEEP_EARLY_ENTRY": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 6,
+          "net_r": 0.43
+        },
+        "london_06_13": {
+          "n": 1,
+          "net_r": 1.4
+        },
+        "ny_13_20": {
+          "n": 2,
+          "net_r": 0.4
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "TP": 3,
+        "SL": 4,
+        "TRAIL": 2
+      },
+      "full_1y_2026": {
+        "n": 19,
+        "net_r": 3.96,
+        "pf": 1.5,
+        "wr_pct": 57.9,
+        "tp_pct": 21.1,
+        "sl_pct": 42.1,
+        "mdd_r": 2.0,
+        "tick_n": 19,
+        "tick_cov_pct": 100.0,
+        "buy_n": 9,
+        "buy_r": 5.67,
+        "sell_n": 10,
+        "sell_r": -1.71,
+        "h1_n": 8,
+        "h1_r": 2.2,
+        "h2_n": 11,
+        "h2_r": 1.76,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 42.9,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.39,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 3,
+          "WRONG_BIAS_OR_CHASE": 4,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_h1_2026": {
+        "n": 10,
+        "net_r": 1.73,
+        "pf": 1.43,
+        "wr_pct": 60.0,
+        "tp_pct": 10.0,
+        "sl_pct": 40.0,
+        "mdd_r": 2.0,
+        "tick_n": 10,
+        "tick_cov_pct": 100.0,
+        "buy_n": 5,
+        "buy_r": 0.84,
+        "sell_n": 5,
+        "sell_r": 0.89,
+        "h1_n": 3,
+        "h1_r": -0.6,
+        "h2_n": 7,
+        "h2_r": 2.33,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 25.0,
+        "sl_slope": -9.13,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 2,
+          "WRONG_BIAS_OR_CHASE": 2
+        }
+      },
+      "oos_q1_2026": {
+        "n": 3,
+        "net_r": -0.6,
+        "pf": 0.7,
+        "wr_pct": 33.3,
+        "tp_pct": 33.3,
+        "sl_pct": 66.7,
+        "mdd_r": 1.0,
+        "tick_n": 3,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.4,
+        "sell_n": 1,
+        "sell_r": -1.0,
+        "h1_n": 0,
+        "h1_r": 0,
+        "h2_n": 3,
+        "h2_r": -0.6,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 100.0,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -50.0,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 7,
+        "net_r": 2.33,
+        "pf": 2.17,
+        "wr_pct": 71.4,
+        "tp_pct": 0.0,
+        "sl_pct": 28.6,
+        "mdd_r": 1.0,
+        "tick_n": 7,
+        "tick_cov_pct": 100.0,
+        "buy_n": 3,
+        "buy_r": 0.44,
+        "sell_n": 4,
+        "sell_r": 1.89,
+        "h1_n": 2,
+        "h1_r": -0.09,
+        "h2_n": 5,
+        "h2_r": 2.42,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 33.3,
+        "tail_sl_pct": 25.0,
+        "sl_slope": -6.45,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 11,
+          "net_r": 2.85
+        },
+        "london_06_13": {
+          "n": 5,
+          "net_r": 1.71
+        },
+        "ny_13_20": {
+          "n": 3,
+          "net_r": -0.6
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 11,
+          "net_r": 1.27
+        },
+        "weekend": {
+          "n": 8,
+          "net_r": 2.69
+        }
+      }
+    },
+    "B10_effective": {
+      "label": "B10_effective",
+      "flow_id": "B10",
+      "poi_kind": "range_mean_reversion",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 14,
+        "net_r": 2.93,
+        "pf": 1.49,
+        "wr_pct": 57.1,
+        "tp_pct": 21.4,
+        "sl_pct": 42.9,
+        "mdd_r": 2.6,
+        "tick_n": 14,
+        "tick_cov_pct": 100.0,
+        "buy_n": 5,
+        "buy_r": 3.83,
+        "sell_n": 9,
+        "sell_r": -0.9,
+        "h1_n": 6,
+        "h1_r": -1.2,
+        "h2_n": 8,
+        "h2_r": 4.13,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 25.0,
+        "sl_slope": -3.52,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 4,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "recent_45d": {
+        "n": 5,
+        "net_r": 1.21,
+        "pf": 1.61,
+        "wr_pct": 60.0,
+        "tp_pct": 20.0,
+        "sl_pct": 40.0,
+        "mdd_r": 2.0,
+        "tick_n": 5,
+        "tick_cov_pct": 100.0,
+        "buy_n": 0,
+        "buy_r": 0,
+        "sell_n": 5,
+        "sell_r": 1.21,
+        "h1_n": 1,
+        "h1_r": -1.0,
+        "h2_n": 4,
+        "h2_r": 2.21,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 66.7,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -30.0,
+        "sl_pathologies": {
+          "DEEP_EARLY_ENTRY": 1,
+          "WRONG_BIAS_OR_CHASE": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 9,
+          "net_r": 3.63
+        },
+        "london_06_13": {
+          "n": 3,
+          "net_r": 1.3
+        },
+        "ny_13_20": {
+          "n": 2,
+          "net_r": -2.0
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "TP": 3,
+        "SL": 6,
+        "TRAIL": 5
+      },
+      "full_1y_2026": {
+        "n": 36,
+        "net_r": -7.28,
+        "pf": 0.67,
+        "wr_pct": 38.9,
+        "tp_pct": 11.1,
+        "sl_pct": 61.1,
+        "mdd_r": 11.41,
+        "tick_n": 36,
+        "tick_cov_pct": 100.0,
+        "buy_n": 14,
+        "buy_r": 5.09,
+        "sell_n": 22,
+        "sell_r": -12.37,
+        "h1_n": 14,
+        "h1_r": -6.2,
+        "h2_n": 22,
+        "h2_r": -1.08,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 64.5,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -1.61,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 17,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 2,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_h1_2026": {
+        "n": 22,
+        "net_r": -10.21,
+        "pf": 0.36,
+        "wr_pct": 27.3,
+        "tp_pct": 4.5,
+        "sl_pct": 72.7,
+        "mdd_r": 10.67,
+        "tick_n": 22,
+        "tick_cov_pct": 100.0,
+        "buy_n": 9,
+        "buy_r": 1.26,
+        "sell_n": 13,
+        "sell_r": -11.47,
+        "h1_n": 7,
+        "h1_r": -4.6,
+        "h2_n": 15,
+        "h2_r": -5.61,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 70.6,
+        "tail_sl_pct": 80.0,
+        "sl_slope": -0.8,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 13,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 2
+        }
+      },
+      "oos_q1_2026": {
+        "n": 7,
+        "net_r": -4.6,
+        "pf": 0.23,
+        "wr_pct": 14.3,
+        "tp_pct": 14.3,
+        "sl_pct": 85.7,
+        "mdd_r": 5.0,
+        "tick_n": 7,
+        "tick_cov_pct": 100.0,
+        "buy_n": 3,
+        "buy_r": -0.6,
+        "sell_n": 4,
+        "sell_r": -4.0,
+        "h1_n": 3,
+        "h1_r": -3.0,
+        "h2_n": 4,
+        "h2_r": -1.6,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 100.0,
+        "tail_sl_pct": 66.7,
+        "sl_slope": -9.38,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 15,
+        "net_r": -5.61,
+        "pf": 0.44,
+        "wr_pct": 33.3,
+        "tp_pct": 0.0,
+        "sl_pct": 66.7,
+        "mdd_r": 7.02,
+        "tick_n": 15,
+        "tick_cov_pct": 100.0,
+        "buy_n": 6,
+        "buy_r": 1.86,
+        "sell_n": 9,
+        "sell_r": -7.47,
+        "h1_n": 4,
+        "h1_r": -0.13,
+        "h2_n": 11,
+        "h2_r": -5.48,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 60.0,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 1.79,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 19,
+          "net_r": 1.06
+        },
+        "london_06_13": {
+          "n": 10,
+          "net_r": -3.3
+        },
+        "ny_13_20": {
+          "n": 6,
+          "net_r": -4.04
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": -1.0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 18,
+          "net_r": 1.02
+        },
+        "weekend": {
+          "n": 18,
+          "net_r": -8.3
+        }
+      }
+    },
+    "B11_effective": {
+      "label": "B11_effective",
+      "flow_id": "B11",
+      "poi_kind": "unicorn",
+      "tfs": "3min/9min/1h",
+      "aug15_exact": {
+        "n": 89,
+        "net_r": 1.38,
+        "pf": 1.03,
+        "wr_pct": 37.1,
+        "tp_pct": 4.5,
+        "sl_pct": 52.8,
+        "mdd_r": 11.76,
+        "tick_n": 89,
+        "tick_cov_pct": 100.0,
+        "buy_n": 36,
+        "buy_r": 1.94,
+        "sell_n": 53,
+        "sell_r": -0.56,
+        "h1_n": 42,
+        "h1_r": 7.39,
+        "h2_n": 47,
+        "h2_r": -6.0,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 52.4,
+        "tail_sl_pct": 57.1,
+        "sl_slope": 0.3,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 19,
+          "STOP_HUNT_INDUCEMENT": 14,
+          "GIVEBACK_OPPOSING_BARRIER": 10,
+          "DEEP_EARLY_ENTRY": 4
+        }
+      },
+      "recent_45d": {
+        "n": 34,
+        "net_r": -6.62,
+        "pf": 0.7,
+        "wr_pct": 32.4,
+        "tp_pct": 5.9,
+        "sl_pct": 64.7,
+        "mdd_r": 10.39,
+        "tick_n": 34,
+        "tick_cov_pct": 100.0,
+        "buy_n": 10,
+        "buy_r": -4.3,
+        "sell_n": 24,
+        "sell_r": -2.33,
+        "h1_n": 22,
+        "h1_r": -3.4,
+        "h2_n": 12,
+        "h2_r": -3.23,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 66.7,
+        "tail_sl_pct": 57.1,
+        "sl_slope": -0.53,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 6,
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "STOP_HUNT_INDUCEMENT": 9,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 26,
+          "net_r": 0.66
+        },
+        "london_06_13": {
+          "n": 27,
+          "net_r": 7.19
+        },
+        "ny_13_20": {
+          "n": 32,
+          "net_r": -5.15
+        },
+        "late_20_24": {
+          "n": 4,
+          "net_r": -1.31
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 29,
+        "TP": 4,
+        "SL": 47,
+        "BE": 9
+      },
+      "full_1y_2026": {
+        "n": 263,
+        "net_r": 33.74,
+        "pf": 1.26,
+        "wr_pct": 42.2,
+        "tp_pct": 3.8,
+        "sl_pct": 49.0,
+        "mdd_r": 11.93,
+        "tick_n": 263,
+        "tick_cov_pct": 100.0,
+        "buy_n": 125,
+        "buy_r": 19.51,
+        "sell_n": 138,
+        "sell_r": 14.23,
+        "h1_n": 146,
+        "h1_r": 29.22,
+        "h2_n": 117,
+        "h2_r": 4.52,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 48.8,
+        "tail_sl_pct": 57.1,
+        "sl_slope": 0.06,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 24,
+          "DEEP_EARLY_ENTRY": 15,
+          "WRONG_BIAS_OR_CHASE": 58,
+          "STOP_HUNT_INDUCEMENT": 32
+        }
+      },
+      "oos_h1_2026": {
+        "n": 174,
+        "net_r": 32.36,
+        "pf": 1.39,
+        "wr_pct": 44.8,
+        "tp_pct": 3.4,
+        "sl_pct": 47.1,
+        "mdd_r": 11.93,
+        "tick_n": 174,
+        "tick_cov_pct": 100.0,
+        "buy_n": 89,
+        "buy_r": 17.57,
+        "sell_n": 85,
+        "sell_r": 14.79,
+        "h1_n": 99,
+        "h1_r": 21.17,
+        "h2_n": 75,
+        "h2_r": 11.19,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 46.2,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.03,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 14,
+          "DEEP_EARLY_ENTRY": 11,
+          "WRONG_BIAS_OR_CHASE": 39,
+          "STOP_HUNT_INDUCEMENT": 18
+        }
+      },
+      "oos_q1_2026": {
+        "n": 97,
+        "net_r": 18.52,
+        "pf": 1.4,
+        "wr_pct": 46.4,
+        "tp_pct": 4.1,
+        "sl_pct": 47.4,
+        "mdd_r": 11.93,
+        "tick_n": 97,
+        "tick_cov_pct": 100.0,
+        "buy_n": 51,
+        "buy_r": 12.14,
+        "sell_n": 46,
+        "sell_r": 6.39,
+        "h1_n": 42,
+        "h1_r": 11.49,
+        "h2_n": 55,
+        "h2_r": 7.03,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 47.3,
+        "tail_sl_pct": 50.0,
+        "sl_slope": 0.09,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 77,
+        "net_r": 13.83,
+        "pf": 1.38,
+        "wr_pct": 42.9,
+        "tp_pct": 2.6,
+        "sl_pct": 46.8,
+        "mdd_r": 8.0,
+        "tick_n": 77,
+        "tick_cov_pct": 100.0,
+        "buy_n": 38,
+        "buy_r": 5.43,
+        "sell_n": 39,
+        "sell_r": 8.4,
+        "h1_n": 43,
+        "h1_r": 8.29,
+        "h2_n": 34,
+        "h2_r": 5.54,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 44.4,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.21,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 68,
+          "net_r": 13.82
+        },
+        "london_06_13": {
+          "n": 92,
+          "net_r": 14.18
+        },
+        "ny_13_20": {
+          "n": 93,
+          "net_r": 10.41
+        },
+        "late_20_24": {
+          "n": 10,
+          "net_r": -4.67
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 202,
+          "net_r": 29.51
+        },
+        "weekend": {
+          "n": 61,
+          "net_r": 4.23
+        }
+      }
+    },
+    "B1_15m1h4h": {
+      "label": "B1_15m1h4h",
+      "flow_id": "B1",
+      "poi_kind": "smc_poi_stack",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 27,
+        "net_r": -4.17,
+        "pf": 0.75,
+        "wr_pct": 37.0,
+        "tp_pct": 0.0,
+        "sl_pct": 63.0,
+        "mdd_r": 9.81,
+        "tick_n": 27,
+        "tick_cov_pct": 100.0,
+        "buy_n": 10,
+        "buy_r": 3.18,
+        "sell_n": 17,
+        "sell_r": -7.34,
+        "h1_n": 11,
+        "h1_r": 2.35,
+        "h2_n": 16,
+        "h2_r": -6.52,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 59.1,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 2.17,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 2,
+          "WRONG_BIAS_OR_CHASE": 13,
+          "GIVEBACK_OPPOSING_BARRIER": 2
+        }
+      },
+      "recent_45d": {
+        "n": 13,
+        "net_r": -5.52,
+        "pf": 0.45,
+        "wr_pct": 23.1,
+        "tp_pct": 0.0,
+        "sl_pct": 76.9,
+        "mdd_r": 6.44,
+        "tick_n": 13,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": -0.08,
+        "sell_n": 11,
+        "sell_r": -5.44,
+        "h1_n": 5,
+        "h1_r": -2.42,
+        "h2_n": 8,
+        "h2_r": -3.1,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 77.8,
+        "tail_sl_pct": 75.0,
+        "sl_slope": -1.1,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 8,
+          "GIVEBACK_OPPOSING_BARRIER": 2
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 5,
+          "net_r": 0.56
+        },
+        "london_06_13": {
+          "n": 8,
+          "net_r": -1.8
+        },
+        "ny_13_20": {
+          "n": 14,
+          "net_r": -2.92
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 10,
+        "SL": 17
+      },
+      "full_1y_2026": {
+        "n": 69,
+        "net_r": -6.48,
+        "pf": 0.84,
+        "wr_pct": 36.2,
+        "tp_pct": 1.4,
+        "sl_pct": 58.0,
+        "mdd_r": 12.9,
+        "tick_n": 69,
+        "tick_cov_pct": 100.0,
+        "buy_n": 28,
+        "buy_r": 1.18,
+        "sell_n": 41,
+        "sell_r": -7.67,
+        "h1_n": 35,
+        "h1_r": -4.07,
+        "h2_n": 34,
+        "h2_r": -2.41,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 56.2,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.44,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 28,
+          "STOP_HUNT_INDUCEMENT": 4,
+          "GIVEBACK_OPPOSING_BARRIER": 8
+        }
+      },
+      "oos_h1_2026": {
+        "n": 42,
+        "net_r": -2.32,
+        "pf": 0.9,
+        "wr_pct": 35.7,
+        "tp_pct": 2.4,
+        "sl_pct": 54.8,
+        "mdd_r": 12.32,
+        "tick_n": 42,
+        "tick_cov_pct": 100.0,
+        "buy_n": 18,
+        "buy_r": -1.99,
+        "sell_n": 24,
+        "sell_r": -0.33,
+        "h1_n": 20,
+        "h1_r": 1.12,
+        "h2_n": 22,
+        "h2_r": -3.43,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 59.5,
+        "tail_sl_pct": 20.0,
+        "sl_slope": 0.52,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 15,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 6
+        }
+      },
+      "oos_q1_2026": {
+        "n": 20,
+        "net_r": 1.12,
+        "pf": 1.11,
+        "wr_pct": 40.0,
+        "tp_pct": 5.0,
+        "sl_pct": 50.0,
+        "mdd_r": 4.37,
+        "tick_n": 20,
+        "tick_cov_pct": 100.0,
+        "buy_n": 10,
+        "buy_r": 0.29,
+        "sell_n": 10,
+        "sell_r": 0.82,
+        "h1_n": 9,
+        "h1_r": 4.87,
+        "h2_n": 11,
+        "h2_r": -3.75,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 40.0,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 3.91,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 22,
+        "net_r": -3.43,
+        "pf": 0.74,
+        "wr_pct": 31.8,
+        "tp_pct": 0.0,
+        "sl_pct": 59.1,
+        "mdd_r": 7.95,
+        "tick_n": 22,
+        "tick_cov_pct": 100.0,
+        "buy_n": 8,
+        "buy_r": -2.29,
+        "sell_n": 14,
+        "sell_r": -1.15,
+        "h1_n": 15,
+        "h1_r": -5.19,
+        "h2_n": 7,
+        "h2_r": 1.76,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 70.6,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -2.51,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 20,
+          "net_r": 4.31
+        },
+        "london_06_13": {
+          "n": 16,
+          "net_r": 2.14
+        },
+        "ny_13_20": {
+          "n": 31,
+          "net_r": -10.93
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": -2.0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 56,
+          "net_r": -4.81
+        },
+        "weekend": {
+          "n": 13,
+          "net_r": -1.68
+        }
+      }
+    },
+    "B1_1h4h1d": {
+      "label": "B1_1h4h1d",
+      "flow_id": "B1",
+      "poi_kind": "smc_poi_stack",
+      "tfs": "1h/4h/1d",
+      "aug15_exact": {
+        "n": 4,
+        "net_r": 2.86,
+        "pf": 3.86,
+        "wr_pct": 75.0,
+        "tp_pct": 0.0,
+        "sl_pct": 25.0,
+        "mdd_r": 1.0,
+        "tick_n": 4,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.04,
+        "sell_n": 2,
+        "sell_r": 2.81,
+        "h1_n": 2,
+        "h1_r": 0.04,
+        "h2_n": 2,
+        "h2_r": 2.81,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -30.0,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 1
+        }
+      },
+      "recent_45d": {
+        "n": 2,
+        "net_r": 2.81,
+        "pf": 99.0,
+        "wr_pct": 100.0,
+        "tp_pct": 0.0,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 2,
+        "tick_cov_pct": 100.0,
+        "buy_n": 0,
+        "buy_r": 0,
+        "sell_n": 2,
+        "sell_r": 2.81,
+        "h1_n": 2,
+        "h1_r": 2.81,
+        "h2_n": 0,
+        "h2_r": 0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 1,
+          "net_r": 1.04
+        },
+        "london_06_13": {
+          "n": 1,
+          "net_r": 1.04
+        },
+        "ny_13_20": {
+          "n": 1,
+          "net_r": -1.0
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": 1.77
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 1,
+        "TRAIL": 3
+      },
+      "full_1y_2026": {
+        "n": 13,
+        "net_r": 3.36,
+        "pf": 1.56,
+        "wr_pct": 53.8,
+        "tp_pct": 0.0,
+        "sl_pct": 46.2,
+        "mdd_r": 2.96,
+        "tick_n": 13,
+        "tick_cov_pct": 100.0,
+        "buy_n": 6,
+        "buy_r": 0.52,
+        "sell_n": 7,
+        "sell_r": 2.84,
+        "h1_n": 9,
+        "h1_r": 0.5,
+        "h2_n": 4,
+        "h2_r": 2.86,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 55.6,
+        "tail_sl_pct": 25.0,
+        "sl_slope": -2.75,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 6
+        }
+      },
+      "oos_h1_2026": {
+        "n": 9,
+        "net_r": 0.5,
+        "pf": 1.1,
+        "wr_pct": 44.4,
+        "tp_pct": 0.0,
+        "sl_pct": 55.6,
+        "mdd_r": 2.0,
+        "tick_n": 9,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": 0.47,
+        "sell_n": 5,
+        "sell_r": 0.03,
+        "h1_n": 4,
+        "h1_r": 1.45,
+        "h2_n": 5,
+        "h2_r": -0.95,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 3.33,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 5
+        }
+      },
+      "oos_q1_2026": {
+        "n": 4,
+        "net_r": 1.45,
+        "pf": 1.73,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 50.0,
+        "mdd_r": 1.0,
+        "tick_n": 4,
+        "tick_cov_pct": 100.0,
+        "buy_n": 3,
+        "buy_r": -0.53,
+        "sell_n": 1,
+        "sell_r": 1.99,
+        "h1_n": 1,
+        "h1_r": -1.0,
+        "h2_n": 3,
+        "h2_r": 2.45,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 50.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 5,
+        "net_r": -0.95,
+        "pf": 0.68,
+        "wr_pct": 40.0,
+        "tp_pct": 0.0,
+        "sl_pct": 60.0,
+        "mdd_r": 2.0,
+        "tick_n": 5,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": 1.01,
+        "sell_n": 4,
+        "sell_r": -1.96,
+        "h1_n": 5,
+        "h1_r": -0.95,
+        "h2_n": 0,
+        "h2_r": 0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 66.7,
+        "tail_sl_pct": 50.0,
+        "sl_slope": 10.0,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 2,
+          "net_r": 2.08
+        },
+        "london_06_13": {
+          "n": 3,
+          "net_r": 4.5
+        },
+        "ny_13_20": {
+          "n": 6,
+          "net_r": -3.99
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": 0.77
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 7,
+          "net_r": 5.31
+        },
+        "weekend": {
+          "n": 6,
+          "net_r": -1.95
+        }
+      }
+    },
+    "B1_effective": {
+      "label": "B1_effective",
+      "flow_id": "B1",
+      "poi_kind": "smc_poi_stack",
+      "tfs": "1h/4h/12h",
+      "aug15_exact": {
+        "n": 4,
+        "net_r": 0.81,
+        "pf": 1.41,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 50.0,
+        "mdd_r": 2.0,
+        "tick_n": 4,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": -1.0,
+        "sell_n": 3,
+        "sell_r": 1.81,
+        "h1_n": 2,
+        "h1_r": -2.0,
+        "h2_n": 2,
+        "h2_r": 2.81,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 100.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -40.0,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 2
+        }
+      },
+      "recent_45d": {
+        "n": 2,
+        "net_r": 2.81,
+        "pf": 99.0,
+        "wr_pct": 100.0,
+        "tp_pct": 0.0,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 2,
+        "tick_cov_pct": 100.0,
+        "buy_n": 0,
+        "buy_r": 0,
+        "sell_n": 2,
+        "sell_r": 2.81,
+        "h1_n": 2,
+        "h1_r": 2.81,
+        "h2_n": 0,
+        "h2_r": 0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 1,
+          "net_r": 1.04
+        },
+        "london_06_13": {
+          "n": 0,
+          "net_r": 0
+        },
+        "ny_13_20": {
+          "n": 2,
+          "net_r": -2.0
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": 1.77
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 2,
+        "TRAIL": 2
+      },
+      "full_1y_2026": {
+        "n": 14,
+        "net_r": -0.63,
+        "pf": 0.92,
+        "wr_pct": 42.9,
+        "tp_pct": 0.0,
+        "sl_pct": 57.1,
+        "mdd_r": 3.91,
+        "tick_n": 14,
+        "tick_cov_pct": 100.0,
+        "buy_n": 6,
+        "buy_r": 0.52,
+        "sell_n": 8,
+        "sell_r": -1.15,
+        "h1_n": 9,
+        "h1_r": -2.49,
+        "h2_n": 5,
+        "h2_r": 1.86,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 60.0,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -2.64,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 8
+        }
+      },
+      "oos_h1_2026": {
+        "n": 10,
+        "net_r": -1.44,
+        "pf": 0.76,
+        "wr_pct": 40.0,
+        "tp_pct": 0.0,
+        "sl_pct": 60.0,
+        "mdd_r": 3.0,
+        "tick_n": 10,
+        "tick_cov_pct": 100.0,
+        "buy_n": 5,
+        "buy_r": 1.52,
+        "sell_n": 5,
+        "sell_r": -2.96,
+        "h1_n": 3,
+        "h1_r": -0.53,
+        "h2_n": 7,
+        "h2_r": -0.91,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 71.4,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -2.42,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 6
+        }
+      },
+      "oos_q1_2026": {
+        "n": 3,
+        "net_r": -0.53,
+        "pf": 0.73,
+        "wr_pct": 33.3,
+        "tp_pct": 0.0,
+        "sl_pct": 66.7,
+        "mdd_r": 1.0,
+        "tick_n": 3,
+        "tick_cov_pct": 100.0,
+        "buy_n": 3,
+        "buy_r": -0.53,
+        "sell_n": 0,
+        "sell_r": 0,
+        "h1_n": 1,
+        "h1_r": -1.0,
+        "h2_n": 2,
+        "h2_r": 0.47,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 100.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 7,
+        "net_r": -0.91,
+        "pf": 0.77,
+        "wr_pct": 42.9,
+        "tp_pct": 0.0,
+        "sl_pct": 57.1,
+        "mdd_r": 3.0,
+        "tick_n": 7,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 2.05,
+        "sell_n": 5,
+        "sell_r": -2.96,
+        "h1_n": 6,
+        "h1_r": -1.95,
+        "h2_n": 1,
+        "h2_r": 1.05,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 75.0,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -3.57,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 2,
+          "net_r": 2.08
+        },
+        "london_06_13": {
+          "n": 2,
+          "net_r": 0.47
+        },
+        "ny_13_20": {
+          "n": 8,
+          "net_r": -3.95
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": 0.77
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 8,
+          "net_r": 1.32
+        },
+        "weekend": {
+          "n": 6,
+          "net_r": -1.95
+        }
+      }
+    },
+    "B1_seed_5m1h4h": {
+      "label": "B1_seed_5m1h4h",
+      "flow_id": "B1",
+      "poi_kind": "smc_poi_stack",
+      "tfs": "5min/1h/4h",
+      "aug15_exact": {
+        "n": 23,
+        "net_r": 9.02,
+        "pf": 2.0,
+        "wr_pct": 52.2,
+        "tp_pct": 8.7,
+        "sl_pct": 39.1,
+        "mdd_r": 2.38,
+        "tick_n": 23,
+        "tick_cov_pct": 100.0,
+        "buy_n": 7,
+        "buy_r": -0.27,
+        "sell_n": 16,
+        "sell_r": 9.29,
+        "h1_n": 10,
+        "h1_r": 2.01,
+        "h2_n": 13,
+        "h2_r": 7.01,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 38.9,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -1.19,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 3,
+          "WRONG_BIAS_OR_CHASE": 5,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "recent_45d": {
+        "n": 12,
+        "net_r": 5.04,
+        "pf": 2.26,
+        "wr_pct": 50.0,
+        "tp_pct": 8.3,
+        "sl_pct": 33.3,
+        "mdd_r": 2.0,
+        "tick_n": 12,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": -2.0,
+        "sell_n": 10,
+        "sell_r": 7.04,
+        "h1_n": 6,
+        "h1_r": 3.05,
+        "h2_n": 6,
+        "h2_r": 1.99,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 25.0,
+        "tail_sl_pct": 50.0,
+        "sl_slope": 4.2,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 8,
+          "net_r": 5.67
+        },
+        "london_06_13": {
+          "n": 5,
+          "net_r": 1.14
+        },
+        "ny_13_20": {
+          "n": 10,
+          "net_r": 2.22
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 9,
+        "TRAIL": 10,
+        "TP": 2,
+        "BE": 2
+      },
+      "full_1y_2026": {
+        "n": 76,
+        "net_r": 8.81,
+        "pf": 1.23,
+        "wr_pct": 43.4,
+        "tp_pct": 5.3,
+        "sl_pct": 50.0,
+        "mdd_r": 9.61,
+        "tick_n": 76,
+        "tick_cov_pct": 100.0,
+        "buy_n": 32,
+        "buy_r": -2.54,
+        "sell_n": 44,
+        "sell_r": 11.34,
+        "h1_n": 41,
+        "h1_r": -3.15,
+        "h2_n": 35,
+        "h2_r": 11.95,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.7,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.48,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 18,
+          "STOP_HUNT_INDUCEMENT": 7,
+          "GIVEBACK_OPPOSING_BARRIER": 10,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "oos_h1_2026": {
+        "n": 53,
+        "net_r": -0.21,
+        "pf": 0.99,
+        "wr_pct": 39.6,
+        "tp_pct": 3.8,
+        "sl_pct": 54.7,
+        "mdd_r": 9.61,
+        "tick_n": 53,
+        "tick_cov_pct": 100.0,
+        "buy_n": 25,
+        "buy_r": -2.27,
+        "sell_n": 28,
+        "sell_r": 2.05,
+        "h1_n": 26,
+        "h1_r": -0.37,
+        "h2_n": 27,
+        "h2_r": 0.16,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 56.2,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.48,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 13,
+          "STOP_HUNT_INDUCEMENT": 6,
+          "GIVEBACK_OPPOSING_BARRIER": 7,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "oos_q1_2026": {
+        "n": 26,
+        "net_r": -0.37,
+        "pf": 0.98,
+        "wr_pct": 34.6,
+        "tp_pct": 3.8,
+        "sl_pct": 61.5,
+        "mdd_r": 6.7,
+        "tick_n": 26,
+        "tick_cov_pct": 100.0,
+        "buy_n": 11,
+        "buy_r": -0.11,
+        "sell_n": 15,
+        "sell_r": -0.26,
+        "h1_n": 17,
+        "h1_r": 4.96,
+        "h2_n": 9,
+        "h2_r": -5.33,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 60.0,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 1.77,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 27,
+        "net_r": 0.16,
+        "pf": 1.01,
+        "wr_pct": 44.4,
+        "tp_pct": 3.7,
+        "sl_pct": 48.1,
+        "mdd_r": 3.98,
+        "tick_n": 27,
+        "tick_cov_pct": 100.0,
+        "buy_n": 14,
+        "buy_r": -2.15,
+        "sell_n": 13,
+        "sell_r": 2.31,
+        "h1_n": 14,
+        "h1_r": -1.77,
+        "h2_n": 13,
+        "h2_r": 1.93,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -1.32,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 27,
+          "net_r": 9.65
+        },
+        "london_06_13": {
+          "n": 21,
+          "net_r": 8.66
+        },
+        "ny_13_20": {
+          "n": 23,
+          "net_r": -8.16
+        },
+        "late_20_24": {
+          "n": 5,
+          "net_r": -1.35
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 61,
+          "net_r": 4.31
+        },
+        "weekend": {
+          "n": 15,
+          "net_r": 4.5
+        }
+      }
+    },
+    "B2_30m1h4h": {
+      "label": "B2_30m1h4h",
+      "flow_id": "B2",
+      "poi_kind": "ema_pullback",
+      "tfs": "30min/1h/4h",
+      "aug15_exact": {
+        "n": 64,
+        "net_r": 9.62,
+        "pf": 1.31,
+        "wr_pct": 42.2,
+        "tp_pct": 7.8,
+        "sl_pct": 48.4,
+        "mdd_r": 9.0,
+        "tick_n": 63,
+        "tick_cov_pct": 98.4,
+        "buy_n": 24,
+        "buy_r": -0.16,
+        "sell_n": 40,
+        "sell_r": 9.78,
+        "h1_n": 35,
+        "h1_r": -2.36,
+        "h2_n": 29,
+        "h2_r": 11.97,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 37.5,
+        "sl_slope": -0.44,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 22,
+          "GIVEBACK_OPPOSING_BARRIER": 6,
+          "STOP_HUNT_INDUCEMENT": 3
+        }
+      },
+      "recent_45d": {
+        "n": 23,
+        "net_r": 10.09,
+        "pf": 2.01,
+        "wr_pct": 56.5,
+        "tp_pct": 17.4,
+        "sl_pct": 43.5,
+        "mdd_r": 3.0,
+        "tick_n": 22,
+        "tick_cov_pct": 95.7,
+        "buy_n": 3,
+        "buy_r": -0.4,
+        "sell_n": 20,
+        "sell_r": 10.49,
+        "h1_n": 15,
+        "h1_r": 4.26,
+        "h2_n": 8,
+        "h2_r": 5.83,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 46.7,
+        "tail_sl_pct": 37.5,
+        "sl_slope": -1.15,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 7,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 20,
+          "net_r": 2.33
+        },
+        "london_06_13": {
+          "n": 20,
+          "net_r": 5.51
+        },
+        "ny_13_20": {
+          "n": 22,
+          "net_r": 1.72
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": 0.06
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 22,
+        "SL": 31,
+        "TP": 5,
+        "BE": 6
+      },
+      "full_1y_2026": {
+        "n": 205,
+        "net_r": 2.99,
+        "pf": 1.03,
+        "wr_pct": 38.5,
+        "tp_pct": 4.4,
+        "sl_pct": 53.2,
+        "mdd_r": 24.95,
+        "tick_n": 204,
+        "tick_cov_pct": 99.5,
+        "buy_n": 90,
+        "buy_r": -7.6,
+        "sell_n": 115,
+        "sell_r": 10.58,
+        "h1_n": 113,
+        "h1_r": 0.45,
+        "h2_n": 92,
+        "h2_r": 2.54,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 53.8,
+        "tail_sl_pct": 37.5,
+        "sl_slope": -0.03,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 70,
+          "GIVEBACK_OPPOSING_BARRIER": 24,
+          "STOP_HUNT_INDUCEMENT": 12,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "oos_h1_2026": {
+        "n": 141,
+        "net_r": -6.63,
+        "pf": 0.92,
+        "wr_pct": 36.9,
+        "tp_pct": 2.8,
+        "sl_pct": 55.3,
+        "mdd_r": 17.69,
+        "tick_n": 141,
+        "tick_cov_pct": 100.0,
+        "buy_n": 66,
+        "buy_r": -7.44,
+        "sell_n": 75,
+        "sell_r": 0.81,
+        "h1_n": 76,
+        "h1_r": -1.42,
+        "h2_n": 65,
+        "h2_r": -5.21,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 53.7,
+        "tail_sl_pct": 100.0,
+        "sl_slope": 0.13,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 48,
+          "GIVEBACK_OPPOSING_BARRIER": 18,
+          "STOP_HUNT_INDUCEMENT": 9,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "oos_q1_2026": {
+        "n": 75,
+        "net_r": -0.42,
+        "pf": 0.99,
+        "wr_pct": 38.7,
+        "tp_pct": 4.0,
+        "sl_pct": 54.7,
+        "mdd_r": 11.52,
+        "tick_n": 75,
+        "tick_cov_pct": 100.0,
+        "buy_n": 36,
+        "buy_r": -1.62,
+        "sell_n": 39,
+        "sell_r": 1.2,
+        "h1_n": 41,
+        "h1_r": 8.5,
+        "h2_n": 34,
+        "h2_r": -8.92,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 53.6,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 0.6,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 66,
+        "net_r": -6.21,
+        "pf": 0.83,
+        "wr_pct": 34.8,
+        "tp_pct": 1.5,
+        "sl_pct": 56.1,
+        "mdd_r": 10.27,
+        "tick_n": 66,
+        "tick_cov_pct": 100.0,
+        "buy_n": 30,
+        "buy_r": -5.82,
+        "sell_n": 36,
+        "sell_r": -0.39,
+        "h1_n": 33,
+        "h1_r": 3.81,
+        "h2_n": 33,
+        "h2_r": -10.02,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 52.5,
+        "tail_sl_pct": 100.0,
+        "sl_slope": 0.25,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 71,
+          "net_r": -0.98
+        },
+        "london_06_13": {
+          "n": 55,
+          "net_r": 10.65
+        },
+        "ny_13_20": {
+          "n": 75,
+          "net_r": -6.6
+        },
+        "late_20_24": {
+          "n": 4,
+          "net_r": -0.08
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 170,
+          "net_r": -2.52
+        },
+        "weekend": {
+          "n": 35,
+          "net_r": 5.5
+        }
+      }
+    },
+    "B2_45m3h6h": {
+      "label": "B2_45m3h6h",
+      "flow_id": "B2",
+      "poi_kind": "ema_pullback",
+      "tfs": "45min/3h/6h",
+      "aug15_exact": {
+        "n": 52,
+        "net_r": -2.24,
+        "pf": 0.92,
+        "wr_pct": 38.5,
+        "tp_pct": 7.7,
+        "sl_pct": 55.8,
+        "mdd_r": 10.33,
+        "tick_n": 51,
+        "tick_cov_pct": 98.1,
+        "buy_n": 19,
+        "buy_r": 1.93,
+        "sell_n": 33,
+        "sell_r": -4.17,
+        "h1_n": 24,
+        "h1_r": -6.56,
+        "h2_n": 28,
+        "h2_r": 4.32,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 57.4,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.33,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 25,
+          "DEEP_EARLY_ENTRY": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 3
+        }
+      },
+      "recent_45d": {
+        "n": 17,
+        "net_r": 3.3,
+        "pf": 1.41,
+        "wr_pct": 52.9,
+        "tp_pct": 5.9,
+        "sl_pct": 47.1,
+        "mdd_r": 3.11,
+        "tick_n": 16,
+        "tick_cov_pct": 94.1,
+        "buy_n": 5,
+        "buy_r": -3.1,
+        "sell_n": 12,
+        "sell_r": 6.4,
+        "h1_n": 10,
+        "h1_r": 0.85,
+        "h2_n": 7,
+        "h2_r": 2.46,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 40.0,
+        "sl_slope": 0.31,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 8
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 14,
+          "net_r": -1.83
+        },
+        "london_06_13": {
+          "n": 20,
+          "net_r": -1.45
+        },
+        "ny_13_20": {
+          "n": 18,
+          "net_r": 1.05
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 29,
+        "TP": 4,
+        "TRAIL": 16,
+        "BE": 3
+      },
+      "full_1y_2026": {
+        "n": 155,
+        "net_r": -3.96,
+        "pf": 0.95,
+        "wr_pct": 40.6,
+        "tp_pct": 6.5,
+        "sl_pct": 56.1,
+        "mdd_r": 17.62,
+        "tick_n": 154,
+        "tick_cov_pct": 99.4,
+        "buy_n": 76,
+        "buy_r": -1.75,
+        "sell_n": 79,
+        "sell_r": -2.21,
+        "h1_n": 79,
+        "h1_r": -2.24,
+        "h2_n": 76,
+        "h2_r": -1.72,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 56.7,
+        "tail_sl_pct": 40.0,
+        "sl_slope": 0.02,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 17,
+          "WRONG_BIAS_OR_CHASE": 67,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_h1_2026": {
+        "n": 104,
+        "net_r": -2.72,
+        "pf": 0.95,
+        "wr_pct": 41.3,
+        "tp_pct": 5.8,
+        "sl_pct": 56.7,
+        "mdd_r": 14.05,
+        "tick_n": 104,
+        "tick_cov_pct": 100.0,
+        "buy_n": 57,
+        "buy_r": -3.68,
+        "sell_n": 47,
+        "sell_r": 0.96,
+        "h1_n": 49,
+        "h1_r": 1.58,
+        "h2_n": 55,
+        "h2_r": -4.31,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 56.6,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.16,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 14,
+          "WRONG_BIAS_OR_CHASE": 43,
+          "STOP_HUNT_INDUCEMENT": 2
+        }
+      },
+      "oos_q1_2026": {
+        "n": 48,
+        "net_r": 2.58,
+        "pf": 1.1,
+        "wr_pct": 43.8,
+        "tp_pct": 6.2,
+        "sl_pct": 54.2,
+        "mdd_r": 5.73,
+        "tick_n": 48,
+        "tick_cov_pct": 100.0,
+        "buy_n": 27,
+        "buy_r": -1.17,
+        "sell_n": 21,
+        "sell_r": 3.75,
+        "h1_n": 26,
+        "h1_r": 5.72,
+        "h2_n": 22,
+        "h2_r": -3.13,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 51.2,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.86,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 56,
+        "net_r": -5.31,
+        "pf": 0.84,
+        "wr_pct": 39.3,
+        "tp_pct": 5.4,
+        "sl_pct": 58.9,
+        "mdd_r": 8.32,
+        "tick_n": 56,
+        "tick_cov_pct": 100.0,
+        "buy_n": 30,
+        "buy_r": -2.51,
+        "sell_n": 26,
+        "sell_r": -2.79,
+        "h1_n": 25,
+        "h1_r": -3.99,
+        "h2_n": 31,
+        "h2_r": -1.31,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 58.8,
+        "tail_sl_pct": 60.0,
+        "sl_slope": -0.02,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 45,
+          "net_r": -10.71
+        },
+        "london_06_13": {
+          "n": 58,
+          "net_r": 0.4
+        },
+        "ny_13_20": {
+          "n": 50,
+          "net_r": 6.54
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": -0.19
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 125,
+          "net_r": -16.69
+        },
+        "weekend": {
+          "n": 30,
+          "net_r": 12.73
+        }
+      }
+    },
+    "B2_effective": {
+      "label": "B2_effective",
+      "flow_id": "B2",
+      "poi_kind": "ema_pullback",
+      "tfs": "45min/3h/12h",
+      "aug15_exact": {
+        "n": 43,
+        "net_r": 0.09,
+        "pf": 1.0,
+        "wr_pct": 41.9,
+        "tp_pct": 7.0,
+        "sl_pct": 48.8,
+        "mdd_r": 10.93,
+        "tick_n": 43,
+        "tick_cov_pct": 100.0,
+        "buy_n": 13,
+        "buy_r": 0.29,
+        "sell_n": 30,
+        "sell_r": -0.2,
+        "h1_n": 21,
+        "h1_r": -5.47,
+        "h2_n": 22,
+        "h2_r": 5.56,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.99,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 19,
+          "GIVEBACK_OPPOSING_BARRIER": 2
+        }
+      },
+      "recent_45d": {
+        "n": 14,
+        "net_r": 7.25,
+        "pf": 2.81,
+        "wr_pct": 71.4,
+        "tp_pct": 7.1,
+        "sl_pct": 28.6,
+        "mdd_r": 1.0,
+        "tick_n": 14,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": -0.1,
+        "sell_n": 12,
+        "sell_r": 7.35,
+        "h1_n": 9,
+        "h1_r": 5.85,
+        "h2_n": 5,
+        "h2_r": 1.39,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 20.0,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -1.18,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 4
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 11,
+          "net_r": -1.5
+        },
+        "london_06_13": {
+          "n": 16,
+          "net_r": -2.6
+        },
+        "ny_13_20": {
+          "n": 16,
+          "net_r": 4.19
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 21,
+        "TP": 3,
+        "TRAIL": 15,
+        "BE": 4
+      },
+      "full_1y_2026": {
+        "n": 128,
+        "net_r": -5.11,
+        "pf": 0.93,
+        "wr_pct": 39.8,
+        "tp_pct": 6.2,
+        "sl_pct": 55.5,
+        "mdd_r": 20.62,
+        "tick_n": 128,
+        "tick_cov_pct": 100.0,
+        "buy_n": 59,
+        "buy_r": -3.03,
+        "sell_n": 69,
+        "sell_r": -2.08,
+        "h1_n": 68,
+        "h1_r": -3.85,
+        "h2_n": 60,
+        "h2_r": -1.26,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 56.1,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.05,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 16,
+          "WRONG_BIAS_OR_CHASE": 52,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_h1_2026": {
+        "n": 86,
+        "net_r": -6.2,
+        "pf": 0.88,
+        "wr_pct": 38.4,
+        "tp_pct": 5.8,
+        "sl_pct": 59.3,
+        "mdd_r": 13.58,
+        "tick_n": 86,
+        "tick_cov_pct": 100.0,
+        "buy_n": 46,
+        "buy_r": -3.31,
+        "sell_n": 40,
+        "sell_r": -2.88,
+        "h1_n": 40,
+        "h1_r": 2.6,
+        "h2_n": 46,
+        "h2_r": -8.8,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 58.0,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.35,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 14,
+          "WRONG_BIAS_OR_CHASE": 34,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_q1_2026": {
+        "n": 39,
+        "net_r": 3.6,
+        "pf": 1.17,
+        "wr_pct": 43.6,
+        "tp_pct": 5.1,
+        "sl_pct": 53.8,
+        "mdd_r": 4.0,
+        "tick_n": 39,
+        "tick_cov_pct": 100.0,
+        "buy_n": 20,
+        "buy_r": 1.35,
+        "sell_n": 19,
+        "sell_r": 2.26,
+        "h1_n": 20,
+        "h1_r": 5.25,
+        "h2_n": 19,
+        "h2_r": -1.64,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 52.9,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 1.2,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 47,
+        "net_r": -9.8,
+        "pf": 0.67,
+        "wr_pct": 34.0,
+        "tp_pct": 6.4,
+        "sl_pct": 63.8,
+        "mdd_r": 9.94,
+        "tick_n": 47,
+        "tick_cov_pct": 100.0,
+        "buy_n": 26,
+        "buy_r": -4.66,
+        "sell_n": 21,
+        "sell_r": -5.14,
+        "h1_n": 23,
+        "h1_r": -4.06,
+        "h2_n": 24,
+        "h2_r": -5.74,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 61.9,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.32,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 38,
+          "net_r": -13.17
+        },
+        "london_06_13": {
+          "n": 49,
+          "net_r": -1.33
+        },
+        "ny_13_20": {
+          "n": 39,
+          "net_r": 9.58
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": -0.19
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 100,
+          "net_r": -16.44
+        },
+        "weekend": {
+          "n": 28,
+          "net_r": 11.33
+        }
+      }
+    },
+    "B2_seed_15m1h4h": {
+      "label": "B2_seed_15m1h4h",
+      "flow_id": "B2",
+      "poi_kind": "ema_pullback",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 95,
+        "net_r": 17.7,
+        "pf": 1.39,
+        "wr_pct": 45.3,
+        "tp_pct": 8.4,
+        "sl_pct": 47.4,
+        "mdd_r": 8.31,
+        "tick_n": 94,
+        "tick_cov_pct": 98.9,
+        "buy_n": 40,
+        "buy_r": 1.3,
+        "sell_n": 55,
+        "sell_r": 16.4,
+        "h1_n": 51,
+        "h1_r": 0.82,
+        "h2_n": 44,
+        "h2_r": 16.88,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 46.0,
+        "tail_sl_pct": 62.5,
+        "sl_slope": -0.3,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 9,
+          "GIVEBACK_OPPOSING_BARRIER": 14,
+          "WRONG_BIAS_OR_CHASE": 22
+        }
+      },
+      "recent_45d": {
+        "n": 34,
+        "net_r": 11.32,
+        "pf": 1.81,
+        "wr_pct": 50.0,
+        "tp_pct": 11.8,
+        "sl_pct": 41.2,
+        "mdd_r": 4.0,
+        "tick_n": 33,
+        "tick_cov_pct": 97.1,
+        "buy_n": 7,
+        "buy_r": -1.28,
+        "sell_n": 27,
+        "sell_r": 12.6,
+        "h1_n": 22,
+        "h1_r": 9.07,
+        "h2_n": 12,
+        "h2_r": 2.25,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 34.6,
+        "tail_sl_pct": 62.5,
+        "sl_slope": 1.24,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 6,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "WRONG_BIAS_OR_CHASE": 6
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 25,
+          "net_r": 11.98
+        },
+        "london_06_13": {
+          "n": 29,
+          "net_r": -1.29
+        },
+        "ny_13_20": {
+          "n": 38,
+          "net_r": 4.65
+        },
+        "late_20_24": {
+          "n": 3,
+          "net_r": 2.34
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 35,
+        "SL": 45,
+        "BE": 7,
+        "TP": 8
+      },
+      "full_1y_2026": {
+        "n": 292,
+        "net_r": 17.54,
+        "pf": 1.11,
+        "wr_pct": 41.4,
+        "tp_pct": 6.2,
+        "sl_pct": 52.7,
+        "mdd_r": 18.89,
+        "tick_n": 291,
+        "tick_cov_pct": 99.7,
+        "buy_n": 132,
+        "buy_r": -14.98,
+        "sell_n": 160,
+        "sell_r": 32.52,
+        "h1_n": 169,
+        "h1_r": 4.7,
+        "h2_n": 123,
+        "h2_r": 12.84,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 52.5,
+        "tail_sl_pct": 62.5,
+        "sl_slope": -0.04,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 77,
+          "STOP_HUNT_INDUCEMENT": 27,
+          "GIVEBACK_OPPOSING_BARRIER": 37,
+          "DEEP_EARLY_ENTRY": 13
+        }
+      },
+      "oos_h1_2026": {
+        "n": 197,
+        "net_r": -0.16,
+        "pf": 1.0,
+        "wr_pct": 39.6,
+        "tp_pct": 5.1,
+        "sl_pct": 55.3,
+        "mdd_r": 18.0,
+        "tick_n": 197,
+        "tick_cov_pct": 100.0,
+        "buy_n": 92,
+        "buy_r": -16.28,
+        "sell_n": 105,
+        "sell_r": 16.12,
+        "h1_n": 114,
+        "h1_r": 0.68,
+        "h2_n": 83,
+        "h2_r": -0.84,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 54.7,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.07,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 55,
+          "STOP_HUNT_INDUCEMENT": 18,
+          "GIVEBACK_OPPOSING_BARRIER": 23,
+          "DEEP_EARLY_ENTRY": 13
+        }
+      },
+      "oos_q1_2026": {
+        "n": 114,
+        "net_r": 0.68,
+        "pf": 1.01,
+        "wr_pct": 41.2,
+        "tp_pct": 6.1,
+        "sl_pct": 55.3,
+        "mdd_r": 11.42,
+        "tick_n": 114,
+        "tick_cov_pct": 100.0,
+        "buy_n": 56,
+        "buy_r": -8.24,
+        "sell_n": 58,
+        "sell_r": 8.93,
+        "h1_n": 52,
+        "h1_r": 9.13,
+        "h2_n": 62,
+        "h2_r": -8.44,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 52.3,
+        "tail_sl_pct": 100.0,
+        "sl_slope": 0.33,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 83,
+        "net_r": -0.84,
+        "pf": 0.98,
+        "wr_pct": 37.3,
+        "tp_pct": 3.6,
+        "sl_pct": 55.4,
+        "mdd_r": 8.3,
+        "tick_n": 83,
+        "tick_cov_pct": 100.0,
+        "buy_n": 36,
+        "buy_r": -8.03,
+        "sell_n": 47,
+        "sell_r": 7.2,
+        "h1_n": 49,
+        "h1_r": 6.36,
+        "h2_n": 34,
+        "h2_r": -7.2,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 53.8,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.09,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 103,
+          "net_r": 17.09
+        },
+        "london_06_13": {
+          "n": 70,
+          "net_r": 8.48
+        },
+        "ny_13_20": {
+          "n": 112,
+          "net_r": -6.37
+        },
+        "late_20_24": {
+          "n": 7,
+          "net_r": -1.66
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 239,
+          "net_r": 3.71
+        },
+        "weekend": {
+          "n": 53,
+          "net_r": 13.83
+        }
+      }
+    },
+    "B3_15m1h4h": {
+      "label": "B3_15m1h4h",
+      "flow_id": "B3",
+      "poi_kind": "breaker_ob",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 7,
+        "net_r": 1.64,
+        "pf": 1.82,
+        "wr_pct": 42.9,
+        "tp_pct": 14.3,
+        "sl_pct": 28.6,
+        "mdd_r": 1.0,
+        "tick_n": 7,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.93,
+        "sell_n": 5,
+        "sell_r": 0.7,
+        "h1_n": 4,
+        "h1_r": 0.68,
+        "h2_n": 3,
+        "h2_r": 0.96,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -10.71,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "recent_45d": {
+        "n": 2,
+        "net_r": 0.93,
+        "pf": 99.0,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 2,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.93,
+        "sell_n": 0,
+        "sell_r": 0,
+        "h1_n": 0,
+        "h1_r": 0,
+        "h2_n": 2,
+        "h2_r": 0.93,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 1,
+          "net_r": 1.06
+        },
+        "london_06_13": {
+          "n": 3,
+          "net_r": 0.65
+        },
+        "ny_13_20": {
+          "n": 3,
+          "net_r": -0.08
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 2,
+        "TRAIL": 2,
+        "TP": 1,
+        "BE": 2
+      },
+      "full_1y_2026": {
+        "n": 24,
+        "net_r": 0.92,
+        "pf": 1.08,
+        "wr_pct": 41.7,
+        "tp_pct": 4.2,
+        "sl_pct": 45.8,
+        "mdd_r": 3.97,
+        "tick_n": 24,
+        "tick_cov_pct": 100.0,
+        "buy_n": 15,
+        "buy_r": -0.48,
+        "sell_n": 9,
+        "sell_r": 1.4,
+        "h1_n": 12,
+        "h1_r": 0.62,
+        "h2_n": 12,
+        "h2_r": 0.3,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 52.6,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -1.78,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 9,
+          "STOP_HUNT_INDUCEMENT": 2
+        }
+      },
+      "oos_h1_2026": {
+        "n": 17,
+        "net_r": -0.71,
+        "pf": 0.92,
+        "wr_pct": 41.2,
+        "tp_pct": 0.0,
+        "sl_pct": 52.9,
+        "mdd_r": 3.97,
+        "tick_n": 17,
+        "tick_cov_pct": 100.0,
+        "buy_n": 13,
+        "buy_r": -1.41,
+        "sell_n": 4,
+        "sell_r": 0.7,
+        "h1_n": 6,
+        "h1_r": -2.2,
+        "h2_n": 11,
+        "h2_r": 1.48,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 60.0,
+        "sl_slope": -0.74,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 8,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "oos_q1_2026": {
+        "n": 6,
+        "net_r": -2.2,
+        "pf": 0.45,
+        "wr_pct": 16.7,
+        "tp_pct": 0.0,
+        "sl_pct": 66.7,
+        "mdd_r": 3.0,
+        "tick_n": 6,
+        "tick_cov_pct": 100.0,
+        "buy_n": 5,
+        "buy_r": -1.2,
+        "sell_n": 1,
+        "sell_r": -1.0,
+        "h1_n": 1,
+        "h1_r": -1.0,
+        "h2_n": 5,
+        "h2_r": -1.2,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 66.7,
+        "tail_sl_pct": 66.7,
+        "sl_slope": -5.71,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 11,
+        "net_r": 1.48,
+        "pf": 1.3,
+        "wr_pct": 54.5,
+        "tp_pct": 0.0,
+        "sl_pct": 45.5,
+        "mdd_r": 2.37,
+        "tick_n": 11,
+        "tick_cov_pct": 100.0,
+        "buy_n": 8,
+        "buy_r": -0.21,
+        "sell_n": 3,
+        "sell_r": 1.7,
+        "h1_n": 5,
+        "h1_r": 1.75,
+        "h2_n": 6,
+        "h2_r": -0.27,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 37.5,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 4.55,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 4,
+          "net_r": 2.72
+        },
+        "london_06_13": {
+          "n": 10,
+          "net_r": 1.48
+        },
+        "ny_13_20": {
+          "n": 10,
+          "net_r": -3.28
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 23,
+          "net_r": -0.17
+        },
+        "weekend": {
+          "n": 1,
+          "net_r": 1.09
+        }
+      }
+    },
+    "B3_5m15m1h": {
+      "label": "B3_5m15m1h",
+      "flow_id": "B3",
+      "poi_kind": "breaker_ob",
+      "tfs": "5min/15min/1h",
+      "aug15_exact": {
+        "n": 38,
+        "net_r": 11.95,
+        "pf": 1.7,
+        "wr_pct": 52.6,
+        "tp_pct": 7.9,
+        "sl_pct": 44.7,
+        "mdd_r": 6.0,
+        "tick_n": 38,
+        "tick_cov_pct": 100.0,
+        "buy_n": 16,
+        "buy_r": -2.02,
+        "sell_n": 22,
+        "sell_r": 13.97,
+        "h1_n": 25,
+        "h1_r": 8.62,
+        "h2_n": 13,
+        "h2_r": 3.32,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 46.9,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.37,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 2,
+          "DEEP_EARLY_ENTRY": 2,
+          "WRONG_BIAS_OR_CHASE": 7,
+          "GIVEBACK_OPPOSING_BARRIER": 6
+        }
+      },
+      "recent_45d": {
+        "n": 8,
+        "net_r": 3.25,
+        "pf": 2.08,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 37.5,
+        "mdd_r": 2.0,
+        "tick_n": 8,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": -2.0,
+        "sell_n": 6,
+        "sell_r": 5.25,
+        "h1_n": 3,
+        "h1_r": -1.96,
+        "h2_n": 5,
+        "h2_r": 5.21,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 60.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -8.73,
+        "sl_pathologies": {
+          "DEEP_EARLY_ENTRY": 1,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 14,
+          "net_r": 5.99
+        },
+        "london_06_13": {
+          "n": 11,
+          "net_r": -4.71
+        },
+        "ny_13_20": {
+          "n": 11,
+          "net_r": 6.97
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": 3.69
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 17,
+        "SL": 17,
+        "TP": 3,
+        "BE": 1
+      },
+      "full_1y_2026": {
+        "n": 109,
+        "net_r": 38.22,
+        "pf": 1.81,
+        "wr_pct": 54.1,
+        "tp_pct": 5.5,
+        "sl_pct": 43.1,
+        "mdd_r": 7.3,
+        "tick_n": 109,
+        "tick_cov_pct": 100.0,
+        "buy_n": 49,
+        "buy_r": -0.7,
+        "sell_n": 60,
+        "sell_r": 38.93,
+        "h1_n": 55,
+        "h1_r": 21.55,
+        "h2_n": 54,
+        "h2_r": 16.67,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 43.7,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.18,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 10,
+          "WRONG_BIAS_OR_CHASE": 23,
+          "DEEP_EARLY_ENTRY": 6,
+          "STOP_HUNT_INDUCEMENT": 8
+        }
+      },
+      "oos_h1_2026": {
+        "n": 71,
+        "net_r": 26.28,
+        "pf": 1.88,
+        "wr_pct": 54.9,
+        "tp_pct": 4.2,
+        "sl_pct": 42.3,
+        "mdd_r": 7.3,
+        "tick_n": 71,
+        "tick_cov_pct": 100.0,
+        "buy_n": 33,
+        "buy_r": 1.32,
+        "sell_n": 38,
+        "sell_r": 24.96,
+        "h1_n": 33,
+        "h1_r": 19.59,
+        "h2_n": 38,
+        "h2_r": 6.68,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 43.9,
+        "tail_sl_pct": 20.0,
+        "sl_slope": 0.47,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "WRONG_BIAS_OR_CHASE": 16,
+          "DEEP_EARLY_ENTRY": 4,
+          "STOP_HUNT_INDUCEMENT": 6
+        }
+      },
+      "oos_q1_2026": {
+        "n": 33,
+        "net_r": 19.59,
+        "pf": 2.63,
+        "wr_pct": 60.6,
+        "tp_pct": 6.1,
+        "sl_pct": 36.4,
+        "mdd_r": 4.0,
+        "tick_n": 33,
+        "tick_cov_pct": 100.0,
+        "buy_n": 11,
+        "buy_r": 0.47,
+        "sell_n": 22,
+        "sell_r": 19.12,
+        "h1_n": 16,
+        "h1_r": 13.23,
+        "h2_n": 17,
+        "h2_r": 6.36,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 32.1,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 2.58,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 38,
+        "net_r": 6.68,
+        "pf": 1.37,
+        "wr_pct": 50.0,
+        "tp_pct": 2.6,
+        "sl_pct": 47.4,
+        "mdd_r": 7.3,
+        "tick_n": 38,
+        "tick_cov_pct": 100.0,
+        "buy_n": 22,
+        "buy_r": 0.84,
+        "sell_n": 16,
+        "sell_r": 5.84,
+        "h1_n": 19,
+        "h1_r": 4.96,
+        "h2_n": 19,
+        "h2_r": 1.73,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 51.5,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -0.13,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 28,
+          "net_r": 14.33
+        },
+        "london_06_13": {
+          "n": 33,
+          "net_r": 6.68
+        },
+        "ny_13_20": {
+          "n": 43,
+          "net_r": 13.42
+        },
+        "late_20_24": {
+          "n": 5,
+          "net_r": 3.8
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 82,
+          "net_r": 35.7
+        },
+        "weekend": {
+          "n": 27,
+          "net_r": 2.53
+        }
+      }
+    },
+    "B3_9m45m4h": {
+      "label": "B3_9m45m4h",
+      "flow_id": "B3",
+      "poi_kind": "breaker_ob",
+      "tfs": "9min/45min/4h",
+      "aug15_exact": {
+        "n": 18,
+        "net_r": 4.44,
+        "pf": 1.63,
+        "wr_pct": 44.4,
+        "tp_pct": 22.2,
+        "sl_pct": 38.9,
+        "mdd_r": 3.62,
+        "tick_n": 18,
+        "tick_cov_pct": 100.0,
+        "buy_n": 6,
+        "buy_r": 0.6,
+        "sell_n": 12,
+        "sell_r": 3.84,
+        "h1_n": 9,
+        "h1_r": -1.62,
+        "h2_n": 9,
+        "h2_r": 6.07,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 53.8,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -5.26,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 2
+        }
+      },
+      "recent_45d": {
+        "n": 5,
+        "net_r": 4.99,
+        "pf": 99.0,
+        "wr_pct": 80.0,
+        "tp_pct": 40.0,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 5,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.94,
+        "sell_n": 3,
+        "sell_r": 4.04,
+        "h1_n": 3,
+        "h1_r": 4.04,
+        "h2_n": 2,
+        "h2_r": 0.94,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 6,
+          "net_r": 1.75
+        },
+        "london_06_13": {
+          "n": 6,
+          "net_r": 4.12
+        },
+        "ny_13_20": {
+          "n": 6,
+          "net_r": -1.43
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 7,
+        "TP": 4,
+        "BE": 3,
+        "TRAIL": 4
+      },
+      "full_1y_2026": {
+        "n": 44,
+        "net_r": -4.01,
+        "pf": 0.83,
+        "wr_pct": 29.5,
+        "tp_pct": 11.4,
+        "sl_pct": 54.5,
+        "mdd_r": 12.48,
+        "tick_n": 44,
+        "tick_cov_pct": 100.0,
+        "buy_n": 17,
+        "buy_r": 1.38,
+        "sell_n": 27,
+        "sell_r": -5.39,
+        "h1_n": 20,
+        "h1_r": -4.54,
+        "h2_n": 24,
+        "h2_r": 0.53,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 61.5,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -1.22,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 14,
+          "GIVEBACK_OPPOSING_BARRIER": 6,
+          "STOP_HUNT_INDUCEMENT": 4
+        }
+      },
+      "oos_h1_2026": {
+        "n": 26,
+        "net_r": -8.45,
+        "pf": 0.5,
+        "wr_pct": 19.2,
+        "tp_pct": 3.8,
+        "sl_pct": 65.4,
+        "mdd_r": 8.85,
+        "tick_n": 26,
+        "tick_cov_pct": 100.0,
+        "buy_n": 11,
+        "buy_r": 0.78,
+        "sell_n": 15,
+        "sell_r": -9.23,
+        "h1_n": 14,
+        "h1_r": 0.41,
+        "h2_n": 12,
+        "h2_r": -8.85,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 61.9,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.36,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 11,
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "STOP_HUNT_INDUCEMENT": 2
+        }
+      },
+      "oos_q1_2026": {
+        "n": 14,
+        "net_r": 0.41,
+        "pf": 1.05,
+        "wr_pct": 35.7,
+        "tp_pct": 7.1,
+        "sl_pct": 57.1,
+        "mdd_r": 3.7,
+        "tick_n": 14,
+        "tick_cov_pct": 100.0,
+        "buy_n": 8,
+        "buy_r": 1.69,
+        "sell_n": 6,
+        "sell_r": -1.28,
+        "h1_n": 6,
+        "h1_r": -1.28,
+        "h2_n": 8,
+        "h2_r": 1.69,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 70.0,
+        "tail_sl_pct": 25.0,
+        "sl_slope": -3.96,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 12,
+        "net_r": -8.85,
+        "pf": 0.02,
+        "wr_pct": 0.0,
+        "tp_pct": 0.0,
+        "sl_pct": 75.0,
+        "mdd_r": 8.85,
+        "tick_n": 12,
+        "tick_cov_pct": 100.0,
+        "buy_n": 3,
+        "buy_r": -0.91,
+        "sell_n": 9,
+        "sell_r": -7.95,
+        "h1_n": 5,
+        "h1_r": -3.95,
+        "h2_n": 7,
+        "h2_r": -4.91,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 77.8,
+        "tail_sl_pct": 66.7,
+        "sl_slope": -0.19,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 11,
+          "net_r": -3.25
+        },
+        "london_06_13": {
+          "n": 13,
+          "net_r": 2.89
+        },
+        "ny_13_20": {
+          "n": 20,
+          "net_r": -3.65
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 36,
+          "net_r": -6.58
+        },
+        "weekend": {
+          "n": 8,
+          "net_r": 2.58
+        }
+      }
+    },
+    "B3_effective": {
+      "label": "B3_effective",
+      "flow_id": "B3",
+      "poi_kind": "breaker_ob",
+      "tfs": "9min/45min/3h",
+      "aug15_exact": {
+        "n": 14,
+        "net_r": 2.35,
+        "pf": 1.34,
+        "wr_pct": 50.0,
+        "tp_pct": 14.3,
+        "sl_pct": 50.0,
+        "mdd_r": 4.32,
+        "tick_n": 14,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.61,
+        "sell_n": 12,
+        "sell_r": 1.73,
+        "h1_n": 7,
+        "h1_r": -2.32,
+        "h2_n": 7,
+        "h2_r": 4.67,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 70.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -8.13,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "STOP_HUNT_INDUCEMENT": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "recent_45d": {
+        "n": 3,
+        "net_r": 3.59,
+        "pf": 99.0,
+        "wr_pct": 100.0,
+        "tp_pct": 33.3,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 3,
+        "tick_cov_pct": 100.0,
+        "buy_n": 0,
+        "buy_r": 0,
+        "sell_n": 3,
+        "sell_r": 3.59,
+        "h1_n": 3,
+        "h1_r": 3.59,
+        "h2_n": 0,
+        "h2_r": 0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 5,
+          "net_r": 3.77
+        },
+        "london_06_13": {
+          "n": 3,
+          "net_r": 2.54
+        },
+        "ny_13_20": {
+          "n": 6,
+          "net_r": -3.96
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 7,
+        "TRAIL": 5,
+        "TP": 2
+      },
+      "full_1y_2026": {
+        "n": 40,
+        "net_r": -2.23,
+        "pf": 0.9,
+        "wr_pct": 35.0,
+        "tp_pct": 7.5,
+        "sl_pct": 57.5,
+        "mdd_r": 13.11,
+        "tick_n": 40,
+        "tick_cov_pct": 100.0,
+        "buy_n": 13,
+        "buy_r": 3.2,
+        "sell_n": 27,
+        "sell_r": -5.43,
+        "h1_n": 18,
+        "h1_r": -0.74,
+        "h2_n": 22,
+        "h2_r": -1.49,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 65.7,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -0.7,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 13,
+          "STOP_HUNT_INDUCEMENT": 6,
+          "GIVEBACK_OPPOSING_BARRIER": 4
+        }
+      },
+      "oos_h1_2026": {
+        "n": 26,
+        "net_r": -4.58,
+        "pf": 0.71,
+        "wr_pct": 26.9,
+        "tp_pct": 3.8,
+        "sl_pct": 61.5,
+        "mdd_r": 9.85,
+        "tick_n": 26,
+        "tick_cov_pct": 100.0,
+        "buy_n": 11,
+        "buy_r": 2.58,
+        "sell_n": 15,
+        "sell_r": -7.16,
+        "h1_n": 12,
+        "h1_r": 4.21,
+        "h2_n": 14,
+        "h2_r": -8.78,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 61.9,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.31,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 10,
+          "STOP_HUNT_INDUCEMENT": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 3
+        }
+      },
+      "oos_q1_2026": {
+        "n": 12,
+        "net_r": 4.21,
+        "pf": 1.7,
+        "wr_pct": 50.0,
+        "tp_pct": 8.3,
+        "sl_pct": 50.0,
+        "mdd_r": 5.0,
+        "tick_n": 12,
+        "tick_cov_pct": 100.0,
+        "buy_n": 7,
+        "buy_r": 4.49,
+        "sell_n": 5,
+        "sell_r": -0.28,
+        "h1_n": 3,
+        "h1_r": 1.72,
+        "h2_n": 9,
+        "h2_r": 2.49,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 75.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -4.9,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 14,
+        "net_r": -8.78,
+        "pf": 0.12,
+        "wr_pct": 7.1,
+        "tp_pct": 0.0,
+        "sl_pct": 71.4,
+        "mdd_r": 9.85,
+        "tick_n": 14,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": -1.91,
+        "sell_n": 10,
+        "sell_r": -6.88,
+        "h1_n": 5,
+        "h1_r": -3.95,
+        "h2_n": 9,
+        "h2_r": -4.84,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 80.0,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -2.65,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 9,
+          "net_r": 1.84
+        },
+        "london_06_13": {
+          "n": 11,
+          "net_r": 3.12
+        },
+        "ny_13_20": {
+          "n": 20,
+          "net_r": -7.2
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 33,
+          "net_r": -4.32
+        },
+        "weekend": {
+          "n": 7,
+          "net_r": 2.09
+        }
+      }
+    },
+    "B3_seed_9m20m4h": {
+      "label": "B3_seed_9m20m4h",
+      "flow_id": "B3",
+      "poi_kind": "breaker_ob",
+      "tfs": "9min/20min/4h",
+      "aug15_exact": {
+        "n": 32,
+        "net_r": 6.38,
+        "pf": 1.46,
+        "wr_pct": 50.0,
+        "tp_pct": 6.2,
+        "sl_pct": 43.8,
+        "mdd_r": 9.14,
+        "tick_n": 32,
+        "tick_cov_pct": 100.0,
+        "buy_n": 9,
+        "buy_r": -5.32,
+        "sell_n": 23,
+        "sell_r": 11.69,
+        "h1_n": 17,
+        "h1_r": -9.14,
+        "h2_n": 15,
+        "h2_r": 15.52,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 16.7,
+        "sl_slope": -3.32,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 6,
+          "DEEP_EARLY_ENTRY": 1,
+          "STOP_HUNT_INDUCEMENT": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 4
+        }
+      },
+      "recent_45d": {
+        "n": 12,
+        "net_r": 11.82,
+        "pf": 12.82,
+        "wr_pct": 91.7,
+        "tp_pct": 0.0,
+        "sl_pct": 8.3,
+        "mdd_r": 1.0,
+        "tick_n": 12,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": 1.65,
+        "sell_n": 11,
+        "sell_r": 10.17,
+        "h1_n": 6,
+        "h1_r": 7.22,
+        "h2_n": 6,
+        "h2_r": 4.6,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 3.53,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 11,
+          "net_r": 2.53
+        },
+        "london_06_13": {
+          "n": 7,
+          "net_r": 4.63
+        },
+        "ny_13_20": {
+          "n": 14,
+          "net_r": -0.78
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 14,
+        "TRAIL": 14,
+        "BE": 2,
+        "TP": 2
+      },
+      "full_1y_2026": {
+        "n": 76,
+        "net_r": -1.08,
+        "pf": 0.97,
+        "wr_pct": 40.8,
+        "tp_pct": 2.6,
+        "sl_pct": 53.9,
+        "mdd_r": 21.25,
+        "tick_n": 76,
+        "tick_cov_pct": 100.0,
+        "buy_n": 30,
+        "buy_r": -7.18,
+        "sell_n": 46,
+        "sell_r": 6.11,
+        "h1_n": 36,
+        "h1_r": -5.78,
+        "h2_n": 40,
+        "h2_r": 4.7,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 57.1,
+        "tail_sl_pct": 16.7,
+        "sl_slope": -0.55,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 22,
+          "GIVEBACK_OPPOSING_BARRIER": 12,
+          "STOP_HUNT_INDUCEMENT": 4,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "oos_h1_2026": {
+        "n": 44,
+        "net_r": -7.45,
+        "pf": 0.72,
+        "wr_pct": 34.1,
+        "tp_pct": 0.0,
+        "sl_pct": 61.4,
+        "mdd_r": 14.43,
+        "tick_n": 44,
+        "tick_cov_pct": 100.0,
+        "buy_n": 21,
+        "buy_r": -1.87,
+        "sell_n": 23,
+        "sell_r": -5.59,
+        "h1_n": 26,
+        "h1_r": -0.51,
+        "h2_n": 18,
+        "h2_r": -6.95,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 65.8,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.22,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 16,
+          "GIVEBACK_OPPOSING_BARRIER": 8,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "DEEP_EARLY_ENTRY": 2
+        }
+      },
+      "oos_q1_2026": {
+        "n": 26,
+        "net_r": -0.51,
+        "pf": 0.97,
+        "wr_pct": 42.3,
+        "tp_pct": 0.0,
+        "sl_pct": 57.7,
+        "mdd_r": 7.28,
+        "tick_n": 26,
+        "tick_cov_pct": 100.0,
+        "buy_n": 13,
+        "buy_r": -1.8,
+        "sell_n": 13,
+        "sell_r": 1.29,
+        "h1_n": 14,
+        "h1_r": 2.73,
+        "h2_n": 12,
+        "h2_r": -3.24,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 61.9,
+        "tail_sl_pct": 40.0,
+        "sl_slope": 0.4,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 18,
+        "net_r": -6.95,
+        "pf": 0.42,
+        "wr_pct": 22.2,
+        "tp_pct": 0.0,
+        "sl_pct": 66.7,
+        "mdd_r": 11.0,
+        "tick_n": 18,
+        "tick_cov_pct": 100.0,
+        "buy_n": 8,
+        "buy_r": -0.07,
+        "sell_n": 10,
+        "sell_r": -6.88,
+        "h1_n": 8,
+        "h1_r": -3.27,
+        "h2_n": 10,
+        "h2_r": -3.68,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 83.3,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -2.52,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 15,
+          "net_r": 3.62
+        },
+        "london_06_13": {
+          "n": 26,
+          "net_r": 4.36
+        },
+        "ny_13_20": {
+          "n": 35,
+          "net_r": -9.05
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 64,
+          "net_r": -1.26
+        },
+        "weekend": {
+          "n": 12,
+          "net_r": 0.18
+        }
+      }
+    },
+    "B4_effective": {
+      "label": "B4_effective",
+      "flow_id": "B4",
+      "poi_kind": "v_reversal_breakout",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 25,
+        "net_r": 4.23,
+        "pf": 1.35,
+        "wr_pct": 44.0,
+        "tp_pct": 8.0,
+        "sl_pct": 48.0,
+        "mdd_r": 3.0,
+        "tick_n": 25,
+        "tick_cov_pct": 100.0,
+        "buy_n": 15,
+        "buy_r": 3.78,
+        "sell_n": 10,
+        "sell_r": 0.46,
+        "h1_n": 12,
+        "h1_r": 1.96,
+        "h2_n": 13,
+        "h2_r": 2.27,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -1.54,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 1,
+          "WRONG_BIAS_OR_CHASE": 5,
+          "GIVEBACK_OPPOSING_BARRIER": 6
+        }
+      },
+      "recent_45d": {
+        "n": 10,
+        "net_r": 1.11,
+        "pf": 1.28,
+        "wr_pct": 40.0,
+        "tp_pct": 0.0,
+        "sl_pct": 40.0,
+        "mdd_r": 2.94,
+        "tick_n": 10,
+        "tick_cov_pct": 100.0,
+        "buy_n": 8,
+        "buy_r": 0.04,
+        "sell_n": 2,
+        "sell_r": 1.07,
+        "h1_n": 2,
+        "h1_r": 2.13,
+        "h2_n": 8,
+        "h2_r": -1.02,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 42.9,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 3.64,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 2,
+          "WRONG_BIAS_OR_CHASE": 2
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 5,
+          "net_r": 1.77
+        },
+        "london_06_13": {
+          "n": 10,
+          "net_r": 5.22
+        },
+        "ny_13_20": {
+          "n": 9,
+          "net_r": -1.76
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": -1.0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 12,
+        "TRAIL": 9,
+        "TP": 2,
+        "BE": 2
+      },
+      "full_1y_2026": {
+        "n": 77,
+        "net_r": 8.97,
+        "pf": 1.23,
+        "wr_pct": 44.2,
+        "tp_pct": 2.6,
+        "sl_pct": 50.6,
+        "mdd_r": 7.95,
+        "tick_n": 77,
+        "tick_cov_pct": 100.0,
+        "buy_n": 40,
+        "buy_r": 7.85,
+        "sell_n": 37,
+        "sell_r": 1.12,
+        "h1_n": 43,
+        "h1_r": 3.54,
+        "h2_n": 34,
+        "h2_r": 5.43,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 51.4,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.06,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 20,
+          "STOP_HUNT_INDUCEMENT": 6,
+          "GIVEBACK_OPPOSING_BARRIER": 12,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_h1_2026": {
+        "n": 52,
+        "net_r": 4.74,
+        "pf": 1.18,
+        "wr_pct": 44.2,
+        "tp_pct": 0.0,
+        "sl_pct": 51.9,
+        "mdd_r": 7.95,
+        "tick_n": 52,
+        "tick_cov_pct": 100.0,
+        "buy_n": 25,
+        "buy_r": 4.07,
+        "sell_n": 27,
+        "sell_r": 0.67,
+        "h1_n": 32,
+        "h1_r": -1.1,
+        "h2_n": 20,
+        "h2_r": 5.84,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 48.9,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.25,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 15,
+          "STOP_HUNT_INDUCEMENT": 5,
+          "GIVEBACK_OPPOSING_BARRIER": 6,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_q1_2026": {
+        "n": 30,
+        "net_r": -0.15,
+        "pf": 0.99,
+        "wr_pct": 43.3,
+        "tp_pct": 0.0,
+        "sl_pct": 53.3,
+        "mdd_r": 7.95,
+        "tick_n": 30,
+        "tick_cov_pct": 100.0,
+        "buy_n": 14,
+        "buy_r": -0.51,
+        "sell_n": 16,
+        "sell_r": 0.36,
+        "h1_n": 13,
+        "h1_r": 2.53,
+        "h2_n": 17,
+        "h2_r": -2.67,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 56.0,
+        "tail_sl_pct": 40.0,
+        "sl_slope": 0.8,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 22,
+        "net_r": 4.88,
+        "pf": 1.44,
+        "wr_pct": 45.5,
+        "tp_pct": 0.0,
+        "sl_pct": 50.0,
+        "mdd_r": 3.0,
+        "tick_n": 22,
+        "tick_cov_pct": 100.0,
+        "buy_n": 11,
+        "buy_r": 4.58,
+        "sell_n": 11,
+        "sell_r": 0.31,
+        "h1_n": 11,
+        "h1_r": 5.69,
+        "h2_n": 11,
+        "h2_r": -0.8,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 41.2,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 2.43,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 19,
+          "net_r": -0.68
+        },
+        "london_06_13": {
+          "n": 32,
+          "net_r": 13.18
+        },
+        "ny_13_20": {
+          "n": 25,
+          "net_r": -2.53
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": -1.0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 53,
+          "net_r": 1.64
+        },
+        "weekend": {
+          "n": 24,
+          "net_r": 7.33
+        }
+      }
+    },
+    "B5_effective": {
+      "label": "B5_effective",
+      "flow_id": "B5",
+      "poi_kind": "swing_sweep_div",
+      "tfs": "20min/1h/4h",
+      "aug15_exact": {
+        "n": 40,
+        "net_r": 8.31,
+        "pf": 1.44,
+        "wr_pct": 45.0,
+        "tp_pct": 15.0,
+        "sl_pct": 47.5,
+        "mdd_r": 6.0,
+        "tick_n": 40,
+        "tick_cov_pct": 100.0,
+        "buy_n": 21,
+        "buy_r": 6.7,
+        "sell_n": 19,
+        "sell_r": 1.61,
+        "h1_n": 20,
+        "h1_r": 6.47,
+        "h2_n": 20,
+        "h2_r": 1.84,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 47.1,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -0.19,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 3,
+          "WRONG_BIAS_OR_CHASE": 8,
+          "DEEP_EARLY_ENTRY": 4,
+          "STOP_HUNT_INDUCEMENT": 4
+        }
+      },
+      "recent_45d": {
+        "n": 16,
+        "net_r": 0.76,
+        "pf": 1.1,
+        "wr_pct": 37.5,
+        "tp_pct": 18.8,
+        "sl_pct": 50.0,
+        "mdd_r": 6.0,
+        "tick_n": 16,
+        "tick_cov_pct": 100.0,
+        "buy_n": 11,
+        "buy_r": 2.64,
+        "sell_n": 5,
+        "sell_r": -1.88,
+        "h1_n": 9,
+        "h1_r": 0.35,
+        "h2_n": 7,
+        "h2_r": 0.41,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 54.5,
+        "tail_sl_pct": 40.0,
+        "sl_slope": 1.58,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 4,
+          "DEEP_EARLY_ENTRY": 3,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 9,
+          "net_r": 2.95
+        },
+        "london_06_13": {
+          "n": 17,
+          "net_r": 5.52
+        },
+        "ny_13_20": {
+          "n": 12,
+          "net_r": 1.84
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": -2.0
+        }
+      },
+      "outcomes_aug15": {
+        "TP": 6,
+        "SL": 19,
+        "TRAIL": 12,
+        "BE": 3
+      },
+      "full_1y_2026": {
+        "n": 91,
+        "net_r": -3.72,
+        "pf": 0.93,
+        "wr_pct": 36.3,
+        "tp_pct": 7.7,
+        "sl_pct": 54.9,
+        "mdd_r": 17.37,
+        "tick_n": 91,
+        "tick_cov_pct": 100.0,
+        "buy_n": 47,
+        "buy_r": 0.32,
+        "sell_n": 44,
+        "sell_r": -4.04,
+        "h1_n": 42,
+        "h1_r": -13.57,
+        "h2_n": 49,
+        "h2_r": 9.86,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 55.3,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -0.37,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 13,
+          "STOP_HUNT_INDUCEMENT": 10,
+          "WRONG_BIAS_OR_CHASE": 19,
+          "DEEP_EARLY_ENTRY": 8
+        }
+      },
+      "oos_h1_2026": {
+        "n": 51,
+        "net_r": -12.03,
+        "pf": 0.61,
+        "wr_pct": 29.4,
+        "tp_pct": 2.0,
+        "sl_pct": 60.8,
+        "mdd_r": 17.37,
+        "tick_n": 51,
+        "tick_cov_pct": 100.0,
+        "buy_n": 26,
+        "buy_r": -6.38,
+        "sell_n": 25,
+        "sell_r": -5.65,
+        "h1_n": 26,
+        "h1_r": -8.54,
+        "h2_n": 25,
+        "h2_r": -3.49,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 63.0,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.58,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 10,
+          "STOP_HUNT_INDUCEMENT": 6,
+          "WRONG_BIAS_OR_CHASE": 11,
+          "DEEP_EARLY_ENTRY": 4
+        }
+      },
+      "oos_q1_2026": {
+        "n": 26,
+        "net_r": -8.54,
+        "pf": 0.53,
+        "wr_pct": 26.9,
+        "tp_pct": 3.8,
+        "sl_pct": 69.2,
+        "mdd_r": 10.33,
+        "tick_n": 26,
+        "tick_cov_pct": 100.0,
+        "buy_n": 12,
+        "buy_r": -4.38,
+        "sell_n": 14,
+        "sell_r": -4.16,
+        "h1_n": 13,
+        "h1_r": -3.55,
+        "h2_n": 13,
+        "h2_r": -4.99,
+        "sl_drift_status": "CREEPING_SL_ALERT",
+        "sl_drift_alert": true,
+        "prior_sl_pct": 66.7,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.82,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 25,
+        "net_r": -3.49,
+        "pf": 0.73,
+        "wr_pct": 32.0,
+        "tp_pct": 0.0,
+        "sl_pct": 52.0,
+        "mdd_r": 7.82,
+        "tick_n": 25,
+        "tick_cov_pct": 100.0,
+        "buy_n": 14,
+        "buy_r": -2.0,
+        "sell_n": 11,
+        "sell_r": -1.49,
+        "h1_n": 14,
+        "h1_r": -5.07,
+        "h2_n": 11,
+        "h2_r": 1.58,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 55.0,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -1.3,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 18,
+          "net_r": 1.71
+        },
+        "london_06_13": {
+          "n": 31,
+          "net_r": -3.28
+        },
+        "ny_13_20": {
+          "n": 37,
+          "net_r": -1.91
+        },
+        "late_20_24": {
+          "n": 5,
+          "net_r": -0.23
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 69,
+          "net_r": -0.66
+        },
+        "weekend": {
+          "n": 22,
+          "net_r": -3.06
+        }
+      }
+    },
+    "B5_seed_15m1h4h": {
+      "label": "B5_seed_15m1h4h",
+      "flow_id": "B5",
+      "poi_kind": "swing_sweep_div",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 45,
+        "net_r": 12.87,
+        "pf": 1.68,
+        "wr_pct": 48.9,
+        "tp_pct": 13.3,
+        "sl_pct": 42.2,
+        "mdd_r": 4.0,
+        "tick_n": 45,
+        "tick_cov_pct": 100.0,
+        "buy_n": 16,
+        "buy_r": 4.4,
+        "sell_n": 29,
+        "sell_r": 8.47,
+        "h1_n": 20,
+        "h1_r": 4.07,
+        "h2_n": 25,
+        "h2_r": 8.81,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 43.6,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -0.44,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 12,
+          "DEEP_EARLY_ENTRY": 2,
+          "STOP_HUNT_INDUCEMENT": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 2
+        }
+      },
+      "recent_45d": {
+        "n": 21,
+        "net_r": 7.27,
+        "pf": 1.91,
+        "wr_pct": 52.4,
+        "tp_pct": 19.0,
+        "sl_pct": 38.1,
+        "mdd_r": 4.0,
+        "tick_n": 21,
+        "tick_cov_pct": 100.0,
+        "buy_n": 10,
+        "buy_r": 3.03,
+        "sell_n": 11,
+        "sell_r": 4.25,
+        "h1_n": 10,
+        "h1_r": 3.44,
+        "h2_n": 11,
+        "h2_r": 3.83,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 40.0,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.08,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 6,
+          "DEEP_EARLY_ENTRY": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 7,
+          "net_r": 3.49
+        },
+        "london_06_13": {
+          "n": 15,
+          "net_r": 8.63
+        },
+        "ny_13_20": {
+          "n": 21,
+          "net_r": 2.75
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": -2.0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 19,
+        "TP": 6,
+        "BE": 4,
+        "TRAIL": 16
+      },
+      "full_1y_2026": {
+        "n": 112,
+        "net_r": -1.39,
+        "pf": 0.98,
+        "wr_pct": 37.5,
+        "tp_pct": 8.0,
+        "sl_pct": 52.7,
+        "mdd_r": 17.23,
+        "tick_n": 112,
+        "tick_cov_pct": 100.0,
+        "buy_n": 48,
+        "buy_r": 1.61,
+        "sell_n": 64,
+        "sell_r": -3.01,
+        "h1_n": 55,
+        "h1_r": -14.31,
+        "h2_n": 57,
+        "h2_r": 12.92,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 53.8,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -0.39,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 30,
+          "GIVEBACK_OPPOSING_BARRIER": 16,
+          "DEEP_EARLY_ENTRY": 5,
+          "STOP_HUNT_INDUCEMENT": 8
+        }
+      },
+      "oos_h1_2026": {
+        "n": 67,
+        "net_r": -14.26,
+        "pf": 0.64,
+        "wr_pct": 29.9,
+        "tp_pct": 4.5,
+        "sl_pct": 59.7,
+        "mdd_r": 17.23,
+        "tick_n": 67,
+        "tick_cov_pct": 100.0,
+        "buy_n": 32,
+        "buy_r": -2.79,
+        "sell_n": 35,
+        "sell_r": -11.48,
+        "h1_n": 33,
+        "h1_r": -11.54,
+        "h2_n": 34,
+        "h2_r": -2.72,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 62.9,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -0.49,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 18,
+          "GIVEBACK_OPPOSING_BARRIER": 14,
+          "DEEP_EARLY_ENTRY": 3,
+          "STOP_HUNT_INDUCEMENT": 5
+        }
+      },
+      "oos_q1_2026": {
+        "n": 33,
+        "net_r": -11.54,
+        "pf": 0.5,
+        "wr_pct": 24.2,
+        "tp_pct": 6.1,
+        "sl_pct": 69.7,
+        "mdd_r": 11.54,
+        "tick_n": 33,
+        "tick_cov_pct": 100.0,
+        "buy_n": 14,
+        "buy_r": -0.35,
+        "sell_n": 19,
+        "sell_r": -11.19,
+        "h1_n": 14,
+        "h1_r": -1.93,
+        "h2_n": 19,
+        "h2_r": -9.61,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 66.7,
+        "tail_sl_pct": 83.3,
+        "sl_slope": 0.41,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 34,
+        "net_r": -2.72,
+        "pf": 0.84,
+        "wr_pct": 35.3,
+        "tp_pct": 2.9,
+        "sl_pct": 50.0,
+        "mdd_r": 8.67,
+        "tick_n": 34,
+        "tick_cov_pct": 100.0,
+        "buy_n": 18,
+        "buy_r": -2.44,
+        "sell_n": 16,
+        "sell_r": -0.28,
+        "h1_n": 21,
+        "h1_r": -1.77,
+        "h2_n": 13,
+        "h2_r": -0.95,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 55.2,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -0.39,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 23,
+          "net_r": -0.51
+        },
+        "london_06_13": {
+          "n": 33,
+          "net_r": -1.04
+        },
+        "ny_13_20": {
+          "n": 52,
+          "net_r": -0.56
+        },
+        "late_20_24": {
+          "n": 4,
+          "net_r": 0.72
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 86,
+          "net_r": -4.84
+        },
+        "weekend": {
+          "n": 26,
+          "net_r": 3.45
+        }
+      }
+    },
+    "B6_30m1h4h": {
+      "label": "B6_30m1h4h",
+      "flow_id": "B6",
+      "poi_kind": "liq_breakout",
+      "tfs": "30min/1h/4h",
+      "aug15_exact": {
+        "n": 8,
+        "net_r": 3.04,
+        "pf": 2.01,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 37.5,
+        "mdd_r": 2.0,
+        "tick_n": 8,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": -0.35,
+        "sell_n": 4,
+        "sell_r": 3.39,
+        "h1_n": 3,
+        "h1_r": -0.38,
+        "h2_n": 5,
+        "h2_r": 3.42,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 60.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -13.1,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 3
+        }
+      },
+      "recent_45d": {
+        "n": 3,
+        "net_r": 2.77,
+        "pf": 99.0,
+        "wr_pct": 66.7,
+        "tp_pct": 0.0,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 3,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": 0.03,
+        "sell_n": 2,
+        "sell_r": 2.74,
+        "h1_n": 2,
+        "h1_r": 2.74,
+        "h2_n": 1,
+        "h2_r": 0.03,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 2,
+          "net_r": -0.97
+        },
+        "london_06_13": {
+          "n": 3,
+          "net_r": 1.74
+        },
+        "ny_13_20": {
+          "n": 3,
+          "net_r": 2.27
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 3,
+        "TRAIL": 4,
+        "BE": 1
+      },
+      "full_1y_2026": {
+        "n": 19,
+        "net_r": 4.45,
+        "pf": 1.56,
+        "wr_pct": 47.4,
+        "tp_pct": 10.5,
+        "sl_pct": 42.1,
+        "mdd_r": 3.0,
+        "tick_n": 19,
+        "tick_cov_pct": 100.0,
+        "buy_n": 7,
+        "buy_r": -1.27,
+        "sell_n": 12,
+        "sell_r": 5.72,
+        "h1_n": 11,
+        "h1_r": 1.41,
+        "h2_n": 8,
+        "h2_r": 3.04,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -1.4,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 5,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "WRONG_BIAS_OR_CHASE": 2
+        }
+      },
+      "oos_h1_2026": {
+        "n": 11,
+        "net_r": 1.41,
+        "pf": 1.28,
+        "wr_pct": 45.5,
+        "tp_pct": 18.2,
+        "sl_pct": 45.5,
+        "mdd_r": 3.0,
+        "tick_n": 11,
+        "tick_cov_pct": 100.0,
+        "buy_n": 3,
+        "buy_r": -0.92,
+        "sell_n": 8,
+        "sell_r": 2.33,
+        "h1_n": 6,
+        "h1_r": 2.28,
+        "h2_n": 5,
+        "h2_r": -0.87,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.91,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 2,
+          "STOP_HUNT_INDUCEMENT": 1,
+          "WRONG_BIAS_OR_CHASE": 2
+        }
+      },
+      "oos_q1_2026": {
+        "n": 6,
+        "net_r": 2.28,
+        "pf": 2.14,
+        "wr_pct": 50.0,
+        "tp_pct": 33.3,
+        "sl_pct": 33.3,
+        "mdd_r": 2.0,
+        "tick_n": 6,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": -1.0,
+        "sell_n": 5,
+        "sell_r": 3.28,
+        "h1_n": 2,
+        "h1_r": 1.08,
+        "h2_n": 4,
+        "h2_r": 1.2,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 33.3,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 5,
+        "net_r": -0.87,
+        "pf": 0.71,
+        "wr_pct": 40.0,
+        "tp_pct": 0.0,
+        "sl_pct": 60.0,
+        "mdd_r": 3.0,
+        "tick_n": 5,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.08,
+        "sell_n": 3,
+        "sell_r": -0.95,
+        "h1_n": 5,
+        "h1_r": -0.87,
+        "h2_n": 0,
+        "h2_r": 0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 100.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -30.0,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 4,
+          "net_r": 1.12
+        },
+        "london_06_13": {
+          "n": 8,
+          "net_r": 2.45
+        },
+        "ny_13_20": {
+          "n": 6,
+          "net_r": 1.87
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": -1.0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 12,
+          "net_r": 3.12
+        },
+        "weekend": {
+          "n": 7,
+          "net_r": 1.33
+        }
+      }
+    },
+    "B6_5m15m1h": {
+      "label": "B6_5m15m1h",
+      "flow_id": "B6",
+      "poi_kind": "liq_breakout",
+      "tfs": "5min/15min/1h",
+      "aug15_exact": {
+        "n": 16,
+        "net_r": 3.1,
+        "pf": 1.39,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 50.0,
+        "mdd_r": 5.0,
+        "tick_n": 16,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": 1.3,
+        "sell_n": 12,
+        "sell_r": 1.8,
+        "h1_n": 8,
+        "h1_r": 6.66,
+        "h2_n": 8,
+        "h2_r": -3.56,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 40.0,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 2.91,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 2,
+          "DEEP_EARLY_ENTRY": 3,
+          "WRONG_BIAS_OR_CHASE": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "recent_45d": {
+        "n": 6,
+        "net_r": -1.56,
+        "pf": 0.61,
+        "wr_pct": 33.3,
+        "tp_pct": 0.0,
+        "sl_pct": 66.7,
+        "mdd_r": 3.0,
+        "tick_n": 6,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": -1.0,
+        "sell_n": 5,
+        "sell_r": -0.56,
+        "h1_n": 3,
+        "h1_r": -3.0,
+        "h2_n": 3,
+        "h2_r": 1.44,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 100.0,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -17.5,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "DEEP_EARLY_ENTRY": 1,
+          "WRONG_BIAS_OR_CHASE": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 3,
+          "net_r": 4.08
+        },
+        "london_06_13": {
+          "n": 4,
+          "net_r": 0.71
+        },
+        "ny_13_20": {
+          "n": 9,
+          "net_r": -1.69
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 8,
+        "SL": 8
+      },
+      "full_1y_2026": {
+        "n": 27,
+        "net_r": 2.48,
+        "pf": 1.18,
+        "wr_pct": 44.4,
+        "tp_pct": 0.0,
+        "sl_pct": 51.9,
+        "mdd_r": 5.0,
+        "tick_n": 27,
+        "tick_cov_pct": 100.0,
+        "buy_n": 8,
+        "buy_r": 3.02,
+        "sell_n": 19,
+        "sell_r": -0.54,
+        "h1_n": 7,
+        "h1_r": 0.29,
+        "h2_n": 20,
+        "h2_r": 2.19,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 47.6,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 0.47,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 6,
+          "GIVEBACK_OPPOSING_BARRIER": 2,
+          "STOP_HUNT_INDUCEMENT": 3,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "oos_h1_2026": {
+        "n": 11,
+        "net_r": -0.62,
+        "pf": 0.9,
+        "wr_pct": 36.4,
+        "tp_pct": 0.0,
+        "sl_pct": 54.5,
+        "mdd_r": 3.0,
+        "tick_n": 11,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": 1.71,
+        "sell_n": 7,
+        "sell_r": -2.33,
+        "h1_n": 4,
+        "h1_r": 1.28,
+        "h2_n": 7,
+        "h2_r": -1.9,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 1.82,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 4,
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "oos_q1_2026": {
+        "n": 4,
+        "net_r": 1.28,
+        "pf": 1.64,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 50.0,
+        "mdd_r": 1.0,
+        "tick_n": 4,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": 1.63,
+        "sell_n": 3,
+        "sell_r": -0.35,
+        "h1_n": 3,
+        "h1_r": 2.28,
+        "h2_n": 1,
+        "h2_r": -1.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 50.0,
+        "sl_slope": 20.0,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 7,
+        "net_r": -1.9,
+        "pf": 0.52,
+        "wr_pct": 28.6,
+        "tp_pct": 0.0,
+        "sl_pct": 57.1,
+        "mdd_r": 2.0,
+        "tick_n": 7,
+        "tick_cov_pct": 100.0,
+        "buy_n": 3,
+        "buy_r": 0.08,
+        "sell_n": 4,
+        "sell_r": -1.99,
+        "h1_n": 3,
+        "h1_r": -0.99,
+        "h2_n": 4,
+        "h2_r": -0.92,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 66.7,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 5,
+          "net_r": 4.73
+        },
+        "london_06_13": {
+          "n": 7,
+          "net_r": 0.8
+        },
+        "ny_13_20": {
+          "n": 15,
+          "net_r": -3.05
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 24,
+          "net_r": 2.81
+        },
+        "weekend": {
+          "n": 3,
+          "net_r": -0.33
+        }
+      }
+    },
+    "B6_effective": {
+      "label": "B6_effective",
+      "flow_id": "B6",
+      "poi_kind": "liq_breakout",
+      "tfs": "45min/3h/12h",
+      "aug15_exact": {
+        "n": 2,
+        "net_r": 0.0,
+        "pf": 1.0,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 50.0,
+        "mdd_r": 1.0,
+        "tick_n": 2,
+        "tick_cov_pct": 100.0,
+        "buy_n": 0,
+        "buy_r": 0,
+        "sell_n": 2,
+        "sell_r": 0.0,
+        "h1_n": 0,
+        "h1_r": 0,
+        "h2_n": 2,
+        "h2_r": 0.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 100.0,
+        "sl_slope": 100.0,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 1
+        }
+      },
+      "recent_45d": {
+        "n": 2,
+        "net_r": 0.0,
+        "pf": 1.0,
+        "wr_pct": 50.0,
+        "tp_pct": 0.0,
+        "sl_pct": 50.0,
+        "mdd_r": 1.0,
+        "tick_n": 2,
+        "tick_cov_pct": 100.0,
+        "buy_n": 0,
+        "buy_r": 0,
+        "sell_n": 2,
+        "sell_r": 0.0,
+        "h1_n": 1,
+        "h1_r": 1.0,
+        "h2_n": 1,
+        "h2_r": -1.0,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 100.0,
+        "sl_slope": 100.0,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 1,
+          "net_r": 1.0
+        },
+        "london_06_13": {
+          "n": 1,
+          "net_r": -1.0
+        },
+        "ny_13_20": {
+          "n": 0,
+          "net_r": 0
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 1,
+        "SL": 1
+      },
+      "full_1y_2026": {
+        "n": 16,
+        "net_r": 10.17,
+        "pf": 3.54,
+        "wr_pct": 68.8,
+        "tp_pct": 0.0,
+        "sl_pct": 25.0,
+        "mdd_r": 1.0,
+        "tick_n": 16,
+        "tick_cov_pct": 100.0,
+        "buy_n": 5,
+        "buy_r": 3.75,
+        "sell_n": 11,
+        "sell_r": 6.42,
+        "h1_n": 10,
+        "h1_r": 7.42,
+        "h2_n": 6,
+        "h2_r": 2.75,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 18.2,
+        "tail_sl_pct": 40.0,
+        "sl_slope": 2.65,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "oos_h1_2026": {
+        "n": 14,
+        "net_r": 10.16,
+        "pf": 4.39,
+        "wr_pct": 71.4,
+        "tp_pct": 0.0,
+        "sl_pct": 21.4,
+        "mdd_r": 1.0,
+        "tick_n": 14,
+        "tick_cov_pct": 100.0,
+        "buy_n": 5,
+        "buy_r": 3.75,
+        "sell_n": 9,
+        "sell_r": 6.41,
+        "h1_n": 4,
+        "h1_r": 3.13,
+        "h2_n": 10,
+        "h2_r": 7.03,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 20.0,
+        "tail_sl_pct": 25.0,
+        "sl_slope": 1.98,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "oos_q1_2026": {
+        "n": 4,
+        "net_r": 3.13,
+        "pf": 99.0,
+        "wr_pct": 75.0,
+        "tp_pct": 0.0,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 4,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": 1.03,
+        "sell_n": 3,
+        "sell_r": 2.1,
+        "h1_n": 3,
+        "h1_r": 2.08,
+        "h2_n": 1,
+        "h2_r": 1.05,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 10,
+        "net_r": 7.03,
+        "pf": 3.34,
+        "wr_pct": 70.0,
+        "tp_pct": 0.0,
+        "sl_pct": 30.0,
+        "mdd_r": 1.0,
+        "tick_n": 10,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": 2.72,
+        "sell_n": 6,
+        "sell_r": 4.31,
+        "h1_n": 6,
+        "h1_r": 4.29,
+        "h2_n": 4,
+        "h2_r": 2.75,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 28.6,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -1.82,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 5,
+          "net_r": 6.12
+        },
+        "london_06_13": {
+          "n": 7,
+          "net_r": 1.33
+        },
+        "ny_13_20": {
+          "n": 4,
+          "net_r": 2.72
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 12,
+          "net_r": 4.8
+        },
+        "weekend": {
+          "n": 4,
+          "net_r": 5.37
+        }
+      }
+    },
+    "B6_seed_15m1h4h": {
+      "label": "B6_seed_15m1h4h",
+      "flow_id": "B6",
+      "poi_kind": "liq_breakout",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 9,
+        "net_r": 5.49,
+        "pf": 3.75,
+        "wr_pct": 55.6,
+        "tp_pct": 11.1,
+        "sl_pct": 22.2,
+        "mdd_r": 1.0,
+        "tick_n": 9,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": 3.91,
+        "sell_n": 5,
+        "sell_r": 1.58,
+        "h1_n": 4,
+        "h1_r": 3.33,
+        "h2_n": 5,
+        "h2_r": 2.16,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 33.3,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -6.67,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 1,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "recent_45d": {
+        "n": 3,
+        "net_r": 3.13,
+        "pf": 99.0,
+        "wr_pct": 66.7,
+        "tp_pct": 33.3,
+        "sl_pct": 0.0,
+        "mdd_r": 0.0,
+        "tick_n": 3,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": 1.6,
+        "sell_n": 2,
+        "sell_r": 1.53,
+        "h1_n": 2,
+        "h1_r": 3.11,
+        "h2_n": 1,
+        "h2_r": 0.02,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 0.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": 0.0,
+        "sl_pathologies": {}
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 2,
+          "net_r": 2.62
+        },
+        "london_06_13": {
+          "n": 3,
+          "net_r": 0.53
+        },
+        "ny_13_20": {
+          "n": 4,
+          "net_r": 2.34
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 2,
+        "TRAIL": 4,
+        "BE": 2,
+        "TP": 1
+      },
+      "full_1y_2026": {
+        "n": 19,
+        "net_r": 12.69,
+        "pf": 3.11,
+        "wr_pct": 57.9,
+        "tp_pct": 15.8,
+        "sl_pct": 31.6,
+        "mdd_r": 2.38,
+        "tick_n": 19,
+        "tick_cov_pct": 100.0,
+        "buy_n": 8,
+        "buy_r": 4.55,
+        "sell_n": 11,
+        "sell_r": 8.14,
+        "h1_n": 9,
+        "h1_r": 6.18,
+        "h2_n": 10,
+        "h2_r": 6.51,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 35.7,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -2.46,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 2,
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "oos_h1_2026": {
+        "n": 10,
+        "net_r": 7.2,
+        "pf": 2.8,
+        "wr_pct": 60.0,
+        "tp_pct": 20.0,
+        "sl_pct": 40.0,
+        "mdd_r": 2.38,
+        "tick_n": 10,
+        "tick_cov_pct": 100.0,
+        "buy_n": 4,
+        "buy_r": 0.64,
+        "sell_n": 6,
+        "sell_r": 6.56,
+        "h1_n": 5,
+        "h1_r": 3.55,
+        "h2_n": 5,
+        "h2_r": 3.64,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 57.1,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -2.42,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 1,
+          "WRONG_BIAS_OR_CHASE": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "oos_q1_2026": {
+        "n": 5,
+        "net_r": 3.55,
+        "pf": 2.78,
+        "wr_pct": 60.0,
+        "tp_pct": 20.0,
+        "sl_pct": 40.0,
+        "mdd_r": 2.0,
+        "tick_n": 5,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.62,
+        "sell_n": 3,
+        "sell_r": 2.93,
+        "h1_n": 2,
+        "h1_r": 3.93,
+        "h2_n": 3,
+        "h2_r": -0.38,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 33.3,
+        "tail_sl_pct": 50.0,
+        "sl_slope": 10.0,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 5,
+        "net_r": 3.64,
+        "pf": 2.82,
+        "wr_pct": 60.0,
+        "tp_pct": 20.0,
+        "sl_pct": 40.0,
+        "mdd_r": 2.0,
+        "tick_n": 5,
+        "tick_cov_pct": 100.0,
+        "buy_n": 2,
+        "buy_r": 0.02,
+        "sell_n": 3,
+        "sell_r": 3.63,
+        "h1_n": 4,
+        "h1_r": 2.63,
+        "h2_n": 1,
+        "h2_r": 1.02,
+        "sl_drift_status": "INSUFFICIENT_SAMPLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 66.7,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -30.0,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 6,
+          "net_r": 5.95
+        },
+        "london_06_13": {
+          "n": 4,
+          "net_r": -0.47
+        },
+        "ny_13_20": {
+          "n": 9,
+          "net_r": 7.2
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 16,
+          "net_r": 12.04
+        },
+        "weekend": {
+          "n": 3,
+          "net_r": 0.64
+        }
+      }
+    },
+    "B7_effective": {
+      "label": "B7_effective",
+      "flow_id": "B7",
+      "poi_kind": "liq_flip_retest",
+      "tfs": "5min/15min/1h",
+      "aug15_exact": {
+        "n": 52,
+        "net_r": 17.01,
+        "pf": 1.85,
+        "wr_pct": 57.7,
+        "tp_pct": 9.6,
+        "sl_pct": 38.5,
+        "mdd_r": 4.0,
+        "tick_n": 51,
+        "tick_cov_pct": 98.1,
+        "buy_n": 20,
+        "buy_r": 10.75,
+        "sell_n": 32,
+        "sell_r": 6.26,
+        "h1_n": 20,
+        "h1_r": 9.26,
+        "h2_n": 32,
+        "h2_r": 7.75,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 39.1,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.02,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 4,
+          "GIVEBACK_OPPOSING_BARRIER": 6,
+          "DEEP_EARLY_ENTRY": 4,
+          "WRONG_BIAS_OR_CHASE": 6
+        }
+      },
+      "recent_45d": {
+        "n": 24,
+        "net_r": 7.05,
+        "pf": 1.78,
+        "wr_pct": 54.2,
+        "tp_pct": 4.2,
+        "sl_pct": 37.5,
+        "mdd_r": 4.0,
+        "tick_n": 23,
+        "tick_cov_pct": 95.8,
+        "buy_n": 8,
+        "buy_r": 6.76,
+        "sell_n": 16,
+        "sell_r": 0.29,
+        "h1_n": 11,
+        "h1_r": 4.71,
+        "h2_n": 13,
+        "h2_r": 2.34,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 38.9,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.76,
+        "sl_pathologies": {
+          "DEEP_EARLY_ENTRY": 3,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "WRONG_BIAS_OR_CHASE": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 17,
+          "net_r": 9.78
+        },
+        "london_06_13": {
+          "n": 15,
+          "net_r": 5.65
+        },
+        "ny_13_20": {
+          "n": 19,
+          "net_r": 2.59
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": -1.0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 20,
+        "TRAIL": 25,
+        "TP": 5,
+        "BE": 2
+      },
+      "full_1y_2026": {
+        "n": 128,
+        "net_r": 30.24,
+        "pf": 1.53,
+        "wr_pct": 53.9,
+        "tp_pct": 5.5,
+        "sl_pct": 44.5,
+        "mdd_r": 8.62,
+        "tick_n": 127,
+        "tick_cov_pct": 99.2,
+        "buy_n": 53,
+        "buy_r": 18.96,
+        "sell_n": 75,
+        "sell_r": 11.28,
+        "h1_n": 67,
+        "h1_r": 13.3,
+        "h2_n": 61,
+        "h2_r": 16.94,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 45.1,
+        "tail_sl_pct": 33.3,
+        "sl_slope": -0.12,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 24,
+          "GIVEBACK_OPPOSING_BARRIER": 14,
+          "STOP_HUNT_INDUCEMENT": 13,
+          "DEEP_EARLY_ENTRY": 6
+        }
+      },
+      "oos_h1_2026": {
+        "n": 76,
+        "net_r": 13.22,
+        "pf": 1.36,
+        "wr_pct": 51.3,
+        "tp_pct": 2.6,
+        "sl_pct": 48.7,
+        "mdd_r": 8.62,
+        "tick_n": 76,
+        "tick_cov_pct": 100.0,
+        "buy_n": 33,
+        "buy_r": 8.2,
+        "sell_n": 43,
+        "sell_r": 5.02,
+        "h1_n": 40,
+        "h1_r": 8.1,
+        "h2_n": 36,
+        "h2_r": 5.12,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 47.9,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.06,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 18,
+          "GIVEBACK_OPPOSING_BARRIER": 8,
+          "STOP_HUNT_INDUCEMENT": 9,
+          "DEEP_EARLY_ENTRY": 2
+        }
+      },
+      "oos_q1_2026": {
+        "n": 40,
+        "net_r": 8.1,
+        "pf": 1.43,
+        "wr_pct": 52.5,
+        "tp_pct": 2.5,
+        "sl_pct": 47.5,
+        "mdd_r": 3.49,
+        "tick_n": 40,
+        "tick_cov_pct": 100.0,
+        "buy_n": 17,
+        "buy_r": 4.4,
+        "sell_n": 23,
+        "sell_r": 3.7,
+        "h1_n": 18,
+        "h1_r": 4.83,
+        "h2_n": 22,
+        "h2_r": 3.27,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 45.7,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.41,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 36,
+        "net_r": 5.12,
+        "pf": 1.28,
+        "wr_pct": 50.0,
+        "tp_pct": 2.8,
+        "sl_pct": 50.0,
+        "mdd_r": 8.0,
+        "tick_n": 36,
+        "tick_cov_pct": 100.0,
+        "buy_n": 16,
+        "buy_r": 3.8,
+        "sell_n": 20,
+        "sell_r": 1.32,
+        "h1_n": 23,
+        "h1_r": 4.71,
+        "h2_n": 13,
+        "h2_r": 0.41,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 48.4,
+        "tail_sl_pct": 60.0,
+        "sl_slope": -0.63,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 34,
+          "net_r": 8.55
+        },
+        "london_06_13": {
+          "n": 35,
+          "net_r": 10.03
+        },
+        "ny_13_20": {
+          "n": 56,
+          "net_r": 14.66
+        },
+        "late_20_24": {
+          "n": 3,
+          "net_r": -3.0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 96,
+          "net_r": 27.5
+        },
+        "weekend": {
+          "n": 32,
+          "net_r": 2.73
+        }
+      }
+    },
+    "B8_3m9m1h": {
+      "label": "B8_3m9m1h",
+      "flow_id": "B8",
+      "poi_kind": "sfp_sweep",
+      "tfs": "3min/9min/1h",
+      "aug15_exact": {
+        "n": 58,
+        "net_r": 17.05,
+        "pf": 1.74,
+        "wr_pct": 60.3,
+        "tp_pct": 12.1,
+        "sl_pct": 39.7,
+        "mdd_r": 4.1,
+        "tick_n": 57,
+        "tick_cov_pct": 98.3,
+        "buy_n": 27,
+        "buy_r": 5.96,
+        "sell_n": 31,
+        "sell_r": 11.09,
+        "h1_n": 29,
+        "h1_r": 5.94,
+        "h2_n": 29,
+        "h2_r": 11.11,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 38.5,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -0.6,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 5,
+          "WRONG_BIAS_OR_CHASE": 14,
+          "DEEP_EARLY_ENTRY": 2
+        }
+      },
+      "recent_45d": {
+        "n": 22,
+        "net_r": 11.8,
+        "pf": 2.97,
+        "wr_pct": 72.7,
+        "tp_pct": 22.7,
+        "sl_pct": 27.3,
+        "mdd_r": 3.0,
+        "tick_n": 21,
+        "tick_cov_pct": 95.5,
+        "buy_n": 8,
+        "buy_r": 4.85,
+        "sell_n": 14,
+        "sell_r": 6.95,
+        "h1_n": 12,
+        "h1_r": 7.51,
+        "h2_n": 10,
+        "h2_r": 4.29,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 18.8,
+        "tail_sl_pct": 50.0,
+        "sl_slope": 2.19,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 4,
+          "DEEP_EARLY_ENTRY": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 19,
+          "net_r": 8.01
+        },
+        "london_06_13": {
+          "n": 17,
+          "net_r": 2.98
+        },
+        "ny_13_20": {
+          "n": 20,
+          "net_r": 5.61
+        },
+        "late_20_24": {
+          "n": 2,
+          "net_r": 0.45
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 23,
+        "TRAIL": 28,
+        "TP": 7
+      },
+      "full_1y_2026": {
+        "n": 145,
+        "net_r": 27.6,
+        "pf": 1.42,
+        "wr_pct": 54.5,
+        "tp_pct": 7.6,
+        "sl_pct": 45.5,
+        "mdd_r": 9.85,
+        "tick_n": 144,
+        "tick_cov_pct": 99.3,
+        "buy_n": 65,
+        "buy_r": 8.86,
+        "sell_n": 80,
+        "sell_r": 18.75,
+        "h1_n": 72,
+        "h1_r": 13.18,
+        "h2_n": 73,
+        "h2_r": 14.43,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 45.3,
+        "tail_sl_pct": 50.0,
+        "sl_slope": -0.12,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 10,
+          "WRONG_BIAS_OR_CHASE": 40,
+          "STOP_HUNT_INDUCEMENT": 11,
+          "DEEP_EARLY_ENTRY": 5
+        }
+      },
+      "oos_h1_2026": {
+        "n": 87,
+        "net_r": 10.56,
+        "pf": 1.25,
+        "wr_pct": 50.6,
+        "tp_pct": 4.6,
+        "sl_pct": 49.4,
+        "mdd_r": 6.21,
+        "tick_n": 87,
+        "tick_cov_pct": 100.0,
+        "buy_n": 38,
+        "buy_r": 2.9,
+        "sell_n": 49,
+        "sell_r": 7.65,
+        "h1_n": 41,
+        "h1_r": 7.46,
+        "h2_n": 46,
+        "h2_r": 3.09,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 47.6,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.18,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 5,
+          "WRONG_BIAS_OR_CHASE": 26,
+          "STOP_HUNT_INDUCEMENT": 9,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "oos_q1_2026": {
+        "n": 40,
+        "net_r": 8.46,
+        "pf": 1.47,
+        "wr_pct": 55.0,
+        "tp_pct": 7.5,
+        "sl_pct": 45.0,
+        "mdd_r": 5.12,
+        "tick_n": 40,
+        "tick_cov_pct": 100.0,
+        "buy_n": 17,
+        "buy_r": 0.9,
+        "sell_n": 23,
+        "sell_r": 7.56,
+        "h1_n": 21,
+        "h1_r": 6.32,
+        "h2_n": 19,
+        "h2_r": 2.14,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 52.9,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -0.5,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 47,
+        "net_r": 2.09,
+        "pf": 1.08,
+        "wr_pct": 46.8,
+        "tp_pct": 2.1,
+        "sl_pct": 53.2,
+        "mdd_r": 6.21,
+        "tick_n": 47,
+        "tick_cov_pct": 100.0,
+        "buy_n": 21,
+        "buy_r": 2.0,
+        "sell_n": 26,
+        "sell_r": 0.09,
+        "h1_n": 30,
+        "h1_r": 4.83,
+        "h2_n": 17,
+        "h2_r": -2.74,
+        "sl_drift_status": "WATCH",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 80.0,
+        "sl_slope": 0.38,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 44,
+          "net_r": 21.85
+        },
+        "london_06_13": {
+          "n": 51,
+          "net_r": 0.95
+        },
+        "ny_13_20": {
+          "n": 47,
+          "net_r": 5.35
+        },
+        "late_20_24": {
+          "n": 3,
+          "net_r": -0.55
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 114,
+          "net_r": 10.5
+        },
+        "weekend": {
+          "n": 31,
+          "net_r": 17.1
+        }
+      }
+    },
+    "B8_effective": {
+      "label": "B8_effective",
+      "flow_id": "B8",
+      "poi_kind": "sfp_sweep",
+      "tfs": "3min/9min/45min",
+      "aug15_exact": {
+        "n": 52,
+        "net_r": 8.2,
+        "pf": 1.34,
+        "wr_pct": 53.8,
+        "tp_pct": 9.6,
+        "sl_pct": 46.2,
+        "mdd_r": 8.0,
+        "tick_n": 51,
+        "tick_cov_pct": 98.1,
+        "buy_n": 28,
+        "buy_r": 0.09,
+        "sell_n": 24,
+        "sell_r": 8.11,
+        "h1_n": 26,
+        "h1_r": 6.5,
+        "h2_n": 26,
+        "h2_r": 1.71,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 44.4,
+        "tail_sl_pct": 57.1,
+        "sl_slope": 0.21,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 6,
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "WRONG_BIAS_OR_CHASE": 11,
+          "DEEP_EARLY_ENTRY": 3
+        }
+      },
+      "recent_45d": {
+        "n": 22,
+        "net_r": 1.93,
+        "pf": 1.18,
+        "wr_pct": 50.0,
+        "tp_pct": 13.6,
+        "sl_pct": 50.0,
+        "mdd_r": 8.0,
+        "tick_n": 21,
+        "tick_cov_pct": 95.5,
+        "buy_n": 9,
+        "buy_r": -2.33,
+        "sell_n": 13,
+        "sell_r": 4.26,
+        "h1_n": 11,
+        "h1_r": 6.15,
+        "h2_n": 11,
+        "h2_r": -4.22,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 46.7,
+        "tail_sl_pct": 57.1,
+        "sl_slope": 1.52,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 5,
+          "STOP_HUNT_INDUCEMENT": 3,
+          "GIVEBACK_OPPOSING_BARRIER": 1,
+          "DEEP_EARLY_ENTRY": 2
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 24,
+          "net_r": 4.88
+        },
+        "london_06_13": {
+          "n": 14,
+          "net_r": 0.22
+        },
+        "ny_13_20": {
+          "n": 14,
+          "net_r": 3.11
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "TRAIL": 23,
+        "SL": 24,
+        "TP": 5
+      },
+      "full_1y_2026": {
+        "n": 134,
+        "net_r": 8.12,
+        "pf": 1.12,
+        "wr_pct": 48.5,
+        "tp_pct": 6.7,
+        "sl_pct": 51.5,
+        "mdd_r": 10.79,
+        "tick_n": 133,
+        "tick_cov_pct": 99.3,
+        "buy_n": 60,
+        "buy_r": 1.29,
+        "sell_n": 74,
+        "sell_r": 6.83,
+        "h1_n": 71,
+        "h1_r": 0.42,
+        "h2_n": 63,
+        "h2_r": 7.7,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 51.2,
+        "tail_sl_pct": 57.1,
+        "sl_slope": -0.14,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 36,
+          "GIVEBACK_OPPOSING_BARRIER": 8,
+          "STOP_HUNT_INDUCEMENT": 17,
+          "DEEP_EARLY_ENTRY": 8
+        }
+      },
+      "oos_h1_2026": {
+        "n": 82,
+        "net_r": -0.08,
+        "pf": 1.0,
+        "wr_pct": 45.1,
+        "tp_pct": 4.9,
+        "sl_pct": 54.9,
+        "mdd_r": 10.79,
+        "tick_n": 82,
+        "tick_cov_pct": 100.0,
+        "buy_n": 32,
+        "buy_r": 1.2,
+        "sell_n": 50,
+        "sell_r": -1.28,
+        "h1_n": 44,
+        "h1_r": -5.71,
+        "h2_n": 38,
+        "h2_r": 5.63,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 54.5,
+        "tail_sl_pct": 60.0,
+        "sl_slope": -0.23,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 25,
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "STOP_HUNT_INDUCEMENT": 11,
+          "DEEP_EARLY_ENTRY": 5
+        }
+      },
+      "oos_q1_2026": {
+        "n": 43,
+        "net_r": -4.71,
+        "pf": 0.82,
+        "wr_pct": 39.5,
+        "tp_pct": 7.0,
+        "sl_pct": 60.5,
+        "mdd_r": 10.79,
+        "tick_n": 43,
+        "tick_cov_pct": 100.0,
+        "buy_n": 15,
+        "buy_r": -2.93,
+        "sell_n": 28,
+        "sell_r": -1.78,
+        "h1_n": 21,
+        "h1_r": -0.82,
+        "h2_n": 22,
+        "h2_r": -3.89,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 63.2,
+        "tail_sl_pct": 40.0,
+        "sl_slope": -0.11,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 39,
+        "net_r": 4.63,
+        "pf": 1.24,
+        "wr_pct": 51.3,
+        "tp_pct": 2.6,
+        "sl_pct": 48.7,
+        "mdd_r": 2.21,
+        "tick_n": 39,
+        "tick_cov_pct": 100.0,
+        "buy_n": 17,
+        "buy_r": 4.13,
+        "sell_n": 22,
+        "sell_r": 0.5,
+        "h1_n": 26,
+        "h1_r": 5.25,
+        "h2_n": 13,
+        "h2_r": -0.62,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 47.1,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.21,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 42,
+          "net_r": 10.83
+        },
+        "london_06_13": {
+          "n": 52,
+          "net_r": -7.61
+        },
+        "ny_13_20": {
+          "n": 39,
+          "net_r": 5.91
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": -1.0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 106,
+          "net_r": -3.02
+        },
+        "weekend": {
+          "n": 28,
+          "net_r": 11.15
+        }
+      }
+    },
+    "B8_seed_5m15m1h": {
+      "label": "B8_seed_5m15m1h",
+      "flow_id": "B8",
+      "poi_kind": "sfp_sweep",
+      "tfs": "5min/15min/1h",
+      "aug15_exact": {
+        "n": 29,
+        "net_r": 11.48,
+        "pf": 2.15,
+        "wr_pct": 65.5,
+        "tp_pct": 17.2,
+        "sl_pct": 34.5,
+        "mdd_r": 2.12,
+        "tick_n": 28,
+        "tick_cov_pct": 96.6,
+        "buy_n": 16,
+        "buy_r": 2.07,
+        "sell_n": 13,
+        "sell_r": 9.42,
+        "h1_n": 18,
+        "h1_r": 2.49,
+        "h2_n": 11,
+        "h2_r": 8.99,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 37.5,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -1.2,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "WRONG_BIAS_OR_CHASE": 5,
+          "STOP_HUNT_INDUCEMENT": 1
+        }
+      },
+      "recent_45d": {
+        "n": 9,
+        "net_r": 6.64,
+        "pf": 4.32,
+        "wr_pct": 77.8,
+        "tp_pct": 44.4,
+        "sl_pct": 22.2,
+        "mdd_r": 1.0,
+        "tick_n": 8,
+        "tick_cov_pct": 88.9,
+        "buy_n": 4,
+        "buy_r": 2.12,
+        "sell_n": 5,
+        "sell_r": 4.52,
+        "h1_n": 5,
+        "h1_r": 4.42,
+        "h2_n": 4,
+        "h2_r": 2.23,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 16.7,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 5.37,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 11,
+          "net_r": 8.17
+        },
+        "london_06_13": {
+          "n": 8,
+          "net_r": 3.81
+        },
+        "ny_13_20": {
+          "n": 10,
+          "net_r": -0.5
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 10,
+        "TRAIL": 14,
+        "TP": 5
+      },
+      "full_1y_2026": {
+        "n": 92,
+        "net_r": 12.95,
+        "pf": 1.3,
+        "wr_pct": 53.3,
+        "tp_pct": 7.6,
+        "sl_pct": 46.7,
+        "mdd_r": 9.25,
+        "tick_n": 91,
+        "tick_cov_pct": 98.9,
+        "buy_n": 41,
+        "buy_r": 1.33,
+        "sell_n": 51,
+        "sell_r": 11.62,
+        "h1_n": 51,
+        "h1_r": 6.9,
+        "h2_n": 41,
+        "h2_r": 6.05,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 48.3,
+        "tail_sl_pct": 20.0,
+        "sl_slope": -0.16,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 23,
+          "STOP_HUNT_INDUCEMENT": 6,
+          "DEEP_EARLY_ENTRY": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 12
+        }
+      },
+      "oos_h1_2026": {
+        "n": 63,
+        "net_r": 1.47,
+        "pf": 1.04,
+        "wr_pct": 47.6,
+        "tp_pct": 3.2,
+        "sl_pct": 52.4,
+        "mdd_r": 8.03,
+        "tick_n": 63,
+        "tick_cov_pct": 100.0,
+        "buy_n": 25,
+        "buy_r": -0.74,
+        "sell_n": 38,
+        "sell_r": 2.21,
+        "h1_n": 32,
+        "h1_r": 4.84,
+        "h2_n": 31,
+        "h2_r": -3.37,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 51.7,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.59,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 18,
+          "STOP_HUNT_INDUCEMENT": 5,
+          "DEEP_EARLY_ENTRY": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 8
+        }
+      },
+      "oos_q1_2026": {
+        "n": 32,
+        "net_r": 4.84,
+        "pf": 1.32,
+        "wr_pct": 53.1,
+        "tp_pct": 6.2,
+        "sl_pct": 46.9,
+        "mdd_r": 4.11,
+        "tick_n": 32,
+        "tick_cov_pct": 100.0,
+        "buy_n": 10,
+        "buy_r": 0.93,
+        "sell_n": 22,
+        "sell_r": 3.91,
+        "h1_n": 12,
+        "h1_r": 5.34,
+        "h2_n": 20,
+        "h2_r": -0.5,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 44.0,
+        "tail_sl_pct": 57.1,
+        "sl_slope": 1.33,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 31,
+        "net_r": -3.37,
+        "pf": 0.81,
+        "wr_pct": 41.9,
+        "tp_pct": 0.0,
+        "sl_pct": 58.1,
+        "mdd_r": 7.12,
+        "tick_n": 31,
+        "tick_cov_pct": 100.0,
+        "buy_n": 15,
+        "buy_r": -1.67,
+        "sell_n": 16,
+        "sell_r": -1.7,
+        "h1_n": 16,
+        "h1_r": 1.3,
+        "h2_n": 15,
+        "h2_r": -4.67,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 57.7,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.79,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 28,
+          "net_r": 13.62
+        },
+        "london_06_13": {
+          "n": 27,
+          "net_r": 5.35
+        },
+        "ny_13_20": {
+          "n": 36,
+          "net_r": -6.92
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": 0.91
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 67,
+          "net_r": 7.58
+        },
+        "weekend": {
+          "n": 25,
+          "net_r": 5.37
+        }
+      }
+    },
+    "B9_effective": {
+      "label": "B9_effective",
+      "flow_id": "B9",
+      "poi_kind": "range_breakout",
+      "tfs": "15min/1h/4h",
+      "aug15_exact": {
+        "n": 26,
+        "net_r": 15.33,
+        "pf": 2.92,
+        "wr_pct": 61.5,
+        "tp_pct": 3.8,
+        "sl_pct": 30.8,
+        "mdd_r": 2.0,
+        "tick_n": 26,
+        "tick_cov_pct": 100.0,
+        "buy_n": 9,
+        "buy_r": 2.03,
+        "sell_n": 17,
+        "sell_r": 13.31,
+        "h1_n": 10,
+        "h1_r": 1.59,
+        "h2_n": 16,
+        "h2_r": 13.74,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 38.1,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -2.7,
+        "sl_pathologies": {
+          "GIVEBACK_OPPOSING_BARRIER": 4,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "WRONG_BIAS_OR_CHASE": 1,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "recent_45d": {
+        "n": 11,
+        "net_r": 10.8,
+        "pf": 6.4,
+        "wr_pct": 81.8,
+        "tp_pct": 0.0,
+        "sl_pct": 18.2,
+        "mdd_r": 1.0,
+        "tick_n": 11,
+        "tick_cov_pct": 100.0,
+        "buy_n": 1,
+        "buy_r": 1.56,
+        "sell_n": 10,
+        "sell_r": 9.24,
+        "h1_n": 7,
+        "h1_r": 5.39,
+        "h2_n": 4,
+        "h2_r": 5.42,
+        "sl_drift_status": "IMPROVING",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 25.0,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -6.13,
+        "sl_pathologies": {
+          "STOP_HUNT_INDUCEMENT": 1,
+          "GIVEBACK_OPPOSING_BARRIER": 1
+        }
+      },
+      "sessions_aug15": {
+        "asia_00_06": {
+          "n": 7,
+          "net_r": 2.66
+        },
+        "london_06_13": {
+          "n": 11,
+          "net_r": 5.9
+        },
+        "ny_13_20": {
+          "n": 8,
+          "net_r": 6.77
+        },
+        "late_20_24": {
+          "n": 0,
+          "net_r": 0
+        }
+      },
+      "outcomes_aug15": {
+        "SL": 8,
+        "TRAIL": 15,
+        "BE": 2,
+        "TP": 1
+      },
+      "full_1y_2026": {
+        "n": 71,
+        "net_r": 25.74,
+        "pf": 1.92,
+        "wr_pct": 56.3,
+        "tp_pct": 1.4,
+        "sl_pct": 39.4,
+        "mdd_r": 3.44,
+        "tick_n": 71,
+        "tick_cov_pct": 100.0,
+        "buy_n": 28,
+        "buy_r": 4.34,
+        "sell_n": 43,
+        "sell_r": 21.41,
+        "h1_n": 35,
+        "h1_r": 9.6,
+        "h2_n": 36,
+        "h2_r": 16.14,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 42.4,
+        "tail_sl_pct": 0.0,
+        "sl_slope": -0.27,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 13,
+          "STOP_HUNT_INDUCEMENT": 4,
+          "GIVEBACK_OPPOSING_BARRIER": 9,
+          "DEEP_EARLY_ENTRY": 2
+        }
+      },
+      "oos_h1_2026": {
+        "n": 45,
+        "net_r": 10.41,
+        "pf": 1.52,
+        "wr_pct": 53.3,
+        "tp_pct": 0.0,
+        "sl_pct": 44.4,
+        "mdd_r": 3.44,
+        "tick_n": 45,
+        "tick_cov_pct": 100.0,
+        "buy_n": 19,
+        "buy_r": 2.31,
+        "sell_n": 26,
+        "sell_r": 8.1,
+        "h1_n": 20,
+        "h1_r": 8.68,
+        "h2_n": 25,
+        "h2_r": 1.73,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 42.5,
+        "tail_sl_pct": 60.0,
+        "sl_slope": 0.54,
+        "sl_pathologies": {
+          "WRONG_BIAS_OR_CHASE": 12,
+          "STOP_HUNT_INDUCEMENT": 2,
+          "GIVEBACK_OPPOSING_BARRIER": 5,
+          "DEEP_EARLY_ENTRY": 1
+        }
+      },
+      "oos_q1_2026": {
+        "n": 20,
+        "net_r": 8.68,
+        "pf": 2.24,
+        "wr_pct": 65.0,
+        "tp_pct": 0.0,
+        "sl_pct": 35.0,
+        "mdd_r": 2.0,
+        "tick_n": 20,
+        "tick_cov_pct": 100.0,
+        "buy_n": 6,
+        "buy_r": 0.1,
+        "sell_n": 14,
+        "sell_r": 8.58,
+        "h1_n": 8,
+        "h1_r": 4.89,
+        "h2_n": 12,
+        "h2_r": 3.79,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 35.7,
+        "tail_sl_pct": 33.3,
+        "sl_slope": 0.15,
+        "sl_pathologies": {}
+      },
+      "oos_q2_2026": {
+        "n": 25,
+        "net_r": 1.73,
+        "pf": 1.13,
+        "wr_pct": 44.0,
+        "tp_pct": 0.0,
+        "sl_pct": 52.0,
+        "mdd_r": 3.42,
+        "tick_n": 25,
+        "tick_cov_pct": 100.0,
+        "buy_n": 13,
+        "buy_r": 2.21,
+        "sell_n": 12,
+        "sell_r": -0.48,
+        "h1_n": 14,
+        "h1_r": 1.92,
+        "h2_n": 11,
+        "h2_r": -0.19,
+        "sl_drift_status": "STABLE",
+        "sl_drift_alert": false,
+        "prior_sl_pct": 50.0,
+        "tail_sl_pct": 60.0,
+        "sl_slope": -0.37,
+        "sl_pathologies": {}
+      },
+      "sessions_1y": {
+        "asia_00_06": {
+          "n": 20,
+          "net_r": 1.33
+        },
+        "london_06_13": {
+          "n": 27,
+          "net_r": 13.69
+        },
+        "ny_13_20": {
+          "n": 23,
+          "net_r": 11.73
+        },
+        "late_20_24": {
+          "n": 1,
+          "net_r": -1.0
+        }
+      },
+      "week_split_1y": {
+        "weekday": {
+          "n": 56,
+          "net_r": 14.43
+        },
+        "weekend": {
+          "n": 15,
+          "net_r": 11.31
+        }
+      }
+    }
+  }
+}

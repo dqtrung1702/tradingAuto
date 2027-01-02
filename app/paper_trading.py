@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
 
@@ -27,7 +27,7 @@ SUPPORTED_TRADE_CALC_MODES = frozenset(
 
 
 class PaperTradingError(ValueError):
-    """Raised when a quote, symbol, or simulated order is not supported."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,7 @@ class SymbolSpec:
 class PaperAccount:
     balance: Decimal
     leverage: Decimal
+    currency: str = "USD"
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,7 @@ class PaperTrade:
     closed_at_msc: int
     reason: ExitReason
     realized_pnl: Decimal
+    pnl_currency: str | None = field(default=None, compare=False)
 
 
 def entry_price(side: Side, quote: Quote) -> Decimal:
@@ -106,6 +108,7 @@ def validate_open_order(
     spec: SymbolSpec,
     margin_available: Decimal,
     margin_to_usd: Decimal,
+    leverage: Decimal = PAPER_LEVERAGE,
 ) -> None:
     _validate_side(side)
     _validate_quote(quote)
@@ -125,7 +128,7 @@ def validate_open_order(
 
     _validate_positive_finite(margin_available, "Available margin", allow_zero=True)
     required = required_margin(
-        spec, executable_entry, volume, PAPER_LEVERAGE, margin_to_usd,
+        spec, executable_entry, volume, leverage, margin_to_usd,
     )
     if required > margin_available:
         raise PaperTradingError("Insufficient virtual margin for this position.")
@@ -203,7 +206,7 @@ def _validate_side(side: str) -> None:
 def _validate_quote(quote: Quote) -> None:
     if not quote.symbol or not quote.cursor:
         raise PaperTradingError("Quote must include a symbol and raw-tick cursor.")
-    if not isinstance(quote.time_msc, int) or quote.time_msc < 0:
+    if isinstance(quote.time_msc, bool) or not isinstance(quote.time_msc, int) or quote.time_msc < 0:
         raise PaperTradingError("Quote timestamp must be a non-negative millisecond value.")
     _validate_positive_finite(quote.bid, "Bid")
     _validate_positive_finite(quote.ask, "Ask")

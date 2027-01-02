@@ -1,15 +1,3 @@
-"""Bước 3: báo cáo dữ liệu 1 tuần + KHUYẾN NGHỊ tinh chỉnh tham số bằng quy tắc cứng (Luồng 1 + Luồng 2).
-
-Đầu vào : data/tuning/datasets/*_signals.parquet, *_meta.json, live_journal.jsonl, param_changes.jsonl, SQLite.
-Đầu ra  : reports/tuning_report_<ngày>.md (+ _latest.md)  và  data/tuning/recommendations.json.
-
-Đặc điểm cốt lõi:
-  - Phục vụ đầy đủ CẢ Luồng 1 (displacement_mult, OB vs FVG, phễu zone->retest->trigger, latency)
-    LẪN Luồng 2 (max_penetration_atr, min_wick_body_ratio, eqh_tolerance_atr, Liquidity Run vs True Sweep, tier/pool)
-    và tham số chung (swing_left), đồng thời đo tác động ghép chuỗi 1 lệnh/symbol.
-  - Cổng quyết định ghép cặp trên cùng chuỗi thời gian 7 ngày + kiểm tra cooldown 3 ngày tự động từ `param_changes.jsonl`.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -23,17 +11,44 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tuning_common import (  # noqa: E402
-    BE_TRIGGER_RR, BUILDER_VERSION, DEFAULT_MIN_POOL_SCORE, DEFAULT_WINDOW_DAYS, EFFECTIVE_BUFFER_CAP_ATR,
-    FLOW_TUNABLE_PARAMS_BY_POI, HIGH_CONVICTION_L2_SCORE, JOURNAL_PATH, L1_ALLOW_SFP_WITHOUT_MSS,
-    L1_MAX_MSS_BODY_ATR, LIVE_SYMBOLS, MIN_OPPOSING_RR, MIN_SWEEP_PENETRATION_ATR, PARAM_CHANGES_PATH,
-    PRIMARY_RR, RECOMMENDATIONS_PATH, REPORTS_DIR, ROOT, RR_LEVELS, RULES, dataset_path,
-    flow_dataset_path, flow_meta_path, get_symbol_profile, is_forex_l2_only_symbol, load_live_params,
-    load_specialized_flow_configs, meta_path, min_trading_days_for_window, read_json, read_jsonl,
+from tuning_common import (
+    BE_TRIGGER_RR,
+    BUILDER_VERSION,
+    DEFAULT_MIN_POOL_SCORE,
+    DEFAULT_WINDOW_DAYS,
+    EFFECTIVE_BUFFER_CAP_ATR,
+    FLOW_TUNABLE_PARAMS_BY_POI,
+    HIGH_CONVICTION_L2_SCORE,
+    JOURNAL_PATH,
+    L1_ALLOW_SFP_WITHOUT_MSS,
+    L1_MAX_MSS_BODY_ATR,
+    LIVE_SYMBOLS,
+    MIN_SWEEP_PENETRATION_ATR,
+    PARAM_CHANGES_PATH,
+    PRIMARY_RR,
+    RECOMMENDATIONS_PATH,
+    REPORTS_DIR,
+    ROOT,
+    RR_LEVELS,
+    RULES,
+    atomic_write_text,
+    dataset_path,
+    flow_dataset_path,
+    flow_meta_path,
+    get_symbol_profile,
+    is_forex_l2_only_symbol,
+    load_live_params,
+    load_specialized_flow_configs,
+    meta_path,
+    min_trading_days_for_window,
+    read_json,
+    read_jsonl,
     specialized_flow_window_days,
+    undelegated_legacy_core_slots,
 )
-from app.configs import get_plan_profile  # noqa: E402
-from app.smc_strategy import allowed_l1_zone_kinds  # noqa: E402
+from app.configs import core_slot_flow_id, get_plan_profile
+from app.sl_drift import compute_rolling_sl_drift, format_sl_drift_badge
+from app.smc_strategy import allowed_l1_zone_kinds
 
 _ACTIVE_ROSTER_UPPER = frozenset(s.strip().upper() for s in LIVE_SYMBOLS)
 
@@ -46,7 +61,6 @@ def _tag_roster_symbol(sym: str) -> str:
 
 
 def _git_commit_short(root: Path) -> str:
-    """Đọc commit hash ngắn trực tiếp từ `.git/HEAD` (không gọi subprocess)."""
     try:
         head = (root / ".git" / "HEAD").read_text(encoding="utf-8").strip()
         if head.startswith("ref:"):
@@ -57,6 +71,7 @@ def _git_commit_short(root: Path) -> str:
     except Exception:
         return "unknown"
 
+
 FAR_FUTURE = pd.Timestamp("2200-01-01", tz="UTC")
 CLI_FLAG = {
     "displacement_mult": "--displacement",
@@ -65,8 +80,6 @@ CLI_FLAG = {
     "eqh_tolerance_atr": "--eqh-tolerance",
     "swing_left": "--swing-left",
 }
-# Lưu ý: `l2_swing_left` / `l2_buffer_atr_mult` KHÔNG nằm trong danh mục 5 tham số được phép tự động tinh chỉnh
-# (xem prompts/smc_param_tuning_prompt.md; `--sl-buffer` bị cấm). `update_smc_params.py` vẫn hỗ trợ để chỉnh tay.
 PARAM_FLOW = {
     "displacement_mult": "L1",
     "max_penetration_atr": "L2",
@@ -104,7 +117,6 @@ def _filter_l2_by_plan_score(
     return s[s["pool_score"] >= base_req]
 
 
-# ----------------------------------------------------------------------------- chuỗi lệnh & chỉ số
 def l1_events(
     df: pd.DataFrame,
     swing_left: int,
@@ -114,6 +126,8 @@ def l1_events(
     ob_only_override: bool | None = None,
     max_mss_body_override: float | None = None,
 ) -> pd.DataFrame:
+    if df.empty or "flow" not in df.columns or "swing_left" not in df.columns:
+        return df.iloc[0:0]
     s = df[(df["flow"] == "L1") & (df["swing_left"] == swing_left)]
     if s.empty or "mss_ratio" not in s.columns:
         return s
@@ -149,6 +163,8 @@ def l2_events(
     symbol: str = "",
     live_min_score: float | None = None,
 ) -> pd.DataFrame:
+    if df.empty or "flow" not in df.columns or "swing_left" not in df.columns or "tol" not in df.columns:
+        return df.iloc[0:0]
     tol_col = df["tol"].astype(float)
     s = df[(df["flow"] == "L2") & (df["swing_left"] == swing_left) & ((tol_col < 0) | np.isclose(tol_col, tol))]
     if s.empty:
@@ -169,9 +185,13 @@ def l2_events(
 
 
 def greedy(events: pd.DataFrame, tag: str = TAG) -> pd.DataFrame:
-    """1 lệnh/symbol (hoặc 1 lệnh/luồng): bỏ qua ứng viên nằm trong thời gian đang giữ lệnh trước (L2 >= 3.4đ ưu tiên trước L1 cùng nến)."""
     if events.empty:
         return events
+    out_col = f"out_{tag}"
+    if out_col in events.columns:
+        events = events[events[out_col] != "SKIP"]
+        if events.empty:
+            return events
     if "pool_score" in events.columns:
         high_l2 = (events["flow"] == "L2") & (events["pool_score"].fillna(0.0) >= HIGH_CONVICTION_L2_SCORE)
         prio = np.where(high_l2, 0, np.where(events["flow"] == "L1", 1, 2))
@@ -188,13 +208,38 @@ def greedy(events: pd.DataFrame, tag: str = TAG) -> pd.DataFrame:
     return ev.loc[keep]
 
 
+def _parse_ts_or(raw: object, fallback: pd.Timestamp) -> pd.Timestamp:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    ts = pd.to_datetime(raw, utc=True, errors="coerce")
+    return fallback if pd.isna(ts) else pd.Timestamp(ts)
+
+
+def _parse_iso_utc(raw: object) -> datetime | None:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _sub_wr_exp(sub: pd.DataFrame, tag: str = TAG) -> tuple[int, float, float]:
     if sub.empty:
         return 0, math.nan, math.nan
     out = sub[f"out_{tag}"]
     w, l = int((out == "WIN").sum()), int((out == "LOSS").sum())
     wr = (w / (w + l) * 100.0) if (w + l) > 0 else math.nan
-    return int(len(sub)), wr, float(sub[f"r_{tag}"].mean())
+    r_vals = pd.to_numeric(sub[f"r_{tag}"], errors="coerce")
+    return int(len(sub)), wr, float(r_vals.mean())
 
 
 def metrics(
@@ -203,7 +248,12 @@ def metrics(
     holdout_start: pd.Timestamp | None = None,
     tag: str = TAG,
 ) -> dict:
-    closed = chosen[chosen[f"out_{tag}"] != "OPEN"] if not chosen.empty else chosen
+    closed = chosen[~chosen[f"out_{tag}"].isin(["OPEN", "SKIP"])] if not chosen.empty else chosen
+    if not closed.empty:
+        r_raw = pd.to_numeric(closed[f"r_{tag}"], errors="coerce").to_numpy(float)
+        fin_mask = np.isfinite(r_raw)
+        if not bool(fin_mask.all()):
+            closed = closed.loc[fin_mask]
     n = len(closed)
     if n == 0:
         empty = {
@@ -211,6 +261,7 @@ def metrics(
             "h1": math.nan, "h2": math.nan, "n_l1": 0, "wr_l1": math.nan, "exp_l1": math.nan,
             "n_l2": 0, "wr_l2": math.nan, "exp_l2": math.nan, "wins": 0, "losses": 0, "be": 0,
             "trade_keys": set(), "daily_r": {},
+            "sl_drift": compute_rolling_sl_drift([], include_daily_series=False),
         }
         if holdout_start is not None:
             empty.update(
@@ -223,6 +274,7 @@ def metrics(
     out = closed[f"out_{tag}"]
     gain, loss = float(r[r > 0].sum()), float(-r[r < 0].sum())
     cum = np.cumsum(r)
+    peak = np.maximum(0.0, np.maximum.accumulate(cum))
     wins, losses = int((out == "WIN").sum()), int((out == "LOSS").sum())
 
     def half(mask: np.ndarray) -> float:
@@ -246,7 +298,7 @@ def metrics(
         "pf": float(gain / loss) if loss > 0 else (99.0 if gain > 0 else 0.0),
         "wr": wins / (wins + losses) * 100 if wins + losses else 0.0,
         "sum_r": float(r.sum()),
-        "max_dd": float((np.maximum.accumulate(cum) - cum).max()),
+        "max_dd": float((peak - cum).max()),
         "h1": h1,
         "h2": h2,
         "n_l1": n_l1, "wr_l1": wr_l1, "exp_l1": exp_l1,
@@ -254,6 +306,12 @@ def metrics(
         "wins": wins, "losses": losses, "be": int((out == "BE").sum()),
         "trade_keys": keys,
         "daily_r": {k: float(v) for k, v in daily_r.items()},
+        "sl_drift": compute_rolling_sl_drift(
+            closed,
+            time_key="entry_time",
+            outcome_key=f"out_{tag}",
+            include_daily_series=False,
+        ),
     }
     if holdout_start is not None:
         in_train = closed["entry_time"] < holdout_start
@@ -324,27 +382,64 @@ def evaluate(
     return metrics(chosen, mid, holdout_start=holdout_start), chosen
 
 
-# ----------------------------------------------------------------------------- cooldown & quyết định
+def _active_core_slot_ids(sym_upper: str) -> tuple[str, str]:
+    sprof = get_symbol_profile(sym_upper)
+    l1_on = bool(sprof.enable_luong_1) if sprof is not None else (not is_forex_l2_only_symbol(sym_upper))
+    l2_on = bool(sprof.enable_luong_2) if sprof is not None else True
+    c1 = core_slot_flow_id(sym_upper, 1).upper() if (l1_on and not is_forex_l2_only_symbol(sym_upper)) else ""
+    c2 = core_slot_flow_id(sym_upper, 2).upper() if l2_on else ""
+    if c1 in ("L1", "L2"):
+        c1 = ""
+    if c2 in ("L1", "L2"):
+        c2 = ""
+    return c1, c2
+
+
 def active_cooldowns(now: datetime) -> dict[tuple[str, str], str]:
-    """Trả về {(KEY, param): iso_timestamp} của các thay đổi còn trong thời gian cooldown (`SYMBOL` hoặc `SYMBOL:FLOW`)."""
     cutoff = now - timedelta(days=RULES["cooldown_days"])
     out: dict[tuple[str, str], str] = {}
     for row in read_jsonl(PARAM_CHANGES_PATH):
         ts_str = str(row.get("logged_at", ""))
-        sym = str(row.get("symbol", "")).upper()
+        sym = str(row.get("symbol", "")).strip().upper()
         fl = str(row.get("flow") or "").strip().upper()
-        param = str(row.get("param", ""))
+        param = str(row.get("param", "")).strip()
         if not ts_str or not sym or not param:
             continue
-        key_sym = f"{sym}:{fl}" if fl else sym
         try:
             ts = datetime.fromisoformat(ts_str)
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=timezone.utc)
-            if ts >= cutoff:
-                out[(key_sym, param)] = ts.strftime("%Y-%m-%d %H:%M UTC")
+            if ts < cutoff:
+                continue
+            ts_fmt = ts.strftime("%Y-%m-%d %H:%M UTC")
         except ValueError:
             continue
+
+        c1, c2 = _active_core_slot_ids(sym)
+        if fl:
+            out[(f"{sym}:{fl}", param)] = ts_fmt
+            if fl == c1 and param in ("displacement_mult", "swing_left", "buffer_atr_mult"):
+                out[(sym, param)] = ts_fmt
+            elif fl == c2:
+                if param in ("max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr"):
+                    out[(sym, param)] = ts_fmt
+                elif param == "swing_left":
+                    out[(sym, "l2_swing_left")] = ts_fmt
+                    if not c1:
+                        out[(sym, "swing_left")] = ts_fmt
+        else:
+            out[(sym, param)] = ts_fmt
+            if param in ("displacement_mult", "buffer_atr_mult") and c1:
+                out[(f"{sym}:{c1}", param)] = ts_fmt
+            elif param == "swing_left":
+                if c1:
+                    out[(f"{sym}:{c1}", "swing_left")] = ts_fmt
+                elif c2:
+                    out[(f"{sym}:{c2}", "swing_left")] = ts_fmt
+            elif param == "l2_swing_left" and c2:
+                out[(f"{sym}:{c2}", "swing_left")] = ts_fmt
+            elif param in ("max_penetration_atr", "min_wick_body_ratio", "eqh_tolerance_atr") and c2:
+                out[(f"{sym}:{c2}", param)] = ts_fmt
     return out
 
 
@@ -368,7 +463,6 @@ def nearest(values: list[float], target: float) -> float:
 
 
 def _paired_stats(cur: dict, cand: dict) -> tuple[int, int, int]:
-    """Trả (affected_trades, better_days, worse_days) giữa cand và cur trên cùng tuần."""
     affected = len(cur["trade_keys"] ^ cand["trade_keys"])
     all_days = set(cur["daily_r"]) | set(cand["daily_r"])
     better = worse = 0
@@ -381,6 +475,35 @@ def _paired_stats(cur: dict, cand: dict) -> tuple[int, int, int]:
     return affected, better, worse
 
 
+def _extract_drift_info(row: dict) -> dict:
+    raw = row.get("sl_drift")
+    if isinstance(raw, dict):
+        return raw
+    return {
+        "alert": False,
+        "tail_sl_pct": 0.0,
+        "prior_sl_pct": 0.0,
+        "daily_sl_slope_pct_per_day": 0.0,
+        "drift_status": "STABLE",
+    }
+
+
+def _candidate_clears_or_improves_creep(cur_drift: dict, cand_drift: dict, tail_drop_req: float) -> bool:
+    cur_alert = bool(cur_drift.get("alert", False))
+    cand_alert = bool(cand_drift.get("alert", False))
+    cur_tail = float(cur_drift.get("tail_sl_pct", 0.0))
+    cand_tail = float(cand_drift.get("tail_sl_pct", 0.0))
+    cur_slope = float(cur_drift.get("daily_sl_slope_pct_per_day", 0.0))
+    cand_slope = float(cand_drift.get("daily_sl_slope_pct_per_day", 0.0))
+    if not cand_alert:
+        if not cur_alert:
+            return True
+        return cand_tail <= (cur_tail - tail_drop_req) and cand_slope < cur_slope
+    if not cur_alert:
+        return False
+    return cand_tail <= (cur_tail - tail_drop_req) and cand_slope <= (cur_slope - 1.5)
+
+
 def decide(
     symbol: str,
     name: str,
@@ -389,9 +512,6 @@ def decide(
     coverage_ok: bool,
     cooldown_since: str | None,
 ) -> dict:
-    vals = sorted(table)
-    live_key = nearest(vals, live_val)
-    cur = table[live_key]
     limit = RULES["step_limit"][name]
     flow_focus = PARAM_FLOW.get(name, "ALL")
     min_flow_n = int(RULES.get("min_flow_trades", 8))
@@ -400,8 +520,14 @@ def decide(
     result = {
         "param": name, "flow": flow_focus, "live": live_val, "decision": "keep", "to": None,
         "delta_exp_r": 0.0, "delta_flow_exp_r": None, "delta_sum_r": 0.0, "affected_trades": 0,
-        "reason": "", "failed": [], "cli": None,
+        "trigger_mode": "standard", "reason": "", "failed": [], "cli": None,
     }
+    if not table:
+        result["reason"] = "không có bảng dữ liệu để đánh giá."
+        return result
+    vals = sorted(table)
+    live_key = nearest(vals, live_val)
+    cur = table[live_key]
     sprof = get_symbol_profile(symbol)
     if flow_focus == "L1" and is_forex_l2_only_symbol(symbol):
         result["reason"] = "Mã Forex chuyên biệt Luồng 2 (L1 đã tắt để chống nhiễu bẫy cấu trúc liên ngân hàng)."
@@ -421,8 +547,14 @@ def decide(
         return result
 
     best, best_score, best_delta, best_fdelta, best_dsum, best_aff = None, -math.inf, -math.inf, None, 0.0, 0
+    best_mode = "standard"
     near, near_failed, near_score, near_delta = None, [], -math.inf, -math.inf
     tol_h = RULES["half_tolerance_r"]
+    block_creep_on = bool(RULES.get("block_creeping_sl_candidates", True))
+    recovery_on = bool(RULES.get("enable_sl_decay_recovery", True))
+    tail_drop_req = float(RULES.get("decay_recovery_min_tail_sl_drop_pct", 15.0))
+    cur_drift = _extract_drift_info(cur)
+    live_creeping = bool(cur_drift.get("alert", False))
     fk_n = "n_l1" if flow_focus == "L1" else ("n_l2" if flow_focus == "L2" else None)
     fk_exp = "exp_l1" if flow_focus == "L1" else ("exp_l2" if flow_focus == "L2" else None)
 
@@ -470,7 +602,6 @@ def decide(
             and float(np.mean(flow_neighbors)) >= cur_fexp
             and delta >= 0.0
         )
-        # Chấm điểm chọn ứng viên CHỈ trên tập Train (70% đầu) khi có tách Holdout OOS để chống rò rỉ dữ liệu ngoài mẫu.
         if "train_exp" in m and "train_exp" in cur:
             rank_delta = float(m["train_exp"]) - float(cur["train_exp"])
             tr_fk = f"train_{fk_exp}" if fk_exp else None
@@ -522,19 +653,86 @@ def decide(
                 else f"ngoài mẫu Holdout 30% OOS>=2 (m={m['oos_n']}, live={cur['oos_n']} — chưa đủ bằng chứng)"
             )
             checks[oos_lbl] = oos_ok
+        cand_drift = _extract_drift_info(m)
+        if block_creep_on and ("sl_drift" in m or "sl_drift" in cur):
+            creep_gate_ok = (not bool(cand_drift.get("alert", False))) or _candidate_clears_or_improves_creep(
+                cur_drift, cand_drift, tail_drop_req
+            )
+            checks[
+                f"không trượt SL cuối kỳ ({cand_drift.get('drift_status', 'STABLE')}, tail={float(cand_drift.get('tail_sl_pct', 0.0)):.0f}%)"
+            ] = creep_gate_ok
+
         failed = [k for k, ok in checks.items() if not ok]
+        cand_mode = "standard"
+        if failed and recovery_on and live_creeping:
+            rec_min_dexp = float(RULES.get("decay_recovery_min_delta_exp_r", 0.05))
+            rec_min_fexp = float(RULES.get("decay_recovery_min_delta_flow_exp_r", 0.08))
+            rec_min_dsum = float(RULES.get("decay_recovery_min_delta_sum_r", 0.75))
+            rec_min_aff = int(RULES.get("decay_recovery_min_affected_trades", 2))
+            rec_h2_gain = float(RULES.get("decay_recovery_min_h2_gain_r", 0.08))
+            rec_h1_drop = float(RULES.get("decay_recovery_max_h1_drop_r", 0.15))
+            rec_oos_exp_gain = float(RULES.get("decay_recovery_min_oos_exp_gain_r", 0.10))
+            rec_oos_sum_gain = float(RULES.get("decay_recovery_min_oos_sum_gain_r", 0.60))
+            rec_exp_ok = (delta >= rec_min_dexp) or (
+                fk_n is not None
+                and m_fn >= min_flow_n
+                and cur_fn >= 4
+                and flow_delta is not None
+                and flow_delta >= rec_min_fexp
+                and delta >= 0.0
+            )
+            rec_oos_ok = (
+                "oos_n" in m
+                and "oos_n" in cur
+                and int(m["oos_n"]) >= 2
+                and int(cur["oos_n"]) >= 2
+                and float(m["oos_exp"]) >= float(cur["oos_exp"]) + rec_oos_exp_gain
+                and float(m.get("oos_sum_r", 0.0)) >= float(cur.get("oos_sum_r", 0.0)) + rec_oos_sum_gain
+            )
+            rec_checks = {
+                sample_lbl: sample_ok,
+                f"lệnh đổi phục hồi>={rec_min_aff} (={affected})": affected >= rec_min_aff,
+                f"Δexp phục hồi>={rec_min_dexp}R": rec_exp_ok,
+                f"ΔΣR phục hồi>={rec_min_dsum}R (={dsum:+.2f})": dsum >= rec_min_dsum,
+                "hạ nhiệt SL tăng dần cuối kỳ": _candidate_clears_or_improves_creep(cur_drift, cand_drift, tail_drop_req),
+                "phục hồi nửa sau & giữ nửa đầu": (
+                    not math.isnan(m["h1"]) and not math.isnan(m["h2"])
+                    and not math.isnan(cur["h1"]) and not math.isnan(cur["h2"])
+                    and m["h1"] >= cur["h1"] - rec_h1_drop
+                    and m["h2"] >= cur["h2"] + rec_h2_gain
+                ),
+                f"ngày cải thiện>={RULES['min_better_days']} & >xấu ({better_days}+/{worse_days}-)": (
+                    better_days >= RULES["min_better_days"] and better_days > worse_days
+                ),
+                "không đỉnh nhọn (lân cận >= live)": neighbor_ok,
+                "Holdout OOS 30% phục hồi dương rõ": rec_oos_ok,
+            }
+            rec_failed = [k for k, ok in rec_checks.items() if not ok]
+            if not rec_failed:
+                failed = []
+                cand_mode = "decay_recovery"
+                tail_gain = (float(cur_drift.get("tail_sl_pct", 0.0)) - float(cand_drift.get("tail_sl_pct", 0.0))) / 100.0
+                score = score + 0.5 * tail_gain
+
         if not failed:
             if score > best_score:
                 best, best_score, best_delta, best_fdelta, best_dsum, best_aff = v, score, delta, flow_delta, dsum, affected
+                best_mode = cand_mode
         elif score > near_score:
             near, near_failed, near_score, near_delta = v, failed, score, delta
 
     if best is not None:
         m_best = table[best]
+        best_drift = _extract_drift_info(m_best)
         val_fmt = int(best) if name == "swing_left" else best
         flow_note = (
             f", Δexp_{flow_focus}={best_fdelta:+.2f}R"
             if best_fdelta is not None
+            else ""
+        )
+        mode_prefix = (
+            f"[KHẮC PHỤC SL TĂNG DẦN: Tail SL {float(cur_drift.get('tail_sl_pct', 0.0)):.0f}%→{float(best_drift.get('tail_sl_pct', 0.0)):.0f}%] "
+            if best_mode == "decay_recovery"
             else ""
         )
         result.update(
@@ -544,8 +742,9 @@ def decide(
             delta_flow_exp_r=(round(best_fdelta, 3) if best_fdelta is not None else None),
             delta_sum_r=round(best_dsum, 2),
             affected_trades=best_aff,
+            trigger_mode=best_mode,
             reason=(
-                f"vượt mọi cổng (n={m_best['n']}, đổi {best_aff} lệnh, "
+                f"{mode_prefix}vượt mọi cổng (n={m_best['n']}, đổi {best_aff} lệnh, "
                 f"exp {cur['exp']:+.2f}R → {m_best['exp']:+.2f}R{flow_note}, ΣR {cur['sum_r']:+.2f} → {m_best['sum_r']:+.2f})"
             ),
             cli=f"{CLI_FLAG[name]} {val_fmt}",
@@ -561,13 +760,6 @@ def decide(
 
 
 def select_non_conflicting_changes(decisions: dict[str, dict]) -> None:
-    """Cho phép tối đa 1 tham số Luồng 1 + 1 tham số Luồng 2 đổi song hành trên cùng 1 mã.
-
-    - Luồng 1 (`displacement_mult`) không còn chặn các đề xuất hợp lệ của Luồng 2 (`max_penetration_atr`,
-      `min_wick_body_ratio`, `eqh_tolerance_atr`) và ngược lại.
-    - Trong nội bộ Luồng 2 (có 3 tham số), chỉ chọn tối đa 1 tham số mạnh nhất/lần chạy để tránh nhiễu chéo.
-    - Tham số dùng chung `swing_left` (`ALL`) tác động cả 2 luồng nên không đi kèm tham số khác trong cùng phiên.
-    """
     def _rank_key(d: dict) -> float:
         f_del = d.get("delta_flow_exp_r")
         return float(max(d.get("delta_exp_r", 0.0), f_del if f_del is not None else -math.inf))
@@ -594,7 +786,6 @@ def select_non_conflicting_changes(decisions: dict[str, dict]) -> None:
             kept += 1
 
 
-# ----------------------------------------------------------------------------- markdown helpers
 def fmt(x: float, nd: int = 2) -> str:
     if x is None or (isinstance(x, float) and math.isnan(x)):
         return "-"
@@ -616,6 +807,7 @@ def param_table_md(name: str, live_val: float, table: dict[float, dict]) -> str:
     flow_focus = PARAM_FLOW[name]
     rows = []
     has_oos = "oos_n" in cur
+    has_drift = "sl_drift" in cur
     for v in vals:
         m = table[v]
         tag = "👉 live" if v == live_key else ""
@@ -634,6 +826,8 @@ def param_table_md(name: str, live_val: float, table: dict[float, dict]) -> str:
         ]
         if has_oos:
             row_items.append(f"{m['oos_n']} / {fmt(m['oos_exp'])}R")
+        if has_drift and isinstance(m.get("sl_drift"), dict):
+            row_items.append(format_sl_drift_badge(m["sl_drift"]))
         rows.append(row_items)
     focus_hdr = "L1 riêng (n/WR/exp)" if flow_focus == "L1" else (
         "L2 riêng (n/WR/exp)" if flow_focus == "L2" else "exp L1 / L2"
@@ -641,10 +835,11 @@ def param_table_md(name: str, live_val: float, table: dict[float, dict]) -> str:
     hdrs = [name, "", focus_hdr, "n tổng", "L1/L2", "đổi (ngày +/-)", "WR%", "PF", "exp R", "1/2 đầu", "1/2 sau", "ΣR", "maxDD R"]
     if has_oos:
         hdrs.append("OOS 30% (n/exp)")
+    if has_drift:
+        hdrs.append("SL Drift")
     return md_table(hdrs, rows)
 
 
-# ----------------------------------------------------------------------------- chẩn đoán sâu L1 + L2
 def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFrame, symbol: str = "") -> str:
     sl, tol = live["_sl"], live["_tol"]
     l2_sl = int(live.get("_l2_sl", sl))
@@ -652,10 +847,9 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
     eff_min_l2 = _effective_l2_min_score(symbol, live_override=live_l2_sc) if symbol else DEFAULT_MIN_POOL_SCORE
     parts: list[str] = []
 
-    # 1. Phễu Luồng 1 & OB vs FVG + Phân phối xung lực thị trường
     funnel = meta.get("l1_funnel", {}).get(str(sl), {})
     imp = meta.get("market_impulse", {})
-    l1 = df[(df["flow"] == "L1") & (df["swing_left"] == sl)]
+    l1 = df[(df["flow"] == "L1") & (df["swing_left"] == sl)] if ("flow" in df.columns and "swing_left" in df.columns) else df.iloc[0:0]
     l1_lines = []
     if funnel:
         zt, zr, ztr = funnel.get("zones_total", 0), funnel.get("zones_retested", 0), funnel.get("zones_triggered", 0)
@@ -680,9 +874,8 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
             f"trần nến dãn biên `<= {L1_MAX_MSS_BODY_ATR:.2f}×ATR`; "
             f"độ trễ retest→trigger trung vị = {fmt(lat_med, 0)} nến."
         )
-        # Bảng OB vs FVG trên tập lệnh L1 đã qua ngưỡng disp live
         l1_live = l1_events(df, sl, live["displacement_mult"], symbol=symbol)
-        l1_live = l1_live[l1_live[f"out_{TAG}"] != "OPEN"]
+        l1_live = l1_live[~l1_live[f"out_{TAG}"].isin(["OPEN", "SKIP"])]
         if not l1_live.empty and "zone_kind" in l1_live:
             zk_rows = []
             for zk, g in l1_live.groupby("zone_kind"):
@@ -694,10 +887,12 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
     if l1_lines:
         parts.append("\n".join(l1_lines))
 
-    # 2. Chẩn đoán chuyên sâu Luồng 2 (Liquidity Run vs True Sweep, pen_atr, wick_ratio, tier/pool)
-    tol_col = df["tol"].astype(float)
-    l2_raw = df[(df["flow"] == "L2") & (df["swing_left"] == l2_sl) & ((tol_col < 0) | np.isclose(tol_col, tol))]
-    l2_raw = l2_raw[l2_raw[f"out_{TAG}"] != "OPEN"]
+    if "tol" in df.columns and "flow" in df.columns and "swing_left" in df.columns:
+        tol_col = df["tol"].astype(float)
+        l2_raw = df[(df["flow"] == "L2") & (df["swing_left"] == l2_sl) & ((tol_col < 0) | np.isclose(tol_col, tol))]
+        l2_raw = l2_raw[~l2_raw[f"out_{TAG}"].isin(["OPEN", "SKIP"])]
+    else:
+        l2_raw = df.iloc[0:0]
     if not l2_raw.empty:
         sort_cols = ["entry_time"] + (["pool_score"] if "pool_score" in l2_raw.columns else []) + ["priority", "wick_abs"]
         asc_flags = [True] + ([False] if "pool_score" in l2_raw.columns else []) + [True, False]
@@ -712,7 +907,6 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
             f"(còn lại đã qua nhờ `wick/range>=0.35`); tổng số ứng viên quét đúng cụm `EQH/EQL` (15m/1h/4h) = {eq_count}."
         )
 
-        # Bảng độ xuyên pen_atr + tỉ lệ Liquidity Run (LOSS & MFE < 0.2R)
         pen_bins = pd.cut(wf["pen_atr"], [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.5])
         pen_rows = []
         for b, g in wf.groupby(pen_bins, observed=True):
@@ -726,7 +920,6 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
                 + md_table(["dải pen/ATR", "n", "exp R", "Liquidity Run %"], pen_rows)
             )
 
-        # Bảng tỷ lệ râu/thân wick_ratio trên tập đã lọc pen live
         pf_pen = l2_bar[l2_bar["pen_atr"] <= live["max_penetration_atr"]]
         w_bins = pd.cut(pf_pen["wick_ratio"], [0, 1.0, 1.2, 1.5, 2.0, 100.0])
         w_rows = []
@@ -739,7 +932,6 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
                 ["dải wick/body", "n", "exp R"], w_rows
             ))
 
-        # Bảng tầng / loại mỏ thanh khoản ở cấu hình live L2
         l2_live = wf[wf["pen_atr"] <= live["max_penetration_atr"]]
         if not l2_live.empty:
             tp_rows = []
@@ -751,8 +943,7 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
                 + md_table(["tier", "pool_kind", "n", "exp R", "Liquidity Run %"], tp_rows)
             )
 
-    # 3. Chất lượng lệnh Baseline (MFE/MAE, Đa mức R:R Swing Intraday, Phiên, SL Bound)
-    closed = chosen[chosen[f"out_{TAG}"] != "OPEN"] if not chosen.empty else chosen
+    closed = chosen[~chosen[f"out_{TAG}"].isin(["OPEN", "SKIP"])] if not chosen.empty else chosen
     if not closed.empty:
         q_rows = []
         for fl in ("L1", "L2"):
@@ -762,7 +953,18 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
             losses = sub[sub[f"out_{TAG}"] == "LOSS"]
             inst_stop = float((losses["mfe_r"] < 0.2).mean() * 100) if not losses.empty else 0.0
             near_be = float(((losses["mfe_r"] >= 0.5) & (losses["mfe_r"] < BE_TRIGGER_RR)).mean() * 100) if not losses.empty else 0.0
-            rr_exps = [fmt(float(sub[f"r_{str(rr).replace('.','')}"].mean())) for rr in RR_LEVELS]
+            rr_exps = []
+            for rr in RR_LEVELS:
+                rr_t = str(rr).replace(".", "")
+                r_col = f"r_{rr_t}"
+                o_col = f"out_{rr_t}"
+                if r_col not in sub.columns:
+                    rr_exps.append("-")
+                elif o_col in sub.columns:
+                    valid_r = sub.loc[~sub[o_col].isin(["OPEN", "SKIP"]), r_col]
+                    rr_exps.append(fmt(float(valid_r.mean())) if len(valid_r) > 0 else "-")
+                else:
+                    rr_exps.append(fmt(float(sub[r_col].mean())))
             q_rows.append([fl, int(len(sub)), f"{inst_stop:.0f}%", f"{near_be:.0f}%", *rr_exps])
         if q_rows:
             rr_hdrs = [f"exp@{rr}R" for rr in RR_LEVELS]
@@ -780,7 +982,11 @@ def diagnostics_md(df: pd.DataFrame, meta: dict, live: dict, chosen: pd.DataFram
             [[r.session, int(r["count"]), fmt(r["mean"]), fmt(r["sum"])] for _, r in ses.iterrows()],
         ))
 
-    bound = df.loc[df["swing_left"] == sl, "sl_bound"].value_counts(normalize=True) * 100
+    bound = (
+        df.loc[df["swing_left"] == sl, "sl_bound"].value_counts(normalize=True) * 100
+        if ("swing_left" in df.columns and "sl_bound" in df.columns)
+        else pd.Series(dtype=float)
+    )
     sprof_diag = get_symbol_profile(symbol) if symbol else None
     eff_buf_cap = float(getattr(sprof_diag, "l1_buffer_cap_atr", None) or EFFECTIVE_BUFFER_CAP_ATR)
     eff = min(live["buffer_atr_mult"], eff_buf_cap)
@@ -797,15 +1003,22 @@ def live_sections_md(days: int) -> str:
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     try:
         from app.tuning_journal import read_events
-        ev = [e for e in read_events(JOURNAL_PATH) if e.get("logged_at", "") >= cutoff.isoformat()]
-    except Exception:  # noqa: BLE001
+        ev = [
+            e for e in read_events(JOURNAL_PATH)
+            if (_parse_iso_utc(e.get("logged_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= cutoff
+        ]
+    except Exception:
         ev = []
     if ev:
         d = pd.DataFrame(ev)
         if "symbol" in d:
             d["symbol"] = d["symbol"].map(_tag_roster_symbol)
-        sig = d[d["event"] == "signal"].groupby(["symbol", "flow"]).size().reset_index(name="n") if "flow" in d else pd.DataFrame()
-        if "event" in d and "gate" in d:
+        sig = (
+            d[d["event"] == "signal"].groupby(["symbol", "flow"]).size().reset_index(name="n")
+            if ("event" in d and "symbol" in d and "flow" in d)
+            else pd.DataFrame()
+        )
+        if "event" in d and "gate" in d and "symbol" in d:
             d_blk = d[d["event"] == "blocked"].copy()
             if not d_blk.empty:
                 d_blk["flow"] = d_blk["flow"].fillna("-") if "flow" in d_blk else "-"
@@ -814,7 +1027,11 @@ def live_sections_md(days: int) -> str:
                 blk = pd.DataFrame()
         else:
             blk = pd.DataFrame()
-        fil = d[d["event"] == "filled"].groupby("symbol").size().reset_index(name="n")
+        fil = (
+            d[d["event"] == "filled"].groupby("symbol").size().reset_index(name="n")
+            if ("event" in d and "symbol" in d)
+            else pd.DataFrame()
+        )
         parts.append(f"**Live journal {days} ngày:** {len(ev)} sự kiện.")
         if not sig.empty:
             parts.append("Tín hiệu live theo luồng:\n" + md_table(["symbol", "flow", "n"], sig.values.tolist()))
@@ -825,7 +1042,10 @@ def live_sections_md(days: int) -> str:
     else:
         parts.append(f"_Live journal {days} ngày chưa có sự kiện._")
 
-    changes = [c for c in read_jsonl(PARAM_CHANGES_PATH) if str(c.get("logged_at", "")) >= cutoff.isoformat()]
+    changes = [
+        c for c in read_jsonl(PARAM_CHANGES_PATH)
+        if (_parse_iso_utc(c.get("logged_at")) or datetime.min.replace(tzinfo=timezone.utc)) >= cutoff
+    ]
     if changes:
         c_rows = [
             [
@@ -846,15 +1066,33 @@ def live_sections_md(days: int) -> str:
     return "\n\n".join(parts)
 
 
-# ----------------------------------------------------------------------------- specialized flows (L4..L10, B3..B7)
-def specialized_flow_events(df: pd.DataFrame, cfg, p: dict) -> pd.DataFrame:
+def _dedupe_nonempty_col(s: pd.DataFrame, col: str) -> pd.DataFrame:
+    if s.empty or col not in s.columns:
+        return s
+    valid = s[col].notna() & (s[col].astype(str) != "")
+    if valid.all():
+        return s.drop_duplicates(col, keep="first")
+    if valid.any():
+        return pd.concat([s[valid].drop_duplicates(col, keep="first"), s[~valid]]).sort_values("entry_time")
+    return s
+
+
+def specialized_flow_events(df: pd.DataFrame, cfg, p: dict, tag: str | None = None) -> pd.DataFrame:
     if df.empty:
         return df
     s = df[df["swing_left"] == int(p["swing_left"])]
     if s.empty:
         return s
+    eff_tag = tag if tag is not None else ("flow" if ("out_flow" in df.columns and "r_flow" in df.columns) else TAG)
+    out_col = f"out_{eff_tag}"
+    if out_col in s.columns:
+        s = s[s[out_col] != "SKIP"]
+        if s.empty:
+            return s
     pk = cfg.poi_kind
-    if pk == "sfp_sweep":
+    if pk in ("sfp_sweep", "key_liquidity_sfp"):
+        if "tol" not in s.columns:
+            return s.iloc[0:0]
         tol_col = s["tol"].astype(float)
         s = s[(tol_col < 0) | np.isclose(tol_col, float(p["eqh_tolerance_atr"]))]
         if s.empty:
@@ -884,8 +1122,14 @@ def specialized_flow_events(df: pd.DataFrame, cfg, p: dict) -> pd.DataFrame:
         ]
         if s.empty:
             return s
-        s = s.sort_values(["entry_time", "pivot_rank"], ascending=[True, True]).drop_duplicates("entry_time")
-        return s[s["div_valid"].eq(True)]
+        if "div_valid" in s.columns:
+            s = s[s["div_valid"].eq(True)]
+            if s.empty:
+                return s
+        if "rsi_diff_abs" in s.columns and "side" in s.columns:
+            s = s.sort_values(["entry_time", "side", "pivot_rank"], ascending=[True, True, True]).drop_duplicates(["entry_time", "side"])
+            return s.sort_values(["entry_time", "rsi_diff_abs", "pivot_rank"], ascending=[True, False, True]).drop_duplicates("entry_time")
+        return s.sort_values(["entry_time", "pivot_rank"], ascending=[True, True]).drop_duplicates("entry_time")
 
     if pk == "liq_flip_retest":
         if "mss_ratio" not in s.columns:
@@ -903,9 +1147,26 @@ def specialized_flow_events(df: pd.DataFrame, cfg, p: dict) -> pd.DataFrame:
             .drop_duplicates("entry_time")
         )
 
+    if pk == "ict_2022":
+        s = _dedupe_nonempty_col(s.sort_values("entry_time"), "zone_id")
+        return s.drop_duplicates("entry_time")
+
+    if pk == "range_mean_reversion":
+        return s.sort_values("entry_time").drop_duplicates("entry_time")
+
     if "mss_ratio" not in s.columns:
         return s.iloc[0:0]
-    return s[s["mss_ratio"].notna() & (s["mss_ratio"] >= float(p["displacement_mult"]))].sort_values("entry_time")
+    s = s[s["mss_ratio"].notna() & (s["mss_ratio"] >= float(p["displacement_mult"]))].sort_values("entry_time")
+    if s.empty:
+        return s
+    if pk == "silver_bullet":
+        s = _dedupe_nonempty_col(s, "zone_id")
+        s = _dedupe_nonempty_col(s, "sb_window_id")
+        return s.drop_duplicates("entry_time")
+    if pk == "ote_confluence":
+        s = _dedupe_nonempty_col(s, "zone_id")
+        return s.drop_duplicates("entry_time")
+    return s
 
 
 def evaluate_specialized_flow(
@@ -914,9 +1175,11 @@ def evaluate_specialized_flow(
     p: dict,
     mid: pd.Timestamp | None,
     holdout_start: pd.Timestamp | None = None,
+    *,
+    tag: str | None = None,
 ) -> tuple[dict, pd.DataFrame]:
-    ev = specialized_flow_events(df, cfg, p)
-    tag_col = "flow" if ("out_flow" in df.columns and "r_flow" in df.columns) else TAG
+    tag_col = tag if tag is not None else ("flow" if ("out_flow" in df.columns and "r_flow" in df.columns) else TAG)
+    ev = specialized_flow_events(df, cfg, p, tag=tag_col)
     chosen = greedy(ev, tag=tag_col)
     return metrics(chosen, mid, holdout_start=holdout_start, tag=tag_col), chosen
 
@@ -931,9 +1194,6 @@ def decide_specialized_flow(
     cooldown_since: str | None,
 ) -> dict:
     fid = cfg.flow_id.upper()
-    vals = sorted(table)
-    live_key = nearest(vals, live_val)
-    cur = table[live_key]
     limit = RULES["step_limit"][name]
     min_flow_n = int(RULES.get("min_flow_trades", 8))
     min_flow_dexp = float(RULES.get("min_delta_flow_exp_r", 0.15))
@@ -948,10 +1208,17 @@ def decide_specialized_flow(
         "delta_flow_exp_r": None,
         "delta_sum_r": 0.0,
         "affected_trades": 0,
+        "trigger_mode": "standard",
         "reason": "",
         "failed": [],
         "cli": None,
     }
+    if not table:
+        result["reason"] = "không có bảng dữ liệu để đánh giá."
+        return result
+    vals = sorted(table)
+    live_key = nearest(vals, live_val)
+    cur = table[live_key]
     if not coverage_ok:
         result["reason"] = f"Độ phủ cửa sổ < {min_cov_days} ngày giao dịch."
         return result
@@ -961,8 +1228,14 @@ def decide_specialized_flow(
         return result
 
     best, best_score, best_delta, best_dsum, best_aff = None, -math.inf, -math.inf, 0.0, 0
+    best_mode = "standard"
     near, near_failed, near_score, near_delta = None, [], -math.inf, -math.inf
     tol_h = RULES["half_tolerance_r"]
+    block_creep_on = bool(RULES.get("block_creeping_sl_candidates", True))
+    recovery_on = bool(RULES.get("enable_sl_decay_recovery", True))
+    tail_drop_req = float(RULES.get("decay_recovery_min_tail_sl_drop_pct", 15.0))
+    cur_drift = _extract_drift_info(cur)
+    live_creeping = bool(cur_drift.get("alert", False))
 
     for i, v in enumerate(vals):
         if v == live_key or abs(v - live_key) > limit + 1e-9:
@@ -1003,16 +1276,74 @@ def decide_specialized_flow(
                 else f"ngoài mẫu Holdout 30% OOS>=2 (m={m['oos_n']}, live={cur['oos_n']} — chưa đủ bằng chứng)"
             )
             checks[oos_lbl] = oos_ok
+        cand_drift = _extract_drift_info(m)
+        if block_creep_on and ("sl_drift" in m or "sl_drift" in cur):
+            creep_gate_ok = (not bool(cand_drift.get("alert", False))) or _candidate_clears_or_improves_creep(
+                cur_drift, cand_drift, tail_drop_req
+            )
+            checks[
+                f"không trượt SL cuối kỳ ({cand_drift.get('drift_status', 'STABLE')}, tail={float(cand_drift.get('tail_sl_pct', 0.0)):.0f}%)"
+            ] = creep_gate_ok
+
         failed = [k for k, ok in checks.items() if not ok]
+        cand_mode = "standard"
+        if failed and recovery_on and live_creeping:
+            rec_min_dexp = float(RULES.get("decay_recovery_min_specialized_delta_exp_r", 0.06))
+            rec_min_dsum = float(RULES.get("decay_recovery_min_delta_sum_r", 0.75))
+            rec_min_aff = int(RULES.get("decay_recovery_min_affected_trades", 2))
+            rec_h2_gain = float(RULES.get("decay_recovery_min_h2_gain_r", 0.08))
+            rec_h1_drop = float(RULES.get("decay_recovery_max_h1_drop_r", 0.15))
+            rec_oos_exp_gain = float(RULES.get("decay_recovery_min_oos_exp_gain_r", 0.10))
+            rec_oos_sum_gain = float(RULES.get("decay_recovery_min_oos_sum_gain_r", 0.60))
+            rec_oos_ok = (
+                "oos_n" in m
+                and "oos_n" in cur
+                and int(m["oos_n"]) >= 2
+                and int(cur["oos_n"]) >= 2
+                and float(m["oos_exp"]) >= float(cur["oos_exp"]) + rec_oos_exp_gain
+                and float(m.get("oos_sum_r", 0.0)) >= float(cur.get("oos_sum_r", 0.0)) + rec_oos_sum_gain
+            )
+            rec_checks = {
+                f"n>={min_flow_n} (={m['n']})": sample_ok,
+                f"lệnh đổi phục hồi>={rec_min_aff} (={affected})": affected >= rec_min_aff,
+                f"Δexp phục hồi>={rec_min_dexp}R (={delta:+.2f}R)": delta >= rec_min_dexp,
+                f"ΔΣR phục hồi>={rec_min_dsum}R (={dsum:+.2f})": dsum >= rec_min_dsum,
+                "hạ nhiệt SL tăng dần cuối kỳ": _candidate_clears_or_improves_creep(cur_drift, cand_drift, tail_drop_req),
+                "phục hồi nửa sau & giữ nửa đầu": (
+                    not math.isnan(m["h1"]) and not math.isnan(m["h2"])
+                    and not math.isnan(cur["h1"]) and not math.isnan(cur["h2"])
+                    and m["h1"] >= cur["h1"] - rec_h1_drop
+                    and m["h2"] >= cur["h2"] + rec_h2_gain
+                ),
+                f"ngày cải thiện>={RULES['min_better_days']} & >xấu ({better_days}+/{worse_days}-)": (
+                    better_days >= RULES["min_better_days"] and better_days > worse_days
+                ),
+                "không đỉnh nhọn (lân cận >= live)": neighbor_ok,
+                "Holdout OOS 30% phục hồi dương rõ": rec_oos_ok,
+            }
+            rec_failed = [k for k, ok in rec_checks.items() if not ok]
+            if not rec_failed:
+                failed = []
+                cand_mode = "decay_recovery"
+                tail_gain = (float(cur_drift.get("tail_sl_pct", 0.0)) - float(cand_drift.get("tail_sl_pct", 0.0))) / 100.0
+                score = score + 0.5 * tail_gain
+
         if not failed:
             if score > best_score:
                 best, best_score, best_delta, best_dsum, best_aff = v, score, delta, dsum, affected
+                best_mode = cand_mode
         elif score > near_score:
             near, near_failed, near_score, near_delta = v, failed, score, delta
 
     if best is not None:
         m_best = table[best]
+        best_drift = _extract_drift_info(m_best)
         val_fmt = int(best) if name == "swing_left" else best
+        mode_prefix = (
+            f"[KHẮC PHỤC SL TĂNG DẦN: Tail SL {float(cur_drift.get('tail_sl_pct', 0.0)):.0f}%→{float(best_drift.get('tail_sl_pct', 0.0)):.0f}%] "
+            if best_mode == "decay_recovery"
+            else ""
+        )
         result.update(
             decision="change",
             to=val_fmt,
@@ -1020,8 +1351,9 @@ def decide_specialized_flow(
             delta_flow_exp_r=round(best_delta, 3),
             delta_sum_r=round(best_dsum, 2),
             affected_trades=best_aff,
+            trigger_mode=best_mode,
             reason=(
-                f"vượt mọi cổng (n={m_best['n']}, đổi {best_aff} lệnh, "
+                f"{mode_prefix}vượt mọi cổng (n={m_best['n']}, đổi {best_aff} lệnh, "
                 f"exp {cur['exp']:+.2f}R → {m_best['exp']:+.2f}R, ΣR {cur['sum_r']:+.2f} → {m_best['sum_r']:+.2f})"
             ),
             cli=f"--flow {fid} {CLI_FLAG[name]} {val_fmt}",
@@ -1037,7 +1369,6 @@ def decide_specialized_flow(
 
 
 def select_single_flow_change(decisions: dict[str, dict], flow_id: str) -> None:
-    """Tối đa 1 tham số mạnh nhất đổi cho mỗi cá thể luồng chuyên biệt mỗi lần chạy."""
     eligible = sorted(
         [d for d in decisions.values() if d.get("decision") == "change"],
         key=lambda d: -float(d.get("delta_exp_r", 0.0)),
@@ -1054,6 +1385,7 @@ def specialized_param_table_md(name: str, live_val: float, table: dict[float, di
     live_key = nearest(vals, live_val)
     cur = table[live_key]
     has_oos = "oos_n" in cur
+    has_drift = "sl_drift" in cur
     rows = []
     for v in vals:
         m = table[v]
@@ -1067,10 +1399,14 @@ def specialized_param_table_md(name: str, live_val: float, table: dict[float, di
         ]
         if has_oos:
             row_items.append(f"{m['oos_n']} / {fmt(m['oos_exp'])}R")
+        if has_drift and isinstance(m.get("sl_drift"), dict):
+            row_items.append(format_sl_drift_badge(m["sl_drift"]))
         rows.append(row_items)
     hdrs = [name, "", "n", "đổi (ngày +/-)", "WR%", "PF", "exp R", "1/2 đầu", "1/2 sau", "ΣR", "maxDD R"]
     if has_oos:
         hdrs.append("OOS 30% (n/exp)")
+    if has_drift:
+        hdrs.append("SL Drift")
     return md_table(hdrs, rows)
 
 
@@ -1111,8 +1447,11 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
     coverage_ok = (trading_days >= min_cov) and (bars_win > 0)
 
     df = pd.read_parquet(d_path) if d_path.exists() else pd.DataFrame()
+    if not df.empty and "entry_time" in df.columns:
+        df = df.assign(entry_time=pd.to_datetime(df["entry_time"], utc=True, errors="coerce"))
+        df = df[df["entry_time"].notna()].reset_index(drop=True)
     if not df.empty:
-        max_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
+        max_dt = _parse_ts_or(meta.get("eval_last"), df["entry_time"].max())
         df = df[df["entry_time"] >= max_dt - pd.Timedelta(days=flow_days)].reset_index(drop=True)
 
     if df.empty:
@@ -1143,18 +1482,19 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
             {
                 "flow_id": fid, "symbol": symbol, "poi_kind": cfg.poi_kind,
                 "enabled": True, "status": "ok", "window_days": flow_days,
+                "builder_version": meta.get("signature", {}).get("builder"),
                 "min_trading_days": min_cov, "trading_days": trading_days, "coverage_ok": coverage_ok,
                 "baseline": {"n": 0, "exp": 0.0, "sum_r": 0.0, "wr": 0.0, "pf": 0.0},
                 "decisions": zero_decisions, "apply": [],
             },
         )
 
-    sls = sorted(df["swing_left"].dropna().unique())
+    sls = sorted(df["swing_left"].dropna().unique()) if "swing_left" in df.columns else []
     tols = sorted(set(meta.get("tols_evaluated", [round(float(cfg.eqh_tolerance_atr), 3)])) | {round(float(cfg.eqh_tolerance_atr), 3)})
-    sl_live = int(nearest([float(s) for s in sls], float(cfg.swing_left)))
+    sl_live = int(nearest([float(s) for s in sls], float(cfg.swing_left))) if sls else int(cfg.swing_left)
     tol_live = float(nearest([float(t) for t in tols], float(cfg.eqh_tolerance_atr)))
-    eval_first_dt = pd.to_datetime(meta.get("eval_first", df["entry_time"].min()), utc=True)
-    eval_last_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
+    eval_first_dt = _parse_ts_or(meta.get("eval_first"), df["entry_time"].min())
+    eval_last_dt = _parse_ts_or(meta.get("eval_last"), df["entry_time"].max())
     t_min = min(eval_first_dt, df["entry_time"].min())
     t_max = max(eval_last_dt, df["entry_time"].max())
     mid = t_min + (t_max - t_min) / 2
@@ -1177,7 +1517,8 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
         f"- **Holdout (Zero-Leakage):** Train 70% (n={base_m.get('train_n', 0)}, exp={fmt(base_m.get('train_exp', 0.0))}R) | "
         f"**Holdout OOS 30%** (n={base_m.get('oos_n', 0)}, exp={fmt(base_m.get('oos_exp', 0.0))}R).",
         f"- **Baseline {flow_days}d:** n={base_m['n']}, WR={fmt(base_m['wr'], 1)}%, PF={fmt(base_m['pf'])}, "
-        f"exp={fmt(base_m['exp'])}R, ΣR={fmt(base_m['sum_r'])}, maxDD={fmt(base_m['max_dd'])}R.",
+        f"exp={fmt(base_m['exp'])}R, ΣR={fmt(base_m['sum_r'])}, maxDD={fmt(base_m['max_dd'])}R | "
+        f"**SL Drift:** {format_sl_drift_badge(base_m['sl_drift'])}.",
     ]
     if not coverage_ok:
         lines.append(f"- ⚠️ Độ phủ {trading_days}d < {min_cov}d → KHÓA mọi đề xuất đổi tham số của {fid}.")
@@ -1217,6 +1558,7 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
         "enabled": True,
         "live_mode": bool(cfg.live_mode),
         "status": "ok",
+        "builder_version": meta.get("signature", {}).get("builder"),
         "window_days": flow_days,
         "min_trading_days": min_cov,
         "trading_days": trading_days,
@@ -1248,26 +1590,39 @@ def analyze_specialized_flow(cfg, base_days: int, cooldowns: dict[tuple[str, str
     return "\n".join(lines) + "\n", summary
 
 
-# ----------------------------------------------------------------------------- main
 def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]) -> tuple[str, dict]:
     meta = read_json(meta_path(symbol))
     path = dataset_path(symbol)
-    sprof_sym = get_symbol_profile(symbol)
-    specialized_only = bool(
-        sprof_sym is not None
-        and (not bool(sprof_sym.enable_luong_1))
-        and (not bool(sprof_sym.enable_luong_2))
-    )
-    if specialized_only and meta:
+    legacy_l1_on, legacy_l2_on, delegated_core_fids = undelegated_legacy_core_slots(symbol)
+    specialized_only = (not legacy_l1_on) and (not legacy_l2_on)
+    if specialized_only:
+        if not meta:
+            return (
+                f"## {symbol}\n_Chưa có dataset — chạy `scripts/tuning_run.py`._\n",
+                {
+                    "symbol": symbol,
+                    "status": "no_dataset",
+                    "specialized_only": True,
+                    "delegated_core_flows": delegated_core_fids,
+                    "decisions": {},
+                    "apply": [],
+                },
+            )
         trading_days = float(meta.get("trading_days", meta.get("span_days", 0.0)))
         coverage_ok = trading_days >= RULES["min_trading_days"]
         builder_ver = meta.get("signature", {}).get("builder")
+        delegated_note = (
+            f"đã ủy quyền 100% sang luồng hợp nhất `{', '.join(delegated_core_fids)}`"
+            if delegated_core_fids
+            else "tắt `L1` & `L2`"
+        )
         return (
-            f"## {symbol}\n- Mã chuyên biệt luồng chuyên hóa (tắt `L1` & `L2`; chi tiết xem mục Luồng Chuyên biệt bên dưới). Độ phủ `{trading_days}d` giao dịch.\n",
+            f"## {symbol}\n- Mã chạy theo kiến trúc 34 luồng hợp nhất ({delegated_note}; chi tiết xem mục Luồng Chuyên biệt bên dưới). Độ phủ `{trading_days}d` giao dịch.\n",
             {
                 "symbol": symbol,
                 "status": "ok",
                 "specialized_only": True,
+                "delegated_core_flows": delegated_core_fids,
                 "trading_days": trading_days,
                 "coverage_ok": coverage_ok,
                 "builder_version": builder_ver,
@@ -1275,29 +1630,60 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
                 "apply": [],
             },
         )
-    if not meta or not path.exists():
+    if not meta:
         return f"## {symbol}\n_Chưa có dataset — chạy `scripts/tuning_run.py`._\n", {"symbol": symbol, "status": "no_dataset"}
-    df = pd.read_parquet(path)
+    builder_ver = meta.get("signature", {}).get("builder")
+    df = pd.read_parquet(path) if path.exists() else pd.DataFrame()
+    if not df.empty and "entry_time" in df.columns:
+        df = df.assign(entry_time=pd.to_datetime(df["entry_time"], utc=True, errors="coerce"))
+        df = df[df["entry_time"].notna()].reset_index(drop=True)
     live = dict(meta["live_params"])
     try:
         live.update(load_live_params(symbol))
     except Exception:
         pass
     if not df.empty:
-        max_dt = pd.to_datetime(meta.get("eval_last", df["entry_time"].max()), utc=True)
+        max_dt = _parse_ts_or(meta.get("eval_last"), df["entry_time"].max())
         df = df[df["entry_time"] >= max_dt - pd.Timedelta(days=days)].reset_index(drop=True)
 
     trading_days = float(meta.get("trading_days", meta.get("span_days", 0.0)))
     eval_span = float(meta.get("eval_span_days", meta.get("span_days", 0.0)))
-    coverage_ok = trading_days >= RULES["min_trading_days"]
+    bars_win_sym = int(meta.get("bars_trigger_window", meta.get("bars_trigger", 0)))
+    coverage_ok = trading_days >= RULES["min_trading_days"] and bars_win_sym > 0
     if df.empty:
-        return f"## {symbol}\n_Dataset rỗng trong cửa sổ {days} ngày._\n", {"symbol": symbol, "status": "empty"}
+        if bars_win_sym <= 0:
+            return f"## {symbol}\n_Dataset rỗng trong cửa sổ {days} ngày._\n", {"symbol": symbol, "status": "empty"}
+        zero_decs = {
+            nm: {
+                "param": nm, "flow": PARAM_FLOW[nm], "live": live.get(nm),
+                "decision": "keep", "to": None, "delta_exp_r": 0.0, "delta_flow_exp_r": None,
+                "delta_sum_r": 0.0, "affected_trades": 0,
+                "reason": f"0 ứng viên trong {days}d ({bars_win_sym} nến {live.get('trigger_tf')}) — giữ nguyên.",
+                "failed": [f"n>={RULES.get('min_trades', 12)} (=0)"], "cli": None,
+            }
+            for nm in CLI_FLAG
+            if nm in RULES.get("step_limit", {})
+        }
+        return (
+            f"## {symbol}\n- Cửa sổ {days} ngày ({trading_days}d giao dịch, {bars_win_sym} nến {live.get('trigger_tf')}): 0 ứng viên → **KEEP 100%**.\n",
+            {
+                "symbol": symbol,
+                "status": "ok",
+                "builder_version": builder_ver,
+                "window_days": days,
+                "trading_days": trading_days,
+                "coverage_ok": coverage_ok,
+                "baseline": {"n": 0, "n_l1": 0, "n_l2": 0, "exp": 0.0, "sum_r": 0.0, "wr": 0.0, "pf": 0.0},
+                "decisions": zero_decs,
+                "apply": [],
+            },
+        )
 
-    sls = sorted(df["swing_left"].dropna().unique())
+    sls = sorted(df["swing_left"].dropna().unique()) if "swing_left" in df.columns else []
     tols = sorted(set(meta.get("tols_evaluated", [0.08, 0.10, 0.12, 0.16])) | {round(live["eqh_tolerance_atr"], 3)})
-    live["_sl"] = int(nearest([float(s) for s in sls], live["swing_left"]))
+    live["_sl"] = int(nearest([float(s) for s in sls], live["swing_left"])) if sls else int(live["swing_left"])
     raw_l2_sl = live.get("l2_swing_left", live["swing_left"])
-    live["_l2_sl"] = int(nearest([float(s) for s in sls], raw_l2_sl))
+    live["_l2_sl"] = int(nearest([float(s) for s in sls], raw_l2_sl)) if sls else int(raw_l2_sl)
     live["_tol"] = float(nearest([float(t) for t in tols], live["eqh_tolerance_atr"]))
     t_min, t_max = df["entry_time"].min(), df["entry_time"].max()
     mid = t_min + (t_max - t_min) / 2
@@ -1331,7 +1717,8 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
         f"- **Baseline {days}d ({flow_mode_lbl}, R:R={PRIMARY_RR}R):** n={base_m['n']} (L1={base_m['n_l1']}, L2={base_m['n_l2']}), "
         f"WR={fmt(base_m['wr'], 1)}%, PF={fmt(base_m['pf'])}, exp={fmt(base_m['exp'])}R, ΣR={fmt(base_m['sum_r'])} | "
         f"Riêng L1: WR={fmt(base_m['wr_l1'],1)}%, exp={fmt(base_m['exp_l1'])}R | "
-        f"Riêng L2: WR={fmt(base_m['wr_l2'],1)}%, exp={fmt(base_m['exp_l2'])}R.",
+        f"Riêng L2: WR={fmt(base_m['wr_l2'],1)}%, exp={fmt(base_m['exp_l2'])}R | "
+        f"**SL Drift:** {format_sl_drift_badge(base_m['sl_drift'])}.",
     ]
     if not coverage_ok:
         lines.append(f"- ⚠️ Độ phủ {trading_days}d giao dịch < {RULES['min_trading_days']}d → KHÓA mọi đề xuất đổi tham số.")
@@ -1369,6 +1756,7 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
     summary = {
         "symbol": symbol,
         "status": "ok",
+        "builder_version": builder_ver,
         "window_days": days,
         "trading_days": trading_days,
         "coverage_ok": coverage_ok,
@@ -1399,17 +1787,34 @@ def analyze_symbol(symbol: str, days: int, cooldowns: dict[tuple[str, str], str]
 
 
 def main() -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Báo cáo & khuyến nghị tinh chỉnh tham số SMC Hybrid (Luồng 1 + Luồng 2, 2 tuần).")
     parser.add_argument("--symbols", default=",".join(LIVE_SYMBOLS))
     parser.add_argument("--days", type=int, default=DEFAULT_WINDOW_DAYS)
     args = parser.parse_args()
+    if int(args.days) <= 0:
+        print(f"[!] --days phải > 0 (nhận {args.days}).", file=sys.stderr)
+        return 1
 
     now = datetime.now(timezone.utc)
     cooldowns = active_cooldowns(now)
-    sym_list = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    spec_cfgs_all = [
-        c for sym in sym_list for c in load_specialized_flow_configs(sym)
-    ]
+    sym_list: list[str] = []
+    seen_syms: set[str] = set()
+    for raw_s in args.symbols.split(","):
+        s = raw_s.strip()
+        if s and s.upper() not in seen_syms:
+            seen_syms.add(s.upper())
+            sym_list.append(s)
+    if not sym_list:
+        print("[!] Danh sách --symbols rỗng.", file=sys.stderr)
+        return 1
+    spec_cfgs_by_sym = {sym: load_specialized_flow_configs(sym) for sym in sym_list}
+    spec_cfgs_all = [c for sym in sym_list for c in spec_cfgs_by_sym[sym]]
     provenance = {
         "run_id": f"tune_{now:%Y%m%dT%H%M%SZ}",
         "generated_at_utc": now.isoformat(),
@@ -1422,12 +1827,11 @@ def main() -> int:
         "cli_args": f"scripts/tuning_report.py --symbols {args.symbols} --days {args.days}",
     }
     md = [
-        f"# BÁO CÁO TINH CHỈNH THAM SỐ SMC HYBRID — TOÀN ĐỘI HÌNH 21 LUỒNG ({args.days}D / 28D) — {now:%Y-%m-%d %H:%M} UTC",
+        f"# BÁO CÁO TINH CHỈNH THAM SỐ SMC HYBRID — TOÀN ĐỘI HÌNH 34 LUỒNG ({args.days}D / 28D) — {now:%Y-%m-%d %H:%M} UTC",
         f"- **Provenance:** `run_id={provenance['run_id']}` | `commit={provenance['git_commit']}` | "
         f"`roster={','.join(LIVE_SYMBOLS)}` | `specialized={','.join(provenance['specialized_flows_analyzed']) or 'none'}` | "
         f"`builder_v={BUILDER_VERSION}` | `cli={provenance['cli_args']}`\n"
-        f"Mô phỏng 1:1 toàn bộ 21 cá thể luồng ngang hàng: **8 luồng lõi** (`BTC B1/B2`, `XAU X1/L2`, `GBP L1/L2`, `EUR L2`, `JPY J1` — cửa sổ `{args.days}d`) "
-        f"cùng **13 luồng chuyên biệt** (`XAU L8,X2`, `BTC B4,B9`, `USTEC T1`, `USOIL U1` khung 3m/5m/9m — cửa sổ `{args.days}d`; `XAU L9,L10,X3`, `BTC B3,B6,B7,B8` khung 15m — cửa sổ `{specialized_flow_window_days('15min', args.days)}d`). "
+        f"Mô phỏng 1:1 toàn bộ 34 cá thể luồng ngang hàng trên 7 tài sản (`X1..X11`, `B1..B12`, `T1`, `O1..O3`, `E1..E3`, `G1,G2,G4`, `J1`; cửa sổ ngắn `{args.days}d` / khung >=15m `{specialized_flow_window_days('15min', args.days)}d`). "
         f"Mỗi luồng đánh giá theo đúng SL/TP động (`Rolling ATR_15m`)/BE/Barrier thực tế, 7 cổng cứng + Holdout OOS 30% + Cooldown 3 ngày.\n"
         f"Cổng quyết định cứng: `{json.dumps(RULES, ensure_ascii=False)}`\n",
         "## Theo dõi vận hành live (journal + lịch sử đổi tham số)\n" + live_sections_md(args.days) + "\n",
@@ -1445,13 +1849,13 @@ def main() -> int:
         md.append(text)
         all_summary["symbols"][sym] = summ
         all_summary["apply"].extend(summ.get("apply", []))
-        for f_cfg in load_specialized_flow_configs(sym):
+        for f_cfg in spec_cfgs_by_sym[sym]:
             f_text, f_summ = analyze_specialized_flow(f_cfg, args.days, cooldowns)
             md.append(f_text)
             all_summary["specialized_flows"][f_cfg.flow_id.upper()] = f_summ
             all_summary["apply"].extend(f_summ.get("apply", []))
 
-    apply_lines = ["## TỔNG HỢP LỆNH ĐƯỢC PHÉP ÁP DỤNG (LUỒNG 1 + LUỒNG 2 & 13 LUỒNG CHUYÊN BIỆT)"]
+    apply_lines = ["## TỔNG HỢP LỆNH ĐƯỢC PHÉP ÁP DỤNG (ĐỘI HÌNH 34 LUỒNG)"]
     if all_summary["apply"]:
         for a in all_summary["apply"]:
             fl_tag = f"[{a.get('flow', 'ALL')}] "
@@ -1466,15 +1870,17 @@ def main() -> int:
                 f"`.venv\\Scripts\\python.exe scripts/update_smc_params.py --symbol {a['symbol']} {a['cli']}`"
             )
     else:
-        apply_lines.append("- KHÔNG có thay đổi nào trên cả 21 luồng vượt đủ 7 cổng thống kê & Holdout OOS 30%. Giữ nguyên toàn bộ tham số hiện tại.")
+        apply_lines.append("- KHÔNG có thay đổi nào trên cả 34 luồng vượt đủ 7 cổng thống kê & Holdout OOS 30%. Giữ nguyên toàn bộ tham số hiện tại.")
     md.insert(2, "\n".join(apply_lines) + "\n")
 
     REPORTS_DIR.mkdir(exist_ok=True)
     text = "\n".join(md)
-    (REPORTS_DIR / f"tuning_report_{now:%Y-%m-%d}.md").write_text(text, encoding="utf-8")
-    (REPORTS_DIR / "tuning_report_latest.md").write_text(text, encoding="utf-8")
-    RECOMMENDATIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RECOMMENDATIONS_PATH.write_text(json.dumps(all_summary, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    atomic_write_text(REPORTS_DIR / f"tuning_report_{now:%Y-%m-%d}.md", text)
+    atomic_write_text(REPORTS_DIR / "tuning_report_latest.md", text)
+    atomic_write_text(
+        RECOMMENDATIONS_PATH,
+        json.dumps(all_summary, indent=2, ensure_ascii=False, default=str),
+    )
     try:
         from app.routine_state import update_routine_context_state
 
@@ -1509,10 +1915,25 @@ def main() -> int:
                         "n": (fs.get("baseline") or {}).get("n"),
                         "exp": (fs.get("baseline") or {}).get("exp"),
                         "sum_r": (fs.get("baseline") or {}).get("sum_r"),
+                        "sl_drift_status": ((fs.get("baseline") or {}).get("sl_drift") or {}).get("drift_status"),
                     }
                     for fid, fs in all_summary.get("specialized_flows", {}).items()
                     if isinstance(fs, dict) and fs.get("status") == "ok"
                 },
+                "creeping_sl_alerts": [
+                    *[
+                        sym
+                        for sym, summ in all_summary.get("symbols", {}).items()
+                        if isinstance(summ, dict)
+                        and (((summ.get("baseline") or {}).get("sl_drift") or {}).get("alert") is True)
+                    ],
+                    *[
+                        f"{fs.get('symbol')}:{fid}"
+                        for fid, fs in all_summary.get("specialized_flows", {}).items()
+                        if isinstance(fs, dict)
+                        and (((fs.get("baseline") or {}).get("sl_drift") or {}).get("alert") is True)
+                    ],
+                ],
             },
         )
         if not state_res.get("ok", False):

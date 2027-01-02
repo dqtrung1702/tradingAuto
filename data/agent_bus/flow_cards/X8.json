@@ -1,0 +1,186 @@
+{
+ "schema": "agent_bus.flow_card/v1",
+ "flow": "X8",
+ "symbol": "XAUUSDc",
+ "mode": "LIVE",
+ "role": "range_breakout (15min/1h/4h)",
+ "generated_at_utc": "2027-01-02T03:43:09+00:00",
+ "config_hash": "87383e1ed36b8e32",
+ "perf": {
+  "window_days": 28,
+  "status": "ok",
+  "coverage_ok": true,
+  "n": 5,
+  "exp": 0.335,
+  "pf": 1.84,
+  "wr": 60.0,
+  "sum_r": 1.67,
+  "max_dd": 1.0,
+  "oos_n": 1,
+  "funnel": {
+   "bars": 1736,
+   "candidates": 34
+  },
+  "by_session": {
+   "asia": {
+    "n": 1,
+    "exp": 1.22,
+    "sum_r": 1.22
+   },
+   "europe": {
+    "n": 1,
+    "exp": 1.24,
+    "sum_r": 1.24
+   },
+   "us": {
+    "n": 3,
+    "exp": -0.26,
+    "sum_r": -0.78
+   }
+  }
+ },
+ "tuning": {
+  "candidates": [],
+  "near_misses": [],
+  "apply": []
+ },
+ "parity": {
+  "run_id": "run_20270101T212010Z_caa794db",
+  "window": [
+   "2026-12-31T21:00:00+00:00",
+   "2027-01-01T21:20:10.179000+00:00"
+  ],
+  "covered": false
+ },
+ "promotion": {
+  "source": "promotion",
+  "verdict": "LIVE_WARMING_UP",
+  "live": {
+   "n": 5,
+   "wr": 50.0,
+   "pf": 1.17,
+   "net_usc": 27.0,
+   "max_dd_usd": 0.84
+  },
+  "paper": {
+   "n": 0,
+   "net_usc": 0.0,
+   "max_dd_usd": 0.0
+  },
+  "sl_drift": "INSUFFICIENT_SAMPLE",
+  "sl_alert": false,
+  "note": "Đang tích lũy mẫu Live (5/8 lệnh)."
+ },
+ "journal": {
+  "recent": [
+   {
+    "id": "rj_20270102T032920Z_9becc6",
+    "at": "2027-01-02T03:29",
+    "kind": "deep_audit",
+    "verdict": "MONITOR",
+    "title": "Tổng kết thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "kind": "rnd",
+    "verdict": "REJECTED",
+    "title": "Review & Backtest Dual SuperTrend (10,4)+(10,1.5) tren XAUUSD 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270102T024233Z_536cd1",
+    "at": "2027-01-02T02:42",
+    "kind": "deep_audit",
+    "verdict": "IN_PROGRESS",
+    "title": "Khởi chạy thực nghiệm R&D & Backtest True Live-Parity 34 luồng full năm 2026",
+    "proven": null
+   },
+   {
+    "id": "rj_20270101T233521Z_c1965b",
+    "at": "2027-01-01T23:35",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Audit follow-up 2027-01-02: guarded full-suite test isolation & independent code review",
+    "proven": "0 strategy/risk/parity changes; 1321-test guarded discovery (0 failures, 1 guard-caught SQLite leak…"
+   },
+   {
+    "id": "rj_20270101T130810Z_94752f",
+    "at": "2027-01-01T13:08",
+    "kind": "deep_audit",
+    "verdict": "ADOPTED",
+    "title": "Wave 6 Cross-QA hoàn tất & xóa tham số thừa failed_pool_cooldown_hours",
+    "proven": "0 thay đổi tham số chiến lược/rủi ro; 141/141 test Wave 6 + parity + experimental_flows pass, full …"
+   }
+  ],
+  "rejected": [
+   {
+    "id": "rj_20270102T031818Z_92f4b9",
+    "at": "2027-01-02T03:18",
+    "tested": "ST_slow=(10,4), ST_fast=(10,1.5) hl2 & close(UTBot), spread=0.00 vs 0.22, TF=M1/M5/M15",
+    "config_hash": null
+   },
+   {
+    "id": "rj_20261228T102510Z_b9ed8e",
+    "at": "2026-12-28T10:25",
+    "tested": "g1a1(mss_lookback=24,thick_depth=0.50), g1a2(thick_depth=0.62), g1b1(pool_shield_score=2.50,reach=0.32ATR,pad=0.08ATR,max_mult=1.22,std_be), g1b2(decoupled_bas…",
+    "config_hash": "87383e1ed36b8e32"
+   },
+   {
+    "id": "rj_20261228T081844Z_6f2422",
+    "at": "2026-12-28T08:18",
+    "tested": "V1:sl_strict_nonclamp; V1b:sl_geom_deinflate; V4_SL:sl_pool_shield_reach_atr=0.35,pad=0.08,max_grace=1.18; V4_TP_grid:pt1..pt5",
+    "config_hash": "87383e1ed36b8e32"
+   },
+   {
+    "id": "rj_20261225T025457Z_d5fd7a",
+    "at": "2026-12-25T02:54",
+    "tested": "X2 disp [0.45..0.70], chase [0.65..1.10], score [2.25..3.00]; X3 align_setup_bias [False,True], disp [0.42..0.58], chase [0.80..0.95]; X4 disp [0.45..0.70], ch…",
+    "config_hash": "4ef9143551ffd04d"
+   }
+  ],
+  "review_due": [],
+  "stale_in_progress": [],
+  "recent_concluded_14d": true
+ },
+ "drift": {
+  "status": "MATCH",
+  "keys": []
+ },
+ "ops": {
+  "gate_stats_14d": [
+   {
+    "gate": "sl_chase_filter",
+    "n": 3,
+    "eval_n": 3,
+    "saved_sl": 2,
+    "clipped_win": 1,
+    "net_saved_r": 0.5
+   }
+  ]
+ },
+ "lock": null,
+ "open_tasks": [],
+ "sources": {
+  "flows_seed": "afa126ec3cdd9801",
+  "recommendations": "b85817907dc4642a",
+  "parity": "6946eb9d465d9019",
+  "promotion": "8e098cdbc65f4c56",
+  "routine_state": "053c7ca015978156",
+  "monthly": "697d72bd35f52675",
+  "research_journal": "1b2837f15ff37a42",
+  "param_changes": "1b8a00e2397c1831",
+  "config_ledger": "1be4c547c4f746d9"
+ },
+ "boss": {
+  "reviews": 1,
+  "enter": 0,
+  "veto_matched": 1,
+  "saved_sl": 1,
+  "missed_win": 0,
+  "net_saved_r": 1.0
+ },
+ "flags": [],
+ "severity": "info"
+}

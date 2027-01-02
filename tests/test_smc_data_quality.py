@@ -158,7 +158,7 @@ class StrategyBarQualityTests(unittest.TestCase):
         # Thị trường đóng cửa hơn 1 tiếng và mở lại lúc 06:00 với khoảng gap giá và giãn spread
         post_times = pd.date_range("2026-01-01 06:00:00", periods=5, freq="3min", tz="UTC")
         # Nến mở phiên lúc 06:00 nhảy giá lớn (gap = 100 điểm, vượt ngưỡng 78)
-        post_bars = [(4100.0, 4150.0, 4050.0, 4100.0)] + [(4100.0, 4101.0, 4099.0, 4100.0) for _ in range(4)]
+        post_bars = [(4100.0, 4120.0, 4080.0, 4100.0)] + [(4100.0, 4101.0, 4099.0, 4100.0) for _ in range(4)]
 
         all_times = pre_times.append(post_times)
         all_bars = pre_bars + post_bars
@@ -206,6 +206,23 @@ class StrategyBarQualityTests(unittest.TestCase):
         durations = [TIMEFRAMES[tf] for tf in ALL_23_TIMEFRAMES]
         for i in range(len(durations) - 1):
             self.assertLess(durations[i], durations[i + 1])
+
+    def test_filter_strategy_bars_handles_non_range_index_with_datetime_column(self) -> None:
+        dates = pd.date_range("2026-01-01", periods=12, freq="15min", tz="UTC")
+        df = pd.DataFrame(
+            {
+                "datetime": dates,
+                "open": [100.0] * 12,
+                "high": [101.0] * 12,
+                "low": [99.0] * 12,
+                "close": [100.5] * 12,
+            },
+            index=pd.Index(range(100, 112)),
+        )
+        res = filter_strategy_bars(df, "15min", min_clean_bars=5)
+        self.assertTrue(res.ready)
+        self.assertEqual(len(res.frame), 12)
+        self.assertEqual(res.flagged_timestamps, ())
 
 
 if __name__ == "__main__":
